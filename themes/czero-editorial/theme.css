@@ -1,0 +1,8 @@
+:root[data-theme="czero-editorial"] {
+  color-scheme: light;
+  --cz-shadow-hover: 0 12px 30px -13px #27231d2b, 0 3px 6px #27231d08;
+}
+:root[data-theme="czero-editorial"] ::selection { background:#ffdac4; color:#211d19; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="czero-editorial"] { scroll-behavior:auto; }
+}

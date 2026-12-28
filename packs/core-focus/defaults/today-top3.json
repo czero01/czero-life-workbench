@@ -1,0 +1,46 @@
+{
+  "title": "今日三件要事",
+  "subtitle": "先完成最重要的 3 件事，其余都是加分项",
+  "showProgress": true,
+  "groups": [
+    {
+      "id": "top3",
+      "label": "核心 Top 3",
+      "items": [
+        {
+          "id": "focus-1",
+          "text": "完成上午深度工作块（45 分钟免打扰）",
+          "checked": true,
+          "meta": "上午",
+          "priority": "high"
+        },
+        {
+          "id": "focus-2",
+          "text": "晚间力量训练 + 拉伸 30 分钟",
+          "checked": false,
+          "meta": "19:00",
+          "priority": "high"
+        },
+        {
+          "id": "focus-3",
+          "text": "用冰箱余粮做一顿热乎高蛋白晚餐",
+          "checked": false,
+          "meta": "20:15",
+          "priority": "normal"
+        }
+      ]
+    },
+    {
+      "id": "light",
+      "label": "顺手可做",
+      "items": [
+        {
+          "id": "light-1",
+          "text": "给饮水机续水、顺手清掉桌面快递盒",
+          "checked": false,
+          "priority": "low"
+        }
+      ]
+    }
+  ]
+}

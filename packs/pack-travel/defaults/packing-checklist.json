@@ -1,0 +1,24 @@
+{
+  "title": "出行与徒步装备清单",
+  "subtitle": "周末轻徒步 & 短途通用（含养宠联动检查）",
+  "showProgress": true,
+  "groups": [
+    {
+      "id": "gear",
+      "label": "徒步随身装备",
+      "items": [
+        { "id": "tr-1", "text": "防风抓绒 + 轻量化冲锋衣", "checked": true, "priority": "high" },
+        { "id": "tr-2", "text": "充电宝（满电）+ Type-C 短线", "checked": false, "priority": "high" },
+        { "id": "tr-3", "text": "保温杯装热水 + 能量坚果棒", "checked": false, "priority": "normal" }
+      ]
+    },
+    {
+      "id": "pet-handoff",
+      "label": "毛孩子留守确认（养宠联动）",
+      "items": [
+        { "id": "tr-4", "text": "检查煤球自动喂食器电量与剩余粮量", "checked": false, "meta": "联动养宠包", "priority": "high" },
+        { "id": "tr-5", "text": "添足双倍猫砂盆并加满两碗净水", "checked": false, "priority": "normal" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "chat-stream",
+  "name": "本地个人对话流",
+  "icon": "💬",
+  "category": "chat",
+  "phase": "P2",
+  "tagline": "100% 合规中立收口：剪贴板合并转发、聊天导出包、Watch Folder 与本机 127.0.0.1 Webhook",
+  "description": "将重要群聊纪要、客户沟通精华与聊天归档以 100% 合规的中立协议沉淀到本地知识库。支持粘贴合并转发文本、解析 HTML/TXT/CSV/JSONL 导出包、自动扫描 my-space/inbox/chat-stream/ 投放区及本机回环 Webhook。",
+  "complianceNote": "主仓库 100% 中立干净，绝不含任何微信逆向、内存提取或数据库破解代码。所有对话均由用户主动粘贴、导出或通过本机 127.0.0.1 标准协议投递；如需对接外部社区只读插件，请自行放入 gitignored 的 connectors/installed/ 目录。",
+  "defaultIntervalMinutes": 15,
+  "supportsWebhook": true,
+  "supportsFileImport": true,
+  "wizard": {
+    "intro": "无需破解任何即时通讯软件，通过以下四种安全合规的方式，把你真正需要长期记忆的聊天精华与客户确认事项纳入贾维斯大脑。",
+    "steps": [
+      {
+        "id": "prepare-chat-stream",
+        "title": "第 1 步 · 了解四种零风险合规接入方式",
+        "description": "任选一种最顺手的方式即可，四种通道均统一沉淀为可检索的对话文档。",
+        "tips": [
+          "【方式 ① 一键粘贴合并转发】将重要客户沟通或群聊讨论直接复制粘贴到工作台，自动识别发言人与时间线。",
+          "【方式 ② 聊天导出包导入】支持拖入或放入标准 .jsonl / .json / .csv / .html / .txt 聊天归档文件。",
+          "【方式 ③ 本地投放文件夹】把导出的对话文件放入 my-space/inbox/chat-stream/，后台每 15 分钟自动增量扫描。",
+          "【方式 ④ 本机 127.0.0.1 Webhook】支持本机自动化脚本、Apple Shortcuts 或 connectors/installed/ 社区插件向本地回环端口投递标准 JSON 消息。"
+        ],
+        "fields": []
+      },
+      {
+        "id": "chat-stream-config",
+        "title": "第 2 步 · 配置本地投放目录与回环 Webhook",
+        "description": "留空目录即默认监听 my-space/inbox/chat-stream/；可选设置本地 Webhook 令牌增强校验。",
+        "fields": [
+          {
+            "key": "watchDir",
+            "label": "本地对话投放目录（Watch Folder）",
+            "type": "path",
+            "placeholder": "留空默认监听 my-space/inbox/chat-stream",
+            "helpText": "支持自动扫描 .jsonl / .json / .txt / .html / .csv / .md 文件。"
+          },
+          {
+            "key": "enableWebhook",
+            "label": "允许本机 127.0.0.1 Webhook 投递",
+            "type": "checkbox",
+            "defaultValue": true,
+            "helpText": "仅接收来自本机回环地址的 HTTP POST 投递。"
+          },
+          {
+            "key": "webhookToken",
+            "label": "本机 Webhook 校验令牌（可选）",
+            "type": "password",
+            "secret": true,
+            "placeholder": "留空则免令牌（仅本机 127.0.0.1 可达）",
+            "helpText": "如填写，本机调用 Webhook 时需携带 X-CZero-Webhook-Token 请求头。"
+          },
+          {
+            "key": "defaultChatTitle",
+            "label": "默认对话归档标题",
+            "type": "text",
+            "defaultValue": "个人对话摘录"
+          },
+          {
+            "key": "groupWindowMinutes",
+            "label": "消息聚合时间窗（分钟）",
+            "type": "number",
+            "defaultValue": 60,
+            "helpText": "同一会话在指定时间窗内的连续短消息会合并为一份高语义密度文档。"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "email-imap",
+  "name": "邮箱收件箱 (IMAP)",
+  "icon": "📧",
+  "category": "email",
+  "phase": "P1",
+  "tagline": "只读同步 163 / QQ / 企业邮 / Outlook / Gmail，按 UID 增量归档并自动过滤验证码",
+  "description": "使用纯标准只读 IMAP 协议（EXAMINE 模式 + BODY.PEEK[]）定时同步邮件到本地知识库，支持网易 163/126 RFC 2971 ID 握手、中文 GBK/GB18030 解码与验证码噪声过滤。",
+  "complianceNote": "100% 标准只读 IMAP 协议，绝不修改未读状态、绝不删除邮件，V1 不含 SMTP 发信能力；授权码仅加密权限（0600）保存在本机 my-space/.secrets/ 目录。",
+  "defaultIntervalMinutes": 30,
+  "supportsWebhook": false,
+  "supportsFileImport": false,
+  "wizard": {
+    "intro": "60 秒接入你的个人或工作邮箱。请务必使用邮箱后台生成的「IMAP 授权码」（16 位字符），而不是日常网页登录密码。",
+    "steps": [
+      {
+        "id": "prepare-auth-code",
+        "title": "第 1 步 · 开启 IMAP 并获取授权码",
+        "description": "国内邮箱（网易 163 / QQ 邮箱等）默认关闭 IMAP，需先在网页版邮箱设置中开启服务并生成一次性授权码。",
+        "tips": [
+          "【网易 163 / 126 邮箱】登录网页版 mail.163.com → 顶部「设置」→「POP3/SMTP/IMAP」→ 开启「IMAP/SMTP服务」→ 点击「新增授权密码」→ 短信验证后复制 16 位授权码（工作台已内置 RFC 2971 ID 握手，不会触发 Unsafe Login）。",
+          "【QQ 邮箱】登录网页版 mail.qq.com → 顶部「设置」→「账户」→ 下拉找到「POP3/IMAP/SMTP/Exchange」→ 开启「IMAP/SMTP服务」→ 按提示发送短信获取 16 位授权码。",
+          "【阿里 / 腾讯企业邮】在网页版「设置 → 客户端设置」生成客户端专用密码。",
+          "【Gmail / Outlook】开启两步验证后在账号安全页生成「应用专用密码 (App Password)」。"
+        ],
+        "helpLinks": [
+          { "label": "网易 163 邮箱网页版", "url": "https://mail.163.com" },
+          { "label": "QQ 邮箱网页版", "url": "https://mail.qq.com" },
+          { "label": "腾讯企业邮登录", "url": "https://exmail.qq.com" }
+        ],
+        "fields": []
+      },
+      {
+        "id": "credentials",
+        "title": "第 2 步 · 填写邮箱与授权码",
+        "description": "选择常用邮箱预设即可自动填入服务器地址与 TLS 端口；授权码将单独隔离保存于本机 .secrets/ 目录。",
+        "fields": [
+          {
+            "key": "provider",
+            "label": "邮箱服务商预设",
+            "type": "select",
+            "required": true,
+            "defaultValue": "163",
+            "options": [
+              { "value": "163", "label": "网易 163 邮箱 (imap.163.com:993)" },
+              { "value": "126", "label": "网易 126 邮箱 (imap.126.com:993)" },
+              { "value": "qq", "label": "QQ 邮箱 (imap.qq.com:993)" },
+              { "value": "aliyun", "label": "阿里企业邮 (imap.qiye.aliyun.com:993)" },
+              { "value": "exmail", "label": "腾讯企业邮 (imap.exmail.qq.com:993)" },
+              { "value": "outlook", "label": "Outlook / Office 365 (outlook.office365.com:993)" },
+              { "value": "gmail", "label": "Gmail (imap.gmail.com:993)" },
+              { "value": "custom", "label": "自定义 IMAP 服务器" }
+            ]
+          },
+          {
+            "key": "email",
+            "label": "邮箱账号",
+            "type": "text",
+            "required": true,
+            "placeholder": "例如：yourname@163.com",
+            "helpText": "填写完整邮箱地址，作为 IMAP 登录用户名。"
+          },
+          {
+            "key": "authCode",
+            "label": "IMAP 授权码 / 应用专用密码",
+            "type": "password",
+            "required": true,
+            "secret": true,
+            "placeholder": "粘贴 16 位授权码（非网页登录密码）",
+            "helpText": "仅保存于本机 my-space/.secrets/email-imap.json（0600 权限），界面永远脱敏显示。"
+          },
+          {
+            "key": "host",
+            "label": "自定义 IMAP 主机地址",
+            "type": "text",
+            "placeholder": "imap.example.com",
+            "helpText": "仅在选择「自定义 IMAP 服务器」时需要填写。",
+            "showWhen": { "field": "provider", "equals": "custom" }
+          },
+          {
+            "key": "port",
+            "label": "IMAP 端口",
+            "type": "number",
+            "defaultValue": 993,
+            "helpText": "标准加密 TLS 端口通常为 993。",
+            "showWhen": { "field": "provider", "equals": "custom" }
+          },
+          {
+            "key": "tls",
+            "label": "启用 SSL/TLS 加密连接",
+            "type": "checkbox",
+            "defaultValue": true,
+            "showWhen": { "field": "provider", "equals": "custom" }
+          }
+        ]
+      },
+      {
+        "id": "sync-scope",
+        "title": "第 3 步 · 同步范围与降噪规则",
+        "description": "建议首次仅回溯最近 30 天并开启验证码自动过滤，让本地知识库更干净高密度。",
+        "fields": [
+          {
+            "key": "mailboxes",
+            "label": "监控文件夹",
+            "type": "tags",
+            "defaultValue": ["INBOX"],
+            "placeholder": "INBOX",
+            "helpText": "默认仅同步收件箱 INBOX，可按需添加其他文件夹名。"
+          },
+          {
+            "key": "lookbackDays",
+            "label": "首次同步回溯天数",
+            "type": "number",
+            "defaultValue": 30,
+            "helpText": "首次拉取仅获取最近 N 天的邮件，避免历史邮件过多耗时。"
+          },
+          {
+            "key": "maxPerSync",
+            "label": "单次最多同步封数",
+            "type": "number",
+            "defaultValue": 50,
+            "helpText": "每次增量轮询的上限封数（建议 30–100）。"
+          },
+          {
+            "key": "skipNoise",
+            "label": "自动过滤验证码与登录提醒噪声",
+            "type": "checkbox",
+            "defaultValue": true,
+            "helpText": "跳过一次性验证码、安全动态码等低价值邮件，不占用知识库索引。"
+          }
+        ]
+      }
+    ]
+  }
+}

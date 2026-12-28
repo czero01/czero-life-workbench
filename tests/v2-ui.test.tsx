@@ -1,0 +1,1397 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react';
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  LayoutSchema,
+  PackManifestSchema,
+  ProfileSchema,
+  ThemeManifestSchema,
+  resolveRepoRoot
+} from '../core/schema/index.js';
+import type { WorkbenchSnapshot } from '../core/schema/workbench.js';
+import { App } from '../core/web/src/App.js';
+import { bindJarvisGesture } from '../core/web/src/components/jarvisGesture.js';
+import type {
+  ChatSession,
+  CliDetectionReport,
+  ConnectorSummary,
+  DoctorReport,
+  GeneratedMcpConfig,
+  KbSearchHit,
+  KbStats,
+  SchedulerStateResponse
+} from '../core/web/src/types/v2.js';
+import { renderSafeHighlightedSnippet } from '../core/web/src/utils/safeHighlight.js';
+
+const REPO_ROOT = resolveRepoRoot();
+
+class MockEventSource {
+  static instances: MockEventSource[] = [];
+  onopen: ((ev: Event) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+  private listeners = new Map<string, Set<(ev: MessageEvent) => void>>();
+
+  constructor(public url: string) {
+    MockEventSource.instances.push(this);
+    queueMicrotask(() => {
+      this.onopen?.(new Event('open'));
+    });
+  }
+
+  addEventListener(type: string, listener: (ev: MessageEvent) => void) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type)?.add(listener);
+  }
+
+  removeEventListener(type: string, listener: (ev: MessageEvent) => void) {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  emit(eventName: string, payload: unknown) {
+    const ev = new MessageEvent(eventName, { data: JSON.stringify(payload) });
+    this.listeners.get(eventName)?.forEach((fn) => fn(ev));
+  }
+
+  close() {
+    // noop
+  }
+}
+
+async function buildMockSnapshot(): Promise<WorkbenchSnapshot> {
+  const themeIds = ['czero-editorial'];
+  const themes = await Promise.all(
+    themeIds.map(async (id) => {
+      const raw = await fs.readFile(
+        path.join(REPO_ROOT, 'themes', id, 'theme.json'),
+        'utf-8'
+      );
+      return {
+        manifest: ThemeManifestSchema.parse(JSON.parse(raw)),
+        source: 'official' as const,
+        stylesheetUrl: `/api/themes/${id}/stylesheet`
+      };
+    })
+  );
+
+  const focusManifest = PackManifestSchema.parse({
+    id: 'core-focus',
+    name: '今日主焦',
+    category: 'core',
+    icon: '🎯',
+    accentToken: 'coral',
+    description: '今日核心三件事',
+    cards: [
+      {
+        id: 'today-top3',
+        title: '今日三件要事',
+        mold: 'checklist-card',
+        dataFile: 'today-top3.json',
+        defaultSize: '2x1',
+        homeFeatured: true
+      }
+    ]
+  });
+
+  return {
+    schemaVersion: '2.0.0',
+    generatedAt: new Date().toISOString(),
+    isDemoFallback: false,
+    spaceDir: '/tmp/mock-space',
+    profile: ProfileSchema.parse({
+      schemaVersion: '2.0.0',
+      nickname: '阿泽',
+      greeting: '早安，阿泽 · 个人贾维斯已就绪',
+      todayInsight: '今日重点：跟进报价单并复盘自媒体选题',
+      lifeTags: ['AI工作台', '个人知识库']
+    }),
+    layout: LayoutSchema.parse({
+      schemaVersion: '2.0.0',
+      activeTheme: 'czero-editorial',
+      colorMode: 'light',
+      enabledPacks: ['core-focus'],
+      bentoCards: [
+        {
+          packId: 'core-focus',
+          cardId: 'today-top3',
+          size: '2x1',
+          order: 0,
+          hidden: false
+        }
+      ]
+    }),
+    activeTheme: themes[0],
+    packs: [
+      {
+        manifest: focusManifest,
+        source: 'core',
+        cards: [
+          {
+            id: 'today-top3',
+            title: '今日三件要事',
+            mold: 'checklist-card',
+            dataFile: 'today-top3.json',
+            defaultSize: '2x1',
+            homeFeatured: true,
+            data: {
+              title: '今日三件要事',
+              showProgress: true,
+              groups: [
+                {
+                  id: 'g1',
+                  label: '核心任务',
+                  items: [
+                    { id: 't1', text: '核对华南区 Q1 报价单', checked: false, priority: 'high' }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    themes,
+    crossPackSynergyHints: [],
+    warnings: []
+  };
+}
+
+async function buildMockConnectors(): Promise<ConnectorSummary[]> {
+  const connectorIds = [
+    'email-imap',
+    'local-docs',
+    'industry-radar',
+    'creator-accounts',
+    'work-collab',
+    'chat-stream',
+    'calendar-bills'
+  ];
+
+  return Promise.all(
+    connectorIds.map(async (id) => {
+      const raw = await fs.readFile(
+        path.join(REPO_ROOT, 'connectors', id, 'connector.json'),
+        'utf-8'
+      );
+      const manifest = JSON.parse(raw);
+      return {
+        id,
+        manifest: { ...manifest, source: 'official' },
+        configured: false,
+        enabled: false,
+        intervalMinutes: manifest.defaultIntervalMinutes ?? 60,
+        settings: {},
+        secrets: { hasSecret: false, maskedPreview: '', keys: {} },
+        status: 'unconfigured' as const,
+        totalSyncedDocs: 0
+      };
+    })
+  );
+}
+
+interface MockServerState {
+  snapshot: WorkbenchSnapshot;
+  connectors: ConnectorSummary[];
+  kbStats: KbStats;
+  hits: KbSearchHit[];
+  cliReport: CliDetectionReport;
+  sessions: ChatSession[];
+  doctor: DoctorReport;
+  scheduler: SchedulerStateResponse;
+  mcpConfigs: GeneratedMcpConfig;
+  calls: Array<{ method: string; url: string; body?: unknown }>;
+  sseStreamBody?: string;
+}
+
+function createDefaultMockState(
+  snapshot: WorkbenchSnapshot,
+  connectors: ConnectorSummary[]
+): MockServerState {
+  return {
+    snapshot,
+    connectors,
+    kbStats: {
+      totalDocuments: 0,
+      totalChunks: 0,
+      indexSizeBytes: 4096,
+      lastSyncedAt: null,
+      lastOccurredAt: null,
+      byConnector: [],
+      bySourceType: []
+    },
+    hits: [
+      {
+        chunkId: 'chunk-quote-1',
+        docId: 'doc-quote-001',
+        chunkIndex: 0,
+        title: '华南区客户 Q1 项目报价单确认邮件',
+        connectorId: 'email-imap',
+        sourceType: 'email',
+        author: '王总 <wang@client.example>',
+        participants: ['王总', '阿泽'],
+        occurredAt: '2026-12-27T08:00:00.000Z',
+        tags: ['报价单', '客户'],
+        canonicalPath: 'my-space/kb/sources/email-imap/2026-12/doc-quote-001.md',
+        score: 9.84,
+        snippet:
+          '请确认新版 <mark>报价单</mark> 总价 12.8 万<script>window.__xssTriggered=true</script><img src=x onerror="window.__xssTriggered=true">',
+        rawText: '请确认新版报价单总价 12.8 万，周三前盖章回复。',
+        matchedTerms: ['报价单']
+      }
+    ],
+    cliReport: {
+      ok: true,
+      checkedAt: new Date().toISOString(),
+      platform: 'darwin',
+      availableCount: 2,
+      recommendedAdapter: 'codex',
+      clis: [
+        {
+          id: 'codex',
+          name: 'Codex',
+          binary: 'codex',
+          available: true,
+          resolvedPath: '/usr/local/bin/codex',
+          version: '0.9.0',
+          supportsMcpAutoWire: true,
+          supportsSessionResume: true,
+          installHint: 'npm i -g @openai/codex'
+        },
+        {
+          id: 'claude',
+          name: 'Claude Code',
+          binary: 'claude',
+          available: false,
+          resolvedPath: null,
+          version: null,
+          supportsMcpAutoWire: true,
+          supportsSessionResume: true,
+          installHint: 'npm i -g @anthropic-ai/claude-code'
+        },
+        {
+          id: 'opencode',
+          name: 'OpenCode',
+          binary: 'opencode',
+          available: true,
+          resolvedPath: '/usr/local/bin/opencode',
+          version: '1.2.0',
+          supportsMcpAutoWire: true,
+          supportsSessionResume: false,
+          installHint: 'brew install opencode'
+        },
+        {
+          id: 'gemini',
+          name: 'Gemini CLI',
+          binary: 'gemini',
+          available: false,
+          resolvedPath: null,
+          version: null,
+          supportsMcpAutoWire: false,
+          supportsSessionResume: false,
+          installHint: 'npm i -g @google/gemini-cli'
+        },
+        {
+          id: 'custom',
+          name: 'Custom CLI',
+          binary: 'custom',
+          available: false,
+          resolvedPath: null,
+          version: null,
+          supportsMcpAutoWire: false,
+          supportsSessionResume: false,
+          installHint: '自定义命令行模板'
+        }
+      ],
+      fallbackAdvice: {
+        title: '桌面端 AI 同样零门槛接管',
+        summary: '使用 WorkBuddy / DeepSeek Harness / Cursor 挂载 MCP 或直接粘贴带上下文提问。',
+        steps: [
+          '打开「巡航与 MCP」复制对应客户端配置',
+          '或点击下方按钮一键复制上下文与提问'
+        ],
+        supportedGuiClients: ['WorkBuddy', 'DeepSeek Harness', 'Cursor'],
+        mcpConfigCommand: 'npm run mcp:config'
+      }
+    },
+    sessions: [
+      {
+        id: 'sess-initial',
+        title: '晨间跨源速览',
+        adapterId: 'codex',
+        createdAt: '2026-12-27T08:00:00.000Z',
+        updatedAt: '2026-12-27T08:00:00.000Z',
+        messages: []
+      }
+    ],
+    doctor: {
+      ok: true,
+      overallStatus: 'warning',
+      timestamp: new Date().toISOString(),
+      repoRoot: REPO_ROOT,
+      spaceDir: '/tmp/mock-space',
+      port: 4310,
+      platform: 'darwin',
+      nodeVersion: 'v24.18.0',
+      summary: { pass: 5, warn: 1, fail: 1, total: 7 },
+      checks: [
+        {
+          id: 'node-sqlite',
+          title: 'Node.js 与内置 SQLite FTS5',
+          status: 'pass',
+          summary: 'Node v24.18.0，node:sqlite 与 FTS5 运行正常。'
+        },
+        {
+          id: 'build-artifacts',
+          title: '服务端与前端构建产物',
+          status: 'warn',
+          summary: '建议重新构建产物以同步最新改动。',
+          fixCommand: 'npm run build',
+          fixHint: '在终端运行构建命令即可修复。'
+        },
+        {
+          id: 'connectors',
+          title: '数据源连接器状态',
+          status: 'fail',
+          summary: '尚未接入任何外部数据源。',
+          fixCommand: 'npm run setup'
+        }
+      ]
+    },
+    scheduler: {
+      ok: true,
+      running: true,
+      briefingInFlight: false,
+      state: {
+        schemaVersion: '1.0.0',
+        updatedAt: new Date().toISOString(),
+        autopilot: {
+          enabled: false,
+          scheduleHours: ['08:00'],
+          maxDailyRuns: 2,
+          onlyWhenNewDocs: true,
+          windowGraceMinutes: 60
+        },
+        connectorStates: {},
+        briefing: {
+          dateKey: '2026-12-27',
+          dailyRunCount: 0,
+          lastBriefingAt: null,
+          lastBriefingStatus: 'idle',
+          triggeredWindowsToday: []
+        },
+        recentLogs: []
+      }
+    },
+    mcpConfigs: {
+      ok: true,
+      repoRoot: REPO_ROOT,
+      entrypoint: '/repo/dist/server/core/mcp-server/index.js',
+      spaceDir: '/tmp/mock-space',
+      buildCommand: 'npm run build',
+      buildNote: '首次接入前请先执行一次构建',
+      client: 'all',
+      clients: [
+        {
+          id: 'codex',
+          displayName: 'Codex',
+          targetPath: '~/.codex/config.toml',
+          format: 'toml',
+          copyContent: '[mcp_servers.czero_workbench]\ncommand = "node"',
+          setupHint: '粘贴至 ~/.codex/config.toml'
+        },
+        {
+          id: 'claude',
+          displayName: 'Claude Code',
+          targetPath: '~/.claude.json',
+          format: 'json',
+          copyContent: '{"mcpServers":{"czero-workbench":{"command":"node"}}}',
+          cliCommand: 'claude mcp add czero-workbench -- node index.js',
+          setupHint: '运行终端命令或写入 ~/.claude.json'
+        },
+        {
+          id: 'opencode',
+          displayName: 'OpenCode',
+          targetPath: '~/.config/opencode/opencode.json',
+          format: 'json',
+          copyContent: '{"mcp":{"czero-workbench":{"type":"local"}}}',
+          setupHint: '写入 opencode.json'
+        },
+        {
+          id: 'cursor',
+          displayName: 'Cursor',
+          targetPath: '.cursor/mcp.json',
+          format: 'json',
+          copyContent: '{"mcpServers":{"czero-workbench":{"command":"node"}}}',
+          setupHint: '在 Cursor MCP 设置中粘贴'
+        },
+        {
+          id: 'workbuddy',
+          displayName: 'WorkBuddy',
+          targetPath: 'WorkBuddy MCP Settings',
+          format: 'json',
+          copyContent: '{"mcpServers":{"czero-workbench":{"command":"node"}}}',
+          setupHint: '在 WorkBuddy 插件设置中粘贴'
+        },
+        {
+          id: 'deepseek-harness',
+          displayName: 'DeepSeek Harness',
+          targetPath: 'deepseek-harness mcp.json',
+          format: 'json',
+          copyContent: '{"mcpServers":{"czero-workbench":{"command":"node"}}}',
+          setupHint: '在 DeepSeek Harness MCP 面板导入'
+        }
+      ]
+    },
+    calls: []
+  };
+}
+
+function installMockNetwork(state: MockServerState) {
+  const origFetch = globalThis.fetch;
+  const origWindowFetch = window.fetch;
+  const origES = globalThis.EventSource;
+  const origClipboard = navigator.clipboard;
+
+  const writeTextMock = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: writeTextMock }
+  });
+
+  const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const urlStr = typeof input === 'string' ? input : input.toString();
+    const method = (init?.method ?? 'GET').toUpperCase();
+    let parsedBody: unknown;
+    if (typeof init?.body === 'string') {
+      try {
+        parsedBody = JSON.parse(init.body);
+      } catch {
+        parsedBody = init.body;
+      }
+    }
+    state.calls.push({ method, url: urlStr, body: parsedBody });
+
+    const jsonRes = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), {
+        status,
+        headers: { 'Content-Type': 'application/json' }
+      });
+
+    if (urlStr === '/api/workbench' && method === 'GET') {
+      return jsonRes(state.snapshot);
+    }
+
+    if (urlStr === '/api/layout' && method === 'POST') {
+      const patch = (parsedBody ?? {}) as Record<string, unknown>;
+      if (typeof patch.activeTheme === 'string') {
+        state.snapshot = {
+          ...state.snapshot,
+          layout: { ...state.snapshot.layout, activeTheme: patch.activeTheme },
+          activeTheme:
+            state.snapshot.themes.find((t) => t.manifest.id === patch.activeTheme) ??
+            state.snapshot.activeTheme
+        };
+      }
+      if (
+        patch.colorMode === 'light' ||
+        patch.colorMode === 'dark' ||
+        patch.colorMode === 'system'
+      ) {
+        state.snapshot = {
+          ...state.snapshot,
+          layout: { ...state.snapshot.layout, colorMode: patch.colorMode }
+        };
+      }
+      return jsonRes({ ok: true, layout: state.snapshot.layout });
+    }
+
+    if (urlStr === '/api/connectors' && method === 'GET') {
+      const configuredCount = state.connectors.filter((c) => c.configured).length;
+      const healthyCount = state.connectors.filter((c) => c.status === 'ok').length;
+      return jsonRes({
+        ok: true,
+        connectors: state.connectors,
+        healthSummary: {
+          totalConnectors: state.connectors.length,
+          configuredCount,
+          enabledCount: state.connectors.filter((c) => c.enabled).length,
+          healthyCount,
+          errorCount: 0,
+          totalSyncedDocs: state.connectors.reduce((s, c) => s + c.totalSyncedDocs, 0),
+          connectors: []
+        }
+      });
+    }
+
+    if (urlStr === '/api/connectors/email-imap/test' && method === 'POST') {
+      return jsonRes({
+        ok: true,
+        connectorId: 'email-imap',
+        summary: '连接成功，检测到 4 个文件夹，INBOX 最近 12 封邮件。'
+      });
+    }
+
+    if (urlStr === '/api/connectors/email-imap/config' && method === 'POST') {
+      const body = (parsedBody ?? {}) as {
+        settings?: Record<string, unknown>;
+        enabled?: boolean;
+        intervalMinutes?: number;
+      };
+      const target = state.connectors.find((c) => c.id === 'email-imap');
+      if (target) {
+        target.configured = true;
+        target.enabled = body.enabled ?? true;
+        target.intervalMinutes = body.intervalMinutes ?? 30;
+        target.settings = body.settings ?? {};
+        target.status = 'idle';
+        target.secrets = {
+          hasSecret: true,
+          maskedPreview: '****9f3a',
+          keys: { authCode: { hasSecret: true, maskedPreview: '****9f3a' } }
+        };
+      }
+      return jsonRes({ ok: true, connector: target, healthSummary: {} });
+    }
+
+    if (urlStr === '/api/connectors/email-imap/sync' && method === 'POST') {
+      const target = state.connectors.find((c) => c.id === 'email-imap');
+      if (target) {
+        target.status = 'ok';
+        target.totalSyncedDocs = 8;
+        target.lastSyncAt = new Date().toISOString();
+      }
+      state.kbStats = { ...state.kbStats, totalDocuments: state.kbStats.totalDocuments + 8 };
+      return jsonRes({
+        ok: true,
+        connectorId: 'email-imap',
+        mode: 'incremental',
+        syncedAt: new Date().toISOString(),
+        stats: { fetched: 10, added: 8, updated: 0, skipped: 2 },
+        summary: '已增量同步 8 封新邮件（过滤 2 封验证码噪声）',
+        connector: target,
+        kbStats: state.kbStats
+      });
+    }
+
+    if (urlStr === '/api/connectors/chat-stream/manual' && method === 'POST') {
+      state.kbStats = { ...state.kbStats, totalDocuments: state.kbStats.totalDocuments + 1 };
+      return jsonRes({
+        ok: true,
+        document: {
+          externalId: 'manual-1',
+          title: '客户报价沟通纪要',
+          sourceType: 'chat',
+          occurredAt: new Date().toISOString()
+        },
+        result: { added: 1, updated: 0, skipped: 0 },
+        kbStats: state.kbStats
+      });
+    }
+
+    if (urlStr.startsWith('/api/connectors/') && urlStr.endsWith('/import') && method === 'POST') {
+      const connectorId = urlStr.split('/')[3];
+      state.kbStats = { ...state.kbStats, totalDocuments: state.kbStats.totalDocuments + 1 };
+      return jsonRes({
+        ok: true,
+        connectorId,
+        importedCount: 1,
+        result: { added: 1, updated: 0, skipped: 0 },
+        documents: [
+          {
+            externalId: 'imp-1',
+            title: 'wechat-bill.csv',
+            sourceType: 'bill',
+            occurredAt: new Date().toISOString(),
+            tags: ['账单']
+          }
+        ],
+        kbStats: state.kbStats
+      });
+    }
+
+    if (urlStr === '/api/demo/seed' && method === 'POST') {
+      state.kbStats = {
+        totalDocuments: 16,
+        totalChunks: 28,
+        indexSizeBytes: 65536,
+        lastSyncedAt: new Date().toISOString(),
+        lastOccurredAt: new Date().toISOString(),
+        byConnector: [
+          {
+            connectorId: 'email-imap',
+            documentCount: 4,
+            chunkCount: 7,
+            lastSyncedAt: new Date().toISOString()
+          }
+        ],
+        bySourceType: [{ sourceType: 'email', documentCount: 4 }]
+      };
+      return jsonRes({
+        ok: true,
+        seededCount: 16,
+        connectorsCovered: [
+          'email-imap',
+          'local-docs',
+          'industry-radar',
+          'creator-accounts',
+          'chat-stream',
+          'calendar-bills'
+        ],
+        result: { added: 16, updated: 0, skipped: 0 },
+        jarvisPackEnabled: true,
+        kbStats: state.kbStats
+      });
+    }
+
+    if (urlStr === '/api/kb/stats' && method === 'GET') {
+      return jsonRes({ ok: true, ...state.kbStats, stats: state.kbStats });
+    }
+
+    if (urlStr.startsWith('/api/kb/search') && method === 'GET') {
+      return jsonRes({
+        ok: true,
+        query: '报价单',
+        total: state.hits.length,
+        tookMs: 4,
+        hits: state.hits
+      });
+    }
+
+    if (urlStr.startsWith('/api/kb/recent') && method === 'GET') {
+      return jsonRes({ ok: true, documents: [], total: 0 });
+    }
+
+    if (urlStr.startsWith('/api/kb/docs/doc-quote-001') && method === 'GET') {
+      return jsonRes({
+        ok: true,
+        document: {
+          id: 'doc-quote-001',
+          connectorId: 'email-imap',
+          sourceType: 'email',
+          externalId: 'uid-101',
+          title: '华南区客户 Q1 项目报价单确认邮件',
+          author: '王总 <wang@client.example>',
+          participants: ['王总', '阿泽'],
+          occurredAt: '2026-12-27T08:00:00.000Z',
+          syncedAt: '2026-12-27T08:05:00.000Z',
+          tags: ['报价单', '客户'],
+          canonicalPath: 'my-space/kb/sources/email-imap/2026-12/doc-quote-001.md',
+          contentHash: 'abc123',
+          meta: {}
+        },
+        content: '# 报价单确认\n\n总价 12.8 万元，交付周期 4 周。',
+        chunks: [
+          {
+            id: 'chunk-quote-1',
+            docId: 'doc-quote-001',
+            chunkIndex: 0,
+            heading: '报价单确认',
+            rawText: '总价 12.8 万元，交付周期 4 周。',
+            charCount: 20,
+            tokenEstimate: 12
+          }
+        ],
+        totalChunks: 1
+      });
+    }
+
+    if (urlStr === '/api/kb/reindex' && method === 'POST') {
+      return jsonRes({
+        ok: true,
+        scannedFiles: 16,
+        indexedDocuments: 16,
+        indexedChunks: 28,
+        skippedFiles: 0,
+        errors: [],
+        tookMs: 18,
+        stats: state.kbStats
+      });
+    }
+
+    if (urlStr.startsWith('/api/chat/clis') && method === 'GET') {
+      return jsonRes(state.cliReport);
+    }
+
+    if (urlStr === '/api/chat/sessions' && method === 'GET') {
+      return jsonRes({ ok: true, sessions: state.sessions });
+    }
+
+    if (urlStr === '/api/chat/sessions' && method === 'POST') {
+      const body = (parsedBody ?? {}) as { adapterId?: 'codex'; title?: string };
+      const next: ChatSession = {
+        id: `sess-${state.sessions.length + 1}`,
+        title: body.title || '新对话',
+        adapterId: body.adapterId || 'codex',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        messages: []
+      };
+      state.sessions = [next, ...state.sessions];
+      return jsonRes({ ok: true, session: next });
+    }
+
+    if (urlStr.startsWith('/api/chat/sessions/') && method === 'DELETE') {
+      const id = urlStr.split('/').pop();
+      state.sessions = state.sessions.filter((s) => s.id !== id);
+      return jsonRes({ ok: true, deleted: true, sessionId: id });
+    }
+
+    if (urlStr === '/api/chat/stream' && method === 'POST') {
+      const ssePayload =
+        state.sseStreamBody ??
+        [
+          `event: agent-event\ndata: ${JSON.stringify({
+            type: 'status',
+            phase: 'running',
+            message: '正在检索本地知识库...',
+            timestamp: new Date().toISOString()
+          })}\n\n`,
+          `event: agent-event\ndata: ${JSON.stringify({
+            type: 'tool_call',
+            callId: 'c1',
+            toolName: 'kb_search',
+            server: 'czero-workbench',
+            input: { query: '报价单' },
+            timestamp: new Date().toISOString()
+          })}\n\n`,
+          `event: agent-event\ndata: ${JSON.stringify({
+            type: 'tool_result',
+            callId: 'c1',
+            toolName: 'kb_search',
+            summary: '命中 1 篇相关邮件',
+            output: { total: 1 },
+            timestamp: new Date().toISOString()
+          })}\n\n`,
+          `event: agent-event\ndata: ${JSON.stringify({
+            type: 'text_delta',
+            text: '根据邮件记录，华南区 Q1 报价单总价为 ',
+            timestamp: new Date().toISOString()
+          })}\n\n`,
+          `event: agent-event\ndata: ${JSON.stringify({
+            type: 'text_delta',
+            text: '12.8 万元，建议周三前确认盖章。',
+            timestamp: new Date().toISOString()
+          })}\n\n`,
+          `event: agent-event\ndata: ${JSON.stringify({
+            type: 'citation',
+            citation: {
+              docId: 'doc-quote-001',
+              title: '华南区客户 Q1 项目报价单确认邮件',
+              sourceLabel: '邮箱 IMAP'
+            },
+            timestamp: new Date().toISOString()
+          })}\n\n`,
+          `event: agent-event\ndata: ${JSON.stringify({
+            type: 'done',
+            sessionId: 'sess-initial',
+            fullText: '根据邮件记录，华南区 Q1 报价单总价为 12.8 万元，建议周三前确认盖章。',
+            citations: [
+              {
+                docId: 'doc-quote-001',
+                title: '华南区客户 Q1 项目报价单确认邮件',
+                sourceLabel: '邮箱 IMAP'
+              }
+            ],
+            toolCallsCount: 1,
+            durationMs: 320,
+            exitCode: 0,
+            timestamp: new Date().toISOString()
+          })}\n\n`
+        ].join('');
+
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(ssePayload));
+          controller.close();
+        }
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' }
+      });
+    }
+
+    if (urlStr === '/api/doctor' && method === 'GET') {
+      return jsonRes(state.doctor);
+    }
+
+    if (urlStr === '/api/scheduler/state' && method === 'GET') {
+      return jsonRes(state.scheduler);
+    }
+
+    if (urlStr === '/api/scheduler/autopilot' && method === 'POST') {
+      const patch = (parsedBody ?? {}) as Partial<
+        SchedulerStateResponse['state']['autopilot']
+      >;
+      state.scheduler.state.autopilot = {
+        ...state.scheduler.state.autopilot,
+        ...patch
+      };
+      return jsonRes({
+        ok: true,
+        autopilot: state.scheduler.state.autopilot,
+        state: state.scheduler.state
+      });
+    }
+
+    if (urlStr === '/api/scheduler/briefing' && method === 'POST') {
+      state.scheduler.state.briefing.dailyRunCount += 1;
+      return jsonRes({
+        ok: true,
+        outcome: {
+          status: 'success',
+          trigger: 'manual',
+          dailyRunCount: state.scheduler.state.briefing.dailyRunCount,
+          maxDailyRuns: state.scheduler.state.autopilot.maxDailyRuns,
+          summary: '已综合 16 篇跨源文档生成今日晨报并回写至贾维斯情报舱。',
+          durationMs: 850
+        },
+        state: state.scheduler.state
+      });
+    }
+
+    if (urlStr.startsWith('/api/mcp-configs') && method === 'GET') {
+      return jsonRes(state.mcpConfigs);
+    }
+
+    return jsonRes({ ok: false, error: `Unhandled mock route: ${method} ${urlStr}` }, 404);
+  });
+
+  globalThis.fetch = mockFetch as unknown as typeof fetch;
+  window.fetch = mockFetch as unknown as typeof fetch;
+  (globalThis as unknown as { EventSource: unknown }).EventSource = MockEventSource;
+  (window as unknown as { EventSource: unknown }).EventSource = MockEventSource;
+
+  return {
+    writeTextMock,
+    restore: () => {
+      globalThis.fetch = origFetch;
+      window.fetch = origWindowFetch;
+      (globalThis as unknown as { EventSource: unknown }).EventSource = origES;
+      (window as unknown as { EventSource: unknown }).EventSource = origES;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: origClipboard
+      });
+    }
+  };
+}
+
+let restoreNetwork: (() => void) | null = null;
+
+beforeEach(() => {
+  MockEventSource.instances = [];
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  restoreNetwork?.();
+  restoreNetwork = null;
+  document.documentElement.removeAttribute('data-theme');
+  document.documentElement.removeAttribute('data-color-mode');
+  document.head.querySelectorAll('link[data-cz-theme-css]').forEach((el) => el.remove());
+});
+
+describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
+  it('1. runs First-Run Interactive Onboarding Tour (3 steps + Demo Seed + Knowledge launch + TopBar replay)', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    const net = installMockNetwork(state);
+    restoreNetwork = net.restore;
+
+    render(React.createElement(App));
+
+    // First visits land directly on the board. The tour is opt-in.
+    await screen.findByRole('heading', { name: /阿泽/ });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '新手引导' }));
+    const tourDialog = await screen.findByRole('dialog', { name: '新手初次使用引导' });
+    expect(within(tourDialog).getByText('欢迎认识你的本地贾维斯')).toBeTruthy();
+    expect(within(tourDialog).getByText(/纯本地隐私安全/)).toBeTruthy();
+
+    // Live doctor & CLI readiness shown in Step 1
+    await waitFor(() => {
+      expect(within(tourDialog).getByText(/探测到本机 CLI：Codex \/ OpenCode/)).toBeTruthy();
+    });
+
+    expect(within(tourDialog).getAllByRole('tab')).toHaveLength(3);
+    expect(within(tourDialog).queryByText(/指挥舱风格/)).toBeNull();
+    // Step 2: seed demo data
+    fireEvent.click(within(tourDialog).getByRole('button', { name: /下一步/ }));
+    expect(within(tourDialog).getByText('10 秒点亮首批知识库数据')).toBeTruthy();
+
+    fireEvent.click(within(tourDialog).getByRole('button', { name: /载入 16 条演示数据/ }));
+    await waitFor(() => {
+      expect(within(tourDialog).getByText(/本地知识库已就绪（当前共有 16 篇可检索文档）/)).toBeTruthy();
+    });
+
+    // Step 3: jump straight to Knowledge search for "报价单"
+    fireEvent.click(within(tourDialog).getByRole('button', { name: /下一步/ }));
+    expect(within(tourDialog).getByText('马上体验跨源检索与贾维斯对话')).toBeTruthy();
+
+    fireEvent.click(within(tourDialog).getByRole('button', { name: /去知识库搜“报价单”/ }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '新手初次使用引导' })).toBeNull();
+      expect(screen.getByText('华南区客户 Q1 项目报价单确认邮件')).toBeTruthy();
+    });
+
+    // Replay tour anytime from TopBar "新手引导" button
+    fireEvent.click(screen.getByRole('button', { name: /新手引导/ }));
+    expect(await screen.findByRole('dialog', { name: '新手初次使用引导' })).toBeTruthy();
+  });
+
+  it('2. navigates 4 cabins, runs email-imap Guided Wizard (showWhen, Test Connection, Save & Sync) + SSE reactivity', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    const net = installMockNetwork(state);
+    restoreNetwork = net.restore;
+
+    render(React.createElement(App));
+    await waitFor(() => {
+      expect(screen.getByRole('tablist', { name: '四大工作舱导航' })).toBeTruthy();
+    });
+
+    // Switch to Connectors cabin
+    const nav = screen.getByRole('tablist', { name: '四大工作舱导航' });
+    fireEvent.click(within(nav).getByRole('tab', { name: /连接器/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText('数据源连接器中心')).toBeTruthy();
+      expect(screen.getByText('邮箱收件箱 (IMAP)')).toBeTruthy();
+      expect(screen.getByText('本地个人对话流')).toBeTruthy();
+    });
+
+    // Click email-imap card -> opens Guided Onboarding Wizard
+    fireEvent.click(screen.getByRole('button', { name: /配置连接器 邮箱收件箱/ }));
+    const wizard = await screen.findByRole('dialog', { name: /邮箱收件箱.*接入引导向导/ });
+
+    // Step 1 shows tips & helpLinks
+    expect(within(wizard).getByText(/网易 163 \/ 126 邮箱/)).toBeTruthy();
+    expect(within(wizard).getByRole('link', { name: /网易 163 邮箱网页版/ })).toBeTruthy();
+
+    // Advance to Step 2: credentials & showWhen conditional fields
+    fireEvent.click(within(wizard).getByRole('button', { name: /下一步/ }));
+    expect(within(wizard).queryByLabelText(/自定义 IMAP 主机地址/)).toBeNull();
+
+    // Switch provider to "custom" -> showWhen reveals host/port/tls fields!
+    fireEvent.change(within(wizard).getByLabelText(/邮箱服务商预设/), {
+      target: { value: 'custom' }
+    });
+    expect(within(wizard).getByLabelText(/自定义 IMAP 主机地址/)).toBeTruthy();
+
+    fireEvent.change(within(wizard).getByLabelText(/邮箱账号/), {
+      target: { value: 'demo@163.com' }
+    });
+    fireEvent.change(within(wizard).getByLabelText(/IMAP 授权码/), {
+      target: { value: 'SECRET_AUTH_1234' }
+    });
+
+    // Advance to Step 3 (sync scope) then Step 4 (Test & Sync)
+    fireEvent.click(within(wizard).getByRole('button', { name: /下一步/ }));
+    fireEvent.click(within(wizard).getByRole('button', { name: /下一步/ }));
+
+    // Step 4: Live Test Connection
+    fireEvent.click(within(wizard).getByRole('button', { name: /测试连接/ }));
+    await waitFor(() => {
+      expect(
+        within(wizard).getByText(/连接成功，检测到 4 个文件夹，INBOX 最近 12 封邮件/)
+      ).toBeTruthy();
+    });
+
+    // Save & Immediate Sync
+    fireEvent.click(within(wizard).getByRole('button', { name: /保存并立即同步/ }));
+    await waitFor(() => {
+      expect(within(wizard).getByText(/配置已保存并完成首次同步/)).toBeTruthy();
+      expect(within(wizard).getByText(/已增量同步 8 封新邮件/)).toBeTruthy();
+    });
+
+    // Close wizard and verify Manual Chat Paste modal works
+    fireEvent.click(within(wizard).getByRole('button', { name: '关闭' }));
+    fireEvent.click(screen.getByRole('button', { name: /粘贴对话摘录/ }));
+    const pasteModal = await screen.findByRole('dialog', { name: '粘贴对话摘录入库' });
+    fireEvent.change(within(pasteModal).getByPlaceholderText(/直接粘贴微信合并转发/), {
+      target: { value: '王总：周四上午 10 点确认报价方案。' }
+    });
+    fireEvent.click(within(pasteModal).getByRole('button', { name: /立即入库并建立索引/ }));
+    await waitFor(() => {
+      expect(screen.getByText(/对话「客户报价沟通纪要」已入库/)).toBeTruthy();
+    });
+
+    // Verify live SSE kb-updated refreshes badge count automatically
+    state.kbStats = { ...state.kbStats, totalDocuments: 25 };
+    act(() => {
+      MockEventSource.instances[0]?.emit('kb-updated', { reason: 'connector-sync' });
+    });
+    await waitFor(() => {
+      expect(within(nav).getByText('25')).toBeTruthy();
+    });
+  });
+
+  it('3. renders XSS-safe highlighted snippets in Knowledge Explorer, opens Doc Reader, and attaches context chip to Jarvis Chat Drawer', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    state.kbStats.totalDocuments = 16;
+    const net = installMockNetwork(state);
+    restoreNetwork = net.restore;
+
+    // Direct unit check on XSS safety of renderSafeHighlightedSnippet
+    const safeNodes = renderSafeHighlightedSnippet(
+      '前缀 <mark>重点</mark> <script>alert(1)</script>'
+    );
+    expect(safeNodes).toHaveLength(3);
+
+    const { container } = render(React.createElement(App));
+    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    fireEvent.click(within(nav).getByRole('tab', { name: /知识库/ }));
+
+    const searchInput = await screen.findByLabelText('搜索本地知识库');
+    fireEvent.change(searchInput, { target: { value: '报价单' } });
+    fireEvent.click(screen.getByRole('button', { name: '检索片段' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('华南区客户 Q1 项目报价单确认邮件')).toBeTruthy();
+    });
+
+    // Verify <mark> rendered safely AND zero <script> or <img> XSS execution
+    const marks = container.querySelectorAll('mark.cz-kb-mark');
+    expect(marks.length).toBeGreaterThanOrEqual(1);
+    expect(marks[0].textContent).toBe('报价单');
+    expect(container.querySelectorAll('script')).toHaveLength(0);
+    expect(container.querySelectorAll('img[onerror]')).toHaveLength(0);
+    expect((window as unknown as { __xssTriggered?: boolean }).__xssTriggered).toBeUndefined();
+
+    // Open slide-over Document Detail Reader
+    fireEvent.click(screen.getByRole('button', { name: '阅读原文' }));
+    const reader = await screen.findByRole('dialog', { name: '知识库原文溯源阅读器' });
+    await waitFor(() => {
+      expect(within(reader).getByText(/总价 12\.8 万元，交付周期 4 周/)).toBeTruthy();
+    });
+    fireEvent.click(within(reader).getByRole('button', { name: '关闭' }));
+
+    // Click "带入对话深问" -> opens Jarvis Chat Drawer with removable context chip!
+    fireEvent.click(screen.getByRole('button', { name: /带入对话深问/ }));
+    const chatDialog = await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' });
+    const chipsBar = within(chatDialog).getByLabelText('已附加的知识库上下文片段');
+    expect(within(chipsBar).getByText('华南区客户 Q1 项目报价单确认邮件')).toBeTruthy();
+
+    // Remove context chip
+    fireEvent.click(
+      within(chipsBar).getByRole('button', { name: /移除上下文 华南区客户 Q1 项目报价单确认邮件/ })
+    );
+    expect(within(chatDialog).queryByLabelText('已附加的知识库上下文片段')).toBeNull();
+  });
+
+  it('rotates the Jarvis field and suppresses the trailing click only after a drag', () => {
+    const stage = document.createElement('div');
+    const heart = document.createElement('button');
+    heart.className = 'j-heart';
+    stage.append(heart);
+    const clicked = vi.fn();
+    heart.addEventListener('click', clicked);
+    const gesture = bindJarvisGesture(stage, () => {});
+    const pointer = (type: string, clientX: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX, button: 0 });
+      Object.defineProperties(event, { isPrimary: { value: true }, pointerId: { value: 1 } });
+      heart.dispatchEvent(event);
+    };
+    try {
+      pointer('pointerdown', 10);
+      gesture.advance(0.1);
+      expect(gesture.motion.charge).toBeGreaterThan(0);
+      pointer('pointermove', 42);
+      expect(stage.dataset.gesture).toBe('drag');
+      expect(gesture.motion.spinX).toBeGreaterThan(0);
+      pointer('pointerup', 42);
+      expect(gesture.motion.wave).toBe(0);
+      fireEvent.click(heart, { detail: 1 });
+      expect(clicked).not.toHaveBeenCalled();
+      pointer('pointerdown', 40);
+      pointer('pointerup', 40);
+      fireEvent.click(heart, { detail: 1 });
+      expect(clicked).toHaveBeenCalledTimes(1);
+    } finally {
+      gesture.destroy();
+    }
+  });
+
+  it('opens a live brief from the Jarvis link without staging a prompt or sending a message', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    state.kbStats.totalDocuments = 17;
+    const net = installMockNetwork(state);
+    restoreNetwork = net.restore;
+    const initialUrl = window.location.href;
+    window.history.replaceState(null, '', '/#jarvis');
+    try {
+      render(React.createElement(App));
+      const chat = await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' });
+      const ui = within(chat);
+      await ui.findByText('本机就绪');
+      fireEvent.click(ui.getByRole('button', { name: '打开实时简报' }));
+      expect(ui.getByText('核对华南区 Q1 报价单')).toBeTruthy();
+      expect(chat.querySelector('.j-metric strong')?.textContent).toBe('1');
+      fireEvent.click(ui.getByRole('button', { name: '暂停简报' }));
+      fireEvent.click(ui.getByRole('button', { name: '查看个人知识库简报' }));
+      await waitFor(() => expect(chat.querySelector('.j-metric strong')?.textContent).toBe('17'));
+      expect((ui.getByLabelText('输入给贾维斯的指令或问题') as HTMLTextAreaElement).value).toBe('');
+      expect(state.sessions).toHaveLength(1);
+      expect(state.calls.some(c => c.method === 'POST' && c.url.includes('/chat'))).toBe(false);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(ui.getByRole('button', { name: '打开实时简报' })).toBeTruthy();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(window.location.hash).toBe('');
+    } finally {
+      window.history.replaceState(null, '', initialUrl);
+    }
+  });
+
+  it('keeps Jarvis prompts editable, handles Chinese IME input, and restores a session on request', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    state.sessions[0].messages.push({
+      id: 'example-answer', role: 'assistant', content: '这是一条历史回复。',
+      createdAt: '2026-12-27T08:00:00.000Z'
+    });
+    const net = installMockNetwork(state);
+    restoreNetwork = net.restore;
+    render(React.createElement(App));
+    fireEvent.click(await screen.findByRole('button', { name: /打开贾维斯对话舱/ }));
+    const chat = await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' });
+    const ui = within(chat);
+    await ui.findByText('本机就绪');
+    expect(chat.dataset.compact).toBe('false');
+    expect(ui.queryByText('这是一条历史回复。')).toBeNull();
+    expect(ui.getAllByRole('button', { name: /询问贾维斯 ·/ })).toHaveLength(4);
+    const input = ui.getByLabelText('输入给贾维斯的指令或问题') as HTMLTextAreaElement;
+    fireEvent.click(ui.getByRole('button', {name:'询问贾维斯 · 今日主焦'}));
+    expect(input.value).toContain('优先级');
+    expect(chat.dataset.state).toBe('composing');
+    fireEvent.change(input,{target:{value:'保留我的问题'}});
+    fireEvent.click(ui.getByRole('button', {name:'询问贾维斯 · 个人知识库'}));
+    expect(input.value).toContain('保留我的问题');
+    expect(input.value).toContain('知识库');
+    fireEvent.keyDown(input,{key:'Enter',isComposing:true,keyCode:229});
+    expect(chat.dataset.compact).toBe('false');
+    const history=ui.getByRole('button',{name:'切换对话会话'});
+    fireEvent.click(history);
+    fireEvent.keyDown(window, {key:'Escape'});
+    expect(history.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(history);
+    fireEvent.click(await ui.findByRole('button',{name:/晨间跨源速览/}));
+    expect(await ui.findByText('这是一条历史回复。')).toBeTruthy();
+    expect(chat.dataset.compact).toBe('true');
+  });
+
+  it('4. toggles Jarvis Chat Drawer via Orb & Cmd/Ctrl+K, streams SSE tool calls + citations, and handles Zero-CLI GUI fallback', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    const net = installMockNetwork(state);
+    restoreNetwork = net.restore;
+
+    render(React.createElement(App));
+    await screen.findByRole('tablist', { name: '四大工作舱导航' });
+
+    // Open via floating Jarvis Orb button
+    fireEvent.click(screen.getByRole('button', { name: /打开贾维斯对话舱/ }));
+    let chatDialog = await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' });
+
+    // Close via ESC
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '贾维斯指挥对话舱' })).toBeNull();
+    });
+
+    // Re-open via Cmd/Ctrl + K
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    chatDialog = await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' });
+
+    // Verify CLI selector dropdown populated & send streaming message
+    const cliSelect = await within(chatDialog).findByLabelText('选择本机 AI CLI 引擎');
+    await waitFor(() => {
+      expect((cliSelect as HTMLSelectElement).value).toBe('codex');
+    });
+
+    const input = within(chatDialog).getByLabelText('输入给贾维斯的指令或问题');
+    fireEvent.change(input, { target: { value: '帮我查华南区报价单金额' } });
+    fireEvent.click(within(chatDialog).getByRole('button', { name: /发送/ }));
+
+    // Verify streamed text, collapsible MCP tool-call badge, and clickable citation pill
+    await waitFor(() => {
+      expect(
+        within(chatDialog).getByText(/华南区 Q1 报价单总价为 12\.8 万元/)
+      ).toBeTruthy();
+      expect(within(chatDialog).getByText('kb_search')).toBeTruthy();
+      expect(within(chatDialog).getByText('命中 1 篇相关邮件')).toBeTruthy();
+    });
+
+    // Clicking citation opens KB Doc Reader
+    const citationBtn = within(chatDialog).getByRole('button', {
+      name: /华南区客户 Q1 项目报价单确认邮件/
+    });
+    fireEvent.click(citationBtn);
+    const reader = await screen.findByRole('dialog', { name: '知识库原文溯源阅读器' });
+    expect(await within(reader).findByText(/交付周期 4 周/)).toBeTruthy();
+    fireEvent.click(within(reader).getByRole('button', { name: '关闭' }));
+
+    // Test Zero-CLI Graceful Fallback card
+    cleanup();
+    state.cliReport = {
+      ...state.cliReport,
+      availableCount: 0,
+      recommendedAdapter: null,
+      clis: state.cliReport.clis.map((c) => ({ ...c, available: false }))
+    };
+
+    render(React.createElement(App));
+    await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    fireEvent.click(screen.getByRole('button', { name: /打开贾维斯对话舱/ }));
+    const fallbackChat = await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' });
+
+    const fallbackCard = await within(fallbackChat).findByLabelText(
+      '桌面端 GUI Agent 优雅降级指引'
+    );
+    expect(within(fallbackCard).getByText('WorkBuddy')).toBeTruthy();
+    expect(within(fallbackCard).getByText('DeepSeek Harness')).toBeTruthy();
+    expect(within(fallbackCard).getByText('Cursor')).toBeTruthy();
+
+    fireEvent.click(within(fallbackCard).getByRole('button', { name: /复制上下文 \+ 提问/ }));
+    await waitFor(() => {
+      expect(net.writeTextMock).toHaveBeenCalled();
+    });
+
+    fireEvent.click(within(fallbackCard).getByRole('button', { name: /前往 MCP 一键配置/ }));
+    await waitFor(() => {
+      expect(screen.getByText('巡航调度与 MCP 中心')).toBeTruthy();
+    });
+  });
+
+  it('5. renders Autopilot & MCP Hub (Live Doctor + fix copy, Scheduler Briefing trigger, and all 6 MCP client tabs)', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    const net = installMockNetwork(state);
+    restoreNetwork = net.restore;
+
+    render(React.createElement(App));
+    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    fireEvent.click(within(nav).getByRole('tab', { name: /巡航与 MCP/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText('运行环境体检报告')).toBeTruthy();
+      expect(screen.getByText('Node.js 与内置 SQLite FTS5')).toBeTruthy();
+    });
+
+    // Copy doctor fix command
+    const copyFixBtns = screen.getAllByRole('button', { name: '复制修复命令' });
+    fireEvent.click(copyFixBtns[0]);
+    await waitFor(() => {
+      expect(net.writeTextMock).toHaveBeenCalledWith('npm run build');
+    });
+
+    // Trigger 1-click daily cross-source briefing
+    fireEvent.click(screen.getByRole('button', { name: /生成今日跨源晨报/ }));
+    await waitFor(() => {
+      expect(screen.getByText(/已综合 16 篇跨源文档生成今日晨报/)).toBeTruthy();
+    });
+
+    // Verify all 6 MCP client tabs & copy functionality
+    const mcpTabList = screen.getByRole('tablist', { name: '选择外部 AI 客户端' });
+    for (const label of [
+      'Codex',
+      'Claude Code',
+      'OpenCode',
+      'Cursor',
+      'WorkBuddy',
+      'DeepSeek Harness'
+    ]) {
+      expect(within(mcpTabList).getByRole('tab', { name: label })).toBeTruthy();
+    }
+
+    fireEvent.click(within(mcpTabList).getByRole('tab', { name: 'DeepSeek Harness' }));
+    expect(screen.getByText(/deepseek-harness mcp\.json/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '一键复制配置' }));
+    await waitFor(() => {
+      expect(net.writeTextMock).toHaveBeenCalledWith(
+        '{"mcpServers":{"czero-workbench":{"command":"node"}}}'
+      );
+    });
+
+    // Save optional low-frequency daily autopilot config with circuit breaker
+    fireEvent.click(screen.getByLabelText(/开启可选低频每日巡航/));
+    fireEvent.change(screen.getByLabelText('每日熔断上限'), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存巡航策略' }));
+    await waitFor(() => {
+      expect(screen.getByText(/低频巡航与熔断策略已保存/)).toBeTruthy();
+      expect(state.scheduler.state.autopilot.enabled).toBe(true);
+      expect(state.scheduler.state.autopilot.maxDailyRuns).toBe(3);
+    });
+  });
+
+  it('6. supports connector file import, chat session create/delete, and mid-stream abort', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    const net = installMockNetwork(state);
+    restoreNetwork = net.restore;
+
+    render(React.createElement(App));
+    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    fireEvent.click(within(nav).getByRole('tab', { name: /连接器/ }));
+
+    // Trigger file import on a supportsFileImport connector (local-docs)
+    const localDocsCard = await screen.findByRole('button', {
+      name: /配置连接器 本地文档与笔记/
+    });
+    fireEvent.click(within(localDocsCard).getByRole('button', { name: '导入文件' }));
+    const importDialog = await screen.findByRole('dialog', {
+      name: /向 本地文档与笔记 导入文件/
+    });
+
+    const fileInput = within(importDialog).getByLabelText('选择要导入的文件');
+    const mockFile = new File(['# 测试笔记\n核心结论'], 'note.md', {
+      type: 'text/markdown'
+    });
+    fireEvent.change(fileInput, { target: { files: [mockFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/已向「本地文档与笔记」导入 1 份文档/)).toBeTruthy();
+    });
+
+    // Open Jarvis Chat Drawer and create + delete a session
+    fireEvent.click(screen.getByRole('button', { name: /打开贾维斯对话舱/ }));
+    const chatDialog = await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' });
+    await within(chatDialog).findByLabelText('切换对话会话');
+
+    fireEvent.click(within(chatDialog).getByRole('button', { name: /新对话/ }));
+    await waitFor(() => {
+      expect(state.sessions.length).toBe(2);
+    });
+
+    fireEvent.click(within(chatDialog).getByRole('button', { name: '删除当前会话' }));
+    await waitFor(() => {
+      expect(state.sessions.length).toBe(1);
+    });
+  });
+});

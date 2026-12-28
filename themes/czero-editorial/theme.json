@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "czero-editorial",
+  "name": "C-Zero LifeOS",
+  "description": "暖白桌面、橙色细节与会回应操作的立体小伙伴。",
+  "author": "C-Zero",
+  "stylesheet": "theme.css",
+  "dimensions": {
+    "palette": {
+      "light": {
+        "bgCanvas": "#f7f7f5",
+        "bgSurface": "#ffffff",
+        "bgSurfaceMuted": "#f3f3f1",
+        "textPrimary": "#1c1c1b",
+        "textSecondary": "#535451",
+        "textMuted": "#757672",
+        "borderSubtle": "#e5e5e1",
+        "borderStrong": "#222320",
+        "accentPrimary": "#e64d1b",
+        "accentContrast": "#ffffff",
+        "backdropPattern": "none",
+        "packAccents": {
+          "coral": "#f46532",
+          "sage": "#359463",
+          "amber": "#d58b1a",
+          "indigo": "#8764e9",
+          "plum": "#bc5586",
+          "teal": "#21978f",
+          "slate": "#437fe8"
+        }
+      },
+      "dark": {
+        "bgCanvas": "#f7f7f5",
+        "bgSurface": "#ffffff",
+        "bgSurfaceMuted": "#f3f3f1",
+        "textPrimary": "#1c1c1b",
+        "textSecondary": "#535451",
+        "textMuted": "#757672",
+        "borderSubtle": "#e5e5e1",
+        "borderStrong": "#222320",
+        "accentPrimary": "#e64d1b",
+        "accentContrast": "#ffffff",
+        "backdropPattern": "none",
+        "packAccents": {
+          "coral": "#f46532",
+          "sage": "#359463",
+          "amber": "#d58b1a",
+          "indigo": "#8764e9",
+          "plum": "#bc5586",
+          "teal": "#21978f",
+          "slate": "#437fe8"
+        }
+      }
+    },
+    "typography": {
+      "headingFont": "-apple-system, BlinkMacSystemFont, \"PingFang SC\", \"Noto Sans SC\", sans-serif",
+      "bodyFont": "-apple-system, BlinkMacSystemFont, \"PingFang SC\", \"Noto Sans SC\", sans-serif",
+      "monoFont": "\"SF Mono\", ui-monospace, \"JetBrains Mono\", Menlo, Monaco, Consolas, monospace",
+      "headingWeight": "700",
+      "letterSpacingHeading": "-0.025em"
+    },
+    "surface": {
+      "cardRadius": "20px",
+      "borderWidth": "1px",
+      "borderStyle": "solid",
+      "shadowLight": "0 3px 6px -3px #2927220a, 0 1px 2px #29272206",
+      "shadowDark": "0 3px 6px -3px #2927220a, 0 1px 2px #29272206"
+    },
+    "controls": {
+      "checkboxStyle": "editorial-square",
+      "badgeStyle": "pill-outline",
+      "dividerStyle": "hairline"
+    },
+    "motion": {
+      "hoverTransform": "translateY(-2px)",
+      "transitionTiming": "220ms cubic-bezier(.2,.75,.3,1)",
+      "checkAnimation": "crisp-pop"
+    }
+  }
+}

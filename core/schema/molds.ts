@@ -1,0 +1,383 @@
+import { z } from 'zod';
+import { safeIdSchema } from './ids.js';
+
+export const MOLD_IDS = [
+  'checklist-card',
+  'heatmap-streak',
+  'progress-ring',
+  'recipe-steps',
+  'metric-trend',
+  'gallery-shelf',
+  'countdown-alert',
+  'markdown-note'
+] as const;
+
+export const MoldIdSchema = z.enum(MOLD_IDS);
+export type MoldId = z.infer<typeof MoldIdSchema>;
+
+export const ChecklistItemSchema = z.object({
+  id: safeIdSchema,
+  text: z.string().min(1).max(200),
+  checked: z.boolean(),
+  meta: z.string().max(60).optional(),
+  priority: z.enum(['low', 'normal', 'high']).default('normal'),
+  due: z.string().max(40).optional()
+});
+
+export const ChecklistGroupSchema = z.object({
+  id: safeIdSchema,
+  label: z.string().min(1).max(60),
+  items: z.array(ChecklistItemSchema)
+});
+
+export const ChecklistPayloadSchema = z.object({
+  title: z.string().max(80).optional(),
+  subtitle: z.string().max(140).optional(),
+  showProgress: z.boolean().default(true),
+  groups: z.array(ChecklistGroupSchema).min(1)
+});
+
+export const HeatmapEntrySchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must use YYYY-MM-DD format'),
+  count: z.number().min(0),
+  level: z.union([
+    z.literal(0),
+    z.literal(1),
+    z.literal(2),
+    z.literal(3),
+    z.literal(4)
+  ]),
+  note: z.string().max(160).optional()
+});
+
+export const HeatmapStreakPayloadSchema = z.object({
+  title: z.string().max(80).optional(),
+  unitLabel: z.string().min(1).max(30),
+  currentStreak: z.number().int().min(0),
+  bestStreak: z.number().int().min(0).optional(),
+  targetPerDay: z.number().positive().default(1),
+  entries: z.array(HeatmapEntrySchema)
+});
+
+export const ProgressMilestoneSchema = z.object({
+  label: z.string().min(1).max(60),
+  value: z.number().min(0),
+  reached: z.boolean().optional()
+});
+
+export const ProgressRingPayloadSchema = z.object({
+  title: z.string().max(80).optional(),
+  label: z.string().min(1).max(80),
+  current: z.number().min(0),
+  target: z.number().positive(),
+  unit: z.string().min(1).max(20),
+  variant: z.enum(['ring', 'bar']).default('ring'),
+  milestones: z.array(ProgressMilestoneSchema).default([]),
+  caption: z.string().max(160).optional()
+});
+
+export const RecipeIngredientSchema = z.object({
+  name: z.string().min(1).max(60),
+  amount: z.string().min(1).max(40),
+  inStock: z.boolean().optional()
+});
+
+export const RecipeStepSchema = z.object({
+  stepNumber: z.number().int().min(1),
+  title: z.string().max(60).optional(),
+  instruction: z.string().min(1).max(400),
+  durationMinutes: z.number().min(0).optional()
+});
+
+export const RecipeStepsPayloadSchema = z.object({
+  title: z.string().max(80).optional(),
+  prepTimeMinutes: z.number().int().min(0),
+  calories: z.number().min(0).optional(),
+  servings: z.number().positive().optional(),
+  tags: z.array(z.string().min(1).max(30)).default([]),
+  ingredients: z.array(RecipeIngredientSchema),
+  steps: z.array(RecipeStepSchema).min(1),
+  tips: z.string().max(300).optional()
+});
+
+export const MetricPointSchema = z.object({
+  date: z.string().min(1).max(20),
+  value: z.number(),
+  note: z.string().max(120).optional()
+});
+
+export const MetricTrendPayloadSchema = z.object({
+  title: z.string().max(80).optional(),
+  metricName: z.string().min(1).max(60),
+  unit: z.string().min(1).max(20),
+  chartType: z.enum(['line', 'bar']).default('line'),
+  targetValue: z.number().optional(),
+  points: z.array(MetricPointSchema).min(1)
+});
+
+export const GalleryItemSchema = z.object({
+  id: safeIdSchema,
+  title: z.string().min(1).max(80),
+  subtitle: z.string().max(80).optional(),
+  status: z.string().min(1).max(24),
+  rating: z.number().min(0).max(5).optional(),
+  accentColor: z.string().max(32).optional(),
+  coverEmoji: z.string().max(16).optional(),
+  coverUrl: z.string().url().optional(),
+  comment: z.string().max(200).optional(),
+  tags: z.array(z.string().max(24)).default([])
+});
+
+export const GalleryShelfPayloadSchema = z.object({
+  title: z.string().max(80).optional(),
+  columns: z.union([z.literal(2), z.literal(3)]).default(2),
+  items: z.array(GalleryItemSchema)
+});
+
+export const CountdownEventSchema = z.object({
+  id: safeIdSchema,
+  label: z.string().min(1).max(80),
+  targetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'targetDate must use YYYY-MM-DD format'),
+  cycleDays: z.number().int().positive().optional(),
+  severity: z.enum(['info', 'warning', 'urgent']).default('info'),
+  category: z.string().max(30).optional(),
+  note: z.string().max(160).optional(),
+  remainingLabel: z.string().max(60).optional()
+});
+
+export const CountdownAlertPayloadSchema = z.object({
+  title: z.string().max(80).optional(),
+  events: z.array(CountdownEventSchema).min(1)
+});
+
+export const MarkdownNotePayloadSchema = z.object({
+  title: z.string().max(80).optional(),
+  content: z.string().min(1).max(16000),
+  tags: z.array(z.string().max(30)).default([]),
+  mood: z.string().max(40).optional(),
+  pinnedQuote: z.string().max(240).optional(),
+  updatedAt: z.string().optional()
+});
+
+export type ChecklistPayload = z.infer<typeof ChecklistPayloadSchema>;
+export type HeatmapStreakPayload = z.infer<typeof HeatmapStreakPayloadSchema>;
+export type ProgressRingPayload = z.infer<typeof ProgressRingPayloadSchema>;
+export type RecipeStepsPayload = z.infer<typeof RecipeStepsPayloadSchema>;
+export type MetricTrendPayload = z.infer<typeof MetricTrendPayloadSchema>;
+export type GalleryShelfPayload = z.infer<typeof GalleryShelfPayloadSchema>;
+export type CountdownAlertPayload = z.infer<typeof CountdownAlertPayloadSchema>;
+export type MarkdownNotePayload = z.infer<typeof MarkdownNotePayloadSchema>;
+
+export type MoldPayloadMap = {
+  'checklist-card': ChecklistPayload;
+  'heatmap-streak': HeatmapStreakPayload;
+  'progress-ring': ProgressRingPayload;
+  'recipe-steps': RecipeStepsPayload;
+  'metric-trend': MetricTrendPayload;
+  'gallery-shelf': GalleryShelfPayload;
+  'countdown-alert': CountdownAlertPayload;
+  'markdown-note': MarkdownNotePayload;
+};
+
+export type AnyMoldPayload = MoldPayloadMap[MoldId];
+
+export const MOLD_PAYLOAD_SCHEMAS = {
+  'checklist-card': ChecklistPayloadSchema,
+  'heatmap-streak': HeatmapStreakPayloadSchema,
+  'progress-ring': ProgressRingPayloadSchema,
+  'recipe-steps': RecipeStepsPayloadSchema,
+  'metric-trend': MetricTrendPayloadSchema,
+  'gallery-shelf': GalleryShelfPayloadSchema,
+  'countdown-alert': CountdownAlertPayloadSchema,
+  'markdown-note': MarkdownNotePayloadSchema
+} as const satisfies { [K in MoldId]: z.ZodType<MoldPayloadMap[K], z.ZodTypeDef, unknown> };
+
+export type ValidateMoldPayloadResult<M extends MoldId> =
+  | { success: true; data: MoldPayloadMap[M] }
+  | { success: false; error: z.ZodError };
+
+export function validateMoldPayload<M extends MoldId>(
+  moldId: M,
+  rawPayload: unknown
+): ValidateMoldPayloadResult<M>;
+export function validateMoldPayload(
+  moldId: string,
+  rawPayload: unknown
+): { success: true; data: AnyMoldPayload } | { success: false; error: z.ZodError };
+export function validateMoldPayload(
+  moldId: string,
+  rawPayload: unknown
+): { success: true; data: AnyMoldPayload } | { success: false; error: z.ZodError } {
+  const moldCheck = MoldIdSchema.safeParse(moldId);
+  if (!moldCheck.success) {
+    return { success: false, error: moldCheck.error };
+  }
+  const schema = MOLD_PAYLOAD_SCHEMAS[moldCheck.data];
+  const parsed = schema.safeParse(rawPayload);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error };
+  }
+  return { success: true, data: parsed.data };
+}
+
+export interface MoldCatalogEntry<M extends MoldId = MoldId> {
+  id: M;
+  name: string;
+  description: string;
+  fileExtensions: readonly ('json' | 'md')[];
+  supportedOperations: readonly ('replace' | 'merge' | 'append' | 'toggle')[];
+  requiredFields: readonly string[];
+  examplePayload: MoldPayloadMap[M];
+}
+
+export const MOLD_CATALOG: readonly MoldCatalogEntry[] = [
+  {
+    id: 'checklist-card',
+    name: 'Checklist Card',
+    description: 'Grouped interactive checklist with progress counter, priority, and due hints.',
+    fileExtensions: ['json'],
+    supportedOperations: ['replace', 'merge', 'append', 'toggle'],
+    requiredFields: ['groups[].id', 'groups[].label', 'groups[].items[].id', 'groups[].items[].text', 'groups[].items[].checked'],
+    examplePayload: {
+      title: '今日重点清单',
+      showProgress: true,
+      groups: [
+        {
+          id: 'main',
+          label: 'Top 3',
+          items: [
+            { id: 'task-1', text: '完成核心任务', checked: false, priority: 'high' }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    id: 'heatmap-streak',
+    name: 'Heatmap Streak',
+    description: 'Daily activity grid with streak tracking and intensity levels 0..4.',
+    fileExtensions: ['json'],
+    supportedOperations: ['replace', 'merge', 'append'],
+    requiredFields: ['unitLabel', 'currentStreak', 'entries[].date', 'entries[].count', 'entries[].level'],
+    examplePayload: {
+      title: '每日打卡',
+      unitLabel: '次',
+      currentStreak: 5,
+      bestStreak: 12,
+      targetPerDay: 1,
+      entries: [
+        { date: '2026-12-17', count: 1, level: 3, note: '保持节奏' }
+      ]
+    }
+  },
+  {
+    id: 'progress-ring',
+    name: 'Progress Ring / Bar',
+    description: 'Goal completion indicator in circular ring or horizontal bar variant with milestones.',
+    fileExtensions: ['json'],
+    supportedOperations: ['replace', 'merge'],
+    requiredFields: ['label', 'current', 'target', 'unit'],
+    examplePayload: {
+      title: '阶段目标',
+      label: '本月攒钱进度',
+      current: 3200,
+      target: 5000,
+      unit: '元',
+      variant: 'ring',
+      milestones: [{ label: '过半', value: 2500, reached: true }]
+    }
+  },
+  {
+    id: 'recipe-steps',
+    name: 'Recipe / Routine Steps',
+    description: 'Structured step-by-step guide with prep time, ingredients/gear stock, and tips.',
+    fileExtensions: ['json'],
+    supportedOperations: ['replace', 'merge'],
+    requiredFields: ['prepTimeMinutes', 'ingredients[]', 'steps[].stepNumber', 'steps[].instruction'],
+    examplePayload: {
+      title: '番茄鸡胸肉滑蛋',
+      prepTimeMinutes: 15,
+      calories: 420,
+      servings: 1,
+      tags: ['高蛋白', '快手'],
+      ingredients: [{ name: '鸡胸肉', amount: '150g', inStock: true }],
+      steps: [{ stepNumber: 1, title: '备菜', instruction: '鸡胸肉切丁腌制 10 分钟', durationMinutes: 10 }]
+    }
+  },
+  {
+    id: 'metric-trend',
+    name: 'Metric Trend',
+    description: 'Time-series line or bar chart with optional target threshold line.',
+    fileExtensions: ['json'],
+    supportedOperations: ['replace', 'merge', 'append'],
+    requiredFields: ['metricName', 'unit', 'points[].date', 'points[].value'],
+    examplePayload: {
+      title: '体重变化',
+      metricName: '晨起体重',
+      unit: 'kg',
+      chartType: 'line',
+      targetValue: 65,
+      points: [
+        { date: '12-15', value: 66.8 },
+        { date: '12-17', value: 66.3 }
+      ]
+    }
+  },
+  {
+    id: 'gallery-shelf',
+    name: 'Gallery Shelf',
+    description: '2-column or 3-column visual shelf for books, films, coffee beans, or collections.',
+    fileExtensions: ['json'],
+    supportedOperations: ['replace', 'merge', 'append'],
+    requiredFields: ['items[].id', 'items[].title', 'items[].status'],
+    examplePayload: {
+      title: '近期书影架',
+      columns: 2,
+      items: [
+        {
+          id: 'item-1',
+          title: '置身事内',
+          subtitle: '兰小欢',
+          status: '在读',
+          rating: 4.8,
+          coverEmoji: '📘',
+          tags: ['经济']
+        }
+      ]
+    }
+  },
+  {
+    id: 'countdown-alert',
+    name: 'Countdown Alert',
+    description: 'Countdown and recurring cycle reminders for vaccinations, bills, trips, or maintenance.',
+    fileExtensions: ['json'],
+    supportedOperations: ['replace', 'merge', 'append'],
+    requiredFields: ['events[].id', 'events[].label', 'events[].targetDate'],
+    examplePayload: {
+      title: '重要倒计时',
+      events: [
+        {
+          id: 'evt-1',
+          label: '猫咪驱虫提醒',
+          targetDate: '2026-12-25',
+          cycleDays: 30,
+          severity: 'warning'
+        }
+      ]
+    }
+  },
+  {
+    id: 'markdown-note',
+    name: 'Markdown Note',
+    description: 'Rich Markdown note supporting optional .md frontmatter files or .json payloads.',
+    fileExtensions: ['md', 'json'],
+    supportedOperations: ['replace', 'merge', 'append'],
+    requiredFields: ['content'],
+    examplePayload: {
+      title: '灵感笔记',
+      content: '今天想把咖啡风味轮整理进工作台。',
+      tags: ['灵感'],
+      mood: '平静'
+    }
+  }
+] as const;

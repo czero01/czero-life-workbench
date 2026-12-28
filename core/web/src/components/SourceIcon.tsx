@@ -1,0 +1,18 @@
+import React from 'react';
+import { BookOpen, BriefcaseBusiness, CalendarDays, Clapperboard, Mail, MessagesSquare, Plug, Radar } from 'lucide-react';
+
+const sources = {
+  'email-imap': [Mail, '#397ad4'],
+  'local-docs': [BookOpen, '#8060d2'],
+  'industry-radar': [Radar, '#248b72'],
+  'creator-accounts': [Clapperboard, '#e26932'],
+  'work-collab': [BriefcaseBusiness, '#465073'],
+  'chat-stream': [MessagesSquare, '#359e5d'],
+  'calendar-bills': [CalendarDays, '#d45757']
+} as const;
+
+export function SourceIcon({ id, small = false }: { id: string; small?: boolean }) {
+  const [Icon, tint] = sources[id as keyof typeof sources] ?? [Plug, '#787873'];
+  if (small) return <Icon size={15} aria-hidden="true" />;
+  return <span className="source-icon" style={{color: tint}} aria-hidden="true"><Icon size={20} /></span>;
+}

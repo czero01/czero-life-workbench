@@ -1,0 +1,33 @@
+{
+  "title": "三分化核心训练模板",
+  "prepTimeMinutes": 45,
+  "calories": 360,
+  "servings": 1,
+  "tags": ["三分化", "力量+有氧", "45分钟"],
+  "ingredients": [
+    { "name": "弹力带 / 护腕", "amount": "1套", "inStock": true },
+    { "name": "电解质水", "amount": "600ml", "inStock": true },
+    { "name": "训练后乳清蛋白/豆浆", "amount": "1份", "inStock": true }
+  ],
+  "steps": [
+    {
+      "stepNumber": 1,
+      "title": "动态热身激活",
+      "instruction": "肩袖绕环 + 猫牛式 + 徒手深蹲 2 组，把心率拉到 110bpm。",
+      "durationMinutes": 6
+    },
+    {
+      "stepNumber": 2,
+      "title": "复合主项（4 组 × 8~10 次）",
+      "instruction": "练推日做哑铃卧推；练拉日做高位下拉+杠铃划船；练腿日做高脚杯深蹲+罗马尼亚硬拉。",
+      "durationMinutes": 20
+    },
+    {
+      "stepNumber": 3,
+      "title": "孤立塑形 + 核心收尾",
+      "instruction": "侧平举/二头弯举 3 组，接平板支撑 2 组与 12 分钟坡度 8 速度 4.8 快走。",
+      "durationMinutes": 19
+    }
+  ],
+  "tips": "练完记得通知私厨包：训练日晚餐可适当多补 30g 优质碳水与蛋白。"
+}

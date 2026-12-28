@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "local-docs",
+  "name": "本地文档与笔记",
+  "icon": "📚",
+  "category": "knowledge",
+  "phase": "P1",
+  "tagline": "递归扫描本地文件夹，增量解析 MD / TXT / Word (.docx) / PDF / Obsidian / 微信读书 / Flomo",
+  "description": "100% 本地只读解析个人文档库与笔记目录，内置零依赖 DOCX 与 PDF 文本提取器，按文件修改时间与 SHA-256 哈希增量同步，修改即更新、未改动零开销跳过。",
+  "complianceNote": "完全在本机离线只读扫描，不修改原文件、不上传任何云端服务器，硬编码忽略 .secrets/ 与 .git/ 目录。",
+  "defaultIntervalMinutes": 30,
+  "supportsWebhook": false,
+  "supportsFileImport": true,
+  "wizard": {
+    "intro": "指定一个或多个本机文件夹路径（例如 Obsidian 笔记库、工作文档目录、微信读书或 Flomo 导出目录），即可把沉睡的个人文档变成随时可搜可问的私人大脑。",
+    "steps": [
+      {
+        "id": "prepare-folders",
+        "title": "第 1 步 · 选择想要接入的笔记与文档目录",
+        "description": "支持同时监控多个本机目录，自动识别 Markdown、纯文本、Word (.docx)、PDF、HTML（含 Flomo 导出）、JSON 与 CSV。",
+        "tips": [
+          "【Obsidian 用户】直接填写你的 Vault 根目录路径，工作台会自动提取 Frontmatter 标题、标签与正文，并自动忽略 .obsidian/ 隐藏目录。",
+          "【微信读书 / 苹果备忘录 / Flomo】将导出的 Markdown / TXT / HTML 文件放入一个固定文件夹（如 ~/Documents/Notes），后续新增导出会自动增量入库。",
+          "【PDF 说明】纯文本 PDF 会自动提取正文；若是纯扫描图片版 PDF，会保留文件名与元信息并提示可转换后再入库。"
+        ],
+        "fields": []
+      },
+      {
+        "id": "directories",
+        "title": "第 2 步 · 配置目录路径与过滤规则",
+        "description": "填写本机目录绝对路径（或 ~ 开头的用户主目录路径），点击「测试连接」即可立刻统计可索引文件数。",
+        "fields": [
+          {
+            "key": "directories",
+            "label": "本地目录路径列表",
+            "type": "tags",
+            "required": true,
+            "placeholder": "例如：~/Documents/Notes 或 /Users/you/ObsidianVault",
+            "helpText": "可添加 1 个或多个目录，支持用 ~ 代表当前用户主目录。"
+          },
+          {
+            "key": "extensions",
+            "label": "扫描文件后缀",
+            "type": "tags",
+            "defaultValue": [".md", ".txt", ".docx", ".pdf", ".html", ".json", ".csv"],
+            "helpText": "默认覆盖主流文档与笔记格式。"
+          },
+          {
+            "key": "excludePatterns",
+            "label": "忽略目录/文件名片段",
+            "type": "tags",
+            "defaultValue": ["node_modules", ".git", ".obsidian", ".trash", "dist", ".DS_Store"],
+            "helpText": "匹配任意路径段时自动跳过。"
+          },
+          {
+            "key": "maxFileSizeMb",
+            "label": "单文件最大体积 (MB)",
+            "type": "number",
+            "defaultValue": 15,
+            "helpText": "超过该体积的超大文件将被跳过以保持低内存开销。"
+          },
+          {
+            "key": "maxFilesPerSync",
+            "label": "单次最多解析文件数",
+            "type": "number",
+            "defaultValue": 200,
+            "helpText": "大目录将按批次增量完成解析。"
+          }
+        ]
+      }
+    ]
+  }
+}

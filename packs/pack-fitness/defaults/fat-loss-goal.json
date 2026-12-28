@@ -1,0 +1,14 @@
+{
+  "title": "阶段减脂里程碑",
+  "label": "本周期已减重进度",
+  "current": 2.4,
+  "target": 4.0,
+  "unit": "kg",
+  "variant": "ring",
+  "milestones": [
+    { "label": "适应期 -1kg", "value": 1.0, "reached": true },
+    { "label": "过半 -2kg", "value": 2.0, "reached": true },
+    { "label": "目标 -4kg", "value": 4.0, "reached": false }
+  ],
+  "caption": "每周稳步下降 0.3~0.5kg，高蛋白饮食不掉肌肉。"
+}

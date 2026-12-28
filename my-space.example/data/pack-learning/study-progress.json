@@ -1,0 +1,14 @@
+{
+  "title": "本月充电进度",
+  "label": "深度阅读与学习时长",
+  "current": 14.5,
+  "target": 20,
+  "unit": "小时",
+  "variant": "ring",
+  "milestones": [
+    { "label": "起步 5h", "value": 5, "reached": true },
+    { "label": "半程 10h", "value": 10, "reached": true },
+    { "label": "本月 20h", "value": 20, "reached": false }
+  ],
+  "caption": "每天睡前 25 分钟，比周末突击更轻松。"
+}

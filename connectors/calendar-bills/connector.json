@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "calendar-bills",
+  "name": "日历与个人账单",
+  "icon": "📅",
+  "category": "life",
+  "phase": "P2",
+  "tagline": "解析系统日历 (ICS / CalDAV) 及微信支付 / 支付宝账单 CSV，离线生成月度消费汇总",
+  "description": "内置零依赖 RFC 5545 iCalendar (.ics) 解析器与微信支付/支付宝账单 CSV 自动识别器（完美兼容 GB18030/GBK 与 UTF-8 BOM，自动剥离前导说明行），同时生成明细索引与月度分类汇总文档。",
+  "complianceNote": "所有微信/支付宝财务账单 100% 在本机离线解析，敏感消费流水永不上传云端；日历订阅与 CalDAV 仅采用只读拉取。",
+  "defaultIntervalMinutes": 120,
+  "supportsWebhook": false,
+  "supportsFileImport": true,
+  "wizard": {
+    "intro": "打通你的日程安排与个人收支账单：把苹果/Google/飞书日历 .ics 与微信/支付宝导出的账单 CSV 放进本机目录，随时问贾维斯“下周有哪些会”“上个月咖啡和差旅花了多少”。",
+    "steps": [
+      {
+        "id": "prepare-calendar-bills",
+        "title": "第 1 步 · 获取日历订阅与导出个人账单 CSV",
+        "description": "支持远程只读 .ics 链接，也支持完全离线把 .ics / .csv 文件放入本地导入目录。",
+        "tips": [
+          "【微信支付账单 CSV】打开手机微信 → 我 → 服务 → 钱包 → 右上角「账单」→ 右上角「常见问题」→「下载账单」→「用于个人对账」→ 解压邮箱收到的 CSV 放入监控目录。",
+          "【支付宝账单 CSV】打开支付宝 → 我的 → 账单 → 右上角「开具交易流水证明」→「用于个人对账」→ 下载 CSV 放入监控目录（自动处理 GBK 编码与 20+ 行表头说明）。",
+          "【日历 ICS】Apple 日历 / 飞书日历 / Google 日历均可导出 .ics 文件或复制只读订阅 URL。"
+        ],
+        "fields": []
+      },
+      {
+        "id": "calendar-bills-config",
+        "title": "第 2 步 · 配置导入目录与日历订阅",
+        "description": "留空导入目录将默认监听 my-space/inbox/calendar-bills/。",
+        "fields": [
+          {
+            "key": "importDir",
+            "label": "本地 .ics 与账单 .csv 导入目录",
+            "type": "path",
+            "placeholder": "留空默认监听 my-space/inbox/calendar-bills",
+            "helpText": "将微信账单 CSV、支付宝账单 CSV 或导出的 .ics 文件拖入此目录即可自动解析。"
+          },
+          {
+            "key": "icsUrls",
+            "label": "远程只读 ICS 日历订阅链接（每行一条，可选）",
+            "type": "textarea",
+            "placeholder": "https://example.com/calendar.ics"
+          },
+          {
+            "key": "caldavUrl",
+            "label": "CalDAV 只读日历地址（可选）",
+            "type": "text",
+            "placeholder": "https://caldav.icloud.com/..."
+          },
+          {
+            "key": "caldavUsername",
+            "label": "CalDAV 用户名（可选）",
+            "type": "text"
+          },
+          {
+            "key": "caldavPassword",
+            "label": "CalDAV 应用专用密码（可选）",
+            "type": "password",
+            "secret": true
+          },
+          {
+            "key": "emitPerTransaction",
+            "label": "同时为每笔账单生成单条可检索文档（适合精准查某笔消费）",
+            "type": "checkbox",
+            "defaultValue": true
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "title": "体重变化趋势",
+  "metricName": "晨起空腹体重",
+  "unit": "kg",
+  "chartType": "line",
+  "targetValue": 65.0,
+  "points": [
+    { "date": "12-03", "value": 67.6, "note": "开启饮食微调" },
+    { "date": "12-06", "value": 67.3 },
+    { "date": "12-09", "value": 67.0 },
+    { "date": "12-11", "value": 66.8, "note": "练背日状态佳" },
+    { "date": "12-14", "value": 66.5 },
+    { "date": "12-17", "value": 66.2, "note": "稳步向 65kg 靠近" }
+  ]
+}

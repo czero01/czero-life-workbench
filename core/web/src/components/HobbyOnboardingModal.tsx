@@ -1,0 +1,512 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import type { AccentToken } from '../../../schema/ids.js';
+import type { BentoCardPlacement } from '../../../schema/layout.js';
+import type { Profile } from '../../../schema/profile.js';
+import type { ResolvedPack } from '../../../schema/workbench.js';
+import type {
+  CustomPackCreatePayload,
+  LayoutPatchPayload
+} from '../hooks/useWorkbench.js';
+import {
+  CORE_RHYTHM_OPTIONS,
+  NICHE_HOBBY_OPTIONS,
+  OFFICIAL_HOBBY_OPTIONS,
+  type HobbyOption,
+  buildUserCustomHobbyBlueprint
+} from './hobbyPresets.js';
+
+export interface HobbyOnboardingModalProps {
+  open: boolean;
+  isFirstVisit?: boolean;
+  profile: Profile;
+  enabledPacks: string[];
+  allPacks: ResolvedPack[];
+  onClose: () => void;
+  onCreateCustomPack: (payload: CustomPackCreatePayload) => Promise<void>;
+  onApplyLayout: (patch: LayoutPatchPayload) => Promise<void>;
+}
+
+const CUSTOM_ICON_CHOICES = ['✨', '🎣', '🚴', '🍰', '🧩', '🎹', '🏃', '🎨', '🌿', '🏀'];
+const CUSTOM_ACCENTS: AccentToken[] = ['coral', 'sage', 'amber', 'indigo', 'plum', 'teal'];
+
+interface DraftCustomHobby {
+  tempId: string;
+  name: string;
+  icon: string;
+  accent: AccentToken;
+  blueprint: CustomPackCreatePayload;
+}
+
+export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
+  open,
+  isFirstVisit = false,
+  profile,
+  enabledPacks,
+  allPacks,
+  onClose,
+  onCreateCustomPack,
+  onApplyLayout
+}) => {
+  const [selectedCoreIds, setSelectedCoreIds] = useState<string[]>(['core-focus', 'core-inbox']);
+  const [selectedOfficialIds, setSelectedOfficialIds] = useState<string[]>([]);
+  const [selectedNicheIds, setSelectedNicheIds] = useState<string[]>([]);
+  const [customHobbies, setCustomHobbies] = useState<DraftCustomHobby[]>([]);
+  const [customNameInput, setCustomNameInput] = useState('');
+  const [customIcon, setCustomIcon] = useState('✨');
+  const [nickname, setNickname] = useState(profile.nickname);
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setErrorMsg(null);
+    setNickname(profile.nickname);
+
+    const enabledSet = new Set(enabledPacks);
+    const activeCore = CORE_RHYTHM_OPTIONS.map((c) => c.packId).filter((id) =>
+      enabledSet.has(id)
+    );
+    setSelectedCoreIds(activeCore.length > 0 ? activeCore : ['core-focus', 'core-inbox']);
+
+    const activeOfficial = OFFICIAL_HOBBY_OPTIONS.map((h) => h.packId).filter((id) =>
+      enabledSet.has(id)
+    );
+    setSelectedOfficialIds(
+      activeOfficial.length > 0 ? activeOfficial : ['pack-fitness', 'pack-chef', 'pack-learning']
+    );
+
+    const activeNiche = NICHE_HOBBY_OPTIONS.map((h) => h.packId).filter((id) =>
+      enabledSet.has(id)
+    );
+    setSelectedNicheIds(activeNiche);
+    setCustomHobbies([]);
+    setCustomNameInput('');
+  }, [open, profile.nickname, enabledPacks]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, saving, onClose]);
+
+  const existingPackMap = useMemo(
+    () => new Map(allPacks.map((p) => [p.manifest.id, p])),
+    [allPacks]
+  );
+
+  const toggleItem = (
+    setter: React.Dispatch<React.SetStateAction<string[]>>,
+    id: string
+  ) => {
+    setter((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleAddCustomHobby = () => {
+    const trimmed = customNameInput.trim();
+    if (!trimmed) return;
+    const accent = CUSTOM_ACCENTS[customHobbies.length % CUSTOM_ACCENTS.length];
+    const blueprint = buildUserCustomHobbyBlueprint(trimmed, customIcon, accent);
+    setCustomHobbies((prev) => [
+      ...prev,
+      {
+        tempId: `${blueprint.id}-${Date.now()}`,
+        name: trimmed,
+        icon: customIcon,
+        accent,
+        blueprint
+      }
+    ]);
+    setCustomNameInput('');
+  };
+
+  const totalSelectedHobbies =
+    selectedOfficialIds.length + selectedNicheIds.length + customHobbies.length;
+  const totalSelectedPacks = selectedCoreIds.length + totalSelectedHobbies;
+
+  const estimatedCards = useMemo(() => {
+    let count = 0;
+    for (const packId of [...selectedCoreIds, ...selectedOfficialIds]) {
+      const existing = existingPackMap.get(packId);
+      if (existing) {
+        const featured = existing.cards.filter((c) => c.homeFeatured).length;
+        count += Math.max(1, featured);
+      } else {
+        count += 1;
+      }
+    }
+    count += selectedNicheIds.length + customHobbies.length;
+    return count;
+  }, [selectedCoreIds, selectedOfficialIds, selectedNicheIds, customHobbies, existingPackMap]);
+
+  if (!open) return null;
+
+  const handleGenerateBoard = async () => {
+    if (totalSelectedPacks === 0 || saving) return;
+    setSaving(true);
+    setErrorMsg(null);
+
+    try {
+      const newlyCreatedPacks: CustomPackCreatePayload[] = [];
+
+      // 1. Ensure selected niche hobby packs exist on disk
+      for (const nichePackId of selectedNicheIds) {
+        if (!existingPackMap.has(nichePackId)) {
+          const preset = NICHE_HOBBY_OPTIONS.find((h) => h.packId === nichePackId);
+          if (preset?.customBlueprint) {
+            const payload = preset.customBlueprint();
+            await onCreateCustomPack(payload);
+            newlyCreatedPacks.push(payload);
+          }
+        }
+      }
+
+      // 2. Create user-typed custom hobbies
+      for (const custom of customHobbies) {
+        if (!existingPackMap.has(custom.blueprint.id)) {
+          await onCreateCustomPack(custom.blueprint);
+          newlyCreatedPacks.push(custom.blueprint);
+        }
+      }
+
+      // 3. Build curated enabledPacks & ordered bentoCards grid placements
+      const nextEnabledPacks = Array.from(
+        new Set([
+          ...selectedCoreIds,
+          ...selectedOfficialIds,
+          ...selectedNicheIds,
+          ...customHobbies.map((c) => c.blueprint.id)
+        ])
+      );
+
+      const newPackMap = new Map(newlyCreatedPacks.map((p) => [p.id, p]));
+      const nextBentoCards: BentoCardPlacement[] = [];
+      let order = 0;
+
+      for (const packId of nextEnabledPacks) {
+        const existing = existingPackMap.get(packId);
+        if (existing) {
+          const sourceCards =
+            existing.cards.length > 0 ? existing.cards : existing.manifest.cards;
+          const featuredCards = sourceCards.filter((c) => c.homeFeatured);
+          const toPlace = featuredCards.length > 0 ? featuredCards : sourceCards.slice(0, 1);
+          for (const card of toPlace) {
+            nextBentoCards.push({
+              packId,
+              cardId: card.id,
+              size: card.defaultSize || '1x1',
+              order: order++,
+              hidden: false
+            });
+          }
+        } else {
+          const created = newPackMap.get(packId);
+          if (created) {
+            const featuredCards = created.cards.filter((c) => c.homeFeatured !== false);
+            const toPlace = featuredCards.length > 0 ? featuredCards : created.cards.slice(0, 1);
+            for (const card of toPlace) {
+              nextBentoCards.push({
+                packId,
+                cardId: card.id,
+                size: card.defaultSize ?? '1x1',
+                order: order++,
+                hidden: false
+              });
+            }
+          }
+        }
+      }
+
+      // Build clean lifeTags from chosen hobbies
+      const selectedHobbyObjects: HobbyOption[] = [
+        ...OFFICIAL_HOBBY_OPTIONS.filter((h) => selectedOfficialIds.includes(h.packId)),
+        ...NICHE_HOBBY_OPTIONS.filter((h) => selectedNicheIds.includes(h.packId))
+      ];
+      const nextLifeTags = Array.from(
+        new Set([
+          ...selectedHobbyObjects.map((h) => h.lifeTag),
+          ...customHobbies.map((c) => c.name.slice(0, 12))
+        ])
+      ).slice(0, 8);
+
+      const cleanNickname = nickname.trim() || profile.nickname || '生活家';
+      const hasPets = selectedOfficialIds.includes('pack-pet');
+
+      await onApplyLayout({
+        enabledPacks: nextEnabledPacks,
+        bentoCards: nextBentoCards,
+        profilePatch: {
+          nickname: cleanNickname,
+          ...(cleanNickname !== profile.nickname
+            ? { greeting: `早安，${cleanNickname} · 今天也把热爱留给生活` }
+            : {}),
+          lifeTags: nextLifeTags,
+          crossPackConstraints: { hasPets }
+        }
+      });
+
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="cz-backdrop is-center"
+      role="dialog"
+      aria-modal="true"
+      aria-label="个人爱好与专属看板定制"
+      onClick={() => {
+        if (!saving) onClose();
+      }}
+    >
+      <div className="cz-hobby-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="cz-hobby-modal-head">
+          <div>
+            <div className="cz-section-mini-label">
+              {isFirstVisit ? 'WELCOME TO C-ZERO · 首次桌台开箱' : 'PERSONALIZATION · 爱好定制'}
+            </div>
+            <h2 className="cz-hobby-modal-title">挑选你的热爱，配置专属器物看板</h2>
+            <p className="bento-card-subtitle">
+              勾选你关注的生活与小众兴趣，系统将自动组合对应器物看板；生成后所有看板都支持在网格中自由拖拽换位。
+            </p>
+          </div>
+          <button
+            type="button"
+            className="cz-btn cz-btn-ghost"
+            disabled={saving}
+            onClick={onClose}
+          >
+            {isFirstVisit ? '先逛逛' : '取消'}
+          </button>
+        </div>
+
+        <div className="cz-hobby-modal-body">
+          {errorMsg && (
+            <div className="cz-card-error" role="alert">
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Section 1: Official Life Hobbies */}
+          <section className="cz-hobby-section">
+            <div className="cz-hobby-section-head">
+              <h3>生活场景热爱</h3>
+              <span className="cz-muted-text">支持跨板块 AI 联动（如撸铁 × 私厨、出行 × 养宠）</span>
+            </div>
+            <div className="cz-hobby-grid">
+              {OFFICIAL_HOBBY_OPTIONS.map((hobby) => {
+                const selected = selectedOfficialIds.includes(hobby.packId);
+                return (
+                  <button
+                    key={hobby.id}
+                    type="button"
+                    aria-pressed={selected}
+                    className={`cz-hobby-card${selected ? ' is-selected' : ''}`}
+                    style={
+                      {
+                        '--cz-card-accent': `var(--cz-pack-${hobby.accent})`
+                      } as React.CSSProperties
+                    }
+                    onClick={() =>
+                      toggleItem(setSelectedOfficialIds, hobby.packId)
+                    }
+                  >
+                    <div className="cz-hobby-card-top">
+                      <span className="cz-hobby-icon" aria-hidden="true">
+                        {hobby.icon}
+                      </span>
+                      <span className="cz-hobby-check" aria-hidden="true">
+                        {selected ? '✓' : '+'}
+                      </span>
+                    </div>
+                    <strong className="cz-hobby-label">{hobby.label}</strong>
+                    <span className="cz-hobby-tagline">{hobby.tagline}</span>
+                    <div className="cz-hobby-boards">
+                      {hobby.previewBoards.map((b) => (
+                        <span key={b} className="cz-hobby-board-chip">
+                          {b}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Section 2: Niche Hobbies + Custom Input */}
+          <section className="cz-hobby-section">
+            <div className="cz-hobby-section-head">
+              <h3>小众兴趣器物</h3>
+              <span className="cz-muted-text">选中即刻自动生成专属看板与初始数据，写入私有空间</span>
+            </div>
+            <div className="cz-hobby-grid">
+              {NICHE_HOBBY_OPTIONS.map((hobby) => {
+                const selected = selectedNicheIds.includes(hobby.packId);
+                return (
+                  <button
+                    key={hobby.id}
+                    type="button"
+                    aria-pressed={selected}
+                    className={`cz-hobby-card${selected ? ' is-selected' : ''}`}
+                    style={
+                      {
+                        '--cz-card-accent': `var(--cz-pack-${hobby.accent})`
+                      } as React.CSSProperties
+                    }
+                    onClick={() =>
+                      toggleItem(setSelectedNicheIds, hobby.packId)
+                    }
+                  >
+                    <div className="cz-hobby-card-top">
+                      <span className="cz-hobby-icon" aria-hidden="true">
+                        {hobby.icon}
+                      </span>
+                      <span className="cz-hobby-check" aria-hidden="true">
+                        {selected ? '✓' : '+'}
+                      </span>
+                    </div>
+                    <strong className="cz-hobby-label">{hobby.label}</strong>
+                    <span className="cz-hobby-tagline">{hobby.tagline}</span>
+                    <div className="cz-hobby-boards">
+                      {hobby.previewBoards.map((b) => (
+                        <span key={b} className="cz-hobby-board-chip">
+                          {b}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Freeform Custom Hobby Creator */}
+            <div className="cz-custom-hobby-adder">
+              <div className="cz-custom-icon-picker" role="group" aria-label="选择爱好图标">
+                {CUSTOM_ICON_CHOICES.map((ic) => (
+                  <button
+                    key={ic}
+                    type="button"
+                    className={`cz-icon-pick-btn${customIcon === ic ? ' is-active' : ''}`}
+                    onClick={() => setCustomIcon(ic)}
+                  >
+                    {ic}
+                  </button>
+                ))}
+              </div>
+              <div className="cz-custom-hobby-input-row">
+                <input
+                  type="text"
+                  className="cz-search-input cz-custom-hobby-input"
+                  placeholder="没有你的爱好？输入任意小众热爱（如：台钓、烘焙、骑行、拼乐高）..."
+                  value={customNameInput}
+                  maxLength={24}
+                  onChange={(e) => setCustomNameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomHobby();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="cz-btn"
+                  disabled={!customNameInput.trim()}
+                  onClick={handleAddCustomHobby}
+                >
+                  ＋ 加入爱好
+                </button>
+              </div>
+
+              {customHobbies.length > 0 && (
+                <div className="cz-custom-hobby-chips">
+                  {customHobbies.map((item) => (
+                    <span key={item.tempId} className="cz-custom-hobby-chip">
+                      <span>{item.icon}</span>
+                      <strong>{item.name}</strong>
+                      <button
+                        type="button"
+                        aria-label={`移除 ${item.name}`}
+                        onClick={() =>
+                          setCustomHobbies((prev) =>
+                            prev.filter((x) => x.tempId !== item.tempId)
+                          )
+                        }
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Section 3: Core Rhythm + Nickname */}
+          <section className="cz-hobby-section cz-hobby-meta-grid">
+            <div className="cz-hobby-meta-box">
+              <div className="cz-section-mini-label">基础节奏底座</div>
+              <div className="cz-core-toggle-row">
+                {CORE_RHYTHM_OPTIONS.map((core) => {
+                  const active = selectedCoreIds.includes(core.packId);
+                  return (
+                    <button
+                      key={core.packId}
+                      type="button"
+                      aria-pressed={active}
+                      className={`cz-core-chip${active ? ' is-active' : ''}`}
+                      onClick={() =>
+                        toggleItem(setSelectedCoreIds, core.packId)
+                      }
+                    >
+                      <span>{core.icon}</span>
+                      <span>{core.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <label className="cz-hobby-nick-field">
+                <span className="cz-section-mini-label">桌台主人称呼</span>
+                <input
+                  type="text"
+                  className="cz-search-input cz-custom-hobby-input"
+                  value={nickname}
+                  maxLength={24}
+                  onChange={(e) => setNickname(e.target.value)}
+                  placeholder="输入你的昵称"
+                />
+              </label>
+            </div>
+
+          </section>
+        </div>
+
+        <div className="cz-hobby-modal-foot">
+          <div className="cz-hobby-summary">
+            已选 <strong className="cz-mono-num">{totalSelectedHobbies}</strong> 项热爱 · 共{' '}
+            <strong className="cz-mono-num">{totalSelectedPacks}</strong> 个板块 · 预计生成{' '}
+            <strong className="cz-mono-num">{estimatedCards}</strong> 张可拖拽网格看板
+          </div>
+          <button
+            type="button"
+            className="cz-btn is-primary cz-hobby-submit-btn"
+            disabled={totalSelectedPacks === 0 || saving}
+            onClick={() => void handleGenerateBoard()}
+          >
+            {saving ? '正在为你布置专属桌台...' : '生成我的专属看板 →'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

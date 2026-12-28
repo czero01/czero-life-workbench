@@ -1,0 +1,13 @@
+{
+  "title": "本月日常预算水位",
+  "metricName": "每周可变消费支出",
+  "unit": "元",
+  "chartType": "bar",
+  "targetValue": 650,
+  "points": [
+    { "date": "第1周", "value": 610, "note": "含采购日用品" },
+    { "date": "第2周", "value": 540, "note": "自己带饭省钱" },
+    { "date": "第3周", "value": 485, "note": "买菜 ¥128 + 咖啡 ¥36" },
+    { "date": "本周至今", "value": 218, "note": "预算余量充足" }
+  ]
+}

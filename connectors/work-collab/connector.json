@@ -1,0 +1,154 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "work-collab",
+  "name": "办公协同 (飞书 / 钉钉 / 企微)",
+  "icon": "💼",
+  "category": "collab",
+  "phase": "P2",
+  "tagline": "官方开放平台只读接入飞书、钉钉与企业微信（明确拆分常规办公与企业会话存档）",
+  "description": "使用飞书、钉钉与企业微信官方 Open API 只读拉取云文档、日程与机器人消息。企业微信明确区分为「常规办公模式」与「企业会话存档模式（需官方付费开通）」，透明合规无误导。",
+  "complianceNote": "100% 走官方开放平台只读 API，绝不使用非官方逆向抓包。企业微信常规办公模式仅同步文档、日程、微盘与机器人收件箱；会话存档仅面向已向腾讯官方购买该接口并持有超管私钥的企业。",
+  "defaultIntervalMinutes": 60,
+  "supportsWebhook": false,
+  "supportsFileImport": false,
+  "wizard": {
+    "intro": "将团队的飞书云文档、日程排期、钉钉待办或企业微信常规办公资产接入本地知识库，与个人邮件和笔记打通。",
+    "steps": [
+      {
+        "id": "prepare-collab",
+        "title": "第 1 步 · 创建开放平台自建应用（只读权限）",
+        "description": "根据你所在的办公平台创建企业内部自建应用，并仅勾选只读（readonly）权限范围。",
+        "tips": [
+          "【飞书 (Lark)】登录 open.feishu.cn → 创建企业自建应用 → 复制 App ID 与 App Secret → 开启云文档(drive:drive:readonly)、日历(calendar:calendar:readonly)与群消息只读权限。",
+          "【钉钉 (DingTalk)】登录 open-dev.dingtalk.com → 应用开发 → 创建企业内部应用 → 复制 Client ID (AppKey) 与 Client Secret → 开通日程与文档只读接口。",
+          "【企业微信 · 常规办公模式（默认推荐）】适合所有企业微信用户，通过 CorpID + 自建应用 Secret 只读同步微盘文档、日程与机器人收件箱。",
+          "【企业微信 · 企业会话存档模式（高级选配）】仅限企业已向腾讯官方付费开通「会话内容存档」并配置超管私钥与内部存档拉取服务时使用，普通个人账号无法直接拉取全部私聊。"
+        ],
+        "helpLinks": [
+          { "label": "飞书开放平台", "url": "https://open.feishu.cn" },
+          { "label": "钉钉开放平台", "url": "https://open-dev.dingtalk.com" },
+          { "label": "企业微信开发者中心", "url": "https://developer.work.weixin.qq.com" }
+        ],
+        "fields": []
+      },
+      {
+        "id": "collab-credentials",
+        "title": "第 2 步 · 填写平台与只读应用凭据",
+        "description": "App Secret 与私钥仅保存在本机 0600 权限的 .secrets/work-collab.json。",
+        "fields": [
+          {
+            "key": "platform",
+            "label": "协同办公平台",
+            "type": "select",
+            "required": true,
+            "defaultValue": "feishu",
+            "options": [
+              { "value": "feishu", "label": "飞书 / Lark 官方 Open API" },
+              { "value": "dingtalk", "label": "钉钉官方 Open API" },
+              { "value": "wecom", "label": "企业微信官方 Open API" }
+            ]
+          },
+          {
+            "key": "wecomMode",
+            "label": "企业微信接入模式",
+            "type": "select",
+            "defaultValue": "standard-office",
+            "options": [
+              {
+                "value": "standard-office",
+                "label": "常规办公模式（文档 / 日程 / 通讯录 / 机器人收件箱）"
+              },
+              {
+                "value": "enterprise-archive",
+                "label": "企业会话存档模式（需企业已官方付费开通 + 超管私钥）"
+              }
+            ],
+            "showWhen": { "field": "platform", "equals": "wecom" }
+          },
+          {
+            "key": "appId",
+            "label": "App ID / Client ID / CorpID",
+            "type": "text",
+            "required": true,
+            "placeholder": "飞书 cli_xxx / 钉钉 dingxxx / 企微 wwxxx"
+          },
+          {
+            "key": "appSecret",
+            "label": "App Secret / Client Secret / CorpSecret",
+            "type": "password",
+            "required": true,
+            "secret": true,
+            "placeholder": "粘贴应用密钥（本机 .secrets 隔离存储）"
+          },
+          {
+            "key": "agentId",
+            "label": "企业微信应用 AgentId（可选）",
+            "type": "text",
+            "placeholder": "例如 1000002",
+            "showWhen": { "field": "platform", "equals": "wecom" }
+          },
+          {
+            "key": "archiveEndpoint",
+            "label": "企业会话存档官方代理接口地址（可选）",
+            "type": "text",
+            "placeholder": "例如 https://internal-archive.company.local/api/messages",
+            "helpText": "填写企业内部部署的官方会话存档只读拉取接口地址。",
+            "showWhen": { "field": "wecomMode", "equals": "enterprise-archive" }
+          },
+          {
+            "key": "archivePrivateKey",
+            "label": "企业会话存档超管私钥（仅企业存档模式）",
+            "type": "password",
+            "secret": true,
+            "placeholder": "PEM 私钥或企业存档令牌（本机 0600 隔离）",
+            "showWhen": { "field": "wecomMode", "equals": "enterprise-archive" }
+          },
+          {
+            "key": "apiBaseUrl",
+            "label": "私有化部署 API 基址（可选，公有云留空）",
+            "type": "text",
+            "placeholder": "留空自动使用官方公有云 API 地址"
+          }
+        ]
+      },
+      {
+        "id": "collab-scope",
+        "title": "第 3 步 · 选择只读同步内容范围",
+        "description": "勾选需要沉淀到本地知识库的办公模块。",
+        "fields": [
+          {
+            "key": "enableDocs",
+            "label": "同步云文档 / 微盘文件列表",
+            "type": "checkbox",
+            "defaultValue": true
+          },
+          {
+            "key": "enableCalendar",
+            "label": "同步主日历近期日程",
+            "type": "checkbox",
+            "defaultValue": true
+          },
+          {
+            "key": "enableMessages",
+            "label": "同步指定群聊 / 机器人收件箱消息",
+            "type": "checkbox",
+            "defaultValue": true
+          },
+          {
+            "key": "chatIds",
+            "label": "指定只读群聊 / 会话 ID（可选）",
+            "type": "tags",
+            "placeholder": "例如 oc_xxxxx",
+            "helpText": "仅同步机器人已加入且显式列出的只读群聊 ID。"
+          },
+          {
+            "key": "lookbackDays",
+            "label": "日程与消息回溯天数",
+            "type": "number",
+            "defaultValue": 14
+          }
+        ]
+      }
+    ]
+  }
+}

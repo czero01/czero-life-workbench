@@ -1,0 +1,24 @@
+{
+  "title": "顺路买菜采购单",
+  "subtitle": "本周预算余量充裕 · 优先补常备调料与绿叶菜",
+  "showProgress": true,
+  "groups": [
+    {
+      "id": "produce",
+      "label": "生鲜蔬菜",
+      "items": [
+        { "id": "veg-1", "text": "小葱 & 蒜瓣", "checked": false, "meta": "约 ¥4", "priority": "high" },
+        { "id": "veg-2", "text": "西兰花 1 颗", "checked": true, "meta": "约 ¥6", "priority": "normal" },
+        { "id": "veg-3", "text": "口蘑 1 盒", "checked": false, "meta": "约 ¥9", "priority": "normal" }
+      ]
+    },
+    {
+      "id": "pantry",
+      "label": "蛋白与调味",
+      "items": [
+        { "id": "pan-1", "text": "无糖酸奶 2 盒", "checked": false, "meta": "约 ¥18", "priority": "normal" },
+        { "id": "pan-2", "text": "黑胡椒研磨瓶", "checked": false, "meta": "约 ¥15", "priority": "low" }
+      ]
+    }
+  ]
+}

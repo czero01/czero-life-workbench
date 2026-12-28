@@ -1,0 +1,233 @@
+.j-tools .j-start-voice {
+  margin-left: auto;
+  height: 38px;
+  padding: 0 14px;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: #d2e6ff;
+  background: linear-gradient(115deg, #629ed31f, #9974e11f);
+  border: 1px solid #b6ceff2e;
+  border-radius: 24px;
+  font-size: 13px;
+  white-space: nowrap;
+  transition:
+    background 0.24s,
+    box-shadow 0.24s;
+}
+.j-start-voice svg {
+  color: #8fd3ff;
+}
+.j-tools .j-start-voice:hover {
+  background: #94c6ff28;
+  box-shadow: 0 0 30px #6696ff20;
+}
+.j-start-voice + .j-send {
+  margin-left: 3px;
+}
+.j-space[data-voice] {
+  --call: #8edffe;
+}
+.j-space[data-voice='thinking'] {
+  --call: #c6afff;
+}
+.j-space[data-voice='muted'] {
+  --call: #adafc4;
+}
+.j-space[data-voice='speaking'] {
+  --call: #ffb480;
+}
+.j-space[data-voice] .j-brand i {
+  background: var(--call);
+  box-shadow: 0 0 12px var(--call);
+}
+.j-space[data-voice] .j-network {
+  max-height: min(68dvh, 780px);
+}
+.j-space[data-voice] .j-node {
+  visibility: hidden;
+  opacity: 0;
+  animation: none;
+}
+.j-space[data-voice] .j-halo {
+  background: radial-gradient(
+    ellipse closest-side,
+    color-mix(in srgb, var(--call) 17%, transparent),
+    transparent 94%
+  );
+}
+.j-call {
+  flex: none;
+  width: min(760px, 92vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 0 0 max(env(safe-area-inset-bottom), clamp(36px, 8dvh, 96px));
+  animation: j-rise 0.45s both;
+}
+.j-call-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--call);
+  font-size: 16px;
+  letter-spacing: 0.07em;
+  font-weight: 520;
+  animation: j-rise 0.32s both;
+}
+.j-meter {
+  height: 25px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.j-meter i {
+  width: 2px;
+  height: 23px;
+  transform: scaleY(0.28);
+  background: currentColor;
+  border-radius: 8px;
+}
+.j-call-caption {
+  margin: clamp(12px, 2.4dvh, 24px) 0 clamp(24px, 4dvh, 54px);
+  padding: 0 14px;
+  height: 3.1em;
+  width: 100%;
+  font-size: clamp(21px, 2vw, 30px);
+  letter-spacing: 0.015em;
+  font-weight: 465;
+  line-height: 1.52;
+  overflow-y: auto;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  color: #f6f6ff;
+}
+.j-call-caption[data-placeholder='true'] {
+  color: #c1c2d2;
+  font-weight: 410;
+}
+.j-call-controls {
+  display: flex;
+  gap: clamp(36px, 5vw, 68px);
+  align-items: center;
+  height: 92px;
+  padding-bottom: 24px;
+}
+.j-call-controls button {
+  height: 55px;
+  width: 55px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid #ffffff24;
+  background: #ffffff0b;
+  color: #ececf8;
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+.j-call-controls .j-hangup {
+  width: 67px;
+  height: 67px;
+  background: linear-gradient(135deg, #ff8d70, #e74b48);
+  border: 1px solid #ffc3ab44;
+  box-shadow:
+    0 0 38px #fd613529,
+    inset 0 1px 1px #ffe5dc6b;
+  color: white;
+}
+.j-call-controls button span {
+  position: absolute;
+  top: calc(100% + 12px);
+  font-size: 13px;
+  color: #b7b8c7;
+  white-space: nowrap;
+}
+.j-call-controls .j-hangup span {
+  top: calc(100% + 6px);
+}
+.j-call-controls button:not(:disabled):hover {
+  transform: translateY(-3px);
+  filter: brightness(1.22);
+}
+.j-call-controls button:disabled {
+  opacity: 0.42;
+}
+.j-call-controls button:focus-visible {
+  outline: 2px solid var(--call);
+  outline-offset: 5px;
+}
+@media (max-width: 650px) {
+  .j-tools .j-start-voice {
+    width: 37px;
+    height: 37px;
+    justify-content: center;
+    padding: 0;
+    flex-shrink: 0;
+  }
+  .j-start-voice span {
+    display: none;
+  }
+  .j-start-voice + .j-send {
+    margin-left: 0;
+  }
+  .j-call {
+    padding-bottom: max(env(safe-area-inset-bottom), 7dvh);
+  }
+  .j-call-caption {
+    height: 4.6em;
+    font-size: 21px;
+  }
+}
+@media (max-width: 395px) {
+  .j-space .j-tools {
+    gap: 4px;
+  }
+  .j-tools .j-attach {
+    padding: 0 5px;
+  }
+  .j-tools .j-engine {
+    max-width: 34vw;
+    overflow: hidden;
+    white-space: nowrap;
+    padding: 0 7px;
+  }
+  .j-tools .j-engine svg {
+    flex-shrink: 0;
+  }
+  .j-attach small {
+    display: none;
+  }
+}
+@media (max-height: 600px) {
+  .j-space[data-voice] .j-network {
+    display: block;
+  }
+  .j-call {
+    padding-bottom: 22px;
+  }
+  .j-call-caption {
+    margin: 6px 0 10px;
+    font-size: 16px;
+    height: 3em;
+  }
+  .j-call-controls {
+    height: 56px;
+    padding-bottom: 0;
+  }
+  .j-call-controls button {
+    width: 42px;
+    height: 42px;
+  }
+  .j-call-controls .j-hangup {
+    width: 50px;
+    height: 50px;
+  }
+  .j-call-controls button span {
+    display: none;
+  }
+}

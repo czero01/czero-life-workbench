@@ -1,0 +1,108 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createWorkbenchServer } from './app.js';
+import { detectLanInfo } from './lan.js';
+
+export interface ServerCliOptions {
+  port?: number;
+  host?: string;
+  spaceDir?: string;
+  repoRoot?: string;
+}
+
+export function parseServerCliArgs(argv: string[]): ServerCliOptions {
+  const options: ServerCliOptions = {};
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--port') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error('--port requires a numeric port');
+      }
+      options.port = Number(next);
+      i += 1;
+    } else if (arg.startsWith('--port=')) {
+      options.port = Number(arg.slice('--port='.length));
+    } else if (arg === '--host') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error('--host requires a host address');
+      }
+      options.host = next;
+      i += 1;
+    } else if (arg.startsWith('--host=')) {
+      options.host = arg.slice('--host='.length);
+    } else if (arg === '--space-dir') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error('--space-dir requires a directory path');
+      }
+      options.spaceDir = next;
+      i += 1;
+    } else if (arg.startsWith('--space-dir=')) {
+      options.spaceDir = arg.slice('--space-dir='.length);
+    } else if (arg === '--repo-root') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error('--repo-root requires a directory path');
+      }
+      options.repoRoot = next;
+      i += 1;
+    } else if (arg.startsWith('--repo-root=')) {
+      options.repoRoot = arg.slice('--repo-root='.length);
+    }
+  }
+
+  return options;
+}
+
+export async function startWorkbenchServerCli(
+  argv: string[] = process.argv.slice(2)
+): Promise<void> {
+  const cliOptions = parseServerCliArgs(argv);
+  const server = createWorkbenchServer(cliOptions);
+  const port = await server.start();
+  const lan = await detectLanInfo(port);
+
+  console.log(`[czero-server] listening on http://127.0.0.1:${port}`);
+  if (lan.preferredUrl) {
+    console.log(`[czero-server] LAN mobile URL: ${lan.preferredUrl}`);
+  } else if (lan.fallbackHint) {
+    console.log(`[czero-server] ${lan.fallbackHint}`);
+  }
+  console.log(`[czero-server] spaceDir: ${server.spaceDir}`);
+
+  const shutdown = async () => {
+    try {
+      await server.close();
+    } catch (err) {
+      console.error('[czero-server] error during shutdown:', err);
+    }
+  };
+
+  process.once('SIGINT', () => {
+    void shutdown().finally(() => process.exit(0));
+  });
+  process.once('SIGTERM', () => {
+    void shutdown().finally(() => process.exit(0));
+  });
+}
+
+const isDirectExecution =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectExecution) {
+  startWorkbenchServerCli().catch((err) => {
+    console.error('[czero-server] fatal startup error:', err);
+    process.exit(1);
+  });
+}
+
+export * from './app.js';
+export * from './http-utils.js';
+export * from './lan.js';
+export * from './v2-routes.js';
+export * from './watcher.js';
+export * from './workbench-loader.js';

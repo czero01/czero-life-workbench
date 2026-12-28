@@ -1,0 +1,22 @@
+{
+  "title": "本周护理与囤货清单",
+  "subtitle": "煤球日常照顾与周末护理",
+  "showProgress": true,
+  "groups": [
+    {
+      "id": "grooming",
+      "label": "居家护理",
+      "items": [
+        { "id": "pet-1", "text": "前爪修剪透明指甲尖", "checked": true, "priority": "normal" },
+        { "id": "pet-2", "text": "清理自动饮水机滤芯并换凉白开", "checked": false, "priority": "high" }
+      ]
+    },
+    {
+      "id": "supplies",
+      "label": "用品补货",
+      "items": [
+        { "id": "pet-3", "text": "补货混合豆腐猫砂 2 袋", "checked": false, "meta": "余 1 袋", "priority": "normal" }
+      ]
+    }
+  ]
+}

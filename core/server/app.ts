@@ -1,0 +1,978 @@
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type os from 'node:os';
+import path from 'node:path';
+import { ZodError, z } from 'zod';
+import {
+  type CliAdapterId,
+  detectLocalClis,
+  runCliChatTurn
+} from '../agent-bridge/index.js';
+import {
+  type ConnectorManager,
+  ConnectorNotFoundError,
+  ConnectorValidationError,
+  type IngestDocumentsFn,
+  createConnectorManager
+} from '../connectors/index.js';
+import {
+  KbValidationError,
+  type KnowledgeBase,
+  createKnowledgeBase
+} from '../kb/index.js';
+import { createCustomPack } from '../mcp-server/store.js';
+import {
+  type TieredScheduler,
+  type TieredSchedulerOptions,
+  createTieredScheduler
+} from '../scheduler/index.js';
+import {
+  type ChecklistPayload,
+  ChecklistPayloadSchema,
+  type Layout,
+  LayoutSchema,
+  LayoutUpdateInputSchema,
+  type Profile,
+  ProfileSchema,
+  SecurityError,
+  SpaceOperationError,
+  applyLayoutUpdate,
+  buildDefaultLayout,
+  buildDefaultMoldPayload,
+  createMinimalProfile,
+  listAvailablePacks,
+  listAvailableThemes,
+  readCardDataFile,
+  resolvePackManifest,
+  resolveRepoRoot,
+  resolveSafeChild,
+  resolveSpaceDir,
+  resolveThemeManifest,
+  safeIdSchema,
+  withSpaceLock,
+  writeCardDataFile
+} from '../schema/index.js';
+import { readJsonBody, sendError, sendJson } from './http-utils.js';
+import { detectLanInfo } from './lan.js';
+import { handleVoice } from './voice.js';
+import { type V2RouteContext, handleV2ApiRequest } from './v2-routes.js';
+import {
+  type SpaceWatcherHandle,
+  type WorkbenchBroadcastEvent,
+  createSpaceWatcher
+} from './watcher.js';
+import {
+  hasInitializedSpace,
+  loadWorkbenchSnapshot,
+  seedSpaceFromExampleIfNeeded
+} from './workbench-loader.js';
+
+export interface CreateWorkbenchServerOptions {
+  port?: number;
+  host?: string;
+  spaceDir?: string;
+  repoRoot?: string;
+  debounceMs?: number;
+  networkInterfaces?: () => NodeJS.Dict<os.NetworkInterfaceInfo[]>;
+  disableScheduler?: boolean;
+  schedulerTickIntervalMs?: number;
+  runBriefing?: TieredSchedulerOptions['runBriefing'];
+  resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
+}
+
+export interface WorkbenchServerHandle {
+  start: () => Promise<number>;
+  close: () => Promise<void>;
+  getPort: () => number;
+  spaceDir: string;
+  repoRoot: string;
+  broadcast: (event: WorkbenchBroadcastEvent) => void;
+  broadcastEvent: (eventName: string, data: unknown) => void;
+  kb: KnowledgeBase;
+  connectorManager: ConnectorManager;
+  scheduler: TieredScheduler;
+}
+
+const ChecklistToggleRequestSchema = z.object({
+  packId: safeIdSchema,
+  cardId: safeIdSchema,
+  itemId: safeIdSchema,
+  checked: z.boolean().optional()
+});
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8'
+};
+
+const DEFAULT_BRIEFING_PROMPT = [
+  '请执行 C-Zero LifeOS 跨源晨报任务（参考 .codex/skills/jarvis-briefing/SKILL.md）：',
+  '1. 调用 connector_status 与 kb_search 检查最近 24-48 小时新增的邮件、文档、行业雷达、自媒体与对话记录；',
+  '2. 调用 workbench_get_context 了解当前个人画像与关注重点；',
+  '3. 按「紧急待处理 / 今日重点洞察 / 跨源跟进建议」生成带出处引用的简洁中文晨报，并调用 workbench_upsert_data 写入 core-jarvis 的 daily-briefing 卡片与 cross-source-actions 卡片。'
+].join('\n');
+
+export function createWorkbenchServer(
+  options: CreateWorkbenchServerOptions = {}
+): WorkbenchServerHandle {
+  const repoRoot = options.repoRoot
+    ? path.resolve(options.repoRoot)
+    : resolveRepoRoot(import.meta.url);
+  const spaceDir = resolveSpaceDir(options.spaceDir, repoRoot);
+  const configuredPort =
+    options.port ??
+    (process.env.PORT !== undefined && process.env.PORT !== ''
+      ? Number(process.env.PORT)
+      : 4310);
+  const host = options.host ?? process.env.HOST ?? '0.0.0.0';
+
+  let boundPort = Number.isFinite(configuredPort) ? configuredPort : 4310;
+  let watcher: SpaceWatcherHandle | null = null;
+  let keepaliveTimer: NodeJS.Timeout | null = null;
+  const sseClients = new Set<ServerResponse>();
+  const activeChatAborts = new Set<AbortController>();
+
+  const kb = createKnowledgeBase(spaceDir);
+  const connectorManager = createConnectorManager(spaceDir, repoRoot);
+
+  const ingestDocuments: IngestDocumentsFn = async (docs) => {
+    const res = await kb.upsertDocuments(docs);
+    return {
+      added: res.added,
+      updated: res.updated,
+      skipped: res.skipped
+    };
+  };
+
+  const broadcastEvent = (eventName: string, data: unknown): void => {
+    const frame = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const client of sseClients) {
+      if (!client.writableEnded) {
+        client.write(frame);
+      }
+    }
+  };
+
+  const broadcast = (event: WorkbenchBroadcastEvent): void => {
+    broadcastEvent('workbench-update', event);
+  };
+
+  const defaultRunBriefing: NonNullable<TieredSchedulerOptions['runBriefing']> = async ({
+    config
+  }) => {
+    const detection = await detectLocalClis({
+      repoRoot,
+      spaceDir,
+      probeVersion: false
+    });
+
+    let selectedAdapter: CliAdapterId | null = null;
+    if (config.preferredAdapter) {
+      if (config.preferredAdapter === 'custom') {
+        selectedAdapter = 'custom';
+      } else if (
+        detection.clis.some(
+          (cli) => cli.id === config.preferredAdapter && cli.available
+        )
+      ) {
+        selectedAdapter = config.preferredAdapter;
+      }
+    }
+    if (!selectedAdapter) {
+      selectedAdapter = detection.recommendedAdapter;
+    }
+
+    if (!selectedAdapter) {
+      return {
+        ok: false,
+        error:
+          '未检测到可用的本机 AI CLI（Codex / Claude / OpenCode / Gemini），请在「巡航与 MCP 中心」复制 MCP 配置到桌面端客户端或安装本机 CLI。'
+      };
+    }
+
+    const turn = await runCliChatTurn({
+      adapterId: selectedAdapter,
+      prompt: config.briefingPrompt?.trim() || DEFAULT_BRIEFING_PROMPT,
+      spaceDir,
+      repoRoot,
+      persistSession: false,
+      timeoutMs: 120_000
+    });
+
+    if (!turn.ok) {
+      return {
+        ok: false,
+        adapterId: selectedAdapter,
+        durationMs: turn.durationMs,
+        error: turn.error?.message ?? '本机 CLI 执行晨报生成失败'
+      };
+    }
+
+    return {
+      ok: true,
+      adapterId: selectedAdapter,
+      durationMs: turn.durationMs,
+      summary:
+        turn.fullText.trim().slice(0, 280) ||
+        `已通过本机 ${selectedAdapter} CLI 完成今日跨源晨报更新。`
+    };
+  };
+
+  const scheduler = createTieredScheduler({
+    spaceDir,
+    tickIntervalMs: options.schedulerTickIntervalMs,
+    getConnectorSchedules: async () => {
+      const list = await connectorManager.listConnectors();
+      return list.map((c) => ({
+        connectorId: c.id,
+        enabled: c.enabled,
+        intervalMinutes: c.intervalMinutes,
+        lastSyncedAt: c.lastSyncAt ?? null
+      }));
+    },
+    runConnectorSync: async (connectorId) => {
+      const res = await connectorManager.syncConnector(connectorId, {
+        mode: 'incremental',
+        ingestDocuments
+      });
+      const nowIso = new Date().toISOString();
+      broadcastEvent('connector-synced', {
+        connectorId,
+        ok: res.ok,
+        mode: res.mode,
+        stats: res.stats,
+        syncedAt: res.syncedAt,
+        summary: res.summary,
+        timestamp: nowIso
+      });
+      if (res.stats.added > 0 || res.stats.updated > 0) {
+        broadcastEvent('kb-updated', {
+          reason: 'scheduled-sync',
+          connectorId,
+          added: res.stats.added,
+          updated: res.stats.updated,
+          timestamp: nowIso
+        });
+      }
+      return {
+        ok: res.ok,
+        added: res.stats.added,
+        updated: res.stats.updated,
+        skipped: res.stats.skipped,
+        summary: res.summary,
+        error: res.error
+      };
+    },
+    hasNewDocsSince: async (sinceIso) => {
+      if (!fsSync.existsSync(kb.dbPath)) {
+        return { hasNewDocs: false, newDocCount: 0 };
+      }
+      if (!sinceIso) {
+        const stats = await kb.getStats();
+        return {
+          hasNewDocs: stats.totalDocuments > 0,
+          newDocCount: stats.totalDocuments
+        };
+      }
+      const recent = await kb.listRecentDocuments({ limit: 100 });
+      const newCount = recent.filter((doc) => doc.syncedAt > sinceIso).length;
+      return {
+        hasNewDocs: newCount > 0,
+        newDocCount: newCount
+      };
+    },
+    runBriefing: options.runBriefing ?? defaultRunBriefing,
+    onEvent: (event) => {
+      broadcastEvent('scheduler-event', event);
+    }
+  });
+
+  const v2RouteContext: V2RouteContext = {
+    repoRoot,
+    spaceDir,
+    getPort: () => boundPort,
+    kb,
+    connectorManager,
+    scheduler,
+    ingestDocuments,
+    broadcastEvent,
+    broadcastWorkbenchUpdate: (reason, relPath = null) => {
+      watcher?.scheduleBroadcast(reason, relPath);
+    },
+    activeChatAborts,
+    resolveRemoteAddress: options.resolveRemoteAddress
+  };
+
+  const handleRequest = async (
+    req: IncomingMessage,
+    res: ServerResponse
+  ): Promise<void> => {
+    const method = (req.method ?? 'GET').toUpperCase();
+    let pathname: string;
+    let searchParams: URLSearchParams;
+    try {
+      const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+      pathname = decodeURIComponent(parsedUrl.pathname);
+      searchParams = parsedUrl.searchParams;
+    } catch {
+      sendError(res, 400, 'BAD_PATH', 'Invalid URL encoding');
+      return;
+    }
+
+    if (pathname === '/api/voice') return handleVoice(req, res);
+
+    if (method === 'GET' && pathname === '/api/health') {
+      sendJson(res, 200, {
+        ok: true,
+        version: '2.0.0',
+        port: boundPort,
+        spaceDir,
+        isDemoFallback: !hasInitializedSpace(spaceDir),
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/workbench') {
+      const snapshot = await loadWorkbenchSnapshot(repoRoot, spaceDir);
+      sendJson(res, 200, snapshot);
+      return;
+    }
+
+    const themeCssMatch = /^\/api\/themes\/([^/]+)\/stylesheet$/.exec(pathname);
+    if (method === 'GET' && themeCssMatch) {
+      const themeId = themeCssMatch[1];
+      const idCheck = safeIdSchema.safeParse(themeId);
+      if (!idCheck.success) {
+        sendError(res, 400, 'INVALID_THEME_ID', 'Invalid theme ID.');
+        return;
+      }
+
+      const theme = await resolveThemeManifest(repoRoot, idCheck.data);
+      if (!theme || !fsSync.existsSync(theme.stylesheetPath)) {
+        sendError(res, 404, 'UNKNOWN_THEME', `Theme stylesheet for "${idCheck.data}" not found.`);
+        return;
+      }
+
+      const css = await fs.readFile(theme.stylesheetPath, 'utf-8');
+      res.writeHead(200, {
+        'Content-Type': 'text/css; charset=utf-8',
+        'Cache-Control': 'no-cache'
+      });
+      res.end(css);
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no'
+      });
+      res.flushHeaders?.();
+      res.write(': connected\n\n');
+      sseClients.add(res);
+
+      const cleanup = () => {
+        sseClients.delete(res);
+      };
+      req.on('close', cleanup);
+      res.on('close', cleanup);
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/lan-info') {
+      const lanInfo = await detectLanInfo(boundPort, {
+        networkInterfaces: options.networkInterfaces
+      });
+      sendJson(res, 200, lanInfo);
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/manifest.webmanifest') {
+      res.writeHead(200, {
+        'Content-Type': 'application/manifest+json; charset=utf-8',
+        'Cache-Control': 'no-cache'
+      });
+      res.end(
+        JSON.stringify(
+          {
+            name: 'C-Zero LifeOS 工作台',
+            short_name: 'C-Zero LifeOS',
+            description: '千人千面个人 AI 生活工作台 · 局域网实时联动',
+            start_url: '/',
+            display: 'standalone',
+            background_color: '#f7f7f5',
+            theme_color: '#f7f7f5',
+            icons: [{ src: '/mark.svg', sizes: 'any', type: 'image/svg+xml' }],
+            lang: 'zh-CN'
+          },
+          null,
+          2
+        )
+      );
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/checklist/toggle') {
+      const body = await readJsonBody(req);
+      const parsed = ChecklistToggleRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+          issues: parsed.error.issues
+        });
+        return;
+      }
+
+      const { packId, cardId, itemId, checked } = parsed.data;
+      const toggleOutcome = await withSpaceLock(spaceDir, async () => {
+        const exampleDir = path.join(repoRoot, 'my-space.example');
+        const lookupSpaceDir = hasInitializedSpace(spaceDir)
+          ? spaceDir
+          : hasInitializedSpace(exampleDir)
+            ? exampleDir
+            : undefined;
+
+        const lookup = await resolvePackManifest(repoRoot, lookupSpaceDir, packId);
+        if (!lookup) {
+          throw new SpaceOperationError('UNKNOWN_PACK', `Pack "${packId}" was not found.`, {
+            statusCode: 404
+          });
+        }
+
+        const card = lookup.manifest.cards.find((c) => c.id === cardId);
+        if (!card) {
+          throw new SpaceOperationError(
+            'UNKNOWN_CARD',
+            `Card "${cardId}" does not exist in pack "${packId}".`,
+            { statusCode: 404 }
+          );
+        }
+        if (card.mold !== 'checklist-card') {
+          throw new SpaceOperationError(
+            'UNSUPPORTED_MOLD',
+            `Card "${cardId}" uses mold "${card.mold}", expected "checklist-card".`,
+            { statusCode: 400 }
+          );
+        }
+
+        // Pre-validate item presence before seeding spaceDir
+        let previewPayload: ChecklistPayload | null = null;
+        if (lookupSpaceDir) {
+          const previewPath = resolveSafeChild(lookupSpaceDir, 'data', packId, card.dataFile);
+          if (fsSync.existsSync(previewPath)) {
+            previewPayload = (await readCardDataFile(previewPath, card)) as ChecklistPayload;
+          }
+        }
+        if (!previewPayload && lookup.packDir) {
+          const defaultPath = resolveSafeChild(lookup.packDir, 'defaults', card.dataFile);
+          if (fsSync.existsSync(defaultPath)) {
+            previewPayload = (await readCardDataFile(defaultPath, card)) as ChecklistPayload;
+          }
+        }
+        if (!previewPayload) {
+          previewPayload = buildDefaultMoldPayload(card) as ChecklistPayload;
+        }
+
+        const previewHasItem = previewPayload.groups.some((g) =>
+          g.items.some((i) => i.id === itemId)
+        );
+        if (!previewHasItem) {
+          throw new SpaceOperationError(
+            'UNKNOWN_ITEM',
+            `Checklist item "${itemId}" was not found in "${packId}/${cardId}".`,
+            { statusCode: 404 }
+          );
+        }
+
+        await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+
+        const targetPath = resolveSafeChild(spaceDir, 'data', packId, card.dataFile);
+        let current: ChecklistPayload;
+        if (fsSync.existsSync(targetPath)) {
+          current = (await readCardDataFile(targetPath, card)) as ChecklistPayload;
+        } else {
+          current = previewPayload;
+        }
+
+        let nextCheckedState = false;
+        let found = false;
+        const nextGroups = current.groups.map((group) => ({
+          ...group,
+          items: group.items.map((item) => {
+            if (item.id !== itemId) {
+              return item;
+            }
+            found = true;
+            nextCheckedState = checked ?? !item.checked;
+            return {
+              ...item,
+              checked: nextCheckedState
+            };
+          })
+        }));
+
+        if (!found) {
+          throw new SpaceOperationError(
+            'UNKNOWN_ITEM',
+            `Checklist item "${itemId}" was not found in "${packId}/${cardId}".`,
+            { statusCode: 404 }
+          );
+        }
+
+        const validated = ChecklistPayloadSchema.parse({
+          ...current,
+          groups: nextGroups
+        });
+
+        await writeCardDataFile(targetPath, card, validated);
+        watcher?.scheduleBroadcast('checklist-toggle', path.join('data', packId, card.dataFile));
+
+        return {
+          ok: true,
+          packId,
+          cardId,
+          itemId,
+          checked: nextCheckedState,
+          card: {
+            id: card.id,
+            title: card.title,
+            subtitle: card.subtitle,
+            mold: card.mold,
+            dataFile: card.dataFile,
+            defaultSize: card.defaultSize,
+            homeFeatured: card.homeFeatured,
+            description: card.description,
+            data: validated
+          }
+        };
+      });
+
+      sendJson(res, 200, toggleOutcome);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/layout') {
+      const body = await readJsonBody(req);
+      const parsed = LayoutUpdateInputSchema.safeParse(body);
+      if (!parsed.success) {
+        sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+          issues: parsed.error.issues
+        });
+        return;
+      }
+
+      const layoutOutcome = await withSpaceLock(spaceDir, async () => {
+        if (!hasInitializedSpace(spaceDir)) {
+          // Pre-validate against fallback example space before seeding spaceDir
+          const exampleDir = path.join(repoRoot, 'my-space.example');
+          const hasExample = hasInitializedSpace(exampleDir);
+          const previewSpaceDir = hasExample ? exampleDir : undefined;
+
+          let fallbackLayout: Layout;
+          if (hasExample) {
+            const rawLayout = await fs.readFile(path.join(exampleDir, 'layout.json'), 'utf-8');
+            fallbackLayout = LayoutSchema.parse(JSON.parse(rawLayout));
+          } else {
+            fallbackLayout = await buildDefaultLayout(repoRoot, spaceDir);
+          }
+
+          let fallbackProfile: Profile;
+          if (hasExample) {
+            const rawProfile = await fs.readFile(path.join(exampleDir, 'profile.json'), 'utf-8');
+            fallbackProfile = ProfileSchema.parse(JSON.parse(rawProfile));
+          } else {
+            fallbackProfile = createMinimalProfile();
+          }
+
+          const update = parsed.data;
+
+          if (update.activeTheme !== undefined) {
+            const themeLookup = await resolveThemeManifest(repoRoot, update.activeTheme);
+            if (!themeLookup) {
+              const themes = await listAvailableThemes(repoRoot);
+              throw new SpaceOperationError(
+                'UNKNOWN_THEME',
+                `Theme "${update.activeTheme}" was not found.`,
+                {
+                  statusCode: 404,
+                  correctionHint: `Available themes: ${themes.map((t) => t.manifest.id).join(', ')}`
+                }
+              );
+            }
+          }
+
+          const deduplicate = (vals: readonly string[]) => Array.from(new Set(vals));
+          let nextEnabledPacks = update.enabledPacks
+            ? deduplicate(update.enabledPacks)
+            : [...fallbackLayout.enabledPacks];
+          if (update.enablePacks && update.enablePacks.length > 0) {
+            nextEnabledPacks = deduplicate([...nextEnabledPacks, ...update.enablePacks]);
+          }
+          if (update.disablePacks && update.disablePacks.length > 0) {
+            const disableSet = new Set(update.disablePacks);
+            nextEnabledPacks = nextEnabledPacks.filter((id) => !disableSet.has(id));
+          }
+          if (nextEnabledPacks.length === 0) {
+            throw new SpaceOperationError(
+              'VALIDATION_ERROR',
+              'At least 1 pack must remain in enabledPacks.',
+              {
+                statusCode: 400,
+                correctionHint: 'Keep at least one pack enabled (e.g. "core-focus").'
+              }
+            );
+          }
+
+          const referencedPacks = deduplicate([
+            ...nextEnabledPacks,
+            ...(update.enablePacks ?? []),
+            ...(update.disablePacks ?? []),
+            ...(update.bentoCards?.map((c) => c.packId) ?? []),
+            ...(update.updateCard ? [update.updateCard.packId] : []),
+            ...Object.keys(update.packOverrides ?? {})
+          ]);
+
+          const packMap = new Map<string, NonNullable<Awaited<ReturnType<typeof resolvePackManifest>>>>();
+          for (const packId of referencedPacks) {
+            const packLookup = await resolvePackManifest(repoRoot, previewSpaceDir, packId);
+            if (!packLookup) {
+              const available = await listAvailablePacks(repoRoot, previewSpaceDir);
+              throw new SpaceOperationError('UNKNOWN_PACK', `Pack "${packId}" was not found.`, {
+                statusCode: 404,
+                correctionHint: `Available packs: ${available.map((p) => p.manifest.id).join(', ')}`
+              });
+            }
+            packMap.set(packId, packLookup);
+          }
+
+          const assertCardExists = (pId: string, cId: string): void => {
+            const pack = packMap.get(pId);
+            if (!pack || !pack.manifest.cards.some((c) => c.id === cId)) {
+              const validCards = pack?.manifest.cards.map((c) => c.id).join(', ') || '(none)';
+              throw new SpaceOperationError(
+                'UNKNOWN_CARD',
+                `Card "${cId}" does not exist in pack "${pId}".`,
+                {
+                  statusCode: 404,
+                  correctionHint: `Valid cards for "${pId}": ${validCards}`
+                }
+              );
+            }
+          };
+
+          if (update.bentoCards) {
+            for (const c of update.bentoCards) {
+              assertCardExists(c.packId, c.cardId);
+            }
+          }
+          if (update.updateCard) {
+            assertCardExists(update.updateCard.packId, update.updateCard.cardId);
+          }
+
+          if (update.profilePatch) {
+            const mergedConstraints = update.profilePatch.crossPackConstraints
+              ? {
+                  ...fallbackProfile.crossPackConstraints,
+                  ...update.profilePatch.crossPackConstraints
+                }
+              : fallbackProfile.crossPackConstraints;
+            const profileCandidate = {
+              ...fallbackProfile,
+              ...(update.profilePatch.nickname !== undefined
+                ? { nickname: update.profilePatch.nickname }
+                : {}),
+              ...(update.profilePatch.greeting !== undefined
+                ? { greeting: update.profilePatch.greeting }
+                : {}),
+              ...(update.profilePatch.todayInsight !== undefined
+                ? { todayInsight: update.profilePatch.todayInsight }
+                : {}),
+              ...(update.profilePatch.bio !== undefined
+                ? { bio: update.profilePatch.bio }
+                : {}),
+              ...(update.profilePatch.lifeTags !== undefined
+                ? { lifeTags: update.profilePatch.lifeTags }
+                : {}),
+              crossPackConstraints: mergedConstraints
+            };
+            const profileCheck = ProfileSchema.safeParse(profileCandidate);
+            if (!profileCheck.success) {
+              throw new SpaceOperationError('VALIDATION_ERROR', profileCheck.error.message, {
+                statusCode: 400,
+                issues: profileCheck.error.issues,
+                correctionHint: 'Check profilePatch field types and length constraints.'
+              });
+            }
+          }
+
+          await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+        }
+
+        const result = await applyLayoutUpdate(repoRoot, spaceDir, parsed.data);
+        watcher?.scheduleBroadcast('layout-update', 'layout.json');
+
+        return {
+          ok: true,
+          layout: result.layout,
+          profile: result.profile,
+          seededFiles: result.seededFiles
+        };
+      });
+
+      sendJson(res, 200, layoutOutcome);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/custom-packs') {
+      const body = await readJsonBody(req);
+      const outcome = await createCustomPack({ repoRoot, spaceDir }, body, {
+        beforeInitSpace: async () => {
+          if (!hasInitializedSpace(spaceDir)) {
+            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+          }
+        }
+      });
+      watcher?.scheduleBroadcast('custom-pack', 'custom-packs');
+      sendJson(res, 200, outcome);
+      return;
+    }
+
+    if (pathname.startsWith('/api/')) {
+      const handledV2 = await handleV2ApiRequest(
+        v2RouteContext,
+        req,
+        res,
+        method,
+        pathname,
+        searchParams
+      );
+      if (handledV2) {
+        return;
+      }
+      sendError(res, 404, 'NOT_FOUND', `API endpoint ${method} ${pathname} not found.`);
+      return;
+    }
+
+    // Production static serving from <repoRoot>/dist/web/
+    if (method === 'GET' || method === 'HEAD') {
+      const distWebDir = path.join(repoRoot, 'dist', 'web');
+      if (fsSync.existsSync(distWebDir)) {
+        const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+        let targetFile: string | null = null;
+
+        try {
+          const candidate = resolveSafeChild(distWebDir, relPath);
+          if (fsSync.existsSync(candidate) && fsSync.statSync(candidate).isFile()) {
+            targetFile = candidate;
+          }
+        } catch {
+          sendError(res, 400, 'BAD_PATH', 'Invalid static asset path.');
+          return;
+        }
+
+        if (!targetFile) {
+          const indexFallback = path.join(distWebDir, 'index.html');
+          if (fsSync.existsSync(indexFallback) && fsSync.statSync(indexFallback).isFile()) {
+            targetFile = indexFallback;
+          }
+        }
+
+        if (targetFile) {
+          const ext = path.extname(targetFile).toLowerCase();
+          const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+          const content = await fs.readFile(targetFile);
+          res.writeHead(200, {
+            'Content-Type': contentType,
+            'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600'
+          });
+          if (method === 'HEAD') {
+            res.end();
+          } else {
+            res.end(content);
+          }
+          return;
+        }
+      }
+    }
+
+    sendError(res, 404, 'NOT_FOUND', `Resource ${pathname} not found.`);
+  };
+
+  const httpServer = http.createServer((req, res) => {
+    void handleRequest(req, res).catch((err) => {
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      if (err instanceof SpaceOperationError) {
+        sendError(res, err.statusCode, err.code, err.message, {
+          ...(err.issues !== undefined ? { issues: err.issues } : {}),
+          ...(err.correctionHint ? { correctionHint: err.correctionHint } : {})
+        });
+        return;
+      }
+      if (err instanceof SecurityError) {
+        sendError(res, 403, 'SECURITY_ERROR', err.message);
+        return;
+      }
+      if (err instanceof ConnectorNotFoundError) {
+        sendError(res, 404, 'UNKNOWN_CONNECTOR', err.message);
+        return;
+      }
+      if (err instanceof ConnectorValidationError) {
+        sendError(res, 400, 'VALIDATION_ERROR', err.message);
+        return;
+      }
+      if (err instanceof KbValidationError) {
+        sendError(res, 400, 'VALIDATION_ERROR', err.message, {
+          ...(err.issues !== undefined ? { issues: err.issues } : {})
+        });
+        return;
+      }
+      if (err instanceof ZodError) {
+        sendError(res, 400, 'VALIDATION_ERROR', err.message, {
+          issues: err.issues
+        });
+        return;
+      }
+      sendError(
+        res,
+        500,
+        'INTERNAL_ERROR',
+        err instanceof Error ? err.message : String(err)
+      );
+    });
+  });
+
+  const start = async (): Promise<number> => {
+    await fs.mkdir(spaceDir, { recursive: true });
+
+    watcher = createSpaceWatcher({
+      spaceDir,
+      debounceMs: options.debounceMs ?? 120,
+      onBroadcast: (evt) => broadcast(evt)
+    });
+
+    await Promise.all([
+      watcher.ready,
+      new Promise<void>((resolve, reject) => {
+        const onError = (err: Error) => {
+          httpServer.off('listening', onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          httpServer.off('error', onError);
+          resolve();
+        };
+        httpServer.once('error', onError);
+        httpServer.once('listening', onListening);
+        httpServer.listen(boundPort, host);
+      })
+    ]);
+
+    const addr = httpServer.address();
+    if (addr && typeof addr === 'object') {
+      boundPort = (addr as AddressInfo).port;
+    }
+
+    keepaliveTimer = setInterval(() => {
+      for (const client of sseClients) {
+        if (!client.writableEnded) {
+          client.write(': keepalive\n\n');
+        }
+      }
+    }, 25_000);
+    keepaliveTimer.unref?.();
+
+    if (!options.disableScheduler) {
+      await scheduler.start({ runCatchUp: false });
+      void connectorManager
+        .listConnectors()
+        .then((list) => {
+          if (list.some((c) => c.enabled && c.intervalMinutes > 0)) {
+            return scheduler.runStartupCatchUp();
+          }
+          return [];
+        })
+        .catch(() => undefined);
+    }
+
+    return boundPort;
+  };
+
+  const close = async (): Promise<void> => {
+    scheduler.stop();
+
+    for (const controller of activeChatAborts) {
+      try {
+        controller.abort();
+      } catch {
+        // ignore abort errors
+      }
+    }
+    activeChatAborts.clear();
+
+    if (keepaliveTimer) {
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = null;
+    }
+
+    for (const client of sseClients) {
+      try {
+        client.end();
+      } catch {
+        // ignore client socket close errors
+      }
+    }
+    sseClients.clear();
+
+    if (watcher) {
+      await watcher.close();
+      watcher = null;
+    }
+
+    if (httpServer.listening) {
+      await new Promise<void>((resolve, reject) => {
+        httpServer.close((err) => {
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        });
+      });
+    }
+
+    kb.close();
+  };
+
+  return {
+    start,
+    close,
+    getPort: () => boundPort,
+    spaceDir,
+    repoRoot,
+    broadcast,
+    broadcastEvent,
+    kb,
+    connectorManager,
+    scheduler
+  };
+}

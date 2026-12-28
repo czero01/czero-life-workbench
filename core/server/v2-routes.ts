@@ -1,0 +1,983 @@
+import fsSync from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { z } from 'zod';
+import {
+  AttachedKbSnippetSchema,
+  CliAdapterIdSchema,
+  createChatSession,
+  deleteChatSession,
+  detectLocalClis,
+  getChatSession,
+  listChatSessions,
+  runCliChatTurn
+} from '../agent-bridge/index.js';
+import {
+  type ConnectorManager,
+  ConnectorNotFoundError,
+  ConnectorValidationError,
+  type ImportedFilePayload,
+  type IngestDocumentsFn
+} from '../connectors/index.js';
+import {
+  KbSearchQuerySchema,
+  type KbStats,
+  type KnowledgeBase,
+  ListRecentDocumentsOptionsSchema,
+  assertSafeKbId
+} from '../kb/index.js';
+import { emptyKbStats, readKbStatsZeroPollution } from '../mcp-server/store.js';
+import {
+  AutopilotBriefingPatchSchema,
+  type TieredScheduler
+} from '../scheduler/index.js';
+import {
+  SpaceOperationError,
+  applyLayoutUpdate,
+  safeIdSchema
+} from '../schema/index.js';
+import { runDoctor } from '../../scripts/doctor.js';
+import {
+  MCP_CLIENTS,
+  type McpClient,
+  getStructuredMcpConfigs
+} from '../../scripts/generate-mcp-config.js';
+import {
+  MAX_IMPORT_BODY_BYTES,
+  isLoopbackRemoteAddress,
+  parseListQueryParam,
+  parseOptionalIntQueryParam,
+  readJsonBody,
+  sendError,
+  sendJson
+} from './http-utils.js';
+import { seedSpaceFromExampleIfNeeded } from './workbench-loader.js';
+
+export interface V2RouteContext {
+  repoRoot: string;
+  spaceDir: string;
+  getPort: () => number;
+  kb: KnowledgeBase;
+  connectorManager: ConnectorManager;
+  scheduler: TieredScheduler;
+  ingestDocuments: IngestDocumentsFn;
+  broadcastEvent: (eventName: string, payload: unknown) => void;
+  broadcastWorkbenchUpdate: (reason: string, relPath?: string | null) => void;
+  activeChatAborts: Set<AbortController>;
+  resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
+}
+
+const SaveConnectorConfigBodySchema = z.object({
+  config: z.record(z.unknown()).optional(),
+  settings: z.record(z.unknown()).optional(),
+  secrets: z.record(z.union([z.string(), z.null(), z.undefined()])).optional(),
+  enabled: z.boolean().optional(),
+  intervalMinutes: z.number().int().min(0).max(43200).optional()
+});
+
+const TestConnectorBodySchema = z.object({
+  config: z.record(z.unknown()).optional(),
+  settings: z.record(z.unknown()).optional(),
+  secrets: z.record(z.union([z.string(), z.null(), z.undefined()])).optional()
+});
+
+const SyncConnectorBodySchema = z.object({
+  mode: z.enum(['incremental', 'full']).default('incremental'),
+  config: z.record(z.unknown()).optional(),
+  settings: z.record(z.unknown()).optional()
+});
+
+const ImportFileItemSchema = z
+  .object({
+    name: z.string().trim().min(1).max(260).optional(),
+    filename: z.string().trim().min(1).max(260).optional(),
+    contentBase64: z.string().optional(),
+    contentText: z.string().optional()
+  })
+  .refine(
+    (item) => Boolean(item.name || item.filename),
+    'Each imported file must provide a non-empty "name" or "filename".'
+  )
+  .refine(
+    (item) => item.contentBase64 !== undefined || item.contentText !== undefined,
+    'Each imported file must provide either "contentBase64" or "contentText".'
+  );
+
+const ImportFilesBodySchema = z.object({
+  files: z.array(ImportFileItemSchema).min(1).max(100)
+});
+
+const ManualChatBodySchema = z.object({
+  title: z.string().max(240).optional(),
+  text: z.string().trim().min(1).max(200_000),
+  participants: z.array(z.string().min(1).max(120)).max(200).optional(),
+  occurredAt: z.string().max(64).optional(),
+  tags: z.array(z.string().min(1).max(64)).max(50).optional()
+});
+
+const DemoSeedBodySchema = z.object({
+  enableJarvisPack: z.boolean().optional(),
+  switchTheme: safeIdSchema.optional()
+});
+
+const CreateSessionBodySchema = z.object({
+  id: safeIdSchema.optional(),
+  title: z.string().max(120).optional(),
+  adapterId: CliAdapterIdSchema.default('codex'),
+  externalSessionId: z.string().max(200).optional()
+});
+
+const ChatStreamBodySchema = z
+  .object({
+    sessionId: safeIdSchema.optional(),
+    adapterId: CliAdapterIdSchema,
+    message: z.string().max(64_000).optional(),
+    prompt: z.string().max(64_000).optional(),
+    attachedContext: z.array(AttachedKbSnippetSchema).max(20).optional(),
+    model: z.string().trim().min(1).max(120).optional(),
+    customCommand: z.string().trim().min(1).max(1000).optional(),
+    customCommandTemplate: z.string().trim().min(1).max(1000).optional(),
+    systemPromptHint: z.string().max(4000).optional(),
+    timeoutMs: z.number().int().min(1000).max(600_000).optional()
+  })
+  .refine(
+    (body) => Boolean((body.message ?? body.prompt)?.trim()),
+    'Field "message" (non-empty string) is required.'
+  );
+
+const TriggerBriefingBodySchema = z.object({
+  force: z.boolean().optional()
+});
+
+const VALID_MCP_CLIENTS = new Set<string>(['all', ...MCP_CLIENTS]);
+
+async function getSafeKbStats(kb: KnowledgeBase): Promise<KbStats> {
+  return readKbStatsZeroPollution(kb);
+}
+
+function mergeSettingsAliases(
+  config?: Record<string, unknown>,
+  settings?: Record<string, unknown>
+): Record<string, unknown> | undefined {
+  if (!config && !settings) return undefined;
+  return { ...(settings ?? {}), ...(config ?? {}) };
+}
+
+export async function handleV2ApiRequest(
+  ctx: V2RouteContext,
+  req: IncomingMessage,
+  res: ServerResponse,
+  method: string,
+  pathname: string,
+  searchParams: URLSearchParams
+): Promise<boolean> {
+  // =========================================================================
+  // 1. Connectors Endpoints
+  // =========================================================================
+  if (method === 'GET' && pathname === '/api/connectors') {
+    const [connectors, healthSummary] = await Promise.all([
+      ctx.connectorManager.listConnectors(),
+      ctx.connectorManager.getHealthSummary()
+    ]);
+    sendJson(res, 200, {
+      ok: true,
+      connectors,
+      healthSummary
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/connectors/chat-stream/manual') {
+    const body = await readJsonBody(req);
+    const parsed = ManualChatBodySchema.safeParse(body);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+    const out = await ctx.connectorManager.ingestManualChat(
+      parsed.data,
+      ctx.ingestDocuments
+    );
+    const kbStats = await getSafeKbStats(ctx.kb);
+    const nowIso = new Date().toISOString();
+    ctx.broadcastEvent('connector-synced', {
+      connectorId: 'chat-stream',
+      mode: 'manual',
+      stats: {
+        fetched: 1,
+        added: out.result.added,
+        updated: out.result.updated,
+        skipped: out.result.skipped
+      },
+      timestamp: nowIso
+    });
+    ctx.broadcastEvent('kb-updated', {
+      reason: 'chat-stream-manual',
+      connectorId: 'chat-stream',
+      added: out.result.added,
+      updated: out.result.updated,
+      timestamp: nowIso
+    });
+    sendJson(res, 200, {
+      ok: true,
+      document: out.document,
+      result: out.result,
+      kbStats
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/connectors/chat-stream/webhook') {
+    const remoteAddress = ctx.resolveRemoteAddress
+      ? ctx.resolveRemoteAddress(req)
+      : req.socket?.remoteAddress;
+    if (!isLoopbackRemoteAddress(remoteAddress)) {
+      sendError(
+        res,
+        403,
+        'LOOPBACK_ONLY',
+        'Local chat-stream webhook only accepts loopback requests (127.0.0.1 / ::1).'
+      );
+      return true;
+    }
+
+    const body = await readJsonBody(req);
+    const rawHeader = req.headers['x-czero-webhook-token'];
+    const providedToken = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+
+    try {
+      const out = await ctx.connectorManager.ingestChatWebhook(
+        body,
+        ctx.ingestDocuments,
+        { providedToken }
+      );
+      const kbStats = await getSafeKbStats(ctx.kb);
+      const nowIso = new Date().toISOString();
+      ctx.broadcastEvent('connector-synced', {
+        connectorId: 'chat-stream',
+        mode: 'webhook',
+        stats: {
+          fetched: out.documents.length,
+          added: out.result.added,
+          updated: out.result.updated,
+          skipped: out.result.skipped
+        },
+        timestamp: nowIso
+      });
+      ctx.broadcastEvent('kb-updated', {
+        reason: 'chat-stream-webhook',
+        connectorId: 'chat-stream',
+        added: out.result.added,
+        updated: out.result.updated,
+        timestamp: nowIso
+      });
+      sendJson(res, 200, {
+        ok: true,
+        ingestedCount: out.documents.length,
+        result: out.result,
+        kbStats
+      });
+    } catch (err) {
+      if (err instanceof ConnectorValidationError) {
+        const isAuthOrDisabled =
+          err.message.includes('令牌') ||
+          err.message.includes('Token') ||
+          err.message.includes('禁用');
+        sendError(
+          res,
+          isAuthOrDisabled ? 403 : 400,
+          isAuthOrDisabled ? 'WEBHOOK_FORBIDDEN' : 'VALIDATION_ERROR',
+          err.message
+        );
+        return true;
+      }
+      throw err;
+    }
+    return true;
+  }
+
+  const connectorActionMatch = /^\/api\/connectors\/([^/]+)\/(config|test|sync|import)$/.exec(
+    pathname
+  );
+  if (connectorActionMatch) {
+    const rawId = connectorActionMatch[1];
+    const action = connectorActionMatch[2];
+    const idCheck = safeIdSchema.safeParse(rawId);
+    if (!idCheck.success) {
+      sendError(res, 400, 'INVALID_CONNECTOR_ID', `Invalid connector ID "${rawId}".`);
+      return true;
+    }
+    const connectorId = idCheck.data;
+
+    if (action === 'config' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const parsed = SaveConnectorConfigBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+          issues: parsed.error.issues
+        });
+        return true;
+      }
+      const connector = await ctx.connectorManager.saveConnectorConfig(connectorId, {
+        settings: mergeSettingsAliases(parsed.data.config, parsed.data.settings),
+        secrets: parsed.data.secrets,
+        enabled: parsed.data.enabled,
+        intervalMinutes: parsed.data.intervalMinutes
+      });
+      const healthSummary = await ctx.connectorManager.getHealthSummary();
+      ctx.broadcastEvent('connector-updated', {
+        connectorId,
+        enabled: connector.enabled,
+        configured: connector.configured,
+        timestamp: new Date().toISOString()
+      });
+      sendJson(res, 200, {
+        ok: true,
+        connector,
+        healthSummary
+      });
+      return true;
+    }
+
+    if (action === 'config' && method === 'DELETE') {
+      const manifest = await ctx.connectorManager.getManifest(connectorId);
+      if (!manifest) {
+        throw new ConnectorNotFoundError(connectorId);
+      }
+      const deleteCursor = searchParams.get('deleteCursor') === 'true';
+      await ctx.connectorManager.deleteConnectorConfig(connectorId, {
+        deleteSecrets: true,
+        deleteCursor
+      });
+      const [connector, healthSummary] = await Promise.all([
+        ctx.connectorManager.getConnector(connectorId),
+        ctx.connectorManager.getHealthSummary()
+      ]);
+      ctx.broadcastEvent('connector-updated', {
+        connectorId,
+        deleted: true,
+        timestamp: new Date().toISOString()
+      });
+      sendJson(res, 200, {
+        ok: true,
+        connectorId,
+        connector,
+        healthSummary
+      });
+      return true;
+    }
+
+    if (action === 'test' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const parsed = TestConnectorBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+          issues: parsed.error.issues
+        });
+        return true;
+      }
+      const overrideSettings = mergeSettingsAliases(parsed.data.config, parsed.data.settings);
+      const result = await ctx.connectorManager.testConnector(
+        connectorId,
+        overrideSettings || parsed.data.secrets
+          ? {
+              settings: overrideSettings,
+              secrets: parsed.data.secrets
+            }
+          : undefined
+      );
+      sendJson(res, 200, {
+        ok: result.ok,
+        connectorId,
+        summary: result.summary,
+        ...(result.hint !== undefined ? { hint: result.hint } : {}),
+        ...(result.details !== undefined ? { details: result.details } : {}),
+        result
+      });
+      return true;
+    }
+
+    if (action === 'sync' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const parsed = SyncConnectorBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+          issues: parsed.error.issues
+        });
+        return true;
+      }
+      const runResult = await ctx.connectorManager.syncConnector(connectorId, {
+        mode: parsed.data.mode,
+        ingestDocuments: ctx.ingestDocuments,
+        settingsOverride: mergeSettingsAliases(parsed.data.config, parsed.data.settings)
+      });
+      const [connector, kbStats] = await Promise.all([
+        ctx.connectorManager.getConnector(connectorId),
+        getSafeKbStats(ctx.kb)
+      ]);
+      const nowIso = new Date().toISOString();
+      ctx.broadcastEvent('connector-synced', {
+        connectorId,
+        ok: runResult.ok,
+        mode: runResult.mode,
+        stats: runResult.stats,
+        syncedAt: runResult.syncedAt,
+        summary: runResult.summary,
+        timestamp: nowIso
+      });
+      if (runResult.stats.added > 0 || runResult.stats.updated > 0) {
+        ctx.broadcastEvent('kb-updated', {
+          reason: 'connector-sync',
+          connectorId,
+          added: runResult.stats.added,
+          updated: runResult.stats.updated,
+          timestamp: nowIso
+        });
+      }
+      sendJson(res, 200, {
+        ...runResult,
+        connector,
+        kbStats
+      });
+      return true;
+    }
+
+    if (action === 'import' && method === 'POST') {
+      const body = await readJsonBody(req, MAX_IMPORT_BODY_BYTES);
+      const parsed = ImportFilesBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+          issues: parsed.error.issues
+        });
+        return true;
+      }
+
+      const filePayloads: ImportedFilePayload[] = parsed.data.files.map((item) => {
+        const filename = (item.name ?? item.filename)!;
+        const content =
+          item.contentBase64 !== undefined
+            ? Buffer.from(item.contentBase64, 'base64')
+            : item.contentText!;
+        return { filename, content };
+      });
+
+      const out = await ctx.connectorManager.importFiles(
+        connectorId,
+        filePayloads,
+        ctx.ingestDocuments
+      );
+      const kbStats = await getSafeKbStats(ctx.kb);
+      const nowIso = new Date().toISOString();
+      ctx.broadcastEvent('connector-synced', {
+        connectorId,
+        mode: 'import',
+        stats: {
+          fetched: out.documents.length,
+          added: out.result.added,
+          updated: out.result.updated,
+          skipped: out.result.skipped
+        },
+        timestamp: nowIso
+      });
+      ctx.broadcastEvent('kb-updated', {
+        reason: 'connector-import',
+        connectorId,
+        added: out.result.added,
+        updated: out.result.updated,
+        timestamp: nowIso
+      });
+      sendJson(res, 200, {
+        ok: true,
+        connectorId,
+        importedCount: out.documents.length,
+        result: out.result,
+        documents: out.documents.map((d) => ({
+          externalId: d.externalId,
+          title: d.title,
+          sourceType: d.sourceType,
+          occurredAt: d.occurredAt,
+          tags: d.tags ?? []
+        })),
+        kbStats
+      });
+      return true;
+    }
+  }
+
+  // =========================================================================
+  // 2. Demo Sandbox Seeding
+  // =========================================================================
+  if (method === 'POST' && pathname === '/api/demo/seed') {
+    const body = await readJsonBody(req);
+    const parsed = DemoSeedBodySchema.safeParse(body);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+
+    const seeded = await ctx.connectorManager.seedDemoData(ctx.ingestDocuments);
+    let jarvisPackEnabled = false;
+
+    if (parsed.data.enableJarvisPack) {
+      await seedSpaceFromExampleIfNeeded(ctx.repoRoot, ctx.spaceDir);
+      await applyLayoutUpdate(ctx.repoRoot, ctx.spaceDir, {
+        enablePacks: ['core-jarvis'],
+        ...(parsed.data.switchTheme ? { activeTheme: parsed.data.switchTheme } : {})
+      });
+      jarvisPackEnabled = true;
+      ctx.broadcastWorkbenchUpdate('demo-seed', 'layout.json');
+    }
+
+    const kbStats = await getSafeKbStats(ctx.kb);
+    ctx.broadcastEvent('kb-updated', {
+      reason: 'demo-seed',
+      seededCount: seeded.seededCount,
+      added: seeded.result.added,
+      updated: seeded.result.updated,
+      timestamp: new Date().toISOString()
+    });
+    sendJson(res, 200, {
+      ok: true,
+      seededCount: seeded.seededCount,
+      connectorsCovered: seeded.connectorsCovered,
+      result: seeded.result,
+      jarvisPackEnabled,
+      kbStats
+    });
+    return true;
+  }
+
+  // =========================================================================
+  // 3. Knowledge Base Endpoints
+  // =========================================================================
+  if (method === 'GET' && pathname === '/api/kb/stats') {
+    const stats = await getSafeKbStats(ctx.kb);
+    sendJson(res, 200, {
+      ok: true,
+      ...stats,
+      stats
+    });
+    return true;
+  }
+
+  if ((method === 'GET' || method === 'POST') && pathname === '/api/kb/search') {
+    let rawQuery: Record<string, unknown>;
+    if (method === 'GET') {
+      const qVal = searchParams.get('query') ?? searchParams.get('q') ?? '';
+      const connectorIds = parseListQueryParam(searchParams, 'connectorIds', 'connectorId');
+      const sourceTypes = parseListQueryParam(searchParams, 'sourceTypes', 'sourceType');
+      const tags = parseListQueryParam(searchParams, 'tags', 'tag');
+      const author = searchParams.get('author') ?? undefined;
+      const dateFrom = searchParams.get('dateFrom') ?? undefined;
+      const dateTo = searchParams.get('dateTo') ?? undefined;
+      const tagMatch = searchParams.get('tagMatch') ?? undefined;
+      const limit = parseOptionalIntQueryParam(searchParams, 'limit');
+      const offset = parseOptionalIntQueryParam(searchParams, 'offset');
+      const maxChunksPerDoc = parseOptionalIntQueryParam(searchParams, 'maxChunksPerDoc');
+
+      rawQuery = {
+        query: qVal,
+        ...(connectorIds ? { connectorIds } : {}),
+        ...(sourceTypes ? { sourceTypes } : {}),
+        ...(author ? { author } : {}),
+        ...(dateFrom ? { dateFrom } : {}),
+        ...(dateTo ? { dateTo } : {}),
+        ...(tags ? { tags } : {}),
+        ...(tagMatch ? { tagMatch } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+        ...(offset !== undefined ? { offset } : {}),
+        ...(maxChunksPerDoc !== undefined ? { maxChunksPerDoc } : {})
+      };
+    } else {
+      const body = await readJsonBody(req);
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'Search body must be a JSON object.');
+        return true;
+      }
+      const obj = body as Record<string, unknown>;
+      rawQuery = {
+        ...obj,
+        query: obj.query ?? obj.q ?? ''
+      };
+    }
+
+    if (Array.isArray(rawQuery.connectorIds)) {
+      for (const cid of rawQuery.connectorIds) {
+        assertSafeKbId(typeof cid === 'string' ? cid : String(cid), 'connectorId');
+      }
+    }
+
+    const parsed = KbSearchQuerySchema.safeParse(rawQuery);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+
+    if (!fsSync.existsSync(ctx.kb.dbPath)) {
+      sendJson(res, 200, {
+        ok: true,
+        query: parsed.data.query,
+        total: 0,
+        tookMs: 0,
+        hits: []
+      });
+      return true;
+    }
+
+    const result = await ctx.kb.search(parsed.data);
+    sendJson(res, 200, {
+      ok: true,
+      ...result
+    });
+    return true;
+  }
+
+  const kbDocMatch = /^\/api\/kb\/docs\/([^/]+)$/.exec(pathname);
+  if (method === 'GET' && kbDocMatch) {
+    const rawDocId = kbDocMatch[1];
+    const idCheck = safeIdSchema.safeParse(rawDocId);
+    if (!idCheck.success) {
+      sendError(res, 400, 'INVALID_DOC_ID', `Invalid document ID "${rawDocId}".`);
+      return true;
+    }
+    const chunkStart = parseOptionalIntQueryParam(searchParams, 'chunkStart');
+    const chunkEnd = parseOptionalIntQueryParam(searchParams, 'chunkEnd');
+    const includeContentParam = searchParams.get('includeContent');
+    const includeContent = includeContentParam === null ? true : includeContentParam !== 'false';
+
+    const chunkRange =
+      chunkStart !== undefined && chunkEnd !== undefined
+        ? { start: Math.max(0, chunkStart), end: Math.max(0, chunkEnd) }
+        : undefined;
+
+    if (!fsSync.existsSync(ctx.kb.dbPath)) {
+      sendError(res, 404, 'DOC_NOT_FOUND', `Document "${idCheck.data}" not found.`);
+      return true;
+    }
+
+    const detail = await ctx.kb.getDocument(idCheck.data, {
+      chunkRange,
+      includeContent
+    });
+    if (!detail) {
+      sendError(res, 404, 'DOC_NOT_FOUND', `Document "${idCheck.data}" not found.`);
+      return true;
+    }
+
+    sendJson(res, 200, {
+      ok: true,
+      ...detail
+    });
+    return true;
+  }
+
+  if (method === 'GET' && pathname === '/api/kb/recent') {
+    const connectorIds = parseListQueryParam(searchParams, 'connectorIds', 'connectorId');
+    const sourceTypes = parseListQueryParam(searchParams, 'sourceTypes', 'sourceType');
+    const limit = parseOptionalIntQueryParam(searchParams, 'limit');
+    const offset = parseOptionalIntQueryParam(searchParams, 'offset');
+
+    if (connectorIds) {
+      for (const cid of connectorIds) {
+        assertSafeKbId(cid, 'connectorId');
+      }
+    }
+
+    const parsed = ListRecentDocumentsOptionsSchema.safeParse({
+      ...(connectorIds ? { connectorIds } : {}),
+      ...(sourceTypes ? { sourceTypes } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(offset !== undefined ? { offset } : {})
+    });
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+
+    if (!fsSync.existsSync(ctx.kb.dbPath)) {
+      sendJson(res, 200, {
+        ok: true,
+        documents: [],
+        total: 0
+      });
+      return true;
+    }
+
+    const documents = await ctx.kb.listRecentDocuments(parsed.data);
+    sendJson(res, 200, {
+      ok: true,
+      documents,
+      total: documents.length
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/kb/reindex') {
+    const result = await ctx.kb.reindexFromSources();
+    const stats = await getSafeKbStats(ctx.kb);
+    ctx.broadcastEvent('kb-updated', {
+      reason: 'reindex',
+      indexedDocuments: result.indexedDocuments,
+      indexedChunks: result.indexedChunks,
+      timestamp: new Date().toISOString()
+    });
+    sendJson(res, 200, {
+      ok: true,
+      ...result,
+      stats
+    });
+    return true;
+  }
+
+  // =========================================================================
+  // 4. Local CLI Chat & Sessions Endpoints
+  // =========================================================================
+  if (method === 'GET' && pathname === '/api/chat/clis') {
+    const customCommand = searchParams.get('customCommand') ?? undefined;
+    const report = await detectLocalClis({
+      repoRoot: ctx.repoRoot,
+      spaceDir: ctx.spaceDir,
+      customCommandTemplate: customCommand
+    });
+    sendJson(res, 200, {
+      ok: true,
+      ...report
+    });
+    return true;
+  }
+
+  if (method === 'GET' && pathname === '/api/chat/sessions') {
+    const sessions = await listChatSessions(ctx.spaceDir);
+    sendJson(res, 200, {
+      ok: true,
+      sessions
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/chat/sessions') {
+    const body = await readJsonBody(req);
+    const parsed = CreateSessionBodySchema.safeParse(body);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+    const session = await createChatSession(ctx.spaceDir, parsed.data);
+    sendJson(res, 200, {
+      ok: true,
+      session
+    });
+    return true;
+  }
+
+  const chatSessionMatch = /^\/api\/chat\/sessions\/([^/]+)$/.exec(pathname);
+  if (chatSessionMatch) {
+    const rawId = chatSessionMatch[1];
+    const idCheck = safeIdSchema.safeParse(rawId);
+    if (!idCheck.success) {
+      sendError(res, 400, 'INVALID_SESSION_ID', `Invalid session ID "${rawId}".`);
+      return true;
+    }
+    const sessionId = idCheck.data;
+
+    if (method === 'GET') {
+      const session = await getChatSession(ctx.spaceDir, sessionId);
+      if (!session) {
+        sendError(res, 404, 'SESSION_NOT_FOUND', `Chat session "${sessionId}" not found.`);
+        return true;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        session
+      });
+      return true;
+    }
+
+    if (method === 'DELETE') {
+      const deleted = await deleteChatSession(ctx.spaceDir, sessionId);
+      if (!deleted) {
+        sendError(res, 404, 'SESSION_NOT_FOUND', `Chat session "${sessionId}" not found.`);
+        return true;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        deleted: true,
+        sessionId
+      });
+      return true;
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/chat/stream') {
+    const body = await readJsonBody(req);
+    const parsed = ChatStreamBodySchema.safeParse(body);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+
+    const message = (parsed.data.message ?? parsed.data.prompt)!.trim();
+    const customCommandTemplate =
+      parsed.data.customCommand ?? parsed.data.customCommandTemplate;
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    res.flushHeaders?.();
+    res.write(': stream-open\n\n');
+
+    const abortController = new AbortController();
+    ctx.activeChatAborts.add(abortController);
+    let streamFinished = false;
+
+    const handleDisconnect = () => {
+      if (!streamFinished && !res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    req.on('aborted', handleDisconnect);
+    res.on('close', handleDisconnect);
+
+    try {
+      await runCliChatTurn({
+        adapterId: parsed.data.adapterId,
+        prompt: message,
+        spaceDir: ctx.spaceDir,
+        repoRoot: ctx.repoRoot,
+        sessionId: parsed.data.sessionId,
+        attachedContext: parsed.data.attachedContext,
+        model: parsed.data.model,
+        customCommandTemplate,
+        systemPromptHint: parsed.data.systemPromptHint,
+        timeoutMs: parsed.data.timeoutMs,
+        signal: abortController.signal,
+        persistSession: true,
+        onEvent: (evt) => {
+          if (!res.writableEnded) {
+            res.write(`event: agent-event\ndata: ${JSON.stringify(evt)}\n\n`);
+          }
+        }
+      });
+    } finally {
+      streamFinished = true;
+      ctx.activeChatAborts.delete(abortController);
+      req.off('aborted', handleDisconnect);
+      res.off('close', handleDisconnect);
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+    return true;
+  }
+
+  // =========================================================================
+  // 5. Tiered Scheduler Endpoints
+  // =========================================================================
+  if (method === 'GET' && pathname === '/api/scheduler/state') {
+    const state = await ctx.scheduler.getState();
+    sendJson(res, 200, {
+      ok: true,
+      state,
+      running: ctx.scheduler.isRunning(),
+      briefingInFlight: ctx.scheduler.isBriefingInFlight()
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/scheduler/autopilot') {
+    const body = await readJsonBody(req);
+    const parsed = AutopilotBriefingPatchSchema.safeParse(body);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+    const autopilot = await ctx.scheduler.updateAutopilotConfig(parsed.data);
+    const state = await ctx.scheduler.getState();
+    sendJson(res, 200, {
+      ok: true,
+      autopilot,
+      state
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/scheduler/briefing') {
+    const body = await readJsonBody(req);
+    const parsed = TriggerBriefingBodySchema.safeParse(body);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+    const outcome = await ctx.scheduler.triggerBriefingNow({
+      force: parsed.data.force === true,
+      trigger: 'manual'
+    });
+    const state = await ctx.scheduler.getState();
+    sendJson(res, 200, {
+      ok: outcome.status !== 'error',
+      outcome,
+      state
+    });
+    return true;
+  }
+
+  // =========================================================================
+  // 6. MCP Configs & Diagnostics Endpoints
+  // =========================================================================
+  if (method === 'GET' && pathname === '/api/mcp-configs') {
+    const requestedClient = searchParams.get('client') ?? 'all';
+    if (!VALID_MCP_CLIENTS.has(requestedClient)) {
+      sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        `Unsupported MCP client "${requestedClient}". Expected one of: ${Array.from(VALID_MCP_CLIENTS).join(', ')}.`
+      );
+      return true;
+    }
+    const configs = getStructuredMcpConfigs({
+      client: requestedClient as McpClient,
+      spaceDir: ctx.spaceDir,
+      repoRoot: ctx.repoRoot
+    });
+    sendJson(res, 200, {
+      ok: true,
+      ...configs
+    });
+    return true;
+  }
+
+  if (method === 'GET' && pathname === '/api/doctor') {
+    const report = await runDoctor({
+      repoRoot: ctx.repoRoot,
+      spaceDir: ctx.spaceDir,
+      port: ctx.getPort()
+    });
+    sendJson(res, 200, {
+      ...report
+    });
+    return true;
+  }
+
+  return false;
+}
+
+export { emptyKbStats };

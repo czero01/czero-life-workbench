@@ -1,0 +1,15 @@
+node_modules/
+dist/
+my-space/
+packs/installed/*
+!packs/installed/.gitkeep
+themes/installed/*
+!themes/installed/.gitkeep
+connectors/installed/*
+!connectors/installed/.gitkeep
+!connectors/installed/README.md
+.DS_Store
+*.log
+.env
+.env.*
+coverage/

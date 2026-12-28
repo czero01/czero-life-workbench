@@ -1,0 +1,39 @@
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    projects: [
+      {
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: [
+            'tests/schema.test.ts',
+            'tests/migrator.test.ts',
+            'tests/mcp-server.test.ts',
+            'tests/server.test.ts',
+            'tests/concurrency-regression.test.ts',
+            'tests/kb.test.ts',
+            'tests/connectors.test.ts',
+            'tests/agent-bridge.test.ts',
+            'tests/scheduler.test.ts',
+            'tests/setup-doctor.test.ts',
+            'tests/v2-integration.test.ts'
+          ]
+        }
+      },
+      {
+        test: {
+          name: 'jsdom',
+          environment: 'jsdom',
+          include: [
+            'tests/molds-themes.test.ts',
+            'tests/e2e-workbench.test.ts',
+            'tests/v2-ui.test.tsx',
+            'tests/voice.test.ts'
+          ]
+        }
+      }
+    ]
+  }
+});

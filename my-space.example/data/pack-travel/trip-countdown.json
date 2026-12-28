@@ -1,0 +1,21 @@
+{
+  "title": "下一次出发倒计时",
+  "events": [
+    {
+      "id": "sunset-hike",
+      "label": "周六西山森林日落轻徒步",
+      "targetDate": "2026-12-19",
+      "severity": "warning",
+      "category": "周末徒步",
+      "note": "下午 14:30 出发，带保温杯与防风冲锋衣"
+    },
+    {
+      "id": "newyear-trip",
+      "label": "元旦邻省温泉高铁 2 日游",
+      "targetDate": "2027-01-01",
+      "severity": "info",
+      "category": "短途高铁",
+      "note": "提前确认民宿可延迟退房 & 预约猫咪上门喂养"
+    }
+  ]
+}

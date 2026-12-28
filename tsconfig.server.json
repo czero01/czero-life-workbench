@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": "dist/server",
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "include": [
+    "core/schema/**/*.ts",
+    "core/migrator/**/*.ts",
+    "core/kb/**/*.ts",
+    "core/connectors/**/*.ts",
+    "core/agent-bridge/**/*.ts",
+    "core/scheduler/**/*.ts",
+    "core/mcp-server/**/*.ts",
+    "core/server/**/*.ts",
+    "connectors/**/*.ts",
+    "scripts/**/*.ts"
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "schemaVersion": "1.1.0",
+  "activeTheme": "czero-editorial",
+  "colorMode": "light",
+  "enabledPacks": [
+    "core-focus",
+    "core-inbox",
+    "core-review",
+    "pack-fitness",
+    "pack-chef",
+    "pack-learning",
+    "pack-finance",
+    "pack-pet",
+    "pack-travel"
+  ],
+  "bentoCards": [
+    {
+      "packId": "core-focus",
+      "cardId": "today-top3",
+      "size": "2x1",
+      "order": 0,
+      "hidden": false
+    },
+    {
+      "packId": "core-inbox",
+      "cardId": "quick-inbox",
+      "size": "1x1",
+      "order": 1,
+      "hidden": false
+    },
+    {
+      "packId": "pack-finance",
+      "cardId": "wishlist-saving",
+      "size": "1x1",
+      "order": 2,
+      "hidden": false
+    },
+    {
+      "packId": "pack-chef",
+      "cardId": "tonight-recipe",
+      "size": "2x2",
+      "order": 3,
+      "hidden": false
+    },
+    {
+      "packId": "pack-fitness",
+      "cardId": "weight-trend",
+      "size": "2x1",
+      "order": 4,
+      "hidden": false
+    },
+    {
+      "packId": "pack-fitness",
+      "cardId": "workout-streak",
+      "size": "1x1",
+      "order": 5,
+      "hidden": false
+    },
+    {
+      "packId": "pack-pet",
+      "cardId": "pet-countdowns",
+      "size": "1x1",
+      "order": 6,
+      "hidden": false
+    },
+    {
+      "packId": "core-review",
+      "cardId": "activity-heatmap",
+      "size": "2x1",
+      "order": 7,
+      "hidden": false
+    },
+    {
+      "packId": "pack-learning",
+      "cardId": "media-shelf",
+      "size": "2x1",
+      "order": 8,
+      "hidden": false
+    },
+    {
+      "packId": "pack-chef",
+      "cardId": "grocery-list",
+      "size": "1x1",
+      "order": 9,
+      "hidden": false
+    },
+    {
+      "packId": "pack-travel",
+      "cardId": "trip-countdown",
+      "size": "1x1",
+      "order": 10,
+      "hidden": false
+    }
+  ],
+  "packOverrides": {},
+  "updatedAt": "2026-12-17T09:00:00.000Z"
+}

@@ -1,0 +1,14 @@
+{
+  "title": "心愿单攒钱蓄力条",
+  "label": "富士 XF35mm F1.4 镜头基金",
+  "current": 2860,
+  "target": 3800,
+  "unit": "元",
+  "variant": "bar",
+  "milestones": [
+    { "label": "首笔存下 ¥1000", "value": 1000, "reached": true },
+    { "label": "突破 70%", "value": 2660, "reached": true },
+    { "label": "拔草上车", "value": 3800, "reached": false }
+  ],
+  "caption": "本周自己做饭省下 ¥140，已划入镜头小金库。"
+}

@@ -1,0 +1,239 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { redactSecretsFromText } from '../../core/connectors/secrets.js';
+import type {
+  ConnectorAdapter,
+  ConnectorSyncContext,
+  ConnectorSyncOutput,
+  ConnectorTestResult,
+  IngestedDocument
+} from '../../core/connectors/types.js';
+import { decodeBufferSmart } from '../local-docs/parsers.js';
+import { parseBillCsvBuffer } from './bills-parser.js';
+import { calendarEventsToDocuments, parseIcsCalendar } from './ics-parser.js';
+
+function resolveImportDir(settings: Record<string, unknown>, spaceDir: string): string {
+  const raw = typeof settings.importDir === 'string' ? settings.importDir.trim() : '';
+  if (!raw) return path.join(spaceDir, 'inbox', 'calendar-bills');
+  if (raw === '~') return os.homedir();
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(os.homedir(), raw.slice(2));
+  return path.resolve(raw);
+}
+
+function parseUrls(value: unknown): string[] {
+  const list = Array.isArray(value)
+    ? value.map((v) => String(v).trim())
+    : typeof value === 'string'
+      ? value.split(/\r?\n/).map((s) => s.trim())
+      : [];
+  return list.filter((u) => /^https?:\/\//i.test(u));
+}
+
+export function parseCalendarOrBillFile(
+  filename: string,
+  buffer: Buffer,
+  options?: { emitPerTransaction?: boolean }
+): IngestedDocument[] {
+  const ext = path.extname(filename).toLowerCase();
+  if (ext === '.ics' || ext === '.ical') {
+    const icsText = decodeBufferSmart(buffer);
+    const { calendarName, events } = parseIcsCalendar(icsText);
+    return calendarEventsToDocuments(calendarName, events, filename);
+  }
+  if (ext === '.csv') {
+    const parsed = parseBillCsvBuffer(filename, buffer, {
+      emitPerTransaction: options?.emitPerTransaction
+    });
+    return parsed.documents;
+  }
+  return [];
+}
+
+async function fetchRemoteIcs(
+  url: string,
+  authHeader?: string,
+  fetchFn: typeof fetch = globalThis.fetch
+): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const headers: Record<string, string> = {
+      'User-Agent': 'C-Zero-LifeOS-Calendar/2.0',
+      Accept: 'text/calendar, text/plain, */*'
+    };
+    if (authHeader) headers.Authorization = authHeader;
+
+    const res = await fetchFn(url, { method: 'GET', headers, signal: controller.signal });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    }
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const calendarBillsAdapter: ConnectorAdapter = {
+  id: 'calendar-bills',
+
+  async testConnection(
+    settings: Record<string, unknown>,
+    secrets: Record<string, string>,
+    context: { spaceDir: string }
+  ): Promise<ConnectorTestResult> {
+    const importDir = resolveImportDir(settings, context.spaceDir);
+    await fs.mkdir(importDir, { recursive: true });
+    const entries = await fs.readdir(importDir, { withFileTypes: true });
+    const localFiles = entries.filter(
+      (e) => e.isFile() && /\.(ics|ical|csv)$/i.test(e.name) && !e.name.startsWith('.')
+    );
+
+    const icsUrls = parseUrls(settings.icsUrls);
+    const caldavUrl =
+      typeof settings.caldavUrl === 'string' && /^https?:\/\//i.test(settings.caldavUrl.trim())
+        ? settings.caldavUrl.trim()
+        : undefined;
+
+    let remoteEvents = 0;
+    const remoteErrors: string[] = [];
+
+    for (const url of icsUrls.slice(0, 3)) {
+      try {
+        const text = await fetchRemoteIcs(url);
+        const parsed = parseIcsCalendar(text);
+        remoteEvents += parsed.events.length;
+      } catch (err) {
+        remoteErrors.push(redactSecretsFromText(err instanceof Error ? err.message : String(err), secrets));
+      }
+    }
+
+    if (caldavUrl) {
+      try {
+        const user = typeof settings.caldavUsername === 'string' ? settings.caldavUsername.trim() : '';
+        const pass = secrets.caldavPassword ?? '';
+        const auth = user && pass ? `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}` : undefined;
+        const text = await fetchRemoteIcs(caldavUrl, auth);
+        if (text.includes('BEGIN:VCALENDAR')) {
+          remoteEvents += parseIcsCalendar(text).events.length;
+        }
+      } catch (err) {
+        remoteErrors.push(redactSecretsFromText(err instanceof Error ? err.message : String(err), secrets));
+      }
+    }
+
+    if (localFiles.length === 0 && icsUrls.length > 0 && remoteErrors.length === icsUrls.length) {
+      return {
+        ok: false,
+        summary: `远程 ICS 订阅访问失败：${remoteErrors[0]}`,
+        hint: '请检查只读 ICS 链接是否正确，或直接把 .ics / 账单 .csv 放入本地导入目录。'
+      };
+    }
+
+    return {
+      ok: true,
+      summary: `日历与账单通道就绪！本地目录 (${importDir}) 检测到 ${localFiles.length} 个文件${icsUrls.length > 0 ? `，远程日历预览 ${remoteEvents} 条日程` : ''}。`,
+      details: {
+        importDir,
+        localFileCount: localFiles.length,
+        remoteUrlCount: icsUrls.length,
+        remoteEvents,
+        remoteErrors
+      }
+    };
+  },
+
+  async sync(
+    settings: Record<string, unknown>,
+    secrets: Record<string, string>,
+    cursor: Record<string, unknown>,
+    context: ConnectorSyncContext
+  ): Promise<ConnectorSyncOutput> {
+    const importDir = resolveImportDir(settings, context.spaceDir);
+    const emitPerTransaction = settings.emitPerTransaction !== false;
+    await fs.mkdir(importDir, { recursive: true });
+
+    const prevFiles =
+      context.mode === 'full' || !cursor.files || typeof cursor.files !== 'object'
+        ? {}
+        : { ...(cursor.files as Record<string, { mtimeMs: number; sha256: string }>) };
+    const nextFiles: Record<string, { mtimeMs: number; sha256: string }> = { ...prevFiles };
+
+    const documents: IngestedDocument[] = [];
+    let fetchedCount = 0;
+
+    // 1. Local .ics and WeChat/Alipay .csv files
+    const entries = await fs.readdir(importDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || entry.name.startsWith('.')) continue;
+      if (!/\.(ics|ical|csv)$/i.test(entry.name)) continue;
+
+      const fullPath = path.join(importDir, entry.name);
+      const stat = await fs.stat(fullPath);
+      const mtimeMs = Math.floor(stat.mtimeMs);
+      const prev = prevFiles[fullPath];
+      if (context.mode === 'incremental' && prev && prev.mtimeMs === mtimeMs) {
+        continue;
+      }
+
+      const buf = await fs.readFile(fullPath);
+      const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+      if (context.mode === 'incremental' && prev && prev.sha256 === sha256) {
+        nextFiles[fullPath] = { mtimeMs, sha256 };
+        continue;
+      }
+
+      const docs = parseCalendarOrBillFile(entry.name, buf, { emitPerTransaction });
+      documents.push(...docs);
+      fetchedCount += docs.length;
+      nextFiles[fullPath] = { mtimeMs, sha256 };
+    }
+
+    // 2. Remote ICS URLs
+    const icsUrls = parseUrls(settings.icsUrls);
+    for (const url of icsUrls) {
+      try {
+        const text = await fetchRemoteIcs(url);
+        const { calendarName, events } = parseIcsCalendar(text);
+        const docs = calendarEventsToDocuments(calendarName, events, url);
+        documents.push(...docs);
+        fetchedCount += docs.length;
+      } catch {
+        // Non-fatal per feed
+      }
+    }
+
+    // 3. Optional CalDAV read-only URL
+    const caldavUrl =
+      typeof settings.caldavUrl === 'string' && /^https?:\/\//i.test(settings.caldavUrl.trim())
+        ? settings.caldavUrl.trim()
+        : undefined;
+    if (caldavUrl) {
+      try {
+        const user = typeof settings.caldavUsername === 'string' ? settings.caldavUsername.trim() : '';
+        const pass = secrets.caldavPassword ?? '';
+        const auth = user && pass ? `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}` : undefined;
+        const text = await fetchRemoteIcs(caldavUrl, auth);
+        if (text.includes('BEGIN:VCALENDAR')) {
+          const { calendarName, events } = parseIcsCalendar(text);
+          const docs = calendarEventsToDocuments(calendarName, events, caldavUrl);
+          documents.push(...docs);
+          fetchedCount += docs.length;
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return {
+      documents,
+      nextCursor: { files: nextFiles },
+      fetchedCount,
+      summary: `日历与账单同步完成：生成 ${documents.length} 篇日程/账单文档`
+    };
+  }
+};
+
+export * from './ics-parser.js';
+export * from './bills-parser.js';

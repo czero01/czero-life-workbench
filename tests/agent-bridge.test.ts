@@ -1,0 +1,709 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  CZERO_WORKBENCH_MCP_TOOLS,
+  appendChatMessages,
+  buildCliInvocation,
+  buildEffectivePrompt,
+  createChatSession,
+  createStreamParseState,
+  deleteChatSession,
+  detectLocalClis,
+  getChatSession,
+  listChatSessions,
+  parseCliStdoutLine,
+  runCliChatTurn,
+  tokenizeCommandTemplate,
+  type AgentStreamEvent
+} from '../core/agent-bridge/index.js';
+import {
+  MarkdownNotePayloadSchema,
+  PackManifestSchema,
+  SecurityError,
+  ThemeManifestSchema,
+  parseMarkdownNoteFile,
+  resolveRepoRoot,
+  validateMoldPayload
+} from '../core/schema/index.js';
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function writeExecutableScript(
+  dir: string,
+  name: string,
+  nodeScriptBody: string
+): Promise<string> {
+  const scriptPath = path.join(dir, name);
+  const content = `#!${process.execPath}\n${nodeScriptBody}\n`;
+  await fs.writeFile(scriptPath, content, { encoding: 'utf-8', mode: 0o755 });
+  return scriptPath;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('core/agent-bridge command tokenization & prompt builder', () => {
+  it('safely tokenizes custom command templates without shell splitting or injection', () => {
+    const dangerousPrompt = '查询合同; rm -rf /; $(whoami) `id` "quoted"';
+    const tokens = tokenizeCommandTemplate(
+      'my-cli run --mcp "{{mcpConfigPath}}" --prompt={{prompt}} --tag "daily brief"',
+      {
+        prompt: dangerousPrompt,
+        mcpConfigPath: '/tmp/my dir/mcp.json'
+      }
+    );
+
+    expect(tokens).toEqual([
+      'my-cli',
+      'run',
+      '--mcp',
+      '/tmp/my dir/mcp.json',
+      `--prompt=${dangerousPrompt}`,
+      '--tag',
+      'daily brief'
+    ]);
+  });
+
+  it('rejects empty or unterminated custom command templates', () => {
+    expect(() => tokenizeCommandTemplate('', {})).toThrow();
+    expect(() => tokenizeCommandTemplate('cli --prompt "unterminated', {})).toThrow();
+  });
+
+  it('injects attached KB snippets cleanly into effective prompt', () => {
+    const prompt = buildEffectivePrompt({
+      prompt: '帮我对比两版报价差异',
+      attachedContext: [
+        {
+          docId: 'doc-email-42',
+          title: '王总 Q4 合作报价单',
+          snippet: '标准版报价 4.8 万元，交付周期 3 周。',
+          sourceLabel: '网易 163 邮箱',
+          connectorId: 'email-imap',
+          occurredAt: '2026-12-26'
+        }
+      ]
+    });
+
+    expect(prompt).toContain('doc-email-42');
+    expect(prompt).toContain('王总 Q4 合作报价单');
+    expect(prompt).toContain('网易 163 邮箱');
+    expect(prompt).toContain('标准版报价 4.8 万元');
+    expect(prompt).toContain('帮我对比两版报价差异');
+  });
+
+  it('builds verified real CLI flags for codex, claude, opencode, and gemini', () => {
+    const repoRoot = '/repo/czero';
+    const spaceDir = '/repo/czero/my-space';
+    const mcpEntry = '/repo/czero/dist/server/core/mcp-server/index.js';
+
+    const codexNew = buildCliInvocation({
+      adapterId: 'codex',
+      binaryPath: '/usr/local/bin/codex',
+      effectivePrompt: 'hello',
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint: mcpEntry,
+      baseEnv: {}
+    });
+    expect(codexNew.args.slice(0, 4)).toEqual([
+      'exec',
+      '--json',
+      '--skip-git-repo-check',
+      '-C'
+    ]);
+    expect(codexNew.args).toContain('mcp_servers.czero_workbench.command="node"');
+    for (const toolName of CZERO_WORKBENCH_MCP_TOOLS) {
+      expect(codexNew.args).toContain(
+        `mcp_servers.czero_workbench.tools.${toolName}.approval_mode="approve"`
+      );
+    }
+    expect(codexNew.args.at(-1)).toBe('-');
+    expect(codexNew.stdinText).toBe('hello');
+
+    const codexResume = buildCliInvocation({
+      adapterId: 'codex',
+      binaryPath: '/usr/local/bin/codex',
+      effectivePrompt: 'follow up',
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint: mcpEntry,
+      externalSessionId: 'thread-abc',
+      baseEnv: {}
+    });
+    expect(codexResume.args.slice(0, 4)).toEqual([
+      'exec',
+      'resume',
+      '--json',
+      '--skip-git-repo-check'
+    ]);
+    expect(codexResume.args).toContain(
+      'mcp_servers.czero_workbench.tools.kb_search.approval_mode="approve"'
+    );
+    expect(codexResume.args.slice(-2)).toEqual(['thread-abc', '-']);
+
+    const opencodeRun = buildCliInvocation({
+      adapterId: 'opencode',
+      binaryPath: '/Users/xu/.opencode/bin/opencode',
+      effectivePrompt: 'check kb',
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint: mcpEntry,
+      externalSessionId: 'ses-123',
+      baseEnv: {}
+    });
+    expect(opencodeRun.args).toEqual([
+      '--standalone',
+      'run',
+      '--format',
+      'json',
+      '--auto',
+      '--session',
+      'ses-123',
+      'check kb'
+    ]);
+    const opencodeOverlay = JSON.parse(opencodeRun.env.OPENCODE_CONFIG_CONTENT);
+    expect(opencodeOverlay.mcp.servers['czero-workbench']).toEqual({
+      type: 'local',
+      command: ['node', mcpEntry],
+      environment: {
+        CZERO_SPACE_DIR: spaceDir
+      },
+      enabled: true
+    });
+
+    const claudeRun = buildCliInvocation({
+      adapterId: 'claude',
+      binaryPath: '/usr/local/bin/claude',
+      effectivePrompt: 'summarize',
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint: mcpEntry,
+      mcpConfigPath: '/tmp/mcp.json',
+      baseEnv: {}
+    });
+    expect(claudeRun.args).toEqual([
+      '-p',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--mcp-config',
+      '/tmp/mcp.json',
+      'summarize'
+    ]);
+  });
+});
+
+describe('core/agent-bridge streaming JSON parsers', () => {
+  it('parses Codex JSONL stream including MCP tool calls, KB citations, and deduplicated text', () => {
+    const state = createStreamParseState();
+    const lines = [
+      JSON.stringify({ type: 'thread.started', thread_id: 'th-99' }),
+      JSON.stringify({ type: 'turn.started' }),
+      JSON.stringify({
+        type: 'item.started',
+        item: {
+          id: 'call-1',
+          type: 'mcp_tool_call',
+          server: 'czero_workbench',
+          tool: 'kb_search',
+          arguments: { query: '报价' }
+        }
+      }),
+      JSON.stringify({
+        type: 'item.completed',
+        item: {
+          id: 'call-1',
+          type: 'mcp_tool_call',
+          server: 'czero_workbench',
+          tool: 'kb_search',
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  hits: [
+                    {
+                      docId: 'email-163-001',
+                      title: '项目二期报价确认',
+                      connectorId: 'email-imap',
+                      snippet: '总价 12.5 万元'
+                    }
+                  ]
+                })
+              }
+            ]
+          }
+        }
+      }),
+      JSON.stringify({ type: 'agent_message_delta', delta: '根据邮件记录，' }),
+      JSON.stringify({
+        type: 'item.completed',
+        item: {
+          id: 'msg-1',
+          type: 'agent_message',
+          text: '根据邮件记录，总价为 12.5 万元 [doc:email-163-001]。'
+        }
+      })
+    ];
+
+    const emitted: AgentStreamEvent[] = [];
+    for (const line of lines) {
+      emitted.push(...parseCliStdoutLine(line, 'codex', state));
+    }
+
+    expect(state.externalSessionId).toBe('th-99');
+    expect(emitted.some((e) => e.type === 'tool_call' && e.toolName === 'kb_search')).toBe(
+      true
+    );
+    expect(
+      emitted.some(
+        (e) => e.type === 'tool_result' && e.summary?.includes('检索命中 1 条')
+      )
+    ).toBe(true);
+    const citations = emitted.filter((e) => e.type === 'citation');
+    expect(citations).toHaveLength(1);
+    expect(citations[0].type === 'citation' && citations[0].citation.docId).toBe(
+      'email-163-001'
+    );
+    expect(state.streamedTextBuffer).toBe(
+      '根据邮件记录，总价为 12.5 万元 [doc:email-163-001]。'
+    );
+  });
+
+  it('parses Claude and OpenCode JSONL events cleanly', () => {
+    const claudeState = createStreamParseState();
+    const claudeEvents = [
+      ...parseCliStdoutLine(
+        JSON.stringify({ type: 'system', session_id: 'cl-1' }),
+        'claude',
+        claudeState
+      ),
+      ...parseCliStdoutLine(
+        JSON.stringify({
+          type: 'stream_event',
+          event: {
+            type: 'content_block_delta',
+            delta: { type: 'text_delta', text: '已查询到' }
+          }
+        }),
+        'claude',
+        claudeState
+      ),
+      ...parseCliStdoutLine(
+        JSON.stringify({
+          type: 'assistant',
+          message: {
+            content: [
+              { type: 'tool_use', id: 'tu-1', name: 'kb_get_doc', input: { docId: 'd-9' } }
+            ]
+          }
+        }),
+        'claude',
+        claudeState
+      ),
+      ...parseCliStdoutLine(
+        JSON.stringify({
+          type: 'user',
+          message: {
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'tu-1',
+                content: JSON.stringify({
+                  document: {
+                    id: 'd-9',
+                    connectorId: 'local-docs',
+                    title: '周会纪要'
+                  }
+                })
+              }
+            ]
+          }
+        }),
+        'claude',
+        claudeState
+      )
+    ];
+
+    expect(claudeState.externalSessionId).toBe('cl-1');
+    expect(claudeEvents.some((e) => e.type === 'text_delta' && e.text === '已查询到')).toBe(
+      true
+    );
+    expect(
+      claudeEvents.some((e) => e.type === 'citation' && e.citation.docId === 'd-9')
+    ).toBe(true);
+
+    const ocState = createStreamParseState();
+    const ocEvents = [
+      ...parseCliStdoutLine(
+        JSON.stringify({ type: 'step_start', sessionID: 'oc-77' }),
+        'opencode',
+        ocState
+      ),
+      ...parseCliStdoutLine(
+        JSON.stringify({
+          type: 'tool_use',
+          part: {
+            callID: 'c1',
+            tool: 'kb_search',
+            state: {
+              status: 'completed',
+              input: { query: 'AI' },
+              output: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    hits: [{ docId: 'radar-1', title: '行业快讯', connectorId: 'industry-radar' }]
+                  })
+                }
+              ]
+            }
+          }
+        }),
+        'opencode',
+        ocState
+      ),
+      ...parseCliStdoutLine(
+        JSON.stringify({ type: 'text', part: { text: '找到 1 篇行业快讯。' } }),
+        'opencode',
+        ocState
+      )
+    ];
+    expect(ocState.externalSessionId).toBe('oc-77');
+    expect(
+      ocEvents.some(
+        (e) => e.type === 'tool_result' && e.summary?.includes('检索命中 1 条')
+      )
+    ).toBe(true);
+    expect(ocEvents.some((e) => e.type === 'citation' && e.citation.docId === 'radar-1')).toBe(
+      true
+    );
+    expect(ocState.streamedTextBuffer).toBe('找到 1 篇行业快讯。');
+  });
+});
+
+describe('core/agent-bridge subprocess runner, abort, and session persistence', () => {
+  it('executes mock Codex CLI, streams events, attaches KB context, persists & resumes session', async () => {
+    const tmp = await makeTempDir('czero-bridge-codex-');
+    const spaceDir = path.join(tmp, 'space');
+    const argsCaptureFile = path.join(tmp, 'captured-args.json');
+
+    const mockCodex = await writeExecutableScript(
+      tmp,
+      'mock-codex.mjs',
+      `
+      import fs from 'node:fs';
+      const chunks = [];
+      for await (const chunk of process.stdin) chunks.push(chunk);
+      const stdinText = Buffer.concat(chunks).toString('utf-8');
+      fs.writeFileSync(${JSON.stringify(argsCaptureFile)}, JSON.stringify({
+        argv: process.argv.slice(2),
+        stdinText,
+        spaceDir: process.env.CZERO_SPACE_DIR
+      }));
+      console.log(JSON.stringify({ type: 'thread.started', thread_id: 'thread-live-01' }));
+      console.log(JSON.stringify({ type: 'turn.started' }));
+      console.log(JSON.stringify({
+        type: 'item.started',
+        item: { id: 'tc1', type: 'mcp_tool_call', server: 'czero_workbench', tool: 'kb_search', arguments: { query: '合同' } }
+      }));
+      console.log(JSON.stringify({
+        type: 'item.completed',
+        item: {
+          id: 'tc1',
+          type: 'mcp_tool_call',
+          server: 'czero_workbench',
+          tool: 'kb_search',
+          result: JSON.stringify({ hits: [{ docId: 'doc-100', title: '合同草稿', connectorId: 'local-docs', snippet: '签约金额 8 万元' }] })
+        }
+      }));
+      console.log(JSON.stringify({ type: 'agent_message_delta', delta: '合同金额为 8 万元。' }));
+      console.log(JSON.stringify({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: '合同金额为 8 万元。' } }));
+      `
+    );
+
+    const events: AgentStreamEvent[] = [];
+    const result = await runCliChatTurn({
+      adapterId: 'codex',
+      binaryPath: mockCodex,
+      prompt: '查一下合同金额',
+      spaceDir,
+      repoRoot: resolveRepoRoot(),
+      attachedContext: [
+        {
+          docId: 'doc-attached-1',
+          title: '客户备注',
+          snippet: '王总希望周五前敲定。',
+          sourceLabel: '本地笔记'
+        }
+      ],
+      onEvent: (evt) => events.push(evt)
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.aborted).toBe(false);
+    expect(result.externalSessionId).toBe('thread-live-01');
+    expect(result.fullText).toBe('合同金额为 8 万元。');
+    expect(result.citations.map((c) => c.docId)).toContain('doc-100');
+    expect(result.toolCalls).toHaveLength(1);
+    expect(events.some((e) => e.type === 'done')).toBe(true);
+
+    const captured = JSON.parse(await fs.readFile(argsCaptureFile, 'utf-8'));
+    expect(captured.spaceDir).toBe(spaceDir);
+    expect(captured.stdinText).toContain('doc-attached-1');
+    expect(captured.stdinText).toContain('查一下合同金额');
+    expect(captured.argv).toContain('--json');
+    expect(captured.argv).toContain('--skip-git-repo-check');
+
+    // Verify persisted session in chat-sessions.json
+    const persisted = await getChatSession(spaceDir, result.sessionId);
+    expect(persisted).not.toBeNull();
+    expect(persisted?.externalSessionId).toBe('thread-live-01');
+    expect(persisted?.messages).toHaveLength(2);
+    expect(persisted?.messages[0].attachedContext?.[0].docId).toBe('doc-attached-1');
+    expect(persisted?.messages[1].citations?.[0].docId).toBe('doc-100');
+
+    // Turn 2 on the same local sessionId should automatically invoke `codex exec resume`
+    const turn2 = await runCliChatTurn({
+      adapterId: 'codex',
+      binaryPath: mockCodex,
+      sessionId: result.sessionId,
+      prompt: '继续追踪付款节点',
+      spaceDir,
+      repoRoot: resolveRepoRoot()
+    });
+    expect(turn2.ok).toBe(true);
+    const captured2 = JSON.parse(await fs.readFile(argsCaptureFile, 'utf-8'));
+    expect(captured2.argv.slice(0, 2)).toEqual(['exec', 'resume']);
+    expect(captured2.argv).toContain('thread-live-01');
+  });
+
+  it('wires temporary MCP JSON for Claude/Custom adapters and cleans it up afterwards', async () => {
+    const tmp = await makeTempDir('czero-bridge-custom-');
+    const spaceDir = path.join(tmp, 'space');
+    const seenMcpPathFile = path.join(tmp, 'seen-mcp.json');
+
+    const mockCustom = await writeExecutableScript(
+      tmp,
+      'mock-custom.mjs',
+      `
+      import fs from 'node:fs';
+      const mcpIdx = process.argv.indexOf('--mcp');
+      const promptIdx = process.argv.indexOf('--prompt');
+      const mcpPath = process.argv[mcpIdx + 1];
+      const prompt = process.argv[promptIdx + 1];
+      const mcpJson = JSON.parse(fs.readFileSync(mcpPath, 'utf-8'));
+      fs.writeFileSync(${JSON.stringify(seenMcpPathFile)}, JSON.stringify({ mcpPath, mcpJson, prompt }));
+      console.log(JSON.stringify({ type: 'text_delta', text: '收到: ' + prompt }));
+      `
+    );
+
+    const trickyPrompt = '测试 $(echo hacked); ls -la';
+    const result = await runCliChatTurn({
+      adapterId: 'custom',
+      customCommandTemplate: `"${mockCustom}" --mcp {{mcpConfigPath}} --prompt {{prompt}}`,
+      prompt: trickyPrompt,
+      spaceDir,
+      repoRoot: resolveRepoRoot()
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.fullText).toBe(`收到: ${trickyPrompt}`);
+
+    const seen = JSON.parse(await fs.readFile(seenMcpPathFile, 'utf-8'));
+    expect(seen.prompt).toBe(trickyPrompt);
+    expect(seen.mcpJson.mcpServers['czero-workbench'].env.CZERO_SPACE_DIR).toBe(spaceDir);
+    expect(seen.mcpJson.mcpServers['czero-workbench'].args[0]).toContain(
+      path.join('dist', 'server', 'core', 'mcp-server', 'index.js')
+    );
+
+    // Temp MCP config file must be cleaned up automatically
+    await expect(fs.access(seen.mcpPath)).rejects.toThrow();
+  });
+
+  it('aborts in-flight CLI subprocess cleanly via AbortController and handles timeout', async () => {
+    const tmp = await makeTempDir('czero-bridge-abort-');
+    const spaceDir = path.join(tmp, 'space');
+
+    const slowCli = await writeExecutableScript(
+      tmp,
+      'slow-cli.mjs',
+      `
+      console.log(JSON.stringify({ type: 'text_delta', text: '开始处理...' }));
+      setTimeout(() => {
+        console.log(JSON.stringify({ type: 'text_delta', text: '不应该输出' }));
+      }, 30000);
+      `
+    );
+
+    const controller = new AbortController();
+    const events: AgentStreamEvent[] = [];
+    const runPromise = runCliChatTurn({
+      adapterId: 'custom',
+      customCommandTemplate: `"${slowCli}"`,
+      prompt: '长任务测试',
+      spaceDir,
+      repoRoot: resolveRepoRoot(),
+      signal: controller.signal,
+      onEvent: (evt) => {
+        events.push(evt);
+        if (evt.type === 'text_delta') {
+          controller.abort();
+        }
+      }
+    });
+
+    const abortedRes = await runPromise;
+    expect(abortedRes.ok).toBe(false);
+    expect(abortedRes.aborted).toBe(true);
+    expect(abortedRes.error?.code).toBe('ABORTED');
+    expect(events.some((e) => e.type === 'status' && e.phase === 'aborted')).toBe(true);
+
+    // Timeout test
+    const timeoutRes = await runCliChatTurn({
+      adapterId: 'custom',
+      customCommandTemplate: `"${slowCli}"`,
+      prompt: '超时测试',
+      spaceDir,
+      repoRoot: resolveRepoRoot(),
+      timeoutMs: 250,
+      persistSession: false
+    });
+    expect(timeoutRes.ok).toBe(false);
+    expect(timeoutRes.error?.code).toBe('TIMEOUT');
+  });
+
+  it('supports session-store CRUD and rejects unsafe session IDs', async () => {
+    const spaceDir = await makeTempDir('czero-sessions-');
+    const created = await createChatSession(spaceDir, {
+      id: 'session-alpha',
+      title: '初始会话',
+      adapterId: 'opencode'
+    });
+    expect(created.id).toBe('session-alpha');
+
+    await appendChatMessages(spaceDir, 'session-alpha', [
+      {
+        id: 'm1',
+        role: 'user',
+        content: '今天有哪些重要邮件？',
+        createdAt: new Date().toISOString()
+      }
+    ]);
+
+    const list = await listChatSessions(spaceDir);
+    expect(list).toHaveLength(1);
+    expect(list[0].messages).toHaveLength(1);
+
+    await expect(getChatSession(spaceDir, '../escape')).rejects.toThrow();
+
+    expect(await deleteChatSession(spaceDir, 'session-alpha')).toBe(true);
+    expect(await listChatSessions(spaceDir)).toEqual([]);
+  });
+});
+
+describe('core/agent-bridge local CLI detector', () => {
+  it('detects installed mock CLIs with versions and returns Chinese GUI fallback when none exist', async () => {
+    const tmpBin = await makeTempDir('czero-detect-bin-');
+    const emptyHome = await makeTempDir('czero-empty-home-');
+
+    await writeExecutableScript(
+      tmpBin,
+      'codex',
+      `console.log('codex-cli 0.154.0-mock');`
+    );
+    await writeExecutableScript(
+      tmpBin,
+      'opencode',
+      `console.log('opencode v2.6.3-mock');`
+    );
+
+    const foundReport = await detectLocalClis({
+      env: { PATH: tmpBin },
+      homeDir: emptyHome,
+      platform: 'darwin',
+      extraSearchDirs: [tmpBin]
+    });
+
+    const codexInfo = foundReport.clis.find((c) => c.id === 'codex');
+    const opencodeInfo = foundReport.clis.find((c) => c.id === 'opencode');
+    expect(codexInfo?.available).toBe(true);
+    expect(codexInfo?.resolvedPath).toBe(path.join(tmpBin, 'codex'));
+    expect(codexInfo?.version).toContain('0.154.0-mock');
+    expect(opencodeInfo?.available).toBe(true);
+    expect(opencodeInfo?.version).toContain('2.6.3-mock');
+    expect(foundReport.recommendedAdapter).toBe('codex');
+
+    // Empty PATH with no matching binaries in a fresh directory should still provide rich Chinese GUI advice
+    const emptyBin = await makeTempDir('czero-no-cli-');
+    const emptyReport = await detectLocalClis({
+      env: { PATH: emptyBin },
+      homeDir: emptyHome,
+      platform: 'win32',
+      probeVersion: false
+    });
+    expect(emptyReport.availableCount).toBe(0);
+    expect(emptyReport.recommendedAdapter).toBeNull();
+    expect(emptyReport.fallbackAdvice.supportedGuiClients).toEqual(
+      expect.arrayContaining(['WorkBuddy', 'DeepSeek Harness', 'Cursor'])
+    );
+    expect(emptyReport.fallbackAdvice.summary).toContain('零内置 API Key');
+  });
+});
+
+describe('v2.0 core-jarvis pack and LifeOS theme validation', () => {
+  it('validates packs/core-jarvis manifest and all 3 default mold payloads', async () => {
+    const repoRoot = resolveRepoRoot();
+    const packDir = path.join(repoRoot, 'packs', 'core-jarvis');
+    const manifestRaw = await fs.readFile(path.join(packDir, 'manifest.json'), 'utf-8');
+    const manifest = PackManifestSchema.parse(JSON.parse(manifestRaw));
+
+    expect(manifest.id).toBe('core-jarvis');
+    expect(manifest.category).toBe('core');
+    expect(manifest.cards.map((c) => c.id)).toEqual([
+      'daily-briefing',
+      'cross-source-actions',
+      'kb-pulse'
+    ]);
+
+    for (const card of manifest.cards) {
+      const raw = await fs.readFile(path.join(packDir, 'defaults', card.dataFile), 'utf-8');
+      if (card.dataFile.endsWith('.md')) {
+        const md = parseMarkdownNoteFile(raw, card.title);
+        expect(MarkdownNotePayloadSchema.safeParse(md).success).toBe(true);
+      } else {
+        const res = validateMoldPayload(card.mold, JSON.parse(raw));
+        expect(res.success).toBe(true);
+      }
+    }
+  });
+
+  it('validates themes/czero-editorial manifest and studio CSS', async () => {
+    const repoRoot = resolveRepoRoot();
+    const themeDir = path.join(repoRoot, 'themes', 'czero-editorial');
+    const themeRaw = await fs.readFile(path.join(themeDir, 'theme.json'), 'utf-8');
+    const manifest = ThemeManifestSchema.parse(JSON.parse(themeRaw));
+    expect(manifest.id).toBe('czero-editorial');
+
+    const css = await fs.readFile(path.join(themeDir, manifest.stylesheet), 'utf-8');
+    expect(css).toContain('data-theme="czero-editorial"');
+    expect(css).toContain('color-scheme: light');
+    expect(manifest.dimensions.palette.dark).toEqual(manifest.dimensions.palette.light);
+    expect(css).toContain('prefers-reduced-motion: reduce');
+    expect(SecurityError).toBeDefined();
+  });
+});

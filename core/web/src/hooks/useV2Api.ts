@@ -1,0 +1,453 @@
+import type {
+  AgentStreamEvent,
+  AttachedKbSnippet,
+  AutopilotBriefingConfig,
+  BriefingOutcome,
+  ChatSession,
+  CliAdapterId,
+  CliDetectionReport,
+  ConnectorHealthSummary,
+  ConnectorImportResponse,
+  ConnectorSummary,
+  ConnectorSyncResponse,
+  ConnectorTestResponse,
+  ConnectorsListResponse,
+  DemoSeedResponse,
+  DoctorReport,
+  GeneratedMcpConfig,
+  KbDocumentDetail,
+  KbReindexResponse,
+  KbSearchResult,
+  KbStats,
+  ManualChatIngestResponse,
+  SchedulerState,
+  SchedulerStateResponse,
+  StoredDocument
+} from '../types/v2.js';
+
+async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const text = await res.text();
+    if (!text) return `${fallback} (${res.status})`;
+    try {
+      const json = JSON.parse(text) as { message?: string; error?: string };
+      if (json.message) return json.message;
+      if (json.error) return json.error;
+    } catch {
+      // plain text fallback
+    }
+    return `${fallback} (${res.status}): ${text.slice(0, 200)}`;
+  } catch {
+    return `${fallback} (${res.status})`;
+  }
+}
+
+async function fetchJson<T>(url: string, init?: RequestInit, fallbackError = '请求失败'): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      Accept: 'application/json',
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers ?? {})
+    }
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, fallbackError));
+  }
+  return (await res.json()) as T;
+}
+
+/* =========================================================
+   Connectors & Demo Seed API
+   ========================================================= */
+export async function fetchConnectors(): Promise<ConnectorsListResponse> {
+  return fetchJson<ConnectorsListResponse>('/api/connectors', undefined, '加载连接器列表失败');
+}
+
+export async function saveConnectorConfig(
+  connectorId: string,
+  payload: {
+    settings?: Record<string, unknown>;
+    secrets?: Record<string, string | null | undefined>;
+    enabled?: boolean;
+    intervalMinutes?: number;
+  }
+): Promise<{ ok: true; connector: ConnectorSummary; healthSummary: ConnectorHealthSummary }> {
+  return fetchJson(
+    `/api/connectors/${encodeURIComponent(connectorId)}/config`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    },
+    '保存连接器配置失败'
+  );
+}
+
+export async function deleteConnectorConfig(
+  connectorId: string
+): Promise<{ ok: true; connectorId: string; connector: ConnectorSummary; healthSummary: ConnectorHealthSummary }> {
+  return fetchJson(
+    `/api/connectors/${encodeURIComponent(connectorId)}/config`,
+    { method: 'DELETE' },
+    '断开连接器失败'
+  );
+}
+
+export async function testConnector(
+  connectorId: string,
+  payload?: {
+    settings?: Record<string, unknown>;
+    secrets?: Record<string, string | null | undefined>;
+  }
+): Promise<ConnectorTestResponse> {
+  return fetchJson(
+    `/api/connectors/${encodeURIComponent(connectorId)}/test`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {})
+    },
+    '测试连接失败'
+  );
+}
+
+export async function syncConnector(
+  connectorId: string,
+  mode: 'incremental' | 'full' = 'incremental'
+): Promise<ConnectorSyncResponse> {
+  return fetchJson(
+    `/api/connectors/${encodeURIComponent(connectorId)}/sync`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ mode })
+    },
+    '同步数据源失败'
+  );
+}
+
+export async function importConnectorFiles(
+  connectorId: string,
+  files: Array<{ name: string; contentText?: string; contentBase64?: string }>
+): Promise<ConnectorImportResponse> {
+  return fetchJson(
+    `/api/connectors/${encodeURIComponent(connectorId)}/import`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ files })
+    },
+    '导入文件失败'
+  );
+}
+
+export async function ingestManualChat(payload: {
+  title?: string;
+  text: string;
+  participants?: string[];
+  occurredAt?: string;
+  tags?: string[];
+}): Promise<ManualChatIngestResponse> {
+  return fetchJson(
+    '/api/connectors/chat-stream/manual',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    },
+    '粘贴对话入库失败'
+  );
+}
+
+export async function seedDemoSandbox(options?: {
+  enableJarvisPack?: boolean;
+  switchTheme?: string;
+}): Promise<DemoSeedResponse> {
+  return fetchJson(
+    '/api/demo/seed',
+    {
+      method: 'POST',
+      body: JSON.stringify(options ?? { enableJarvisPack: true })
+    },
+    '载入演示数据失败'
+  );
+}
+
+/* =========================================================
+   Knowledge Base API
+   ========================================================= */
+export async function fetchKbStats(): Promise<KbStats> {
+  const data = await fetchJson<KbStats & { ok?: boolean; stats?: KbStats }>(
+    '/api/kb/stats',
+    undefined,
+    '获取知识库统计失败'
+  );
+  return data.stats ?? data;
+}
+
+export interface KbSearchParams {
+  query: string;
+  connectorIds?: string[];
+  author?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  tags?: string[];
+  limit?: number;
+  offset?: number;
+}
+
+export async function searchKb(params: KbSearchParams): Promise<KbSearchResult> {
+  const qs = new URLSearchParams();
+  qs.set('q', params.query);
+  if (params.connectorIds && params.connectorIds.length > 0) {
+    qs.set('connectorIds', params.connectorIds.join(','));
+  }
+  if (params.author?.trim()) qs.set('author', params.author.trim());
+  if (params.dateFrom?.trim()) qs.set('dateFrom', params.dateFrom.trim());
+  if (params.dateTo?.trim()) qs.set('dateTo', params.dateTo.trim());
+  if (params.tags && params.tags.length > 0) {
+    qs.set('tags', params.tags.join(','));
+  }
+  if (params.limit !== undefined) qs.set('limit', String(params.limit));
+  if (params.offset !== undefined) qs.set('offset', String(params.offset));
+  return fetchJson<KbSearchResult>(`/api/kb/search?${qs.toString()}`, undefined, '检索知识库失败');
+}
+
+export async function fetchRecentKbDocs(options?: {
+  connectorIds?: string[];
+  limit?: number;
+}): Promise<{ documents: StoredDocument[]; total: number }> {
+  const qs = new URLSearchParams();
+  if (options?.connectorIds && options.connectorIds.length > 0) {
+    qs.set('connectorIds', options.connectorIds.join(','));
+  }
+  qs.set('limit', String(options?.limit ?? 20));
+  return fetchJson(`/api/kb/recent?${qs.toString()}`, undefined, '获取最近文档失败');
+}
+
+export async function fetchKbDoc(docId: string): Promise<KbDocumentDetail> {
+  return fetchJson<KbDocumentDetail>(
+    `/api/kb/docs/${encodeURIComponent(docId)}?includeContent=true`,
+    undefined,
+    '读取知识库原文失败'
+  );
+}
+
+export async function reindexKb(): Promise<KbReindexResponse> {
+  return fetchJson<KbReindexResponse>(
+    '/api/kb/reindex',
+    { method: 'POST', body: JSON.stringify({}) },
+    '重建 FTS5 索引失败'
+  );
+}
+
+/* =========================================================
+   Chat & Local CLI Bridge API (including SSE Streaming)
+   ========================================================= */
+export async function fetchLocalClis(customCommand?: string): Promise<CliDetectionReport> {
+  const qs = customCommand ? `?customCommand=${encodeURIComponent(customCommand)}` : '';
+  return fetchJson<CliDetectionReport>(`/api/chat/clis${qs}`, undefined, '探测本机 CLI 失败');
+}
+
+export async function fetchChatSessions(): Promise<ChatSession[]> {
+  const data = await fetchJson<{ ok: boolean; sessions: ChatSession[] }>(
+    '/api/chat/sessions',
+    undefined,
+    '加载对话会话列表失败'
+  );
+  return data.sessions ?? [];
+}
+
+export async function createChatSession(payload: {
+  title?: string;
+  adapterId: CliAdapterId;
+}): Promise<ChatSession> {
+  const data = await fetchJson<{ ok: boolean; session: ChatSession }>(
+    '/api/chat/sessions',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    },
+    '新建对话会话失败'
+  );
+  return data.session;
+}
+
+export async function deleteChatSession(sessionId: string): Promise<void> {
+  await fetchJson(
+    `/api/chat/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE' },
+    '删除对话会话失败'
+  );
+}
+
+export interface StreamChatTurnParams {
+  systemPromptHint?: string;
+  sessionId?: string;
+  adapterId: CliAdapterId;
+  message: string;
+  attachedContext?: AttachedKbSnippet[];
+  customCommand?: string;
+  signal?: AbortSignal;
+  onEvent: (event: AgentStreamEvent) => void;
+}
+
+/**
+ * Streams `POST /api/chat/stream` SSE frames (`event: agent-event\ndata: {...}\n\n`).
+ */
+export async function streamChatTurn(params: StreamChatTurnParams): Promise<void> {
+  const res = await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream'
+    },
+    body: JSON.stringify({
+      sessionId: params.sessionId,
+      adapterId: params.adapterId,
+      message: params.message,
+      systemPromptHint: params.systemPromptHint,
+      attachedContext: params.attachedContext,
+      customCommand: params.customCommand
+    }),
+    signal: params.signal
+  });
+
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, '发起对话流失败'));
+  }
+
+  const processFrames = (rawBuffer: string): string => {
+    const normalized = rawBuffer.replace(/\r\n/g, '\n');
+    const frames = normalized.split('\n\n');
+    const remainder = frames.pop() ?? '';
+
+    for (const frame of frames) {
+      const trimmed = frame.trim();
+      if (!trimmed || trimmed.startsWith(':')) continue;
+
+      let eventName = 'message';
+      const dataLines: string[] = [];
+
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('event:')) {
+          eventName = line.slice('event:'.length).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice('data:'.length).trimStart());
+        }
+      }
+
+      if (dataLines.length === 0) continue;
+      if (eventName !== 'agent-event' && eventName !== 'message') continue;
+
+      const jsonRaw = dataLines.join('\n');
+      try {
+        const parsed = JSON.parse(jsonRaw) as AgentStreamEvent;
+        params.onEvent(parsed);
+      } catch {
+        // Ignore malformed partial frame
+      }
+    }
+
+    return remainder;
+  };
+
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            processFrames(`${buffer}\n\n`);
+          }
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        buffer = processFrames(buffer);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return;
+  }
+
+  // Fallback for environments where Response.body is unavailable (e.g., mocked text response)
+  const fullText = await res.text();
+  processFrames(`${fullText}\n\n`);
+}
+
+/* =========================================================
+   Scheduler, Doctor & MCP Configs API
+   ========================================================= */
+export async function fetchSchedulerState(): Promise<SchedulerStateResponse> {
+  return fetchJson<SchedulerStateResponse>(
+    '/api/scheduler/state',
+    undefined,
+    '获取调度状态失败'
+  );
+}
+
+export async function updateAutopilotConfig(
+  patch: Partial<AutopilotBriefingConfig>
+): Promise<{ ok: boolean; autopilot: AutopilotBriefingConfig; state: SchedulerState }> {
+  return fetchJson(
+    '/api/scheduler/autopilot',
+    {
+      method: 'POST',
+      body: JSON.stringify(patch)
+    },
+    '保存巡航策略失败'
+  );
+}
+
+export async function triggerBriefingNow(
+  force = false
+): Promise<{ ok: boolean; outcome: BriefingOutcome; state: SchedulerState }> {
+  return fetchJson(
+    '/api/scheduler/briefing',
+    {
+      method: 'POST',
+      body: JSON.stringify({ force })
+    },
+    '触发跨源晨报失败'
+  );
+}
+
+export async function fetchDoctorReport(): Promise<DoctorReport> {
+  return fetchJson<DoctorReport>('/api/doctor', undefined, '获取环境体检报告失败');
+}
+
+export async function fetchMcpConfigs(client = 'all'): Promise<GeneratedMcpConfig> {
+  return fetchJson<GeneratedMcpConfig>(
+    `/api/mcp-configs?client=${encodeURIComponent(client)}`,
+    undefined,
+    '获取 MCP 配置失败'
+  );
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "pack-travel",
+  "name": "旅行户外与周末",
+  "category": "official",
+  "icon": "🧭",
+  "accentToken": "indigo",
+  "description": "周末微度假去哪放风、出发倒计时与场景化装备检查单，出门不再丢三落四。",
+  "crossPackLinks": [
+    {
+      "targetPackId": "pack-pet",
+      "relation": "当已开启养宠包时，出行清单自动纳入毛孩子留守托管确认项"
+    }
+  ],
+  "cards": [
+    {
+      "id": "trip-countdown",
+      "title": "下一次出发倒计时",
+      "subtitle": "周末轻徒步 & 跨年短途计划",
+      "mold": "countdown-alert",
+      "dataFile": "trip-countdown.json",
+      "defaultSize": "1x1",
+      "homeFeatured": true,
+      "description": "提醒购票、订营地与天气查看节点。"
+    },
+    {
+      "id": "packing-checklist",
+      "title": "出行与徒步装备清单",
+      "subtitle": "按随身证件、户外装备与留守照看分组",
+      "mold": "checklist-card",
+      "dataFile": "packing-checklist.json",
+      "defaultSize": "1x1",
+      "homeFeatured": false,
+      "description": "出发前手机逐项点勾，含毛孩子留守联动提醒。"
+    },
+    {
+      "id": "weekend-spots",
+      "title": "周边放风灵感目的地墙",
+      "subtitle": "1.5 小时车程内好去处收藏",
+      "mold": "gallery-shelf",
+      "dataFile": "weekend-spots.json",
+      "defaultSize": "2x1",
+      "homeFeatured": false,
+      "description": "收录适合看日落、野餐或轻徒步的宝藏目的地。"
+    }
+  ]
+}

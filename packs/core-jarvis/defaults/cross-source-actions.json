@@ -1,0 +1,49 @@
+{
+  "title": "跨源待办与跟进",
+  "subtitle": "邮件 · 对话 · 文档提炼的可执行清单",
+  "showProgress": true,
+  "groups": [
+    {
+      "id": "urgent-today",
+      "label": "今日优先处理",
+      "items": [
+        {
+          "id": "action-connect-first-source",
+          "text": "在「连接器中心」接入第 1 个常用数据源（推荐：本地文档目录或 163/QQ 邮箱）",
+          "checked": false,
+          "meta": "连接器",
+          "priority": "high",
+          "due": "今天"
+        },
+        {
+          "id": "action-first-briefing",
+          "text": "在「巡航与 MCP」运行一次「一键生成今日简报」校验本机 CLI 联动",
+          "checked": false,
+          "meta": "贾维斯",
+          "priority": "high",
+          "due": "今天"
+        }
+      ]
+    },
+    {
+      "id": "follow-up-queue",
+      "label": "后续跟进与沉淀",
+      "items": [
+        {
+          "id": "action-setup-radar",
+          "text": "配置 3 个行业关注关键词到「行业资讯雷达」，开启每日 0 额度自动抓取",
+          "checked": false,
+          "meta": "行业雷达",
+          "priority": "normal"
+        },
+        {
+          "id": "action-try-kb-chat",
+          "text": "在「知识库检索」挑一条高价值片段点击「带入对话深问」",
+          "checked": false,
+          "meta": "知识库",
+          "priority": "low"
+        }
+      ]
+    }
+  ]
+}

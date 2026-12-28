@@ -1,0 +1,127 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+export interface SnapshotResult {
+  backupDir: string;
+  fileCount: number;
+}
+
+function formatTimestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const y = date.getFullYear();
+  const m = pad(date.getMonth() + 1);
+  const d = pad(date.getDate());
+  const hh = pad(date.getHours());
+  const mm = pad(date.getMinutes());
+  const ss = pad(date.getSeconds());
+  return `${y}${m}${d}-${hh}${mm}${ss}`;
+}
+
+export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
+  if (
+    name === '.backups' ||
+    name === '.secrets' ||
+    name.startsWith('.tmp-') ||
+    name.includes('.tmp-')
+  ) {
+    return true;
+  }
+
+  const normalizedRel = relPath?.replace(/\\/g, '/');
+  if (normalizedRel) {
+    if (
+      normalizedRel === '.secrets' ||
+      normalizedRel.startsWith('.secrets/') ||
+      normalizedRel === 'kb/index.sqlite' ||
+      normalizedRel.startsWith('kb/index.sqlite-') ||
+      normalizedRel.startsWith('kb/index.sqlite.')
+    ) {
+      return true;
+    }
+  } else if (
+    name === 'index.sqlite' ||
+    name.startsWith('index.sqlite-') ||
+    name.startsWith('index.sqlite.')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+async function resolveUniqueBackupDir(backupsRoot: string): Promise<string> {
+  await fs.mkdir(backupsRoot, { recursive: true });
+  const baseName = formatTimestamp(new Date());
+  let candidate = path.join(backupsRoot, baseName);
+  let suffix = 0;
+
+  while (true) {
+    try {
+      await fs.access(candidate);
+      suffix += 1;
+      candidate = path.join(backupsRoot, `${baseName}-${suffix}`);
+    } catch {
+      return candidate;
+    }
+  }
+}
+
+async function copyDirectoryFiltered(
+  srcDir: string,
+  destDir: string,
+  relPrefix = ''
+): Promise<number> {
+  await fs.mkdir(destDir, { recursive: true });
+  const entries = await fs.readdir(srcDir, { withFileTypes: true });
+  let count = 0;
+
+  for (const entry of entries) {
+    const entryRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+    if (isBackupExcludedEntry(entry.name, entryRel)) {
+      continue;
+    }
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+
+    if (entry.isDirectory()) {
+      count += await copyDirectoryFiltered(srcPath, destPath, entryRel);
+    } else if (entry.isFile()) {
+      await fs.copyFile(srcPath, destPath);
+      count += 1;
+    } else if (entry.isSymbolicLink()) {
+      const linkTarget = await fs.readlink(srcPath);
+      await fs.symlink(linkTarget, destPath);
+      count += 1;
+    }
+  }
+
+  return count;
+}
+
+export async function snapshotSpace(spaceDir: string): Promise<SnapshotResult> {
+  const resolvedSpaceDir = path.resolve(spaceDir);
+  let stat;
+  try {
+    stat = await fs.stat(resolvedSpaceDir);
+  } catch {
+    throw new Error(`Cannot snapshot missing space directory: ${resolvedSpaceDir}`);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error(`Space path is not a directory: ${resolvedSpaceDir}`);
+  }
+
+  const backupsRoot = path.join(resolvedSpaceDir, '.backups');
+  const backupDir = await resolveUniqueBackupDir(backupsRoot);
+
+  try {
+    const fileCount = await copyDirectoryFiltered(resolvedSpaceDir, backupDir);
+    return { backupDir, fileCount };
+  } catch (err) {
+    await fs.rm(backupDir, { recursive: true, force: true }).catch(() => undefined);
+    throw new Error(
+      `Backup snapshot failed before migration: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+  }
+}

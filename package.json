@@ -1,0 +1,55 @@
+{
+  "name": "czero-life-workbench",
+  "version": "2.0.0",
+  "description": "C-Zero LifeOS - Personalized Local AI Life & Jarvis Workbench",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build:server && npm run build:web",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build:web": "vite build",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "start": "node dist/server/core/server/index.js",
+    "mcp": "node dist/server/core/mcp-server/index.js",
+    "mcp:dev": "tsx core/mcp-server/index.ts",
+    "migrate": "tsx core/migrator/cli.ts migrate",
+    "init:space": "tsx core/migrator/cli.ts init",
+    "setup": "tsx scripts/setup.ts",
+    "doctor": "tsx scripts/doctor.ts",
+    "kb:reindex": "tsx core/kb/reindex-cli.ts",
+    "mcp:config": "tsx scripts/generate-mcp-config.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "@sherpaw/asr": "0.3.0",
+    "@sherpaw/shared": "0.3.0",
+    "chokidar": "^4.0.3",
+    "lucide-react": "^1.96.0",
+    "ptmaker-asr-zh-ctc": "1.0.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.188.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.2.0",
+    "@types/node": "^22.13.10",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^26.0.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.1",
+    "vitest": "^3.0.8"
+  }
+}

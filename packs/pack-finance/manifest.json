@@ -1,0 +1,47 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "pack-finance",
+  "name": "攒钱记账与心愿单",
+  "category": "official",
+  "icon": "💰",
+  "accentToken": "amber",
+  "description": "不写烦人的零碎账本：心愿单攒钱蓄力条、月度预算水位与一句话流水快记。",
+  "crossPackLinks": [
+    {
+      "targetPackId": "pack-chef",
+      "relation": "每周买菜预算自动联动清库存备菜，稳住饮食开销"
+    }
+  ],
+  "cards": [
+    {
+      "id": "wishlist-saving",
+      "title": "心愿单攒钱蓄力条",
+      "subtitle": "富士 35mm 定焦镜头 · 拒绝冲动分期",
+      "mold": "progress-ring",
+      "dataFile": "wishlist-saving.json",
+      "defaultSize": "1x1",
+      "homeFeatured": true,
+      "description": "把每一笔省下的外卖费放进心愿池，看着目标一点点攒满。"
+    },
+    {
+      "id": "monthly-budget",
+      "title": "本月日常预算水位",
+      "subtitle": "每周生活开支走势与月度控制线",
+      "mold": "metric-trend",
+      "dataFile": "monthly-budget.json",
+      "defaultSize": "2x1",
+      "homeFeatured": false,
+      "description": "追踪饮食、咖啡与日用消耗走势，提前感知超支苗头。"
+    },
+    {
+      "id": "expense-notes",
+      "title": "一句话流水快记",
+      "subtitle": "跟 Agent 随口报一笔开销即刻入账",
+      "mold": "markdown-note",
+      "dataFile": "expense-notes.md",
+      "defaultSize": "1x1",
+      "homeFeatured": false,
+      "description": "记录近期关键花销与理性消费心得。"
+    }
+  ]
+}

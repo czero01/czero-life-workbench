@@ -1,0 +1,473 @@
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { resolveRepoRoot } from '../schema/paths.js';
+import { safeIdSchema } from '../schema/ids.js';
+import {
+  adapterNeedsTempMcpConfig,
+  buildCliInvocation,
+  buildEffectivePrompt,
+  buildMcpConfigJson,
+  createStreamParseState,
+  parseCliStdoutLine,
+  resolveMcpEntrypoint
+} from './adapters.js';
+import { resolveCliBinary } from './detector.js';
+import {
+  appendChatMessages,
+  generateMessageId,
+  generateSessionId,
+  getChatSession
+} from './session-store.js';
+import {
+  AttachedKbSnippetSchema,
+  CliAdapterIdSchema,
+  type AgentStreamEvent,
+  type ChatMessage,
+  type CitationRef,
+  type RunCliChatTurnOptions,
+  type RunCliChatTurnResult,
+  type RunCliChatTurnToolCall
+} from './types.js';
+
+const DEFAULT_TIMEOUT_MS = 180_000;
+const MAX_STDERR_CHARS = 8192;
+
+async function writeTempMcpConfigFile(
+  repoRoot: string,
+  spaceDir: string
+): Promise<string> {
+  const fileName = `czero-mcp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.json`;
+  const tmpPath = path.join(os.tmpdir(), fileName);
+  const payload = buildMcpConfigJson(repoRoot, spaceDir);
+  await fs.writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, {
+    encoding: 'utf-8',
+    mode: 0o600
+  });
+  return tmpPath;
+}
+
+export async function runCliChatTurn(
+  options: RunCliChatTurnOptions
+): Promise<RunCliChatTurnResult> {
+  const startedAt = Date.now();
+  const adapterId = CliAdapterIdSchema.parse(options.adapterId);
+  const prompt = options.prompt.trim();
+  const persistSession = options.persistSession ?? true;
+  const sessionId = options.sessionId
+    ? safeIdSchema.parse(options.sessionId)
+    : generateSessionId();
+
+  const emit = (event: AgentStreamEvent) => {
+    try {
+      options.onEvent?.(event);
+    } catch {
+      // Isolate consumer callback errors from subprocess lifecycle
+    }
+  };
+
+  if (!prompt) {
+    const err = { code: 'EMPTY_PROMPT', message: '请输入非空的对话内容。' };
+    emit({ type: 'error', ...err, recoverable: true, timestamp: new Date().toISOString() });
+    return {
+      ok: false,
+      aborted: false,
+      sessionId,
+      adapterId,
+      fullText: '',
+      citations: [],
+      toolCalls: [],
+      exitCode: null,
+      durationMs: Date.now() - startedAt,
+      error: err
+    };
+  }
+
+  const attachedContext = (options.attachedContext ?? []).map((item) =>
+    AttachedKbSnippetSchema.parse(item)
+  );
+  const repoRoot = options.repoRoot
+    ? path.resolve(options.repoRoot)
+    : resolveRepoRoot(import.meta.url);
+  const spaceDir = path.resolve(options.spaceDir);
+  const mcpEntrypoint = resolveMcpEntrypoint(repoRoot);
+
+  // Reuse persisted externalSessionId when resuming an existing local session
+  let externalSessionId = options.externalSessionId;
+  if (!externalSessionId && options.sessionId && persistSession) {
+    const existing = await getChatSession(spaceDir, sessionId).catch(() => null);
+    if (existing && existing.adapterId === adapterId && existing.externalSessionId) {
+      externalSessionId = existing.externalSessionId;
+    }
+  }
+
+  // Resolve binary path
+  let binaryPath = options.binaryPath?.trim() || '';
+  if (adapterId !== 'custom' && !binaryPath) {
+    const found = await resolveCliBinary(adapterId);
+    if (!found) {
+      const err = {
+        code: 'CLI_NOT_FOUND',
+        message: `未在本机检测到 ${adapterId} CLI。请安装并登录该工具，或在「巡航与 MCP 中心」复制 MCP 配置到 WorkBuddy / Cursor / DeepSeek Harness 使用。`
+      };
+      emit({
+        type: 'error',
+        ...err,
+        recoverable: true,
+        timestamp: new Date().toISOString()
+      });
+      return {
+        ok: false,
+        aborted: false,
+        sessionId,
+        externalSessionId,
+        adapterId,
+        fullText: '',
+        citations: [],
+        toolCalls: [],
+        exitCode: null,
+        durationMs: Date.now() - startedAt,
+        error: err
+      };
+    }
+    binaryPath = found;
+  }
+
+  const effectivePrompt = buildEffectivePrompt({
+    prompt,
+    attachedContext,
+    systemPromptHint: options.systemPromptHint
+  });
+
+  let tmpMcpConfigPath: string | undefined;
+  const userMsgTimestamp = new Date().toISOString();
+
+  try {
+    if (adapterNeedsTempMcpConfig(adapterId)) {
+      tmpMcpConfigPath = await writeTempMcpConfigFile(repoRoot, spaceDir);
+    }
+
+    const invocation = buildCliInvocation({
+      adapterId,
+      binaryPath,
+      effectivePrompt,
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint,
+      mcpConfigPath: tmpMcpConfigPath,
+      externalSessionId,
+      model: options.model,
+      customCommandTemplate: options.customCommandTemplate,
+      customEnv: options.customEnv,
+      baseEnv: process.env
+    });
+
+    emit({
+      type: 'status',
+      phase: 'starting',
+      message: `正在唤醒本机 ${adapterId} CLI…`,
+      adapterId,
+      externalSessionId,
+      timestamp: new Date().toISOString()
+    });
+
+    const parseState = createStreamParseState(attachedContext);
+    if (externalSessionId) {
+      parseState.externalSessionId = externalSessionId;
+    }
+
+    const citations: CitationRef[] = [];
+    const toolCalls: RunCliChatTurnToolCall[] = [];
+    const toolCallIndexById = new Map<string, number>();
+    let lastStreamError: { code: string; message: string } | undefined;
+    let stderrTail = '';
+    let aborted = false;
+    let timedOut = false;
+
+    const handleParsedEvents = (events: AgentStreamEvent[]) => {
+      for (const evt of events) {
+        if (evt.type === 'citation') {
+          citations.push(evt.citation);
+        } else if (evt.type === 'tool_call') {
+          const entry: RunCliChatTurnToolCall = {
+            callId: evt.callId,
+            toolName: evt.toolName,
+            server: evt.server,
+            input: evt.input
+          };
+          const idx = toolCalls.push(entry) - 1;
+          if (evt.callId) {
+            toolCallIndexById.set(evt.callId, idx);
+          }
+        } else if (evt.type === 'tool_result') {
+          const existingIdx =
+            evt.callId !== undefined ? toolCallIndexById.get(evt.callId) : undefined;
+          if (existingIdx !== undefined) {
+            toolCalls[existingIdx] = {
+              ...toolCalls[existingIdx],
+              output: evt.output,
+              isError: evt.isError,
+              summary: evt.summary
+            };
+          } else {
+            toolCalls.push({
+              callId: evt.callId,
+              toolName: evt.toolName ?? 'tool',
+              output: evt.output,
+              isError: evt.isError,
+              summary: evt.summary
+            });
+          }
+        } else if (evt.type === 'error') {
+          lastStreamError = { code: evt.code, message: evt.message };
+        }
+        emit(evt);
+      }
+    };
+
+    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
+      if (options.signal?.aborted) {
+        aborted = true;
+        resolve(null);
+        return;
+      }
+
+      const child = spawn(invocation.command, invocation.args, {
+        cwd: repoRoot,
+        env: invocation.env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        shell: false,
+        windowsHide: true
+      });
+
+      let settled = false;
+      let killEscalationTimer: NodeJS.Timeout | undefined;
+      let stdoutBuffer = '';
+
+      const terminateChild = () => {
+        if (child.killed || settled) return;
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
+        killEscalationTimer = setTimeout(() => {
+          if (!settled) {
+            try {
+              child.kill('SIGKILL');
+            } catch {
+              // ignore
+            }
+          }
+        }, 1500);
+        killEscalationTimer.unref();
+      };
+
+      const onAbort = () => {
+        aborted = true;
+        emit({
+          type: 'status',
+          phase: 'aborted',
+          message: '用户已取消当前对话生成',
+          adapterId,
+          timestamp: new Date().toISOString()
+        });
+        terminateChild();
+      };
+
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+
+      const timeoutTimer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              timedOut = true;
+              terminateChild();
+            }, timeoutMs)
+          : undefined;
+      timeoutTimer?.unref();
+
+      const cleanupTimers = () => {
+        if (timeoutTimer) clearTimeout(timeoutTimer);
+        if (killEscalationTimer) clearTimeout(killEscalationTimer);
+        options.signal?.removeEventListener('abort', onAbort);
+      };
+
+      child.stdout.setEncoding('utf-8');
+      child.stdout.on('data', (chunk: string) => {
+        stdoutBuffer += chunk;
+        const lines = stdoutBuffer.split(/\r?\n/);
+        stdoutBuffer = lines.pop() ?? '';
+        for (const line of lines) {
+          handleParsedEvents(parseCliStdoutLine(line, adapterId, parseState));
+        }
+      });
+
+      child.stderr.setEncoding('utf-8');
+      child.stderr.on('data', (chunk: string) => {
+        stderrTail = (stderrTail + chunk).slice(-MAX_STDERR_CHARS);
+      });
+
+      child.on('error', (spawnErr) => {
+        if (settled) return;
+        settled = true;
+        cleanupTimers();
+        reject(spawnErr);
+      });
+
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        cleanupTimers();
+        if (stdoutBuffer.trim().length > 0) {
+          handleParsedEvents(parseCliStdoutLine(stdoutBuffer, adapterId, parseState));
+          stdoutBuffer = '';
+        }
+        resolve(code);
+      });
+
+      // Deliver prompt via stdin if adapter uses stdin, then close EOF promptly
+      child.stdin.on('error', () => {
+        // Ignore EPIPE if child exited early
+      });
+      if (invocation.stdinText !== undefined) {
+        child.stdin.end(invocation.stdinText, 'utf-8');
+      } else {
+        child.stdin.end();
+      }
+    });
+
+    const durationMs = Date.now() - startedAt;
+    const fullText = parseState.streamedTextBuffer.trim();
+    const resolvedExtSession = parseState.externalSessionId ?? externalSessionId;
+
+    let finalError: { code: string; message: string } | undefined;
+    if (aborted) {
+      finalError = { code: 'ABORTED', message: '对话已取消。' };
+    } else if (timedOut) {
+      finalError = {
+        code: 'TIMEOUT',
+        message: `本机 ${adapterId} CLI 响应超时（>${Math.round(timeoutMs / 1000)}s）。`
+      };
+      emit({
+        type: 'error',
+        ...finalError,
+        recoverable: true,
+        timestamp: new Date().toISOString()
+      });
+    } else if (exitCode !== 0) {
+      finalError = lastStreamError ?? {
+        code: 'CLI_EXIT_ERROR',
+        message:
+          stderrTail.trim() ||
+          `本机 ${adapterId} CLI 异常退出（exit code ${String(exitCode)}）。`
+      };
+      if (!lastStreamError) {
+        emit({
+          type: 'error',
+          ...finalError,
+          recoverable: true,
+          timestamp: new Date().toISOString()
+        });
+      }
+    } else if (lastStreamError && !fullText) {
+      finalError = lastStreamError;
+    }
+
+    const ok = !finalError;
+
+    if (persistSession) {
+      const userMessage: ChatMessage = {
+        id: generateMessageId(),
+        role: 'user',
+        content: prompt,
+        createdAt: userMsgTimestamp,
+        adapterId,
+        ...(attachedContext.length > 0 ? { attachedContext } : {})
+      };
+      const assistantMessage: ChatMessage = {
+        id: generateMessageId(),
+        role: 'assistant',
+        content: fullText,
+        createdAt: new Date().toISOString(),
+        adapterId,
+        ...(citations.length > 0 ? { citations } : {}),
+        ...(toolCalls.length > 0
+          ? {
+              toolTraces: toolCalls.map((t) => ({
+                callId: t.callId,
+                toolName: t.toolName,
+                server: t.server,
+                summary: t.summary,
+                isError: t.isError
+              }))
+            }
+          : {}),
+        status: aborted ? 'aborted' : ok ? 'completed' : 'error',
+        ...(finalError ? { errorMessage: finalError.message } : {})
+      };
+      await appendChatMessages(spaceDir, sessionId, [userMessage, assistantMessage], {
+        adapterId,
+        externalSessionId: resolvedExtSession
+      });
+    }
+
+    if (ok) {
+      emit({
+        type: 'done',
+        sessionId,
+        externalSessionId: resolvedExtSession,
+        fullText,
+        citations,
+        toolCallsCount: toolCalls.length,
+        durationMs,
+        exitCode: exitCode ?? 0,
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    return {
+      ok,
+      aborted,
+      sessionId,
+      externalSessionId: resolvedExtSession,
+      adapterId,
+      fullText,
+      citations,
+      toolCalls,
+      exitCode,
+      durationMs,
+      ...(finalError ? { error: finalError } : {})
+    };
+  } catch (err) {
+    const durationMs = Date.now() - startedAt;
+    const message = err instanceof Error ? err.message : String(err);
+    const errorPayload = { code: 'SPAWN_ERROR', message };
+    emit({
+      type: 'error',
+      ...errorPayload,
+      recoverable: true,
+      timestamp: new Date().toISOString()
+    });
+    return {
+      ok: false,
+      aborted: false,
+      sessionId,
+      externalSessionId,
+      adapterId,
+      fullText: '',
+      citations: [],
+      toolCalls: [],
+      exitCode: null,
+      durationMs,
+      error: errorPayload
+    };
+  } finally {
+    if (tmpMcpConfigPath) {
+      await fs.rm(tmpMcpConfigPath, { force: true }).catch(() => undefined);
+    }
+  }
+}

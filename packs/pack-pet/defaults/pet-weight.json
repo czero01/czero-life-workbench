@@ -1,0 +1,14 @@
+{
+  "title": "煤球体重成长曲线",
+  "metricName": "煤球体重",
+  "unit": "kg",
+  "chartType": "line",
+  "targetValue": 4.5,
+  "points": [
+    { "date": "08月", "value": 4.2 },
+    { "date": "09月", "value": 4.35 },
+    { "date": "10月", "value": 4.5 },
+    { "date": "11月", "value": 4.65, "note": "秋冬贴膘略重" },
+    { "date": "12月", "value": 4.6, "note": "控制零食后回稳" }
+  ]
+}

@@ -1,0 +1,596 @@
+export type CabinId = 'desk' | 'connectors' | 'knowledge' | 'autopilot';
+
+export type WizardFieldType =
+  | 'text'
+  | 'password'
+  | 'select'
+  | 'textarea'
+  | 'number'
+  | 'checkbox'
+  | 'path'
+  | 'tags';
+
+export interface WizardFieldOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface WizardShowWhen {
+  field: string;
+  equals: string | boolean | string[];
+}
+
+export interface WizardField {
+  key: string;
+  label: string;
+  type: WizardFieldType;
+  required?: boolean;
+  secret?: boolean;
+  placeholder?: string;
+  helpText?: string;
+  defaultValue?: string | number | boolean | string[];
+  options?: WizardFieldOption[];
+  showWhen?: WizardShowWhen;
+}
+
+export interface WizardHelpLink {
+  label: string;
+  url: string;
+}
+
+export interface WizardStep {
+  id: string;
+  title: string;
+  description: string;
+  helpLinks?: WizardHelpLink[];
+  tips?: string[];
+  fields: WizardField[];
+}
+
+export interface WizardConfig {
+  intro: string;
+  steps: WizardStep[];
+}
+
+export type ConnectorCategory =
+  | 'email'
+  | 'knowledge'
+  | 'radar'
+  | 'creator'
+  | 'collab'
+  | 'chat'
+  | 'life'
+  | 'custom';
+
+export type ConnectorPhase = 'P1' | 'P2' | 'community';
+
+export interface ConnectorManifest {
+  schemaVersion: string;
+  id: string;
+  name: string;
+  icon: string;
+  category: ConnectorCategory;
+  phase: ConnectorPhase;
+  description: string;
+  tagline: string;
+  complianceNote?: string;
+  defaultIntervalMinutes: number;
+  supportsWebhook?: boolean;
+  supportsFileImport?: boolean;
+  source?: 'official' | 'installed';
+  wizard: WizardConfig;
+}
+
+export interface MaskedSecretFieldSummary {
+  hasSecret: boolean;
+  maskedPreview: string;
+}
+
+export interface MaskedSecretsSummary {
+  hasSecret: boolean;
+  maskedPreview: string;
+  keys: Record<string, MaskedSecretFieldSummary>;
+}
+
+export interface ConnectorSyncStats {
+  fetched: number;
+  added: number;
+  updated: number;
+  skipped: number;
+  filteredNoise?: number;
+  durationMs?: number;
+}
+
+export interface ConnectorSummary {
+  id: string;
+  manifest: ConnectorManifest;
+  configured: boolean;
+  enabled: boolean;
+  intervalMinutes: number;
+  settings: Record<string, unknown>;
+  secrets: MaskedSecretsSummary;
+  status: 'unconfigured' | 'idle' | 'ok' | 'error';
+  lastSyncAt?: string;
+  lastError?: string;
+  lastStats?: ConnectorSyncStats;
+  totalSyncedDocs: number;
+  updatedAt?: string;
+}
+
+export interface ConnectorHealthSummary {
+  totalConnectors: number;
+  configuredCount: number;
+  enabledCount: number;
+  healthyCount: number;
+  errorCount: number;
+  totalSyncedDocs: number;
+  lastSyncAt?: string;
+  connectors: Array<{
+    id: string;
+    name: string;
+    category: ConnectorCategory;
+    enabled: boolean;
+    status: ConnectorSummary['status'];
+    intervalMinutes: number;
+    lastSyncAt?: string;
+    lastError?: string;
+    totalSyncedDocs: number;
+    hasSecret: boolean;
+  }>;
+}
+
+export interface ConnectorsListResponse {
+  ok: true;
+  connectors: ConnectorSummary[];
+  healthSummary: ConnectorHealthSummary;
+}
+
+export interface ConnectorTestResponse {
+  ok: boolean;
+  connectorId: string;
+  summary: string;
+  hint?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface ConnectorSyncResponse {
+  ok: boolean;
+  connectorId: string;
+  mode: 'incremental' | 'full';
+  syncedAt: string;
+  stats: ConnectorSyncStats;
+  summary: string;
+  error?: string;
+  connector?: ConnectorSummary;
+  kbStats?: KbStats;
+}
+
+export interface ConnectorImportResponse {
+  ok: boolean;
+  connectorId: string;
+  importedCount: number;
+  result: { added: number; updated: number; skipped: number };
+  documents: Array<{
+    externalId: string;
+    title: string;
+    sourceType: string;
+    occurredAt: string;
+    tags: string[];
+  }>;
+  kbStats?: KbStats;
+}
+
+export interface ManualChatIngestResponse {
+  ok: boolean;
+  document: {
+    externalId: string;
+    title: string;
+    sourceType: string;
+    occurredAt: string;
+  };
+  result: { added: number; updated: number; skipped: number };
+  kbStats?: KbStats;
+}
+
+export interface DemoSeedResponse {
+  ok: boolean;
+  seededCount: number;
+  connectorsCovered: string[];
+  result: { added: number; updated: number; skipped: number };
+  jarvisPackEnabled: boolean;
+  kbStats?: KbStats;
+}
+
+/* =========================================================
+   Knowledge Base Types
+   ========================================================= */
+export interface KbConnectorStats {
+  connectorId: string;
+  documentCount: number;
+  chunkCount: number;
+  lastSyncedAt: string | null;
+}
+
+export interface KbSourceTypeStats {
+  sourceType: string;
+  documentCount: number;
+}
+
+export interface KbStats {
+  totalDocuments: number;
+  totalChunks: number;
+  indexSizeBytes: number;
+  lastSyncedAt: string | null;
+  lastOccurredAt: string | null;
+  byConnector: KbConnectorStats[];
+  bySourceType: KbSourceTypeStats[];
+}
+
+export interface StoredDocument {
+  id: string;
+  connectorId: string;
+  sourceType: string;
+  externalId: string;
+  title: string;
+  author?: string;
+  participants: string[];
+  occurredAt: string;
+  syncedAt: string;
+  tags: string[];
+  sourceUrl?: string;
+  canonicalPath: string;
+  contentHash: string;
+  meta: Record<string, unknown>;
+  chunkCount?: number;
+}
+
+export interface StoredChunk {
+  id: string;
+  docId: string;
+  chunkIndex: number;
+  heading?: string;
+  rawText: string;
+  charCount: number;
+  tokenEstimate: number;
+}
+
+export interface KbSearchHit {
+  chunkId: string;
+  docId: string;
+  chunkIndex: number;
+  heading?: string;
+  title: string;
+  connectorId: string;
+  sourceType: string;
+  author?: string;
+  participants: string[];
+  occurredAt: string;
+  tags: string[];
+  sourceUrl?: string;
+  canonicalPath: string;
+  score: number;
+  snippet: string;
+  rawText: string;
+  matchedTerms: string[];
+}
+
+export interface KbSearchResult {
+  ok?: boolean;
+  query: string;
+  total: number;
+  tookMs: number;
+  hits: KbSearchHit[];
+}
+
+export interface KbDocumentDetail {
+  ok?: boolean;
+  document: StoredDocument;
+  content: string;
+  chunks: StoredChunk[];
+  totalChunks: number;
+}
+
+export interface KbReindexResponse {
+  ok: boolean;
+  scannedFiles: number;
+  indexedDocuments: number;
+  indexedChunks: number;
+  skippedFiles: number;
+  errors: Array<{ path: string; error: string }>;
+  tookMs: number;
+  stats?: KbStats;
+}
+
+/* =========================================================
+   Local CLI Agent Bridge & Chat Types
+   ========================================================= */
+export type CliAdapterId = 'codex' | 'claude' | 'opencode' | 'gemini' | 'custom';
+
+export interface AttachedKbSnippet {
+  docId: string;
+  title: string;
+  snippet: string;
+  sourceLabel: string;
+  connectorId?: string;
+  occurredAt?: string;
+  sourceUrl?: string;
+}
+
+export interface CitationRef {
+  docId: string;
+  title?: string;
+  sourceLabel?: string;
+  snippet?: string;
+  connectorId?: string;
+}
+
+export interface DetectedCliInfo {
+  id: CliAdapterId;
+  name: string;
+  binary: string;
+  available: boolean;
+  resolvedPath: string | null;
+  version: string | null;
+  supportsMcpAutoWire: boolean;
+  supportsSessionResume: boolean;
+  installHint: string;
+  mcpSetupCommand?: string;
+}
+
+export interface CliFallbackAdvice {
+  title: string;
+  summary: string;
+  steps: string[];
+  supportedGuiClients: string[];
+  mcpConfigCommand: string;
+}
+
+export interface CliDetectionReport {
+  ok?: boolean;
+  checkedAt: string;
+  platform: string;
+  availableCount: number;
+  recommendedAdapter: CliAdapterId | null;
+  clis: DetectedCliInfo[];
+  fallbackAdvice: CliFallbackAdvice;
+}
+
+export interface ChatToolTrace {
+  callId?: string;
+  toolName: string;
+  server?: string;
+  input?: unknown;
+  output?: unknown;
+  summary?: string;
+  isError?: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  createdAt: string;
+  adapterId?: CliAdapterId;
+  attachedContext?: AttachedKbSnippet[];
+  citations?: CitationRef[];
+  toolTraces?: ChatToolTrace[];
+  status?: 'completed' | 'aborted' | 'error';
+  errorMessage?: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  adapterId: CliAdapterId;
+  externalSessionId?: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+}
+
+export type AgentStatusPhase =
+  | 'starting'
+  | 'running'
+  | 'thinking'
+  | 'tool_running'
+  | 'finishing'
+  | 'aborted';
+
+export type AgentStreamEvent =
+  | {
+      type: 'status';
+      phase: AgentStatusPhase;
+      message: string;
+      adapterId?: CliAdapterId;
+      externalSessionId?: string;
+      timestamp: string;
+    }
+  | {
+      type: 'text_delta';
+      text: string;
+      timestamp: string;
+    }
+  | {
+      type: 'tool_call';
+      callId?: string;
+      toolName: string;
+      server?: string;
+      input?: unknown;
+      timestamp: string;
+    }
+  | {
+      type: 'tool_result';
+      callId?: string;
+      toolName?: string;
+      output?: unknown;
+      isError?: boolean;
+      summary?: string;
+      timestamp: string;
+    }
+  | {
+      type: 'citation';
+      citation: CitationRef;
+      timestamp: string;
+    }
+  | {
+      type: 'done';
+      sessionId: string;
+      externalSessionId?: string;
+      fullText: string;
+      citations: CitationRef[];
+      toolCallsCount: number;
+      durationMs: number;
+      exitCode: number;
+      timestamp: string;
+    }
+  | {
+      type: 'error';
+      code: string;
+      message: string;
+      recoverable?: boolean;
+      timestamp: string;
+    };
+
+/* =========================================================
+   Scheduler, Doctor & MCP Config Types
+   ========================================================= */
+export interface AutopilotBriefingConfig {
+  enabled: boolean;
+  scheduleHours: string[];
+  maxDailyRuns: number;
+  onlyWhenNewDocs: boolean;
+  preferredAdapter?: CliAdapterId;
+  windowGraceMinutes: number;
+  briefingPrompt?: string;
+}
+
+export interface ConnectorSchedulerRecord {
+  connectorId: string;
+  lastSyncedAt: string | null;
+  lastAttemptAt: string | null;
+  lastStatus: 'idle' | 'running' | 'success' | 'skipped' | 'error';
+  lastAdded: number;
+  lastUpdated: number;
+  lastError?: string;
+  nextDueAt: string | null;
+}
+
+export interface BriefingSchedulerState {
+  dateKey: string;
+  dailyRunCount: number;
+  lastBriefingAt: string | null;
+  lastBriefingStatus: 'idle' | 'running' | 'success' | 'skipped' | 'error';
+  lastBriefingSummary?: string;
+  lastBriefingError?: string;
+  triggeredWindowsToday: string[];
+}
+
+export interface SchedulerRunLog {
+  id: string;
+  layer: 'sync' | 'briefing';
+  targetId: string;
+  trigger: 'scheduled' | 'catchup' | 'manual';
+  status: 'success' | 'skipped' | 'error';
+  reason?: string;
+  summary: string;
+  timestamp: string;
+  durationMs: number;
+}
+
+export interface SchedulerState {
+  schemaVersion: string;
+  updatedAt: string;
+  autopilot: AutopilotBriefingConfig;
+  connectorStates: Record<string, ConnectorSchedulerRecord>;
+  briefing: BriefingSchedulerState;
+  recentLogs: SchedulerRunLog[];
+}
+
+export interface SchedulerStateResponse {
+  ok: boolean;
+  state: SchedulerState;
+  running: boolean;
+  briefingInFlight: boolean;
+}
+
+export interface BriefingOutcome {
+  status: 'success' | 'skipped' | 'error';
+  trigger: 'manual' | 'scheduled';
+  reason?:
+    | 'already_running'
+    | 'daily_cap_reached'
+    | 'no_new_docs'
+    | 'no_runner_configured';
+  dailyRunCount: number;
+  maxDailyRuns: number;
+  newDocCount?: number;
+  summary?: string;
+  error?: string;
+  durationMs: number;
+}
+
+export type DoctorCheckStatus = 'pass' | 'warn' | 'fail';
+
+export interface DoctorCheckItem {
+  id: string;
+  title: string;
+  status: DoctorCheckStatus;
+  summary: string;
+  details?: Record<string, unknown>;
+  fixCommand?: string;
+  fixHint?: string;
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  overallStatus: 'healthy' | 'warning' | 'error';
+  timestamp: string;
+  repoRoot: string;
+  spaceDir: string;
+  port: number;
+  platform: string;
+  nodeVersion: string;
+  summary: {
+    pass: number;
+    warn: number;
+    fail: number;
+    total: number;
+  };
+  checks: DoctorCheckItem[];
+}
+
+export type SingleMcpClient =
+  | 'codex'
+  | 'claude'
+  | 'cursor'
+  | 'workbuddy'
+  | 'opencode'
+  | 'deepseek-harness';
+
+export interface McpClientCard {
+  id: SingleMcpClient;
+  displayName: string;
+  targetPath: string;
+  format: 'toml' | 'json';
+  copyContent: string;
+  cliCommand?: string;
+  setupHint: string;
+}
+
+export interface GeneratedMcpConfig {
+  ok?: boolean;
+  repoRoot: string;
+  entrypoint: string;
+  spaceDir: string;
+  buildCommand: string;
+  buildNote: string;
+  client: string;
+  clients: McpClientCard[];
+}
+
+export interface V2SseCounters {
+  connectors: number;
+  kb: number;
+  scheduler: number;
+}

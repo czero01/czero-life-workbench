@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "industry-radar",
+  "name": "行业资讯雷达",
+  "icon": "📡",
+  "category": "radar",
+  "phase": "P1",
+  "tagline": "订阅行业 RSS / Atom 与关键词公开动态，自动按 URL/标题去重并打上行业标签",
+  "description": "零 API Key 监控你关心的行业关键词、技术博客、竞品动态与 RSS/Atom 订阅源，内置零依赖 XML 解析器与去重游标，并支持探测本机 OpenCLI 作为可选扩展源。",
+  "complianceNote": "仅请求用户主动配置的公开 RSS/Atom 源与公开资讯接口，遵守礼貌超时与频率控制，不绕过付费墙或登录风控。",
+  "defaultIntervalMinutes": 120,
+  "supportsWebhook": false,
+  "supportsFileImport": false,
+  "wizard": {
+    "intro": "输入你持续追踪的行业关键词与 RSS/Atom 订阅地址，工作台会定时静默抓取增量文章并打好关键词标签，方便贾维斯为你生成每日行业简报。",
+    "steps": [
+      {
+        "id": "prepare-radar",
+        "title": "第 1 步 · 规划你的情报雷达范围",
+        "description": "推荐搭配「3–5 个核心行业关键词」+「3–8 个高质量 RSS/Atom 源」，即可获得高信噪比的每日增量资讯。",
+        "tips": [
+          "常见优质公开 RSS 示例：阮一峰博客（https://www.ruanyifeng.com/blog/atom.xml）、少数派（https://sspai.com/feed）、Hacker News（https://hnrss.org/frontpage）。",
+          "若开启「仅保留命中关键词的文章」，系统会自动过滤与关键词无关的泛资讯，让知识库保持极高相关度。",
+          "如果本机已安装 opencli，也可开启探测以补充更多本机公开采集能力。"
+        ],
+        "fields": []
+      },
+      {
+        "id": "radar-sources",
+        "title": "第 2 步 · 填写关键词与订阅源",
+        "description": "每行一个 RSS/Atom 地址；配置完成后点击「测试连接」验证订阅源可达性与解析结果。",
+        "fields": [
+          {
+            "key": "keywords",
+            "label": "重点追踪关键词",
+            "type": "tags",
+            "required": false,
+            "defaultValue": ["AI Agent", "MCP", "个人知识库"],
+            "placeholder": "输入关键词后回车，例如 AI Agent、出海、SaaS",
+            "helpText": "命中关键词的文章会自动打上 kw:<关键词> 标签，方便精准检索。"
+          },
+          {
+            "key": "rssUrls",
+            "label": "RSS / Atom 订阅链接（每行一条）",
+            "type": "textarea",
+            "placeholder": "https://www.ruanyifeng.com/blog/atom.xml\nhttps://sspai.com/feed",
+            "helpText": "支持标准 RSS 2.0 与 Atom 1.0 XML 订阅地址。"
+          },
+          {
+            "key": "matchMode",
+            "label": "关键词过滤策略",
+            "type": "select",
+            "defaultValue": "all",
+            "options": [
+              { "value": "all", "label": "全部入库，并为命中关键词的文章打标（推荐）" },
+              { "value": "keywords-only", "label": "仅入库命中至少一个关键词的文章（高信噪比）" }
+            ]
+          },
+          {
+            "key": "enablePublicSearchFeeds",
+            "label": "启用关键词公开资讯 RSS 搜索源（可选）",
+            "type": "checkbox",
+            "defaultValue": false,
+            "helpText": "基于你填写的关键词自动拼接公开新闻 RSS 搜索流（需本机网络可达）。"
+          },
+          {
+            "key": "enableOpenCli",
+            "label": "探测本机 OpenCLI 扩展支持（可选）",
+            "type": "checkbox",
+            "defaultValue": false,
+            "helpText": "自动检测本机 PATH 中是否已安装 opencli 工具。"
+          },
+          {
+            "key": "maxItemsPerFeed",
+            "label": "单个订阅源每次最多拉取条数",
+            "type": "number",
+            "defaultValue": 20
+          }
+        ]
+      }
+    ]
+  }
+}

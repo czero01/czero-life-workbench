@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "creator-accounts",
+  "name": "自媒体账号中心",
+  "icon": "🎬",
+  "category": "creator",
+  "phase": "P2",
+  "tagline": "双轨追踪小红书 / 抖音 / B站 / 公众号作品表现与粉丝评论，支持 OpenCLI + 后台导出 CSV/JSON",
+  "description": "兼容个人创作者无官方 API 的现实场景：① 自动探测并调用本机 OpenCLI 只读拉取本人作品数据；② 零门槛支持各大创作者后台导出的 CSV / JSON / Markdown 文件目录扫描或直接导入，自动计算互动率并生成汇总洞察。",
+  "complianceNote": "双轨合规设计：只读取用户本人导出的数据文件或复用用户本机已登录的 OpenCLI 通道，不内置绕过风控或爬虫账号密码登录代码。",
+  "defaultIntervalMinutes": 180,
+  "supportsWebhook": false,
+  "supportsFileImport": true,
+  "wizard": {
+    "intro": "把你在小红书、抖音、B站、公众号发布的作品数据与高赞评论沉淀到本地知识库，让贾维斯帮你复盘爆款规律、挖掘评论区痛点选题。",
+    "steps": [
+      {
+        "id": "prepare-creator",
+        "title": "第 1 步 · 选择数据导入方式（零门槛推荐导出 CSV）",
+        "description": "个人自媒体账号通常没有公开 API Key，推荐直接使用「创作者后台导出 CSV/JSON 放入目录」方式，30 秒即可完成。",
+        "tips": [
+          "【小红书创作者服务平台】数据中心 → 笔记数据 → 导出 CSV 放入监控目录。",
+          "【B站创作中心 / 抖音创作者中心 / 微信公众号后台】在内容数据或图文分析页导出 CSV / JSON 即可自动识别中文字段（阅读/播放/点赞/收藏/评论/精选评论）。",
+          "【进阶 · 本机 OpenCLI】若你已在本机安装并登录 opencli，勾选「启用本机 OpenCLI」即可自动尝试只读拉取本人作品列表。"
+        ],
+        "fields": []
+      },
+      {
+        "id": "creator-config",
+        "title": "第 2 步 · 配置账号信息与导出目录",
+        "description": "不填写自定义目录时，将默认监听 my-space/inbox/creator-accounts/ 目录。",
+        "fields": [
+          {
+            "key": "accountHandle",
+            "label": "创作者昵称 / 账号名",
+            "type": "text",
+            "placeholder": "例如：林晨的AI实验室",
+            "helpText": "用于标注作者信息与生成月度复盘摘要。"
+          },
+          {
+            "key": "platforms",
+            "label": "关注的自媒体平台",
+            "type": "tags",
+            "defaultValue": ["xiaohongshu", "bilibili", "douyin", "wechat-oa"],
+            "helpText": "支持 xiaohongshu / douyin / bilibili / wechat-oa 等标签。"
+          },
+          {
+            "key": "exportDir",
+            "label": "创作者后台导出文件目录（留空使用默认 inbox）",
+            "type": "path",
+            "placeholder": "留空默认监听 my-space/inbox/creator-accounts",
+            "helpText": "将下载的 .csv / .json / .md 文件拖入此目录即自动增量解析。"
+          },
+          {
+            "key": "useOpenCli",
+            "label": "尝试通过本机 OpenCLI 自动拉取（可选）",
+            "type": "checkbox",
+            "defaultValue": false,
+            "helpText": "若本机未安装 opencli 会自动平滑回退到导出目录模式，不会报错阻塞。"
+          },
+          {
+            "key": "openCliArgs",
+            "label": "自定义 OpenCLI 只读子命令参数（可选）",
+            "type": "text",
+            "placeholder": "例如：posts list --format json",
+            "showWhen": { "field": "useOpenCli", "equals": true }
+          }
+        ]
+      }
+    ]
+  }
+}
