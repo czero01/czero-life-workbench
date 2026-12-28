@@ -370,7 +370,8 @@ button svg { flex-shrink: 0; }
 .cz-filter-pill:hover { background:white; color:#191918; border-color:var(--cz-border-subtle); }
 .cz-filter-pill.is-active { background:#e8e8e5; color:#191918; border-color:transparent; }
 .cz-connector-badges .cz-badge, .cz-connector-badges .cz-status-pill { font-size:11px; border:none; padding:3px 8px; font-weight:500; border-radius:6px; }
-.cz-connector-tagline { flex:1; }
+.cz-connector-tagline { flex:0 0 auto; }
+.cz-connector-meta-row { margin-top:auto; }
 .cz-connector-meta-row .cz-mono-num { font-family:var(--cz-font-body); }
 .cz-connector-name { font-size:16px; font-weight:620; }
 .cz-connector-card .cz-btn.is-primary { color:var(--cz-text-primary); background:white; border:1px solid var(--cz-border-subtle); box-shadow:0 1px 2px #0001; }

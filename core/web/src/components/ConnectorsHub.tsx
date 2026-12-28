@@ -16,6 +16,12 @@ import type {
   ConnectorSummary
 } from '../types/v2.js';
 import { formatRelativeTime } from '../utils/safeHighlight.js';
+import {
+  detectConfiguredSubEntry,
+  findConnectorSubEntry,
+  getConnectorEntrySpec,
+  type ConnectorQuickAction
+} from './connectorEntries.js';
 import { ConnectorWizardModal } from './ConnectorWizardModal.js';
 
 export interface ConnectorsHubProps {
@@ -84,7 +90,10 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<'all' | ConnectorCategory>('all');
-  const [wizardConnectorId, setWizardConnectorId] = useState<string | null>(null);
+  const [wizardState, setWizardState] = useState<{
+    connectorId: string;
+    entryId: string | null;
+  } | null>(null);
   const [busyMap, setBusyMap] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [confirmDisconnectId, setConfirmDisconnectId] = useState<string | null>(null);
@@ -126,14 +135,37 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     if (!initialWizardConnectorId || connectors.length === 0) return;
     const match = connectors.find((c) => c.id === initialWizardConnectorId);
     if (match) {
-      setWizardConnectorId(match.id);
+      setWizardState({ connectorId: match.id, entryId: null });
       onClearInitialWizard?.();
     }
   }, [initialWizardConnectorId, connectors, onClearInitialWizard]);
 
   const activeWizardConnector = useMemo(
-    () => connectors.find((c) => c.id === wizardConnectorId) ?? null,
-    [connectors, wizardConnectorId]
+    () => (wizardState ? connectors.find((c) => c.id === wizardState.connectorId) ?? null : null),
+    [connectors, wizardState]
+  );
+
+  const handleQuickAction = useCallback(
+    (action: ConnectorQuickAction, connector: ConnectorSummary) => {
+      if (action === 'paste-chat') {
+        setPasteModalOpen(true);
+      } else if (action === 'import-file') {
+        setImportTarget(connector);
+      }
+    },
+    []
+  );
+
+  const openConnectorEntry = useCallback(
+    (connector: ConnectorSummary, entryId: string | null = null) => {
+      const subEntry = findConnectorSubEntry(connector.id, entryId);
+      if (subEntry?.quickAction) {
+        handleQuickAction(subEntry.quickAction, connector);
+        return;
+      }
+      setWizardState({ connectorId: connector.id, entryId });
+    },
+    [handleQuickAction]
   );
 
   const filteredConnectors = useMemo(() => {
@@ -414,6 +446,8 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
             const statusInfo = STATUS_META[conn.status];
             const busyAction = busyMap[conn.id];
             const isConfirmingDelete = confirmDisconnectId === conn.id;
+            const entrySpec = getConnectorEntrySpec(conn.id);
+            const activeSub = detectConfiguredSubEntry(conn.id, conn.configured, conn.settings);
 
             return (
               <article
@@ -422,11 +456,11 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                 tabIndex={0}
                 role="button"
                 aria-label={`配置连接器 ${conn.manifest.name}`}
-                onClick={() => setWizardConnectorId(conn.id)}
+                onClick={() => openConnectorEntry(conn, null)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    setWizardConnectorId(conn.id);
+                    openConnectorEntry(conn, null);
                   }
                 }}
               >
@@ -440,15 +474,41 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                           <span className="cz-status-dot" aria-hidden="true" />
                           {statusInfo.label}
                         </span>
-                        {conn.manifest.supportsFileImport && (
-                          <span className="cz-badge">支持导入</span>
+                        {activeSub && (
+                          <span className="cz-badge">当前：{activeSub.shortLabel}</span>
                         )}
                       </div>
                     </div>
                   </div>
                 </div>
 
-                <p className="cz-connector-tagline">{conn.manifest.tagline}</p>
+                <p className="cz-connector-tagline">
+                  {entrySpec?.cardSummary ?? conn.manifest.tagline}
+                </p>
+
+                {/* Fine-grained sub-entry shortcuts */}
+                {entrySpec && (
+                  <div
+                    className="cz-connector-subentries"
+                    aria-label={`${conn.manifest.name} 细分入口`}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {entrySpec.entries.map((entry) => {
+                      const isActive = activeSub?.id === entry.id;
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          className={`cz-subentry-chip${isActive ? ' is-active' : ''}`}
+                          onClick={() => openConnectorEntry(conn, entry.id)}
+                        >
+                          {isActive && <span className="cz-subentry-dot" aria-hidden="true" />}
+                          <span>{entry.shortLabel}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 <div className="cz-connector-meta-row">
                   <span className="cz-mono-num">
@@ -477,9 +537,9 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                   <button
                     type="button"
                     className={`cz-btn cz-btn-compact${conn.configured ? '' : ' is-primary'}`}
-                    onClick={() => setWizardConnectorId(conn.id)}
+                    onClick={() => openConnectorEntry(conn, null)}
                   >
-                    {conn.configured ? '向导配置' : '引导接入 →'}
+                    {conn.configured ? '修改配置' : '选择接入 →'}
                   </button>
 
                   {conn.configured && (
@@ -548,11 +608,13 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         </div>
       )}
 
-      {/* Declarative Multi-Step Guided Onboarding Wizard */}
+      {/* Fine-grained Single-Step Guided Onboarding Wizard */}
       <ConnectorWizardModal
         open={Boolean(activeWizardConnector)}
         connector={activeWizardConnector}
-        onClose={() => setWizardConnectorId(null)}
+        initialEntryId={wizardState?.entryId ?? null}
+        onClose={() => setWizardState(null)}
+        onQuickAction={handleQuickAction}
         onSaved={() => {
           void loadConnectors();
           onDataMutated?.();

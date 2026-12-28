@@ -1,6 +1,16 @@
-import { SourceIcon } from './SourceIcon.js';
-import { LockKeyhole, ShieldCheck } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  LockKeyhole,
+  ShieldCheck,
+  Sparkles,
+  Upload,
+  X
+} from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   saveConnectorConfig,
   syncConnector,
@@ -11,26 +21,46 @@ import type {
   ConnectorSyncResponse,
   ConnectorTestResponse,
   KbStats,
-  WizardField
+  WizardField,
+  WizardStep
 } from '../types/v2.js';
 import { isSafeHttpUrl } from '../utils/safeHighlight.js';
+import {
+  detectConfiguredSubEntry,
+  findConnectorSubEntry,
+  getConnectorEntrySpec,
+  type ConnectorQuickAction,
+  type ConnectorSubEntry,
+  type EntryConfigStep,
+  type EntryFieldOverride,
+  type EntryGuideStep
+} from './connectorEntries.js';
+import { SourceIcon } from './SourceIcon.js';
 
 export interface ConnectorWizardModalProps {
   open: boolean;
   connector: ConnectorSummary | null;
+  initialEntryId?: string | null;
   onClose: () => void;
   onSaved?: (connector?: ConnectorSummary, kbStats?: KbStats) => void;
+  onQuickAction?: (action: ConnectorQuickAction, connector: ConnectorSummary) => void;
 }
 
 const SYNC_INTERVAL_OPTIONS = [
-  { value: 0, label: '仅手动同步（关闭后台轮询）' },
-  { value: 15, label: '每 15 分钟增量同步（0 AI 额度）' },
-  { value: 30, label: '每 30 分钟增量同步（推荐 · 0 AI 额度）' },
-  { value: 60, label: '每 1 小时增量同步（0 AI 额度）' },
-  { value: 120, label: '每 2 小时增量同步（0 AI 额度）' },
-  { value: 360, label: '每 6 小时增量同步（0 AI 额度）' },
-  { value: 1440, label: '每日同步一次（0 AI 额度）' }
+  { value: 0, label: '仅手动同步' },
+  { value: 15, label: '每 15 分钟' },
+  { value: 30, label: '每 30 分钟（推荐）' },
+  { value: 60, label: '每 1 小时' },
+  { value: 120, label: '每 2 小时' },
+  { value: 360, label: '每 6 小时' },
+  { value: 1440, label: '每天一次' }
 ];
+
+type RenderStep =
+  | { kind: 'guide'; id: string; guide: EntryGuideStep }
+  | { kind: 'config'; id: string; config: EntryConfigStep }
+  | { kind: 'manifest'; id: string; step: WizardStep }
+  | { kind: 'finish'; id: string };
 
 function isSecretField(field: WizardField): boolean {
   return field.secret === true || field.type === 'password';
@@ -56,13 +86,73 @@ function parseTagInput(raw: string): string[] {
     .filter(Boolean);
 }
 
+function buildInitialFormState(connector: ConnectorSummary): {
+  settings: Record<string, unknown>;
+  secrets: Record<string, string>;
+} {
+  const initSettings: Record<string, unknown> = { ...(connector.settings ?? {}) };
+  const initSecrets: Record<string, string> = {};
+
+  for (const step of connector.manifest.wizard.steps) {
+    for (const field of step.fields) {
+      if (isSecretField(field)) {
+        initSecrets[field.key] = '';
+        continue;
+      }
+      if (initSettings[field.key] === undefined && field.defaultValue !== undefined) {
+        initSettings[field.key] = Array.isArray(field.defaultValue)
+          ? [...field.defaultValue]
+          : field.defaultValue;
+      } else if (field.type === 'tags' && typeof initSettings[field.key] === 'string') {
+        initSettings[field.key] = parseTagInput(String(initSettings[field.key]));
+      } else if (field.type === 'textarea' && Array.isArray(initSettings[field.key])) {
+        initSettings[field.key] = (initSettings[field.key] as string[]).join('\n');
+      }
+    }
+  }
+
+  return { settings: initSettings, secrets: initSecrets };
+}
+
+function applyEntryPresets(
+  base: Record<string, unknown>,
+  entry: ConnectorSubEntry | null,
+  preserveExistingTextKeys: boolean
+): Record<string, unknown> {
+  if (!entry?.presetSettings) return base;
+  const next = { ...base };
+  for (const [key, value] of Object.entries(entry.presetSettings)) {
+    const existing = next[key];
+    // Preserve user's already-configured RSS/keywords/directories when editing existing config
+    if (
+      preserveExistingTextKeys &&
+      (key === 'rssUrls' || key === 'keywords' || key === 'directories') &&
+      ((typeof existing === 'string' && existing.trim().length > 0) ||
+        (Array.isArray(existing) && existing.length > 0))
+    ) {
+      continue;
+    }
+    next[key] = Array.isArray(value) ? [...value] : value;
+  }
+  return next;
+}
+
+function stripStepPrefix(title: string): string {
+  return title.replace(/^第\s*\d+\s*步\s*[·・:：-]\s*/, '').trim() || title;
+}
+
 export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
   open,
   connector,
+  initialEntryId,
   onClose,
-  onSaved
+  onSaved,
+  onQuickAction
 }) => {
+  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
   const [settingsValues, setSettingsValues] = useState<Record<string, unknown>>({});
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
@@ -77,53 +167,125 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const manifest = connector?.manifest;
+  const entrySpec = useMemo(
+    () => (connector ? getConnectorEntrySpec(connector.id) : null),
+    [connector]
+  );
 
-  const wizardSteps = useMemo(() => {
-    if (!manifest) return [];
-    const baseSteps = manifest.wizard.steps;
-    return [
-      ...baseSteps.map((s) => ({ kind: 'manifest' as const, step: s })),
-      {
-        kind: 'finish' as const,
-        step: {
-          id: 'test-and-sync',
-          title: `第 ${baseSteps.length + 1} 步 · 连通测试与首次同步`,
-          description:
-            '先点击「一键测试连接」确认通道正常，再选择 0 AI 额度的后台增量同步周期并点亮接入。',
-          fields: [] as WizardField[]
-        }
-      }
-    ];
-  }, [manifest]);
+  const activeEntry = useMemo(
+    () => (connector ? findConnectorSubEntry(connector.id, selectedEntryId) : null),
+    [connector, selectedEntryId]
+  );
 
-  // Initialize wizard form state whenever connector opens
-  useEffect(() => {
-    if (!open || !connector) return;
+  const configuredEntry = useMemo(
+    () =>
+      connector
+        ? detectConfiguredSubEntry(connector.id, connector.configured, connector.settings)
+        : null,
+    [connector]
+  );
 
-    const initSettings: Record<string, unknown> = { ...(connector.settings ?? {}) };
-    const initSecrets: Record<string, string> = {};
-
-    for (const step of connector.manifest.wizard.steps) {
+  const manifestFieldMap = useMemo(() => {
+    const map = new Map<string, WizardField>();
+    if (!manifest) return map;
+    for (const step of manifest.wizard.steps) {
       for (const field of step.fields) {
-        if (isSecretField(field)) {
-          initSecrets[field.key] = '';
-          continue;
-        }
-        if (initSettings[field.key] === undefined && field.defaultValue !== undefined) {
-          initSettings[field.key] = Array.isArray(field.defaultValue)
-            ? [...field.defaultValue]
-            : field.defaultValue;
-        } else if (field.type === 'tags' && typeof initSettings[field.key] === 'string') {
-          initSettings[field.key] = parseTagInput(String(initSettings[field.key]));
-        } else if (field.type === 'textarea' && Array.isArray(initSettings[field.key])) {
-          initSettings[field.key] = (initSettings[field.key] as string[]).join('\n');
-        }
+        map.set(field.key, field);
       }
     }
+    return map;
+  }, [manifest]);
 
-    setStepIndex(0);
-    setSettingsValues(initSettings);
-    setSecretValues(initSecrets);
+  // Build focused single-step sequence for the active entry (or manifest fallback)
+  const steps = useMemo<RenderStep[]>(() => {
+    if (!manifest) return [];
+    if (entrySpec) {
+      if (!activeEntry) return [];
+      const list: RenderStep[] = [];
+      if (activeEntry.guideStep) {
+        list.push({ kind: 'guide', id: `${activeEntry.id}-guide`, guide: activeEntry.guideStep });
+      }
+      if (activeEntry.configStep) {
+        list.push({ kind: 'config', id: `${activeEntry.id}-config`, config: activeEntry.configStep });
+      }
+      list.push({ kind: 'finish', id: `${activeEntry.id}-finish` });
+      return list;
+    }
+
+    return [
+      ...manifest.wizard.steps.map((step) => ({
+        kind: 'manifest' as const,
+        id: step.id,
+        step
+      })),
+      { kind: 'finish' as const, id: 'test-and-sync' }
+    ];
+  }, [manifest, entrySpec, activeEntry]);
+
+  // Group entries for the picker view
+  const groupedEntries = useMemo(() => {
+    if (!entrySpec) return [];
+    const groups: Array<{ label: string; items: ConnectorSubEntry[] }> = [];
+    const indexByLabel = new Map<string, number>();
+
+    for (const entry of entrySpec.entries) {
+      const label = entry.group ?? '';
+      const existingIdx = indexByLabel.get(label);
+      if (existingIdx !== undefined) {
+        groups[existingIdx].items.push(entry);
+      } else {
+        indexByLabel.set(label, groups.length);
+        groups.push({ label, items: [entry] });
+      }
+    }
+    return groups;
+  }, [entrySpec]);
+
+  const initKeyRef = useRef<string | null>(null);
+  const callbacksRef = useRef({ onClose, onQuickAction });
+  callbacksRef.current = { onClose, onQuickAction };
+
+  // Initialize state cleanly once per modal open session (immune to parent SSE / reload re-renders)
+  useEffect(() => {
+    if (!open || !connector) {
+      initKeyRef.current = null;
+      return;
+    }
+
+    const sessionKey = `${connector.id}::${initialEntryId ?? ''}`;
+    if (initKeyRef.current === sessionKey) return;
+    initKeyRef.current = sessionKey;
+
+    const { settings: baseSettings, secrets: baseSecrets } = buildInitialFormState(connector);
+    const spec = getConnectorEntrySpec(connector.id);
+    const explicitEntry = findConnectorSubEntry(connector.id, initialEntryId);
+    const detectedEntry =
+      !explicitEntry && connector.configured
+        ? detectConfiguredSubEntry(connector.id, connector.configured, connector.settings)
+        : null;
+
+    if (explicitEntry?.quickAction && callbacksRef.current.onQuickAction) {
+      callbacksRef.current.onClose();
+      callbacksRef.current.onQuickAction(explicitEntry.quickAction, connector);
+      return;
+    }
+
+    const chosenEntry = explicitEntry ?? detectedEntry ?? null;
+    const mergedSettings = applyEntryPresets(
+      baseSettings,
+      chosenEntry,
+      Boolean(detectedEntry && !explicitEntry)
+    );
+
+    // When editing an already-configured entry directly, land on the form step so users don't re-read setup tips
+    const initialStep =
+      detectedEntry && !explicitEntry && detectedEntry.guideStep ? 1 : 0;
+
+    setSelectedEntryId(spec ? chosenEntry?.id ?? null : null);
+    setStepIndex(initialStep);
+    setAdvancedOpen(false);
+    setSettingsValues(mergedSettings);
+    setSecretValues(baseSecrets);
     setRevealedSecrets({});
     setTagDrafts({});
     setIntervalMinutes(
@@ -135,7 +297,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     setTestResult(null);
     setSyncResult(null);
     setErrorMsg(null);
-  }, [open, connector]);
+  }, [open, connector, initialEntryId]);
 
   useEffect(() => {
     if (!open) return;
@@ -150,8 +312,10 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
 
   if (!open || !connector || !manifest) return null;
 
-  const currentStepItem = wizardSteps[stepIndex] ?? wizardSteps[0];
-  const isLastStep = stepIndex === wizardSteps.length - 1;
+  const isPickerMode = Boolean(entrySpec && !activeEntry);
+  const currentStep = steps[stepIndex] ?? steps[0];
+  const isLastStep = steps.length > 0 && stepIndex === steps.length - 1;
+  const progressPct = steps.length > 0 ? ((stepIndex + 1) / steps.length) * 100 : 0;
 
   const commitPendingTagDrafts = (): Record<string, unknown> => {
     const merged: Record<string, unknown> = { ...settingsValues };
@@ -160,8 +324,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       const additions = parseTagInput(draft);
       if (additions.length === 0) continue;
       const existing = Array.isArray(merged[key]) ? (merged[key] as string[]) : [];
-      const next = Array.from(new Set([...existing, ...additions]));
-      merged[key] = next;
+      merged[key] = Array.from(new Set([...existing, ...additions]));
       changed = true;
     }
     if (changed) {
@@ -169,6 +332,36 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       setTagDrafts({});
     }
     return merged;
+  };
+
+  const handleSelectEntry = (entry: ConnectorSubEntry) => {
+    if (entry.quickAction) {
+      onClose();
+      onQuickAction?.(entry.quickAction, connector);
+      return;
+    }
+
+    const committed = commitPendingTagDrafts();
+    const isSameConfigured = configuredEntry?.id === entry.id;
+    const nextSettings = applyEntryPresets(committed, entry, isSameConfigured);
+
+    setSettingsValues(nextSettings);
+    setSelectedEntryId(entry.id);
+    setStepIndex(0);
+    setAdvancedOpen(false);
+    setTestResult(null);
+    setSyncResult(null);
+    setErrorMsg(null);
+  };
+
+  const handleBackToPicker = () => {
+    commitPendingTagDrafts();
+    setSelectedEntryId(null);
+    setStepIndex(0);
+    setAdvancedOpen(false);
+    setTestResult(null);
+    setSyncResult(null);
+    setErrorMsg(null);
   };
 
   const buildSanitizedPayload = () => {
@@ -202,6 +395,16 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
           cleanedSettings[field.key] = raw.trim();
         } else if (raw !== undefined) {
           cleanedSettings[field.key] = raw;
+        }
+      }
+    }
+
+    // Ensure preset-controlled keys (including cleared fields like host: '') are preserved
+    if (activeEntry?.presetSettings) {
+      for (const [key, presetVal] of Object.entries(activeEntry.presetSettings)) {
+        if (!(key in cleanedSettings)) {
+          const current = committedSettings[key];
+          cleanedSettings[key] = current !== undefined ? current : presetVal;
         }
       }
     }
@@ -279,9 +482,12 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     }
   };
 
-  const renderField = (field: WizardField) => {
+  const renderField = (field: WizardField, override?: EntryFieldOverride) => {
     if (!shouldShowField(field, settingsValues)) return null;
 
+    const label = override?.label ?? field.label;
+    const placeholder = override?.placeholder ?? field.placeholder;
+    const helpText = override?.helpText !== undefined ? override.helpText : field.helpText;
     const fieldId = `cz-wiz-${connector.id}-${field.key}`;
     const isSecret = isSecretField(field);
     const savedSecretMeta = connector.secrets?.keys?.[field.key];
@@ -299,9 +505,9 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
                 setSettingsValues((prev) => ({ ...prev, [field.key]: e.target.checked }))
               }
             />
-            <span className="cz-wiz-checkbox-label">{field.label}</span>
+            <span className="cz-wiz-checkbox-label">{label}</span>
           </label>
-          {field.helpText && <p className="cz-wiz-help">{field.helpText}</p>}
+          {helpText && <p className="cz-wiz-help">{helpText}</p>}
         </div>
       );
     }
@@ -314,7 +520,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       return (
         <div key={field.key} className="cz-wiz-field">
           <label className="cz-wiz-label" htmlFor={fieldId}>
-            <span>{field.label}</span>
+            <span>{label}</span>
             {field.required && <span className="cz-wiz-req">*</span>}
           </label>
           <div className="cz-wiz-tags-input-row">
@@ -322,7 +528,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
               id={fieldId}
               type="text"
               className="cz-input"
-              placeholder={field.placeholder ?? '输入后按回车添加'}
+              placeholder={placeholder ?? '输入后按回车添加'}
               value={draft}
               onChange={(e) =>
                 setTagDrafts((prev) => ({ ...prev, [field.key]: e.target.value }))
@@ -359,7 +565,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
               ))}
             </div>
           )}
-          {field.helpText && <p className="cz-wiz-help">{field.helpText}</p>}
+          {helpText && <p className="cz-wiz-help">{helpText}</p>}
         </div>
       );
     }
@@ -369,7 +575,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       return (
         <div key={field.key} className="cz-wiz-field">
           <label className="cz-wiz-label" htmlFor={fieldId}>
-            <span>{field.label}</span>
+            <span>{label}</span>
             {field.required && <span className="cz-wiz-req">*</span>}
           </label>
           <select
@@ -386,7 +592,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
               </option>
             ))}
           </select>
-          {field.helpText && <p className="cz-wiz-help">{field.helpText}</p>}
+          {helpText && <p className="cz-wiz-help">{helpText}</p>}
         </div>
       );
     }
@@ -396,20 +602,20 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       return (
         <div key={field.key} className="cz-wiz-field">
           <label className="cz-wiz-label" htmlFor={fieldId}>
-            <span>{field.label}</span>
+            <span>{label}</span>
             {field.required && <span className="cz-wiz-req">*</span>}
           </label>
           <textarea
             id={fieldId}
             className="cz-textarea"
             rows={4}
-            placeholder={field.placeholder}
+            placeholder={placeholder}
             value={value}
             onChange={(e) =>
               setSettingsValues((prev) => ({ ...prev, [field.key]: e.target.value }))
             }
           />
-          {field.helpText && <p className="cz-wiz-help">{field.helpText}</p>}
+          {helpText && <p className="cz-wiz-help">{helpText}</p>}
         </div>
       );
     }
@@ -421,14 +627,14 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
         <div key={field.key} className="cz-wiz-field">
           <div className="cz-wiz-label-row">
             <label className="cz-wiz-label" htmlFor={fieldId}>
-              <span>{field.label}</span>
+              <span>{label}</span>
               {field.required && !savedSecretMeta?.hasSecret && (
                 <span className="cz-wiz-req">*</span>
               )}
             </label>
             {savedSecretMeta?.hasSecret && (
               <span className="cz-badge cz-secret-saved-badge">
-                <LockKeyhole size={14} /> 已保存 {savedSecretMeta.maskedPreview}
+                <LockKeyhole size={12} /> 已保存 {savedSecretMeta.maskedPreview}
               </span>
             )}
           </div>
@@ -440,8 +646,8 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
               className="cz-input"
               placeholder={
                 savedSecretMeta?.hasSecret
-                  ? `已加密保存 (${savedSecretMeta.maskedPreview})，留空则保持不变`
-                  : field.placeholder
+                  ? `已加密保存（${savedSecretMeta.maskedPreview}），留空保持不变`
+                  : placeholder
               }
               value={val}
               onChange={(e) =>
@@ -458,7 +664,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
               {revealed ? '隐藏' : '显示'}
             </button>
           </div>
-          {field.helpText && <p className="cz-wiz-help">{field.helpText}</p>}
+          {helpText && <p className="cz-wiz-help">{helpText}</p>}
         </div>
       );
     }
@@ -466,14 +672,14 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     return (
       <div key={field.key} className="cz-wiz-field">
         <label className="cz-wiz-label" htmlFor={fieldId}>
-          <span>{field.label}</span>
+          <span>{label}</span>
           {field.required && <span className="cz-wiz-req">*</span>}
         </label>
         <input
           id={fieldId}
           type={field.type === 'number' ? 'number' : 'text'}
           className="cz-input"
-          placeholder={field.placeholder}
+          placeholder={placeholder}
           value={
             settingsValues[field.key] === undefined || settingsValues[field.key] === null
               ? ''
@@ -491,71 +697,151 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
             }))
           }
         />
-        {field.helpText && <p className="cz-wiz-help">{field.helpText}</p>}
+        {helpText && <p className="cz-wiz-help">{helpText}</p>}
       </div>
     );
   };
+
+  const renderConfigStep = (config: EntryConfigStep) => {
+    const primaryList = config.primaryFields
+      .map((key) => manifestFieldMap.get(key))
+      .filter((f): f is WizardField => Boolean(f) && shouldShowField(f!, settingsValues));
+
+    const advancedList = (config.advancedFields ?? [])
+      .map((key) => manifestFieldMap.get(key))
+      .filter((f): f is WizardField => Boolean(f) && shouldShowField(f!, settingsValues));
+
+    return (
+      <div className="cz-wizard-step-panel">
+        <div className="cz-wiz-step-intro">
+          <h3 className="cz-wizard-step-heading">{config.title}</h3>
+          {config.subtitle && <p className="cz-wizard-step-desc">{config.subtitle}</p>}
+        </div>
+
+        <div className="cz-wizard-fields-grid">
+          {primaryList.map((field) => renderField(field, config.fieldOverrides?.[field.key]))}
+        </div>
+
+        {config.secondaryQuickAction && onQuickAction && (
+          <button
+            type="button"
+            className="cz-wiz-quick-link"
+            onClick={() => {
+              onClose();
+              onQuickAction(config.secondaryQuickAction!.action, connector);
+            }}
+          >
+            <Upload size={14} aria-hidden="true" />
+            <span>{config.secondaryQuickAction.label}</span>
+          </button>
+        )}
+
+        {advancedList.length > 0 && (
+          <div className="cz-wiz-advanced">
+            <button
+              type="button"
+              className="cz-wiz-advanced-toggle"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+            >
+              <span>更多设置（可选）</span>
+              <ChevronDown
+                size={15}
+                className={advancedOpen ? 'is-open' : undefined}
+                aria-hidden="true"
+              />
+            </button>
+            {advancedOpen && (
+              <div className="cz-wiz-advanced-body">
+                {advancedList.map((field) =>
+                  renderField(field, config.fieldOverrides?.[field.key])
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const dialogAriaLabel = activeEntry
+    ? `${manifest.name} · ${activeEntry.name} 接入引导向导`
+    : `${manifest.name} 接入引导向导`;
 
   return (
     <div
       className="cz-backdrop is-center"
       role="dialog"
       aria-modal="true"
-      aria-label={`${manifest.name} 接入引导向导`}
+      aria-label={dialogAriaLabel}
       onClick={() => {
         if (!saving && !testing) onClose();
       }}
     >
-      <div className="cz-wizard-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="cz-wizard-head">
+      <div className="cz-wizard-modal cz-wizard-compact" onClick={(e) => e.stopPropagation()}>
+        {/* Clean Header */}
+        <div className="cz-wizard-head cz-wizard-head-clean">
           <div className="cz-wizard-head-left">
             <SourceIcon id={manifest.id} />
-            <div>
-              <div className="cz-section-mini-label">
-                只读接入
-              </div>
-              <h2 className="cz-wizard-title">{manifest.name}</h2>
-              <p className="cz-wizard-intro">{manifest.wizard.intro}</p>
+            <div className="cz-wizard-head-text">
+              {isPickerMode ? (
+                <>
+                  <h2 className="cz-wizard-title">{entrySpec?.pickerTitle ?? manifest.name}</h2>
+                  <p className="cz-wizard-intro">{entrySpec?.pickerSubtitle ?? manifest.wizard.intro}</p>
+                </>
+              ) : (
+                <>
+                  <div className="cz-wizard-kicker-row">
+                    <span className="cz-wizard-kicker">{manifest.name}</span>
+                    {entrySpec && (
+                      <button
+                        type="button"
+                        className="cz-wizard-switch-link"
+                        disabled={saving || testing}
+                        onClick={handleBackToPicker}
+                      >
+                        切换
+                      </button>
+                    )}
+                  </div>
+                  <h2 className="cz-wizard-title">
+                    {activeEntry ? activeEntry.name : manifest.name}
+                  </h2>
+                </>
+              )}
             </div>
           </div>
-          <button
-            type="button"
-            className="cz-btn cz-btn-ghost"
-            disabled={saving || testing}
-            onClick={onClose}
-          >
-            关闭
-          </button>
-        </div>
 
-        {/* Stepper Bar */}
-        <div className="cz-wizard-stepper" role="tablist" aria-label="向导步骤">
-          {wizardSteps.map((item, idx) => {
-            const active = idx === stepIndex;
-            const passed = idx < stepIndex;
-            return (
-              <button
-                key={item.step.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`cz-wizard-step-pill${active ? ' is-active' : ''}${
-                  passed ? ' is-done' : ''
-                }`}
-                onClick={() => {
-                  commitPendingTagDrafts();
-                  setStepIndex(idx);
-                }}
+          <div className="cz-wizard-head-right">
+            {!isPickerMode && steps.length > 1 && (
+              <span
+                className="cz-wizard-progress-label cz-mono-num"
+                aria-label={`第 ${stepIndex + 1} 步，共 ${steps.length} 步`}
               >
-                <span className="cz-wizard-step-num cz-mono-num">
-                  {passed ? '✓' : idx + 1}
-                </span>
-                <span className="cz-wizard-step-name">{item.step.title}</span>
-              </button>
-            );
-          })}
+                {stepIndex + 1} / {steps.length}
+              </span>
+            )}
+            <button
+              type="button"
+              className="cz-wizard-close-btn"
+              aria-label="关闭"
+              disabled={saving || testing}
+              onClick={onClose}
+            >
+              <X size={16} aria-hidden="true" />
+              <span>关闭</span>
+            </button>
+          </div>
         </div>
 
+        {/* Thin Progress Bar (no future step titles/spoilers) */}
+        {!isPickerMode && steps.length > 1 && (
+          <div className="cz-wizard-progress-track" aria-hidden="true">
+            <div className="cz-wizard-progress-fill" style={{ width: `${progressPct}%` }} />
+          </div>
+        )}
+
+        {/* Body */}
         <div className="cz-wizard-body">
           {errorMsg && (
             <div className="cz-card-error" role="alert">
@@ -563,61 +849,134 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
             </div>
           )}
 
-          {currentStepItem.kind === 'manifest' ? (
+          {isPickerMode && entrySpec ? (
+            <div className="cz-entry-picker">
+              {groupedEntries.map((group) => (
+                <section key={group.label || 'default'} className="cz-entry-group">
+                  {group.label && <div className="cz-entry-group-label">{group.label}</div>}
+                  <div className="cz-entry-grid">
+                    {group.items.map((entry) => {
+                      const isActiveSaved = configuredEntry?.id === entry.id;
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          className={`cz-entry-option${isActiveSaved ? ' is-configured' : ''}`}
+                          onClick={() => handleSelectEntry(entry)}
+                        >
+                          <div className="cz-entry-option-main">
+                            <div className="cz-entry-option-title-row">
+                              <span className="cz-entry-option-name">{entry.name}</span>
+                              {isActiveSaved ? (
+                                <span className="cz-entry-badge is-active">当前使用</span>
+                              ) : entry.badge ? (
+                                <span className="cz-entry-badge">{entry.badge}</span>
+                              ) : null}
+                            </div>
+                            <span className="cz-entry-option-hint">{entry.hint}</span>
+                          </div>
+                          <ChevronRight size={16} className="cz-entry-option-arrow" aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : currentStep?.kind === 'guide' ? (
             <div className="cz-wizard-step-panel">
-              <h3 className="cz-wizard-step-heading">{currentStepItem.step.title}</h3>
-              <p className="cz-wizard-step-desc">{currentStepItem.step.description}</p>
+              <div className="cz-wiz-step-intro">
+                <h3 className="cz-wizard-step-heading">{currentStep.guide.title}</h3>
+                {currentStep.guide.subtitle && (
+                  <p className="cz-wizard-step-desc">{currentStep.guide.subtitle}</p>
+                )}
+              </div>
 
-              {currentStepItem.step.tips && currentStepItem.step.tips.length > 0 && (
-                <div className="cz-wizard-tips-box">
-                  <div className="cz-section-mini-label">操作步骤</div>
-                  <ul className="cz-wizard-tips-list">
-                    {currentStepItem.step.tips.map((tip, i) => (
-                      <li key={i}>{tip}</li>
-                    ))}
-                  </ul>
+              <ol className="cz-wiz-numbered-steps">
+                {currentStep.guide.steps.map((line, i) => (
+                  <li key={i} className="cz-wiz-numbered-item">
+                    <span className="cz-wiz-numbered-dot cz-mono-num">{i + 1}</span>
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ol>
+
+              {/* Single clear external jump button */}
+              {currentStep.guide.actionLink && isSafeHttpUrl(currentStep.guide.actionLink.url) && (
+                <div className="cz-wiz-single-cta-wrap">
+                  <a
+                    href={currentStep.guide.actionLink.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="cz-btn cz-wiz-single-cta"
+                  >
+                    <span>{currentStep.guide.actionLink.label}</span>
+                    <ExternalLink size={15} aria-hidden="true" />
+                  </a>
                 </div>
               )}
+            </div>
+          ) : currentStep?.kind === 'config' ? (
+            renderConfigStep(currentStep.config)
+          ) : currentStep?.kind === 'manifest' ? (
+            <div className="cz-wizard-step-panel">
+              <div className="cz-wiz-step-intro">
+                <h3 className="cz-wizard-step-heading">
+                  {stripStepPrefix(currentStep.step.title)}
+                </h3>
+                <p className="cz-wizard-step-desc">{currentStep.step.description}</p>
+              </div>
 
-              {currentStepItem.step.helpLinks &&
-                currentStepItem.step.helpLinks.length > 0 && (
-                  <div className="cz-wizard-links-row">
-                    {currentStepItem.step.helpLinks
-                      .filter((link) => isSafeHttpUrl(link.url))
-                      .map((link) => (
-                        <a
-                          key={link.url}
-                          href={link.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="cz-btn cz-btn-compact cz-wizard-ext-link"
-                        >
-                          <span>{link.label}</span>
-                          <span aria-hidden="true">↗</span>
-                        </a>
-                      ))}
+              {currentStep.step.tips && currentStep.step.tips.length > 0 && (
+                <ol className="cz-wiz-numbered-steps">
+                  {currentStep.step.tips.map((tip, i) => (
+                    <li key={i} className="cz-wiz-numbered-item">
+                      <span className="cz-wiz-numbered-dot cz-mono-num">{i + 1}</span>
+                      <span>{tip}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+
+              {/* At most ONE jump button even on generic community manifests */}
+              {(() => {
+                const primaryLink = (currentStep.step.helpLinks ?? []).find((l) =>
+                  isSafeHttpUrl(l.url)
+                );
+                if (!primaryLink) return null;
+                return (
+                  <div className="cz-wiz-single-cta-wrap">
+                    <a
+                      href={primaryLink.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="cz-btn cz-wiz-single-cta"
+                    >
+                      <span>{primaryLink.label}</span>
+                      <ExternalLink size={15} aria-hidden="true" />
+                    </a>
                   </div>
-                )}
+                );
+              })()}
 
-              {currentStepItem.step.fields.length > 0 && (
+              {currentStep.step.fields.length > 0 && (
                 <div className="cz-wizard-fields-grid">
-                  {currentStepItem.step.fields.map((field) => renderField(field))}
+                  {currentStep.step.fields.map((field) => renderField(field))}
                 </div>
               )}
             </div>
           ) : (
             <div className="cz-wizard-step-panel">
-              <h3 className="cz-wizard-step-heading">{currentStepItem.step.title}</h3>
-              <p className="cz-wizard-step-desc">{currentStepItem.step.description}</p>
+              <div className="cz-wiz-step-intro">
+                <h3 className="cz-wizard-step-heading">测试并开启同步</h3>
+                <p className="cz-wizard-step-desc">先验证连接正常，再保存并开始只读同步。</p>
+              </div>
 
-              {/* Step 3: Live Test Connection */}
               <section className="cz-wizard-action-box">
                 <div className="cz-wizard-action-head">
                   <div>
-                    <strong>一键连通测试（Test Connection）</strong>
-                    <p className="cz-muted-text">
-                      使用当前填写的参数实时检测连接，不会修改任何远端数据。
-                    </p>
+                    <strong>连通性检测</strong>
+                    <p className="cz-muted-text">只读测试，不会改动你的原数据。</p>
                   </div>
                   <button
                     type="button"
@@ -625,7 +984,8 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
                     disabled={testing || saving}
                     onClick={() => void handleRunTest()}
                   >
-                    {testing ? '正在检测连通性...' : '⚡ 测试连接'}
+                    <Sparkles size={14} aria-hidden="true" />
+                    <span>{testing ? '检测中...' : '测试连接'}</span>
                   </button>
                 </div>
 
@@ -637,47 +997,46 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
                     role="status"
                   >
                     <div className="cz-wizard-result-title">
-                      {testResult.ok ? '✓ 连通测试通过' : '✕ 连通测试未通过'}
+                      {testResult.ok ? '✓ 连接正常' : '✕ 连接未通过'}
                     </div>
                     <p>{testResult.summary}</p>
                     {testResult.hint && (
-                      <p className="cz-wizard-result-hint">排障建议：{testResult.hint}</p>
+                      <p className="cz-wizard-result-hint">建议：{testResult.hint}</p>
                     )}
                   </div>
                 )}
               </section>
 
-              {/* Step 4: Sync Schedule */}
-              <section className="cz-wizard-action-box">
-                <strong>定时同步策略（Layer A · 0 AI 额度）</strong>
-                <div className="cz-wizard-schedule-grid">
-                  <label className="cz-wiz-field">
-                    <span className="cz-wiz-label">后台增量拉取频率</span>
-                    <select
-                      aria-label="后台增量拉取频率"
-                      className="cz-select cz-wiz-select"
-                      value={intervalMinutes}
-                      onChange={(e) => setIntervalMinutes(Number(e.target.value))}
-                    >
-                      {SYNC_INTERVAL_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+              <section className="cz-wizard-action-box cz-wizard-schedule-compact">
+                <div className="cz-wizard-schedule-row">
+                  <label className="cz-wiz-label" htmlFor={`cz-sync-interval-${connector.id}`}>
+                    后台自动同步
                   </label>
-
-                  <label className="cz-wiz-checkbox-row cz-wiz-enable-row">
-                    <input
-                      type="checkbox"
-                      checked={enabled}
-                      onChange={(e) => setEnabled(e.target.checked)}
-                    />
-                    <span className="cz-wiz-checkbox-label">
-                      启用该连接器（允许后台按周期自动增量同步入库）
-                    </span>
-                  </label>
+                  <select
+                    id={`cz-sync-interval-${connector.id}`}
+                    aria-label="后台增量拉取频率"
+                    className="cz-select cz-wiz-interval-select"
+                    value={intervalMinutes}
+                    onChange={(e) => setIntervalMinutes(Number(e.target.value))}
+                  >
+                    {SYNC_INTERVAL_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
+
+                <label className="cz-wiz-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(e) => setEnabled(e.target.checked)}
+                  />
+                  <span className="cz-wiz-checkbox-label">
+                    启用该连接器（后台 0 AI 额度增量同步）
+                  </span>
+                </label>
               </section>
 
               {syncResult && (
@@ -688,7 +1047,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
                   role="status"
                 >
                   <div className="cz-wizard-result-title">
-                    {syncResult.ok ? '✓ 配置已保存并完成首次同步' : '⚠ 配置已保存，但同步遇到问题'}
+                    {syncResult.ok ? '✓ 配置已保存并完成首次同步' : '⚠ 已保存，但同步异常'}
                   </div>
                   <p>{syncResult.summary}</p>
                   <div className="cz-wizard-sync-stats cz-mono-num">
@@ -702,65 +1061,87 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
             </div>
           )}
 
-          {manifest.complianceNote && (
-            <div className="cz-wizard-compliance">
-              <span aria-hidden="true"><ShieldCheck size={16} /></span>
-              <span>{manifest.complianceNote}</span>
+          {!isPickerMode && (
+            <div className="cz-wiz-footnote">
+              <ShieldCheck size={14} aria-hidden="true" />
+              <span>只读接入 · 密钥仅以 0600 权限保存在本机 .secrets/</span>
             </div>
           )}
         </div>
 
-        <div className="cz-wizard-foot">
-          <div className="cz-wizard-foot-left">
-            {stepIndex > 0 && (
-              <button
-                type="button"
-                className="cz-btn"
-                disabled={saving || testing}
-                onClick={() => {
-                  commitPendingTagDrafts();
-                  setStepIndex((i) => Math.max(0, i - 1));
-                }}
-              >
-                ← 上一步
-              </button>
-            )}
-          </div>
-
-          <div className="cz-wizard-foot-right">
-            {!isLastStep ? (
-              <button
-                type="button"
-                className="cz-btn is-primary"
-                onClick={() => {
-                  commitPendingTagDrafts();
-                  setStepIndex((i) => Math.min(wizardSteps.length - 1, i + 1));
-                }}
-              >
-                下一步 →
-              </button>
-            ) : (
-              <>
+        {/* Footer (hidden on picker screen — clicking any entry immediately enters) */}
+        {!isPickerMode && (
+          <div className="cz-wizard-foot">
+            <div className="cz-wizard-foot-left">
+              {stepIndex > 0 ? (
                 <button
                   type="button"
-                  className="cz-btn"
+                  className="cz-btn cz-btn-ghost"
                   disabled={saving || testing}
-                  onClick={() => void handleSave(false)}
+                  onClick={() => {
+                    commitPendingTagDrafts();
+                    setStepIndex((i) => Math.max(0, i - 1));
+                  }}
                 >
-                  仅保存配置
+                  <ArrowLeft size={15} aria-hidden="true" />
+                  <span>上一步</span>
                 </button>
+              ) : entrySpec ? (
                 <button
+                  type="button"
+                  className="cz-btn cz-btn-ghost"
+                  disabled={saving || testing}
+                  onClick={handleBackToPicker}
+                >
+                  <ArrowLeft size={15} aria-hidden="true" />
+                  <span>重选类型</span>
+                </button>
+              ) : null}
+            </div>
+
+            <div className="cz-wizard-foot-right">
+              {!isLastStep ? (
+                <button
+                  key="next"
                   type="button"
                   className="cz-btn is-primary"
-                  disabled={saving || testing}
-                  onClick={() => void handleSave(true)}
+                  onClick={() => {
+                    commitPendingTagDrafts();
+                    setStepIndex((i) => Math.min(steps.length - 1, i + 1));
+                  }}
                 >
-                  {saving ? '正在保存并同步...' : '保存并立即同步 →'}
+                  <span>
+                    {currentStep?.kind === 'guide' && currentStep.guide.nextLabel
+                      ? currentStep.guide.nextLabel
+                      : '下一步'}
+                  </span>
+                  <ArrowRight size={15} aria-hidden="true" />
                 </button>
-              </>
-            )}
+              ) : (
+                <>
+                  <button
+                    key="save-only"
+                    type="button"
+                    className="cz-btn"
+                    disabled={saving || testing}
+                    onClick={() => void handleSave(false)}
+                  >
+                    仅保存
+                  </button>
+                  <button
+                    key="save-sync"
+                    type="button"
+                    className="cz-btn is-primary"
+                    disabled={saving || testing}
+                    onClick={() => void handleSave(true)}
+                  >
+                    {saving ? '保存并同步中...' : '保存并立即同步'}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
