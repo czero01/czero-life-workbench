@@ -339,6 +339,30 @@ async function openSseStream(url: string): Promise<SseStreamHandle> {
 }
 
 describe('core/server LAN detection, REST API, SSE live push & mobile toggle', () => {
+  it('never advertises a VM bridge to phones and builds a distinct QR for each physical network', async () => {
+    const ipv4 = (address: string): os.NetworkInterfaceInfo[] => [{
+      address, netmask: '255.255.255.0', family: 'IPv4', internal: false,
+      mac: '00:00:00:00:00:01', cidr: address + '/24'
+    }];
+    const virtual = {
+      bridge100: ipv4('192.168.64.1'),
+      virbr0: ipv4('192.168.122.1'),
+      'VMware Network Adapter VMnet8': ipv4('192.168.80.1')
+    };
+    const wifi = { en0: ipv4('192.168.1.42') };
+    const ethernet = { en5: ipv4('10.0.0.5') };
+    const detect = (interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]>) =>
+      detectLanInfo(4310, { networkInterfaces: () => interfaces });
+
+    const lan = await detect({ ...virtual, ...wifi, ...ethernet });
+    expect(lan.interfaces.map(i => i.name)).toEqual(['en0', 'en5']);
+    expect(lan.preferredUrl).toBe('http://192.168.1.42:4310');
+    expect(lan.qrSvg).toBe((await detect(wifi)).qrSvg);
+    expect(lan.interfaces[1].qrSvg).toBe((await detect(ethernet)).qrSvg);
+    expect(lan.interfaces[1].qrSvg).not.toBe(lan.qrSvg);
+    expect((await detect(virtual)).preferredUrl).toBeNull();
+  });
+
   it('prioritizes 192.168 > 10 > 172.16-31, filters virtual interfaces, and handles no-LAN fallback', async () => {
     const lan = await detectLanInfo(4310, {
       networkInterfaces: () => ({

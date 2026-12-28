@@ -7,6 +7,8 @@ export interface LanInterfaceCandidate {
   netmask: string;
   score: number;
   url: string;
+  /** Alternate networks only. The preferred QR is already on LanInfoResult. */
+  qrSvg?: string;
 }
 
 export interface LanInfoResult {
@@ -24,12 +26,14 @@ export interface DetectLanInfoOptions {
   networkInterfaces?: () => NodeJS.Dict<os.NetworkInterfaceInfo[]>;
 }
 
+// macOS creates bridge100 for VM networking. Its private IP often scores
+// exactly like Wi-Fi and "bridge100" sorts before "en0".
 const VIRTUAL_ADAPTER_REGEX =
-  /^(lo|utun|tun|tap|wg|tailscale|docker|br-|veth|vmnet|vboxnet|awdl|llw|anpi)/i;
+  /^(lo\d*$|utun|tun|tap|wg|tailscale|docker|br-|bridge\d+$|virbr|veth|vmnet|vmware|vboxnet|virtualbox|awdl|llw|anpi)/i;
 
 const DEFAULT_TROUBLESHOOTING_HINTS = [
-  '确认手机与电脑连接同一个 Wi-Fi，避开公共或校园网的设备隔离（AP 隔离）模式。',
-  '首次启动如系统弹出防火墙询问，请允许 Node / 本地服务接收局域网传入连接。'
+  '确认手机与电脑连接同一个 Wi-Fi，避开隔离设备的访客网络。切换网络后，请重新检测地址。',
+  '用手机浏览器直接打开上方地址。如果仍然超时，请检查电脑是否允许工作台接收局域网连接。'
 ];
 
 export function scoreLanIpv4(address: string): number {
@@ -118,10 +122,15 @@ export async function detectLanInfo(
     };
   }
 
+  // Keep a four-module white border and whole pixels on exported PNGs.
+  const renderSvg = (url: string) => QRCode.toString(url, { type: 'svg', margin: 4, scale: 8 });
   const [qrSvg, qrDataUrl] = await Promise.all([
-    QRCode.toString(preferred.url, { type: 'svg', margin: 1, width: 220 }),
-    QRCode.toDataURL(preferred.url, { margin: 1, width: 220 })
+    renderSvg(preferred.url),
+    QRCode.toDataURL(preferred.url, { margin: 4, scale: 8 })
   ]);
+  await Promise.all(candidates.slice(1).map(async (candidate) => {
+    candidate.qrSvg = await renderSvg(candidate.url);
+  }));
 
   return {
     port: boundPort,

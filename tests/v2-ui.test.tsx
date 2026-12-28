@@ -20,6 +20,7 @@ import {
 } from '../core/schema/index.js';
 import type { WorkbenchSnapshot } from '../core/schema/workbench.js';
 import { App } from '../core/web/src/App.js';
+import { LanQrModal } from '../core/web/src/components/LanQrModal.js';
 import { bindJarvisGesture } from '../core/web/src/components/jarvisGesture.js';
 import type {
   ChatSession,
@@ -905,6 +906,30 @@ afterEach(() => {
 });
 
 describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
+  it('changes the QR with the selected LAN address and discards stale codes after a network change', async () => {
+    const wifi = 'http://192.168.1.42:4310';
+    const ethernet = 'http://10.0.0.5:4310';
+    const fetchLanInfo = vi.fn().mockResolvedValueOnce({
+      port: 4310, preferredUrl: wifi, qrSvg: '<svg id="wifi"/>', qrDataUrl: null,
+      interfaces: [
+        { name: 'en0', address: '192.168.1.42', url: wifi },
+        { name: 'en5', address: '10.0.0.5', url: ethernet, qrSvg: '<svg id="wired"/>' }
+      ]
+    }).mockRejectedValueOnce(new Error('网络已断开'));
+    render(<LanQrModal open onClose={vi.fn()} fetchLanInfo={fetchLanInfo} />);
+    const qr = await screen.findByRole('img', { name: '工作台局域网访问二维码' });
+    expect(qr.getAttribute('src')).toContain('wifi');
+    expect(screen.getByText(wifi)).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '1' } });
+    expect(qr.getAttribute('src')).toContain('wired');
+    expect(screen.getByText(ethernet)).toBeTruthy();
+    expect(screen.queryByText(wifi)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重新检测' }));
+    expect(await screen.findByText('网络已断开')).toBeTruthy();
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.queryByText(ethernet)).toBeNull();
+  });
+
   it('guides the user through real controls without changing tabs or writing data', async () => {
     const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
     restoreNetwork = installMockNetwork(state).restore;

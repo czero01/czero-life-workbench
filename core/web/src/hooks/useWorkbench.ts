@@ -9,8 +9,8 @@ import type { V2SseCounters } from '../types/v2.js';
 export interface LanInterfaceInfo {
   name: string;
   address: string;
-  priority: number;
   url: string;
+  qrSvg?: string;
 }
 
 export interface LanInfoResponse {
@@ -19,7 +19,7 @@ export interface LanInfoResponse {
   qrSvg: string | null;
   qrDataUrl: string | null;
   interfaces: LanInterfaceInfo[];
-  fallbackHint?: string;
+  fallbackHint?: string | null;
   troubleshootingHints: string[];
 }
 

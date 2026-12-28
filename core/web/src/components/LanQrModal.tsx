@@ -1,5 +1,6 @@
 import { SheetHandle } from './SheetHandle.js';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import type { LanInfoResponse } from '../hooks/useWorkbench.js';
 
 export interface LanQrModalProps {
@@ -19,29 +20,31 @@ export const LanQrModal: React.FC<LanQrModalProps> = ({
   fetchLanInfo
 }) => {
   const [info, setInfo] = useState<LanInfoResponse | null>(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  const loadInfo = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await fetchLanInfo();
-      setInfo(result);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [revision, setRevision] = useState(0);
+  const [selected, setSelected] = useState(0);
+  const [copyStatus, setCopyStatus] = useState('');
+  const address = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setCopied(false);
-      void loadInfo();
-    }
-  }, [open]);
+    setInfo(null);
+    setError(null);
+    setSelected(0);
+    setCopyStatus('');
+    if (!open) return;
+    let active = true;
+    fetchLanInfo().then(
+      result => { if (active) setInfo(result); },
+      err => { if (active) setError(err instanceof Error ? err.message : String(err)); }
+    );
+    return () => { active = false; };
+  }, [open, revision, fetchLanInfo]);
+
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timer = setTimeout(() => setCopyStatus(''), 2200);
+    return () => clearTimeout(timer);
+  }, [copyStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -58,11 +61,12 @@ export const LanQrModal: React.FC<LanQrModalProps> = ({
 
   const handleCopy = async (url: string) => {
     try {
-      await navigator.clipboard?.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(url);
+      setCopyStatus('已复制');
     } catch {
-      setCopied(false);
+      // Clipboard access can be unavailable on a plain HTTP LAN origin.
+      if (address.current) window.getSelection()?.selectAllChildren(address.current);
+      setCopyStatus('请手动复制');
     }
   };
 
@@ -71,11 +75,13 @@ export const LanQrModal: React.FC<LanQrModalProps> = ({
       ? info.troubleshootingHints
       : DEFAULT_HINTS;
 
-  const qrImageSrc =
-    info?.qrDataUrl ||
-    (info?.qrSvg
-      ? `data:image/svg+xml;utf8,${encodeURIComponent(info.qrSvg)}`
-      : null);
+  const loading = !info && !error;
+  const alternative = selected > 0 ? info?.interfaces[selected] : null;
+  const url = alternative?.url ?? info?.preferredUrl;
+  const svg = alternative ? alternative.qrSvg : info?.qrSvg;
+  const qrImageSrc = svg
+    ? `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+    : !alternative && info?.qrDataUrl;
 
   return (
     <div
@@ -89,10 +95,9 @@ export const LanQrModal: React.FC<LanQrModalProps> = ({
         <SheetHandle onClose={onClose} />
         <div className="cz-panel-header">
           <div>
-            <div className="cz-section-mini-label">局域网实时联动</div>
-            <h2 className="cz-cabin-title">手机同 Wi-Fi 扫码同步看</h2>
+            <h2 className="cz-cabin-title">用手机打开工作台</h2>
             <p className="bento-card-subtitle">
-              无需云端账号，厨房看菜谱或沙发勾选清单直接实时写回本机。
+              手机和电脑连上同一个 Wi-Fi 后，用手机相机扫码。
             </p>
           </div>
           <button
@@ -113,10 +118,27 @@ export const LanQrModal: React.FC<LanQrModalProps> = ({
             </div>
           )}
 
-          {info && !loading && (
+          {info && (
             <div className="cz-qr-box">
-              {qrImageSrc && info.preferredUrl ? (
+              {qrImageSrc && url ? (
                 <>
+                  {info.interfaces.length > 1 && (
+                    <select
+                      className="cz-select"
+                      aria-label="选择扫码网络地址"
+                      value={selected}
+                      onChange={event => {
+                        setSelected(Number(event.target.value));
+                        setCopyStatus('');
+                      }}
+                    >
+                      {info.interfaces.map((iface, index) => (
+                        <option key={iface.url} value={index}>
+                          {iface.name} · {iface.address}{index === 0 ? '（推荐）' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <div className="cz-qr-frame">
                     <img
                       src={qrImageSrc}
@@ -125,39 +147,34 @@ export const LanQrModal: React.FC<LanQrModalProps> = ({
                     />
                   </div>
                   <div className="cz-url-copy-row">
-                    <code className="cz-url-code">{info.preferredUrl}</code>
+                    <code ref={address} className="cz-url-code">{url}</code>
                     <button
                       type="button"
                       className="cz-btn is-primary"
-                      onClick={() => void handleCopy(info.preferredUrl!)}
+                      onClick={() => void handleCopy(url)}
                     >
-                      {copied ? '✓ 已复制' : '复制地址'}
+                      {copyStatus || '复制地址'}
                     </button>
                   </div>
                 </>
               ) : (
                 <div className="cz-empty-state">
                   {info.fallbackHint ||
-                    `未检测到物理局域网 IPv4 地址。可在当前设备访问 http://127.0.0.1:${info.port}`}
-                </div>
-              )}
-
-              {info.interfaces.length > 1 && (
-                <div className="cz-topbar-tags" style={{ justifyContent: 'center' }}>
-                  {info.interfaces.map((iface) => (
-                    <span key={`${iface.name}-${iface.address}`} className="cz-badge cz-mono-num">
-                      {iface.name}: {iface.address}
-                    </span>
-                  ))}
+                    '未检测到可用的局域网地址，请连接 Wi-Fi 后重新检测。'}
                 </div>
               )}
             </div>
           )}
 
           <div className="cz-hints-box">
-            <div className="cz-section-mini-label">连不上？两步快速排查</div>
+            <div className="cz-qr-help">
+              <span className="cz-section-mini-label">{url ? '手机打不开？' : '检查网络连接'}</span>
+              <button type="button" className="cz-btn" disabled={loading} onClick={() => setRevision(n => n + 1)}>
+                <RefreshCw size={14} aria-hidden="true" /> 重新检测
+              </button>
+            </div>
             <ul className="cz-hints-list">
-              {hints.map((hint, idx) => (
+              {(url ? hints : hints.slice(0, 1)).map((hint, idx) => (
                 <li key={idx}>{hint}</li>
               ))}
             </ul>
