@@ -930,6 +930,102 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(screen.queryByText(ethernet)).toBeNull();
   });
 
+  it('keeps desktop shortcuts usable when folded and opens a specific checklist over the current cabin', async () => {
+    const snapshot = await buildMockSnapshot();
+    const cards = snapshot.packs[0].cards;
+    cards.push({ ...cards[0], id: 'follow-up', title: '跟进清单', data: {
+      groups: [{ id: 'today', label: '今天', items: [
+        { id: 'quote', text: '检查报价', checked: true, priority: 'normal' },
+        { id: 'confirm', text: '确认时间', checked: false, priority: 'normal' }
+      ] }], showProgress: true
+    } });
+    const state = createDefaultMockState(snapshot, await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    const view = render(<App />);
+    const sidebar = within(await screen.findByRole('complementary', { name: '工作台侧边栏' }));
+    expect(sidebar.getByRole('meter').getAttribute('aria-valuenow')).toBe('33');
+    fireEvent.click(sidebar.getByRole('button', { name: '收起侧边栏' }));
+    expect(sidebar.getByRole('button', { name: '我的板块' }).getAttribute('aria-expanded')).toBe('false');
+    const desk = sidebar.getByRole('tab', { name: '工作台' });
+    fireEvent.keyDown(desk, { key: 'ArrowDown' });
+    const knowledge = sidebar.getByRole('tab', { name: '知识库', selected: true });
+    expect(document.activeElement).toBe(knowledge);
+    const shortcut = sidebar.getByRole('button', { name: /跟进清单，已完成 1 项/ });
+    fireEvent.pointerOver(shortcut);
+    expect(sidebar.getByRole('tooltip').textContent).toContain('1/2');
+    fireEvent.click(shortcut);
+    const drawer = screen.getByRole('dialog', { name: '今日主焦深度分舱' });
+    expect(within(drawer).getAllByRole('heading', { level: 3 })[0].textContent).toBe('跟进清单');
+    fireEvent.click(within(drawer).getByRole('button', { name: '关闭分舱' }));
+    expect(knowledge.getAttribute('aria-selected')).toBe('true');
+    view.unmount();
+    render(<App />);
+    expect(await screen.findByRole('button', { name: '展开侧边栏' })).toBeTruthy();
+    expect(state.calls.every(call => call.method === 'GET')).toBe(true);
+  });
+
+  it('remembers checklist choices, recomputes progress on sync and drops unavailable shortcuts', async () => {
+    const snapshot = await buildMockSnapshot();
+    const cards = snapshot.packs[0].cards;
+    for (let i = 1; i <= 3; i++) {
+      cards.push({ ...cards[0], id: 'list-' + i, title: '清单' + i, data: {
+        showProgress: true, groups: [{ id: 'g', label: '日常', items: [
+          { id: 'item', text: '待办' + i, checked: true, priority: 'normal' }
+        ] }]
+      } });
+    }
+    const state = createDefaultMockState(snapshot, await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    const view = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '选择侧栏清单' }));
+    const picker = within(screen.getByRole('region', { name: '清单进度' }));
+    expect(picker.getByRole('checkbox', { name: '清单3' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(picker.getByRole('checkbox', { name: '今日三件要事' }));
+    fireEvent.click(picker.getByRole('checkbox', { name: '清单3' }));
+    fireEvent.click(picker.getByRole('button', { name: '完成清单选择' }));
+    view.unmount();
+    render(<App />);
+    expect((await screen.findByRole('meter')).getAttribute('aria-valuenow')).toBe('100');
+    expect(screen.getByRole('button', { name: /清单3，已完成/ })).toBeTruthy();
+    state.snapshot.packs[0].cards = [cards[0]];
+    act(() => MockEventSource.instances.at(-1)!.emit('workbench-update', {}));
+    await waitFor(() => expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('0'));
+    expect(screen.queryByRole('button', { name: /清单3，已完成/ })).toBeNull();
+    state.snapshot.packs[0].cards = [{ ...cards[0], data: null, error: '无法读取' }];
+    act(() => MockEventSource.instances.at(-1)!.emit('workbench-update', {}));
+    await waitFor(() => expect(screen.queryByRole('meter')).toBeNull());
+    expect(screen.getByRole('tab', { name: '工作台', selected: true })).toBeTruthy();
+  });
+
+  it('opens a temporary sidebar on narrower screens without changing the wide-screen preference', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    const narrow = Object.assign(new EventTarget(), { matches: true });
+    const phone = Object.assign(new EventTarget(), { matches: false });
+    vi.stubGlobal('matchMedia', (query: string) => query.includes('1099px') ? narrow : phone);
+    try {
+      render(<App />);
+      const toggle = await screen.findByRole('button', { name: '展开侧边栏' });
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      fireEvent.keyDown(toggle, { key: 'Escape' });
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      act(() => {
+        narrow.matches = false;
+        narrow.dispatchEvent(new Event('change'));
+      });
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      act(() => {
+        phone.matches = true;
+        phone.dispatchEvent(new Event('change'));
+      });
+      expect(screen.queryByRole('complementary', { name: '工作台侧边栏' })).toBeNull();
+      expect(screen.getByRole('tablist', { name: '四大工作舱导航' }).getAttribute('aria-orientation')).toBe('horizontal');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('guides the user through real controls without changing tabs or writing data', async () => {
     const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
     restoreNetwork = installMockNetwork(state).restore;

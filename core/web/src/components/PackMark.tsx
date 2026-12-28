@@ -1,7 +1,8 @@
 import React from 'react';
-import { BookOpen, Bot, ChefHat, Dumbbell, Layers, Palmtree, PawPrint, Wallet } from 'lucide-react';
+import { BookOpen, Bot, ChefHat, Dumbbell, Inbox, Layers, Palmtree, PawPrint, Target, Wallet } from 'lucide-react';
 
-const packIcons = {
+export const packIcons = {
+  'core-focus': Target, 'core-inbox': Inbox,
   'pack-chef': ChefHat, 'pack-fitness': Dumbbell, 'pack-learning': BookOpen,
   'pack-travel': Palmtree, 'pack-pet': PawPrint, 'pack-finance': Wallet, 'core-jarvis': Bot
 };

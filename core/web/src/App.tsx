@@ -40,7 +40,7 @@ export const App: React.FC = () => {
   const mobile = useMobileLayout();
 
   function navigate(cabin: CabinId) {
-    if (mobile) window.scrollTo({ top: 0, behavior: 'instant' });
+    if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
     setActiveCabin(cabin);
   }
 
@@ -216,10 +216,7 @@ export const App: React.FC = () => {
           connectorsConfiguredCount={connectorsConfiguredCount}
           mobile={mobile}
           onChangeCabin={navigate}
-          onSelectPack={(packId) => {
-            setActiveCabin('desk');
-            setSelectedCabin({ packId });
-          }}
+          onSelectPack={(packId, cardId) => setSelectedCabin({ packId, cardId })}
           onOpenHobbyStudio={() => setHobbyModalOpen(true)}
           onOpenFirstRunTour={() => setTourOpen(true)}
           onOpenJarvisChat={() => setChatOpen(true)}

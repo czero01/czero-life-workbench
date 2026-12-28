@@ -557,10 +557,15 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
 
     const mcp = await connectMcp(repoRoot, spaceDir);
     const desktopApp = await mountLiveApp(baseUrl);
+    const expectSidebarProgress = (done: number, total: number) => {
+      const rail = within(screen.getByRole('complementary', { name: '工作台侧边栏' }));
+      expect(rail.getByRole('button', { name: `今日三件要事，已完成 ${done} 项，共 ${total} 项` })).toBeTruthy();
+    };
 
     await waitFor(() => {
       expect(screen.getByText('本地在线')).toBeTruthy();
-      expect(screen.getByText('晚间力量训练 + 拉伸 30 分钟')).toBeTruthy();
+      expectSidebarProgress(1, 4);
+      expect(screen.getByRole('checkbox', { name: /晚间力量训练 \+ 拉伸 30 分钟/ })).toBeTruthy();
     });
 
     // (a) MCP upsert triggers SSE workbench-update -> live DOM update without manual reload
@@ -588,6 +593,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     expect(sse.events[0].event).toBe('workbench-update');
     await waitFor(() => {
       expect(screen.getByText('MCP 实时推送验证任务')).toBeTruthy();
+      expectSidebarProgress(1, 5);
     });
 
     // (b) Direct file edit inside spaceDir triggers chokidar -> SSE -> live DOM update
@@ -614,12 +620,19 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     expect(sse.events[1].event).toBe('workbench-update');
     await waitFor(() => {
       expect(screen.getByText('直接改文件热更新任务')).toBeTruthy();
+      expectSidebarProgress(1, 6);
     });
 
     // (c) Simulate mobile viewport (390px) checklist toggle -> POST /api/checklist/toggle -> disk persistence -> fresh desktop load
     desktopApp.restore();
 
     const origInnerWidth = window.innerWidth;
+    // jsdom does not evaluate media queries when innerWidth changes.
+    vi.stubGlobal('matchMedia', (query: string) => {
+      const maxWidth = /max-width:\s*(\d+)px/.exec(query);
+      return Object.assign(new EventTarget(), { matches: !!maxWidth && window.innerWidth <= Number(maxWidth[1]) });
+    });
+    cleanups.push(() => vi.unstubAllGlobals());
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,
       writable: true,
@@ -635,14 +648,11 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     });
 
     const mobileApp = await mountLiveApp(baseUrl);
-    await waitFor(() => {
-      expect(screen.getByText('晚间力量训练 + 拉伸 30 分钟')).toBeTruthy();
-    });
-
-    const targetCheckbox = screen.getByRole('checkbox', {
+    const targetCheckbox = await screen.findByRole('checkbox', {
       name: /晚间力量训练 \+ 拉伸 30 分钟/
     });
     expect(targetCheckbox.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByRole('complementary', { name: '工作台侧边栏' })).toBeNull();
 
     fireEvent.click(targetCheckbox);
 
@@ -670,6 +680,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
         name: /晚间力量训练 \+ 拉伸 30 分钟/
       });
       expect(freshCheckbox.getAttribute('aria-checked')).toBe('true');
+      expectSidebarProgress(2, 6);
     });
   });
 

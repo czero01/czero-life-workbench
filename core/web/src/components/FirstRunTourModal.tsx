@@ -93,7 +93,7 @@ function positionTip(button: HTMLElement, ring: HTMLElement, tip: HTMLElement) {
   const fitsRight = rect.right + gap + w + margin <= width;
   const fitsLeft = rect.left - gap - w >= margin;
   const needsRoom = Math.max(rect.top, height - rect.bottom) < contentHeight + gap + margin;
-  const preferSide = button.dataset.tour === 'jarvis' || needsRoom;
+  const preferSide = button.dataset.tour === 'jarvis' || !!button.closest('.work-rail') || needsRoom;
   const side = preferSide && (fitsRight || fitsLeft);
 
   // Keep both the button and the controls in view, even on short landscape screens.
@@ -206,6 +206,10 @@ export const FirstRunTourModal: React.FC<FirstRunTourModalProps> = ({
     if (!button) {
       next.current?.click();
       return;
+    }
+    // A long pack list can scroll the desktop navigation out of the rail's viewport.
+    if (button.closest('.rail-scroll')) {
+      button.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
     }
     target.current = button;
     const previousDescription = button.getAttribute('aria-describedby');

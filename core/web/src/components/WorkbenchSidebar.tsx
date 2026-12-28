@@ -1,0 +1,258 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check, ChevronDown, Layers3, ListChecks, PanelLeftClose, PanelLeftOpen, Plus, Waves
+} from 'lucide-react';
+import type { ChecklistPayload } from '../../../schema/molds.js';
+import type { ResolvedPack } from '../../../schema/workbench.js';
+import { useNarrowDesktop } from '../hooks/useMobileLayout.js';
+import { packIcons } from './PackMark.js';
+
+interface SidebarProps {
+  brand: React.ReactNode;
+  children: React.ReactNode;
+  tools: React.ReactNode;
+  packs: ResolvedPack[];
+  onSelectPack?: (packId: string, cardId?: string) => void;
+  onOpenPackManager: () => void;
+}
+
+const maxPins = 3;
+const pinsKey = 'czero.sidebar.checklists';
+const collapsedKey = 'czero.sidebar.collapsed';
+
+// Store only display preferences. Checklist content and counts always come from the live snapshot.
+function readPreference(key: string): unknown {
+  try { return JSON.parse(localStorage.getItem(key) ?? 'null'); }
+  catch { return null; }
+}
+
+function savePreference(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); }
+  catch { /* Still usable when storage is disabled. */ }
+}
+
+function collectLists(packs: ResolvedPack[]) {
+  return packs.flatMap(pack => pack.cards.flatMap(card => {
+    if (card.mold !== 'checklist-card' || card.error || !card.data) return [];
+    const data = card.data as ChecklistPayload;
+    const items = data.groups.flatMap(group => group.items);
+    if (data.showProgress === false || !items.length) return [];
+    return [{
+      id: pack.manifest.id + ':' + card.id,
+      packId: pack.manifest.id,
+      cardId: card.id,
+      title: data.title || card.title,
+      next: items.find(item => !item.checked)?.text,
+      done: items.filter(item => item.checked).length,
+      total: items.length,
+      accent: pack.accentOverride ?? pack.manifest.accentToken
+    }];
+  }));
+}
+
+function CompletionRing({ packId, done, total }: { packId: string; done: number; total: number }) {
+  const Icon = done === total ? Check : packIcons[packId as keyof typeof packIcons] ?? ListChecks;
+  return (
+    <span className="rail-ring" aria-hidden="true">
+      <svg viewBox="0 0 36 36" fill="none" strokeWidth="2">
+        <circle cx="18" cy="18" r="16" stroke="#222b361c" />
+        <circle cx="18" cy="18" r="16" stroke="currentColor" pathLength="1" strokeLinecap="round"
+          strokeDasharray="1" strokeDashoffset={1 - done / total} />
+      </svg>
+      <Icon size={16} strokeWidth={1.8} />
+    </span>
+  );
+}
+
+function CompletionTide({ done, total }: { done: number; total: number }) {
+  const percent = Math.round(done / total * 100);
+  return (
+    <div className="rail-tide" role="meter" tabIndex={0} aria-label="侧栏清单完成率"
+      aria-valuenow={percent} aria-valuetext={`已完成 ${done} 项，共 ${total} 项`}
+      data-hint="清单完成率" data-detail={`${done}/${total} · ${percent}%`}>
+      <div className="rail-water" aria-hidden="true" style={{ '--level': percent / 100 } as React.CSSProperties}>
+        <svg width="600" height="16" viewBox="0 0 600 16" preserveAspectRatio="none">
+          <path d="M0 8 Q75 -2 150 8 T300 8 T450 8 T600 8 V16 H0Z" />
+        </svg>
+      </div>
+      <Waves size={17} /><span>清单完成率</span><strong key={percent}>{percent}%</strong>
+    </div>
+  );
+}
+
+export function WorkbenchSidebar({ brand, children, tools, packs, onSelectPack, onOpenPackManager }: SidebarProps) {
+  const narrow = useNarrowDesktop();
+  const [folded, setFolded] = useState(() => readPreference(collapsedKey) === true);
+  const [overlay, setOverlay] = useState(false);
+  const collapsed = narrow ? !overlay : folded;
+  const [packsOpen, setPacksOpen] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [pins, setPins] = useState<string[]>(() => {
+    const ids = readPreference(pinsKey);
+    return Array.isArray(ids) ? ids.filter(id => typeof id === 'string').slice(0, maxPins) : [];
+  });
+  const [hint, setHint] = useState<{ label: string; detail?: string; y: number } | null>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const picker = useRef<HTMLButtonElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const lists = useMemo(() => collectLists(packs), [packs]);
+  const choosing = editing && !collapsed && lists.length > 1;
+  const chosen = lists.filter(list => pins.includes(list.id));
+  const visible = chosen.length ? chosen : lists.slice(0, maxPins);
+  const done = visible.reduce((sum, list) => sum + list.done, 0);
+  const total = visible.reduce((sum, list) => sum + list.total, 0);
+
+  useEffect(() => {
+    setOverlay(false);
+    setHint(null);
+    setEditing(false);
+  }, [narrow]);
+
+  function changePin(id: string, checked: boolean) {
+    const ids = visible.map(list => list.id);
+    const next = checked ? [...ids, id] : ids.filter(key => key !== id);
+    setPins(next);
+    savePreference(pinsKey, next);
+  }
+
+  function changeWidth() {
+    setHint(null);
+    setEditing(false);
+    if (scroll.current) scroll.current.scrollTop = 0;
+    if (narrow) setOverlay(!overlay);
+    else {
+      setFolded(!folded);
+      savePreference(collapsedKey, !folded);
+    }
+  }
+
+  function showHint(event: React.SyntheticEvent<HTMLElement>) {
+    if (!collapsed) return;
+    const target = (event.target as Element).closest<HTMLElement>('[data-hint]');
+    if (!target || !target.dataset.hint) return setHint(null);
+    const rect = target.getBoundingClientRect();
+    setHint({
+      label: target.dataset.hint,
+      detail: target.dataset.detail,
+      y: rect.top + rect.height / 2 - event.currentTarget.getBoundingClientRect().top
+    });
+  }
+
+  return <>
+    {narrow && overlay && <div className="rail-scrim" onClick={changeWidth} />}
+    <aside className="work-rail" aria-label="工作台侧边栏" data-collapsed={collapsed}
+      onPointerOver={showHint} onPointerLeave={() => setHint(null)}
+      onFocus={showHint} onBlur={event => {
+        setHint(null);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOverlay(false);
+      }}
+      onClickCapture={event => {
+        setHint(null);
+        // Disclosures stay in the rail. Destinations dismiss the temporary overlay.
+        if ((event.target as Element).closest('button:not([aria-expanded])')) {
+          setOverlay(false);
+          setEditing(false);
+        }
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'Escape') return;
+        setHint(null);
+        if (choosing) {
+          setEditing(false);
+          picker.current?.focus();
+        } else if (overlay && !event.currentTarget.querySelector('.menu-sheet')) {
+          setOverlay(false);
+          toggle.current?.focus();
+        }
+      }}>
+      <div className="rail-head">
+        <div className="rail-brand" inert={collapsed} aria-hidden={collapsed}>{brand}</div>
+        <button type="button" className="rail-toggle" ref={toggle} onClick={changeWidth}
+          aria-expanded={!collapsed} aria-controls="rail-content" aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+          data-hint="展开侧边栏" title={collapsed ? undefined : '收起侧边栏'}>
+          {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+        </button>
+      </div>
+
+      <div className="rail-scroll" id="rail-content" ref={scroll} onScroll={() => setHint(null)}>
+        {lists.length > 0 && (
+          <section className="rail-progress" aria-label="清单进度">
+            <div className="rail-label" inert={collapsed} aria-hidden={collapsed}>
+              {choosing ? `选择清单 · ${visible.length}/${maxPins}` : '清单进度'}
+              {lists.length > 1 && <button type="button" ref={picker} aria-expanded={choosing}
+                aria-label={choosing ? '完成清单选择' : '选择侧栏清单'} title={choosing ? '完成' : '选择侧栏清单'}
+                onClick={() => setEditing(!choosing)}>
+                {choosing ? <Check size={16} /> : <Plus size={16} />}
+              </button>}
+            </div>
+            {choosing ? <div className="rail-picker">
+              {lists.map(list => {
+                const checked = visible.includes(list);
+                return <label key={list.id}>
+                  <input type="checkbox" checked={checked}
+                    disabled={checked ? visible.length === 1 : visible.length >= maxPins}
+                    onChange={event => changePin(list.id, event.target.checked)} />
+                  <span>{list.title}</span>
+                </label>;
+              })}
+            </div> : visible.map(list => (
+              <button type="button" key={list.id} className="rail-list"
+                style={{ '--ring-color': `var(--cz-pack-${list.accent})` } as React.CSSProperties}
+                data-hint={list.title} data-detail={`${list.done}/${list.total} 已完成`}
+                title={collapsed ? undefined : list.next}
+                aria-label={`${list.title}，已完成 ${list.done} 项，共 ${list.total} 项`}
+                onClick={() => onSelectPack?.(list.packId, list.cardId)}>
+                <CompletionRing packId={list.packId} done={list.done} total={list.total} />
+                <span className="rail-copy">
+                  <strong>{list.title}</strong>
+                  <small key={list.next}>{list.next ?? '全部完成'}</small>
+                </span>
+                <span className="rail-count"><b key={list.done}>{list.done}</b>/{list.total}</span>
+              </button>
+            ))}
+          </section>
+        )}
+
+        {children}
+
+        <div className="rail-packs">
+          <button type="button" className="rail-group" aria-label="我的板块" aria-expanded={!collapsed && packsOpen}
+            aria-controls="rail-pack-list" data-hint="我的板块" data-detail={packs.length + ' 个'}
+            onClick={event => {
+              const group = event.currentTarget;
+              if (collapsed || !packsOpen) {
+                // Keep the first few destinations in view even on short landscape screens.
+                requestAnimationFrame(() => group.scrollIntoView?.({ block: 'nearest' }));
+              }
+              if (collapsed) changeWidth();
+              setPacksOpen(collapsed || !packsOpen);
+            }}>
+            <Layers3 size={18} /><span>我的板块</span><small>{packs.length}</small><ChevronDown size={15} />
+          </button>
+          <div className="rail-fold" id="rail-pack-list" inert={collapsed || !packsOpen}
+            aria-hidden={collapsed || !packsOpen}>
+            <div>
+              {packs.map(pack => (
+                <button type="button" key={pack.manifest.id} className="rail-pack"
+                  aria-label={`${pack.customTitle || pack.manifest.name}，${pack.cards.length} 张卡片`}
+                  onClick={() => onSelectPack?.(pack.manifest.id)}>
+                  <i style={{ background: `var(--cz-pack-${pack.accentOverride ?? pack.manifest.accentToken})` }} />
+                  <span>{pack.customTitle || pack.manifest.name}</span>
+                  <small>{pack.cards.length}</small>
+                </button>
+              ))}
+              <button type="button" className="rail-pack" onClick={onOpenPackManager}>
+                <Plus size={15} />添加板块
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      {tools}
+      {total > 0 && <CompletionTide done={done} total={total} />}
+      {collapsed && hint && <div className="rail-hint" role="tooltip" style={{ top: hint.y }}>
+        <span>{hint.label}</span>{hint.detail && <small>{hint.detail}</small>}
+      </div>}
+    </aside>
+  </>;
+}
