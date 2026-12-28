@@ -1,0 +1,410 @@
+/* The toolbar stays put. The illustration and cards share one scroll area. */
+html:has(.cabin-overlay) { overflow: hidden; }
+.cz-backdrop.cabin-overlay {
+  padding: 16px;
+  background: #24211d38;
+  backdrop-filter: blur(5px) saturate(.8);
+  -webkit-backdrop-filter: blur(5px) saturate(.8);
+}
+
+.cz-backdrop.cabin-overlay > .cz-drawer.cz-cabin-drawer {
+  --inset: 22px;
+  --cabin-paper: color-mix(in srgb, var(--cz-bg-canvas) 82%, var(--cz-bg-surface));
+  --soft-ink: color-mix(in srgb, var(--cz-text-muted) 82%, var(--cz-text-primary));
+  --hairline: color-mix(in srgb, var(--cz-border-subtle) 73%, transparent);
+  width: min(644px, 100%);
+  border-radius: 28px;
+  border: 1px solid var(--cz-bg-surface);
+  background: radial-gradient(ellipse 65% 235px at 82% 8%,
+    color-mix(in srgb, var(--cz-card-accent) 12%, transparent), transparent), var(--cabin-paper);
+  box-shadow: 0 24px 80px #23191226, 0 4px 18px #241a1112;
+  outline: none;
+  isolation: isolate;
+}
+
+.cabin-tools, .cabin-tools button, .cabin-search, .cabin-links button, .cabin-empty button {
+  display: flex;
+  align-items: center;
+}
+.cabin-tools button, .cabin-links button, .cabin-empty button {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  transition: color var(--cz-transition), background var(--cz-transition), transform var(--cz-transition);
+}
+.cabin-tools {
+  flex: none;
+  position: relative;
+  z-index: 1;
+  gap: 12px;
+  padding: 17px var(--inset) 8px;
+  font-size: 13px;
+  color: var(--cz-text-secondary);
+}
+.cabin-switcher { position: relative; }
+.cabin-tools .cabin-switch-trigger {
+  min-height: 36px;
+  gap: 8px;
+  padding-inline: 9px;
+  border-radius: 10px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.cabin-switch-trigger svg:last-child { transition: rotate var(--cz-transition); }
+.cabin-switch-trigger[aria-expanded="true"] svg:last-child { rotate: 180deg; }
+.cabin-tools button:hover, .cabin-switch-trigger[aria-expanded="true"] {
+  color: var(--cz-text-primary);
+  background: color-mix(in srgb, var(--cz-text-primary) 6%, transparent);
+}
+.cabin-options {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(305px, calc(100vw - 2 * var(--inset)));
+  max-height: min(62dvh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 18px;
+  border: 1px solid var(--cz-border-subtle);
+  padding: 7px;
+  background: var(--cz-bg-surface);
+  box-shadow: 0 12px 44px #291c101c, 0 2px 6px #291c100a;
+  animation: cz-modal-pop 160ms ease-out;
+}
+.cabin-options button {
+  text-align: left;
+  width: 100%;
+  border-radius: 11px;
+  min-height: 46px;
+  padding: 6px 12px;
+  gap: 11px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.cabin-options .buddy, .cabin-options .pack-icon { zoom: .82; }
+.cabin-options button[aria-current] {
+  background: color-mix(in srgb, var(--cz-card-accent) 9%, transparent);
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+.cabin-options button > :last-child { flex: none; margin-left: auto; color: var(--cz-card-accent); }
+.cabin-options button > small:last-child { color: var(--cz-text-muted); font-size: 12px; }
+.cabin-search {
+  position: relative;
+  margin-left: auto;
+  width: 164px;
+  min-width: 0;
+  color: var(--soft-ink);
+  transition: width var(--cz-transition);
+}
+.cabin-search > svg { position: absolute; left: 11px; pointer-events: none; }
+.cabin-search input {
+  width: 100%;
+  height: 36px;
+  min-width: 0;
+  padding: 0 34px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  font-size: 13px;
+  color: var(--cz-text-primary);
+  transition: background var(--cz-transition), border-color var(--cz-transition);
+}
+.cabin-search input::-webkit-search-cancel-button { display: none; }
+.cabin-search input::placeholder { color: var(--soft-ink); }
+.cabin-search input:hover { background: color-mix(in srgb, var(--cz-bg-surface) 68%, transparent); }
+.cabin-search:focus-within, .cabin-search:has(input:not(:placeholder-shown)) { width: 270px; }
+.cabin-search input:focus, .cabin-search input:not(:placeholder-shown) {
+  background: var(--cz-bg-surface);
+  border-color: color-mix(in srgb, var(--cz-card-accent) 38%, var(--cz-border-subtle));
+  outline: none;
+}
+.cabin-search kbd {
+  position: absolute;
+  right: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 5px;
+  width: 18px;
+  text-align: center;
+  font: 12px/17px var(--cz-font-mono);
+  pointer-events: none;
+}
+.cabin-search:focus-within kbd { display: none; }
+.cabin-tools .cabin-close, .cabin-search button {
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+}
+.cabin-tools .cabin-close {
+  background: color-mix(in srgb, var(--cz-bg-surface) 78%, transparent);
+  box-shadow: 0 1px 3px #2516060d, 0 0 0 1px #25160608;
+}
+.cabin-close:active { transform: scale(.92); }
+.cabin-search button { position: absolute; right: 3px; width: 30px; height: 30px; }
+
+.cz-cabin-drawer .cz-panel-body.cabin-content {
+  flex: 1;
+  min-height: 0;
+  gap: 16px;
+  padding: 0 var(--inset) 32px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--cz-text-muted) 25%, transparent) transparent;
+  overflow-wrap: anywhere;
+}
+.cabin-content > * { flex: none; }
+.cabin-intro {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 4px;
+}
+.cabin-intro > div:first-child { flex: 1; min-width: 0; }
+.cabin-intro small {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--soft-ink);
+  font-size: 12px;
+}
+.cabin-intro h2 {
+  margin: 0;
+  font: 720 32px/1.28 var(--cz-font-heading);
+  letter-spacing: -.04em;
+  text-wrap: pretty;
+}
+.cabin-intro p {
+  margin: 9px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--soft-ink);
+  max-width: 22em;
+  text-wrap: pretty;
+}
+.cabin-intro:has(img) p { max-width: 18em; }
+.cabin-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 37%;
+  aspect-ratio: 420/250;
+  isolation: isolate;
+}
+.cabin-art:before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -11% -4% -5% -18%;
+  background: radial-gradient(circle, var(--cz-card-accent) .9px, transparent 1px) center/13px 13px;
+  mask-image: radial-gradient(ellipse, #0006 15%, transparent 73%);
+}
+.cabin-art img { display: block; width: 100%; height: auto; }
+.cabin-art .pack-icon {
+  width: 42%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 29%;
+  rotate: 11deg;
+  background: linear-gradient(135deg, white, color-mix(in srgb, currentColor 10%, white));
+  box-shadow: 0 13px 24px -10px color-mix(in srgb, currentColor 34%, transparent),
+    1px 4px 0 color-mix(in srgb, currentColor 18%, white), inset 1px 2px 3px white;
+}
+.cabin-art .pack-icon svg { width: 56%; height: 56%; stroke-width: 1.75; }
+.cabin-intro.is-searching { padding-block: 12px 6px; }
+.cabin-intro.is-searching h2 { font-size: 23px; }
+.cabin-intro.is-searching p { margin-top: 3px; font-size: 13px; }
+
+.cz-cabin-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 19px;
+  padding: 23px 25px;
+  border: 1px solid var(--hairline);
+  border-radius: 21px;
+  background: var(--cz-bg-surface);
+  box-shadow: 0 2px 4px #241e1604, 0 4px 14px -6px #241e1608;
+}
+.cabin-heading h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font: 650 18px/1.45 var(--cz-font-heading);
+  letter-spacing: -.02em;
+}
+.cabin-heading svg { flex: none; color: var(--cz-card-accent); stroke-width: 2.15; }
+.cabin-heading p { margin: 5px 0 0; font-size: 13px; line-height: 1.6; color: var(--soft-ink); }
+
+/* Put the live checklist total next to the title, including when the title wraps. */
+.cz-cabin-card:has(.cz-checklist-dial) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.cz-cabin-card .cz-checklist-mold { display: contents; }
+.cz-checklist-dial {
+  display: grid;
+  place-items: center;
+  min-width: 52px;
+  color: var(--cz-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cz-checklist-dial > * { grid-area: 1/1; }
+.cz-checklist-dial svg { width: 52px; height: 52px; }
+.cz-checklist-dial circle { transition: stroke-dashoffset .4s ease; }
+.cz-checklist-dial strong { font-size: 15px; font-weight: 650; color: var(--cz-text-primary); margin-right: 2px; }
+.cz-cabin-card .cz-checklist-groups { grid-column: 1/-1; gap: 17px; }
+.cz-cabin-card .cz-checklist-group-header { justify-content: flex-start; gap: 9px; margin: 0 0 3px; }
+.cz-cabin-card .cz-checklist-group-label {
+  color: var(--soft-ink);
+  letter-spacing: .015em;
+  font-size: 12px;
+  font-weight: 550;
+}
+.cz-cabin-card .cz-checklist-group-count { font: 450 12px var(--cz-font-body); font-variant-numeric: tabular-nums; }
+.cz-cabin-card .cz-checklist-item { border-color: var(--hairline); }
+.cz-cabin-card .cz-checklist-toggle {
+  gap: 12px;
+  padding: 13px 0;
+  align-items: center;
+  min-height: 52px;
+}
+.cz-cabin-card .cz-checkbox-box {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  font-size: 13px;
+}
+.cz-cabin-card .cz-checkbox-box[data-checked="false"] {
+  border: 1.5px solid color-mix(in srgb, var(--cz-text-muted) 43%, var(--cz-border-subtle));
+}
+.cz-cabin-card .cz-checklist-toggle:hover .cz-checkbox-box[data-checked="false"] { border-color: var(--cz-card-accent); }
+.cz-cabin-card .cz-checklist-text-wrap, .cz-cabin-card .cz-checklist-meta-row {
+  align-items: center;
+  flex-direction: row;
+  gap: 9px;
+}
+.cz-cabin-card .cz-checklist-line { flex: 1; min-width: 0; flex-wrap: wrap; gap: 4px; }
+.cz-cabin-card .cz-checklist-text { font-size: 15px; font-weight: 500; }
+.cz-cabin-card .cz-checklist-item.is-checked .cz-checklist-text { opacity: .85; }
+.cz-cabin-card .cz-checklist-meta-row { max-width: 40%; justify-content: flex-end; }
+.cz-cabin-card :is(.cz-priority-tag, .cz-meta-tag, .cz-checklist-due) {
+  font: 500 12px/1.65 var(--cz-font-body);
+  font-variant-numeric: tabular-nums;
+}
+.cz-cabin-card .cz-meta-tag { color: var(--soft-ink); background: none; padding: 0; }
+.cz-cabin-card .cz-priority-tag { gap: 5px; }
+.cz-cabin-card .cz-priority-dot { width: 5px; height: 5px; }
+.cz-cabin-card .is-checked .cz-priority-tag { color: var(--cz-text-muted); }
+.cz-cabin-card .cz-checklist-group:last-child li:last-child button { padding-bottom: 4px; min-height: 42px; }
+
+/* Notes and related packs are secondary to the active card. */
+.cz-cabin-card .cz-markdown-mold { gap: 12px; }
+.cz-cabin-card .cz-md-meta-row { order: 1; gap: 10px; }
+.cz-cabin-card :is(.cz-md-tag,.cz-md-mood) { font-size: 12px; font-weight: 500; }
+.cz-cabin-card .cz-md-content { font-size: 14px; line-height: 1.8; }
+.cz-cabin-card .cz-md-h2 { font-size: 15px; }
+.cz-cabin-card .cz-md-list { gap: 5px; }
+.cz-cabin-card .cz-md-pinned-quote {
+  display: flex;
+  align-items: flex-start;
+  text-wrap: balance;
+  gap: 10px;
+  border: none;
+  border-radius: 13px;
+  padding: 14px 16px;
+  color: var(--cz-text-secondary);
+  font: 500 14px/1.75 var(--cz-font-body);
+  background: color-mix(in srgb, var(--cz-card-accent) 7%, var(--cz-bg-surface));
+}
+.cz-cabin-card .cz-md-quote-mark { display: none; }
+.cz-cabin-card .cz-md-pinned-quote::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  margin-block: 3px;
+  align-self: stretch;
+  background: var(--cz-card-accent);
+  border-radius: 2px;
+}
+.cabin-links { padding: 6px 10px; }
+.cabin-links h3 { color: var(--soft-ink); font-size: 13px; font-weight: 550; margin: 0 0 6px; }
+.cabin-links button {
+  width: 100%;
+  border-radius: 12px;
+  padding: 12px 0;
+  gap: 14px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--cz-text-muted);
+}
+.cabin-links button:disabled { cursor: default; }
+.cabin-links button:hover strong { color: var(--cz-card-accent); }
+.cabin-links strong { display: block; font-size: 14px; color: var(--cz-text-primary); font-weight: 600; }
+.cabin-links button > svg { margin-left: auto; }
+.cabin-empty { display: grid; justify-items: center; gap: 12px; padding-block: 50px; color: var(--cz-text-muted); }
+.cabin-empty strong { color: var(--cz-text-primary); font-weight: 550; }
+.cabin-empty button { color: var(--cz-text-secondary); font-size: 14px; text-decoration: underline; text-underline-offset: 4px; }
+
+@media (max-width: 720px) {
+  .cz-backdrop.cabin-overlay { align-items: flex-end; padding: 0; }
+  .cz-backdrop.cabin-overlay > .cz-drawer.cz-cabin-drawer {
+    --inset: clamp(14px, 4vw, 22px);
+    width: 100%;
+    max-height: min(92dvh, 100dvh - env(safe-area-inset-top) - 8px);
+    border: 0;
+    border-radius: 26px 26px 0 0;
+  }
+  .cabin-tools { padding-block: 0 5px; gap: 6px; }
+  .cabin-tools .cabin-switch-trigger { min-height: 40px; padding-inline: 6px; }
+  .cabin-tools .cabin-close { width: 38px; height: 38px; }
+  .cabin-search kbd { display: none; }
+  .cabin-search { width: 40px; }
+  .cabin-search input { padding: 0; height: 40px; font-size: 16px; cursor: pointer; }
+  .cabin-search input::placeholder { color: transparent; }
+  .cabin-search input:focus::placeholder { color: var(--cz-text-muted); }
+  .cabin-search input:focus, .cabin-search input:not(:placeholder-shown) { padding: 0 34px; cursor: text; }
+  .cabin-tools:has(.cabin-search :is(input:focus, input:not(:placeholder-shown))) .cabin-switch-trigger span {
+    display: none;
+  }
+  .cabin-search:focus-within, .cabin-search:has(input:not(:placeholder-shown)) { flex: 1; }
+  .cz-cabin-drawer .cz-panel-body.cabin-content {
+    gap: 13px;
+    scrollbar-width: none;
+    padding-bottom: calc(26px + env(safe-area-inset-bottom));
+  }
+  .cabin-intro { padding: 4px 6px; gap: 4px; }
+  .cabin-intro h2 { font-size: clamp(22px, 6.6vw, 26px); }
+  .cabin-intro p { font-size: 12px; line-height: 1.65; margin-top: 6px; }
+  .cabin-art { width: 36%; }
+  .cabin-art::before { right: 0; }
+  .cz-cabin-card { padding: 18px; gap: 15px; border-radius: 19px; }
+  .cabin-heading h3 { font-size: 17px; gap: 8px; }
+  .cabin-heading p { font-size: 12px; text-wrap: balance; }
+  .cz-cabin-card .cz-checklist-groups { gap: 13px; }
+  .cz-cabin-card .cz-checklist-toggle { gap: 10px; padding-block: 11px; align-items: flex-start; }
+  .cz-cabin-card .cz-checklist-text-wrap { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .cz-cabin-card .cz-checklist-meta-row { max-width: 100%; justify-content: flex-start; }
+  .cz-cabin-card .cz-checklist-text { font-size: 14px; text-wrap: pretty; }
+  .cz-cabin-card .cz-md-pinned-quote { padding: 12px; gap: 6px; }
+  .cz-cabin-card .cz-recipe-hud { grid-template-columns: repeat(auto-fit, minmax(26%, 1fr)); gap: 6px; }
+  .cz-cabin-card .cz-heatmap-substats { gap: 6px; }
+  .cz-cabin-card .cz-heatmap-mini-stat { padding: 8px; font-size: 12px; }
+  .cz-cabin-card .cz-recipe-hud-cell { padding: 10px 8px; }
+  .cz-cabin-card .cz-recipe-hud-val { font-size: clamp(14px, 4vw, 18px); }
+}
+
+@media (max-width: 359px) {
+  .cabin-art { width: 33%; }
+  .cabin-intro p, .cz-cabin-card .cz-checklist-text { text-wrap: balance; }
+  .cz-cabin-card { padding: 15px; gap: 12px; }
+  .cz-checklist-dial { min-width: 44px; }
+  .cz-checklist-dial svg { width: 44px; height: 44px; }
+  .cz-cabin-card .cz-checklist-toggle { gap: 8px; }
+}

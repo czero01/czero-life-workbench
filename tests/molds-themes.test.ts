@@ -363,21 +363,40 @@ describe('8 Standard Molds & Dynamic Custom Pack Rendering', () => {
     expect(onSelectPack).not.toHaveBeenCalled();
 
     // Render DeepCabinDrawer and verify keyword filter
+    const closeCabin = vi.fn();
     const cabinRender = render(
       React.createElement(DeepCabinDrawer, {
         pack: customPack,
         allPacks: [customPack],
-        onClose: vi.fn(),
+        initialCardId: 'c-note',
+        onClose: closeCabin,
         onSwitchPack: vi.fn(),
         onToggleItem: onToggle
       })
     );
     const cabinDialog = within(cabinRender.container).getByRole('dialog');
     expect(within(cabinDialog).getByText(/保持专注/)).toBeTruthy();
+    expect(cabinDialog.querySelector('.cz-cabin-card h3')?.textContent).toBe('灵感随笔');
+    expect(within(cabinDialog).queryByRole('button', { name: '切换板块' })).toBeNull();
+    const progress = within(cabinDialog).getByRole('progressbar', { name: '完成进度' });
+    expect(progress.getAttribute('aria-valuenow')).toBe('0');
+    fireEvent.click(within(cabinDialog).getByRole('checkbox'));
+    expect(onToggle).toHaveBeenCalledTimes(2);
     const searchInput = within(cabinDialog).getByLabelText('关键词筛选分舱卡片');
+    fireEvent.keyDown(window, { key: '/' });
+    expect(document.activeElement).toBe(searchInput);
     fireEvent.change(searchInput, { target: { value: '牛腩' } });
     expect(within(cabinDialog).getByText('快手菜谱')).toBeTruthy();
     expect(cabinDialog.querySelectorAll('.cz-cabin-card')).toHaveLength(1);
+    fireEvent.change(searchInput, { target: { value: '没有这一项' } });
+    fireEvent.click(within(cabinDialog).getByRole('button', { name: '查看全部卡片' }));
+    expect(cabinDialog.querySelectorAll('.cz-cabin-card')).toHaveLength(cards.length);
+    fireEvent.change(searchInput, { target: { value: '牛腩' } });
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    expect(closeCabin).not.toHaveBeenCalled();
+    expect(cabinDialog.querySelectorAll('.cz-cabin-card')).toHaveLength(cards.length);
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    expect(closeCabin).toHaveBeenCalledTimes(1);
   });
 
   it('renders MoldRenderer error state gracefully when card has error', () => {

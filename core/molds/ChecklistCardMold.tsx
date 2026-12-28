@@ -36,7 +36,29 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
 
   return (
     <div className="cz-mold cz-checklist-mold" data-mold="checklist-card">
-      {data.showProgress !== false && (
+      {data.showProgress !== false && !compact && (
+        <div
+          className="cz-checklist-dial"
+          role="progressbar"
+          aria-label="完成进度"
+          aria-valuenow={percentage}
+          aria-valuetext={`已完成 ${completedCount} 项，共 ${totalCount} 项`}
+          title={`已完成 ${percentage}%`}
+        >
+          <svg viewBox="0 0 52 52" fill="none" strokeWidth="4" aria-hidden="true">
+            <circle cx="26" cy="26" r="23" stroke="var(--cz-bg-surface-muted)" />
+            {completedCount > 0 && (
+              <circle cx="26" cy="26" r="23" stroke="var(--cz-card-accent)"
+                strokeLinecap="round" pathLength="100" strokeDasharray="100"
+                strokeDashoffset={100 - percentage} transform="rotate(-90 26 26)" />
+            )}
+          </svg>
+          {totalCount > 99
+            ? <span>{percentage}%</span>
+            : <span><strong>{completedCount}</strong>/{totalCount}</span>}
+        </div>
+      )}
+      {data.showProgress !== false && compact && (
         <div className="cz-checklist-progress">
           <div className="cz-checklist-progress-meta">
             <span className="cz-checklist-progress-label">完成进度</span>

@@ -397,46 +397,14 @@
   }
   .sheet-handle + .cz-panel-header .cz-close-btn::after { rotate: -45deg; }
   .cz-cabin-title { font-size: 22px; line-height: 1.35; text-wrap: pretty; }
-  .cz-cabin-drawer .cz-cabin-header-main {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    align-items: center;
-    gap: 6px 10px;
-  }
-  .cz-cabin-drawer .cz-cabin-eyebrow { margin-bottom: 0; }
-  .cz-cabin-drawer .cz-cabin-eyebrow > :not(.bento-card-icon-badge),
-  .cz-cabin-card-head > .cz-badge { display: none; }
-  .cz-cabin-drawer .cz-cabin-header-main > p { grid-column: 1/-1; margin: 2px 0 0; }
   .cz-cabin-drawer .cz-panel-body {
     animation: mobile-pack-in 340ms cubic-bezier(.18,.82,.23,1);
   }
-  .cz-drawer-pack-rail {
-    flex: none;
-    padding: 0 var(--pocket-gutter) 14px;
-    gap: 6px;
-    background: none;
-    border: none;
-    overscroll-behavior-x: contain;
-  }
-  .cz-rail-chip { font-size: 13px; padding: 6px 11px; min-height: 38px; }
-  .cz-rail-chip .pack-icon { width: 22px; height: 22px; }
-  .cz-rail-chip.is-active .pack-icon { background: #ffffff38; color: white; }
-  .cz-cabin-drawer .cz-cabin-synergy-box { order: 1; }
-  .cz-cabin-drawer .cz-search-input { border: 0; border-radius: 16px; background: #f0ede7; }
-  .cz-cabin-drawer .cz-cabin-card, .cz-drawer .cz-pack-manager-item {
+  .cz-drawer .cz-pack-manager-item {
     padding: 16px;
     border-radius: 20px;
     gap: 13px;
   }
-  .cz-cabin-drawer .cz-cabin-card.is-highlighted {
-    box-shadow: none;
-    border-color: color-mix(in srgb, var(--cz-card-accent) 35%, white);
-  }
-  .cz-cabin-drawer .cz-checklist-toggle { padding-inline: 0; }
-  .cz-cabin-drawer .cz-checklist-text { font-size: 14px; }
-  .cz-cabin-drawer .cz-checkbox-box { border-radius: 50%; }
-  .cz-cabin-drawer .cz-checklist-item { background: none; }
-  .cz-cabin-card .bento-card-subtitle, .cz-cabin-card-desc { font-size: 13px; }
   .cz-kb-reader-drawer .cz-cabin-eyebrow { flex-wrap: wrap; overflow-wrap: anywhere; }
   .cz-kb-reader-drawer .cz-panel-header { flex-direction: column; max-height: 32dvh; overflow: auto; }
   .cz-pack-card-config-row .cz-control-group { gap: 6px; }
@@ -449,7 +417,6 @@
     .sheet-handle + .cz-panel-header .bento-card-subtitle,
     .sheet-handle + .cz-panel-header .cz-section-mini-label { display: none; }
     .sheet-handle + .cz-panel-header { padding-bottom: 6px; }
-    .cz-drawer-pack-rail { padding-bottom: 4px; }
   }
 }
 @keyframes mobile-sheet-in {

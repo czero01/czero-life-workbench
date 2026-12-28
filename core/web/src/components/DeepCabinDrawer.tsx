@@ -2,8 +2,14 @@ import { usePackSwipe } from '../hooks/usePackSwipe.js';
 import { SheetHandle } from './SheetHandle.js';
 import { PackMark } from './PackMark.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUpRight, CalendarDays, ChartNoAxesCombined, ChartPie, Check, ChevronDown,
+  CookingPot, GalleryHorizontalEnd, LayoutGrid, ListChecks, NotebookPen, Search,
+  SearchX, Timer, X
+} from 'lucide-react';
 import { MoldRenderer, type MoldToggleHandler } from '../../../molds/index.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
+import '../styles/cabin-drawer.css';
 
 export interface DeepCabinDrawerProps {
   pack: ResolvedPack | null;
@@ -14,12 +20,27 @@ export interface DeepCabinDrawerProps {
   onToggleItem: MoldToggleHandler;
 }
 
-const SOURCE_LABELS: Record<ResolvedPack['source'], string> = {
-  core: '通用底座',
-  official: '官方人群包',
-  installed: '扩展包',
-  custom: 'AI 自造板块'
+const cardIcons = {
+  'checklist-card': ListChecks,
+  'heatmap-streak': CalendarDays,
+  'progress-ring': ChartPie,
+  'recipe-steps': CookingPot,
+  'metric-trend': ChartNoAxesCombined,
+  'gallery-shelf': GalleryHorizontalEnd,
+  'countdown-alert': Timer,
+  'markdown-note': NotebookPen
 };
+
+const portraits = new Map([
+  ['core-focus', '/cabin/focus.webp'],
+  ['core-inbox', '/cabin/inbox.webp'],
+  ['core-review', '/cabin/review.webp']
+]);
+
+function packColor(pack: ResolvedPack) {
+  const token = pack.accentOverride ?? pack.manifest.accentToken;
+  return { '--cz-card-accent': `var(--cz-pack-${token})` } as React.CSSProperties;
+}
 
 export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   pack,
@@ -30,75 +51,108 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   onToggleItem
 }) => {
   const [keyword, setKeyword] = useState('');
+  const [choosing, setChoosing] = useState(false);
   const drawer = useRef<HTMLElement>(null);
+  const switcher = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const isOpen = !!pack;
+  const currentIndex = allPacks.findIndex(item => item.manifest.id === pack?.manifest.id);
+
   const switchTo = (id: string) => {
-    const current = allPacks.findIndex(p => p.manifest.id === pack?.manifest.id);
+    setChoosing(false);
+    trigger.current?.focus({ preventScroll: true });
+    if (id === pack?.manifest.id) return;
     const next = allPacks.findIndex(p => p.manifest.id === id);
-    drawer.current?.style.setProperty('--pack-entry', next > current ? '22%' : '-22%');
+    drawer.current?.style.setProperty('--pack-entry', next > currentIndex ? '22%' : '-22%');
     onSwitchPack(id);
   };
   const swipe = usePackSwipe(direction => {
-    const current = allPacks.findIndex(p => p.manifest.id === pack?.manifest.id);
-    const next = allPacks[current + direction];
-    if (current < 0 || !next) return false;
+    const next = allPacks[currentIndex + direction];
+    if (currentIndex < 0 || !next) return false;
     switchTo(next.manifest.id);
     return true;
   });
 
   useEffect(() => {
     setKeyword('');
-    const rail = drawer.current?.querySelector<HTMLElement>('.cz-drawer-pack-rail');
-    const current = rail?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (rail && current) {
-      const offset = current.getBoundingClientRect().left - rail.getBoundingClientRect().left;
-      rail.scrollLeft += offset - (rail.clientWidth - current.offsetWidth) / 2;
-    }
+    setChoosing(false);
   }, [pack?.manifest.id]);
 
   useEffect(() => {
-    if (!pack) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
+    if (content.current) content.current.scrollTop = 0;
+  }, [keyword]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.activeElement;
+    drawer.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const panel = drawer.current;
+      if (!panel || event.isComposing || event.defaultPrevented) return;
+      if (event.target instanceof Element && !panel.contains(event.target) && event.target !== document.body) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (choosing) {
+          setChoosing(false);
+          trigger.current?.focus();
+        } else if (keyword) {
+          setKeyword('');
+          search.current?.focus();
+        } else {
+          onClose();
+        }
+      } else if (event.key === '/' && !event.metaKey && !event.ctrlKey && event.target !== search.current) {
+        event.preventDefault();
+        search.current?.focus();
+      } else if (event.key === 'Tab') {
+        const controls = panel.querySelectorAll<HTMLElement>(
+          'button:enabled, input:enabled, a[href], [tabindex="0"]'
+        );
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        const atStart = document.activeElement === first || document.activeElement === panel;
+        if (event.shiftKey ? atStart : document.activeElement === last) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pack, onClose]);
+  }, [isOpen, choosing, keyword, onClose]);
 
+  const query = keyword.trim().toLowerCase();
   const filteredCards = useMemo(() => {
     if (!pack) return [];
-    const q = keyword.trim().toLowerCase();
-    const sorted = [...pack.cards].sort((a, b) => {
-      if (initialCardId) {
-        if (a.id === initialCardId) return -1;
-        if (b.id === initialCardId) return 1;
-      }
-      return 0;
-    });
-    if (!q) return sorted;
-    return sorted.filter((card) => {
-      const text = JSON.stringify({
-        title: card.title,
-        subtitle: card.subtitle,
-        description: card.description,
-        data: card.data
-      }).toLowerCase();
-      return text.includes(q);
-    });
-  }, [pack, keyword, initialCardId]);
+    const cards = pack.cards.filter(({ title, subtitle, description, data }) =>
+      !query || JSON.stringify({ title, subtitle, description, data }).toLowerCase().includes(query)
+    );
+    const index = cards.findIndex(card => card.id === initialCardId);
+    if (index > 0) cards.unshift(...cards.splice(index, 1));
+    return cards;
+  }, [pack, query, initialCardId]);
 
   if (!pack) return null;
 
   const packTitle = pack.customTitle || pack.manifest.name;
-  const accentToken = pack.accentOverride ?? pack.manifest.accentToken;
-  const packStyle = {
-    '--cz-card-accent': `var(--cz-pack-${accentToken})`
-  } as React.CSSProperties;
+  const portrait = portraits.get(pack.manifest.id);
+  const clearSearch = () => {
+    setKeyword('');
+    search.current?.focus();
+  };
 
   return (
     <div
-      className="cz-backdrop"
+      className="cz-backdrop cabin-overlay"
       role="dialog"
       aria-modal="true"
       aria-label={`${packTitle}深度分舱`}
@@ -107,146 +161,114 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
       <aside
         ref={drawer}
         className="cz-drawer cz-cabin-drawer"
-        style={packStyle}
-        onClick={(e) => e.stopPropagation()}
+        style={packColor(pack)}
+        tabIndex={-1}
+        onClick={event => event.stopPropagation()}
+        onPointerDown={event => {
+          if (!switcher.current?.contains(event.target as Node)) setChoosing(false);
+        }}
       >
         <SheetHandle onClose={onClose} />
-        <div className="cz-panel-header cz-cabin-header">
-          <div className="cz-cabin-header-main">
-            <div className="cz-cabin-eyebrow">
-              <span className="bento-card-icon-badge is-large" aria-hidden="true">
-                <PackMark id={pack.manifest.id} />
-              </span>
-              <span className="cz-badge">{SOURCE_LABELS[pack.source]}</span>
-              <span className="cz-muted-text cz-mono-num">
-                {pack.cards.length} 张卡片
-              </span>
-            </div>
-            <h2 className="cz-cabin-title">{packTitle}</h2>
-            <p className="bento-card-subtitle">{pack.manifest.description}</p>
-          </div>
-          <button
-            type="button"
-            className="cz-btn cz-close-btn"
-            aria-label="关闭分舱"
-            onClick={onClose}
-          >
-            关闭
-          </button>
-        </div>
-
-        {/* Quick Pack Switcher Rail */}
-        {allPacks.length > 1 && (
-          <div className="cz-drawer-pack-rail" role="tablist" aria-label="切换分舱">
-            {allPacks.map((p) => {
-              const isCurrent = p.manifest.id === pack.manifest.id;
-              const pAccent = p.accentOverride ?? p.manifest.accentToken;
-              return (
-                <button
-                  key={p.manifest.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isCurrent}
-                  className={`cz-rail-chip${isCurrent ? ' is-active' : ''}`}
-                  style={
-                    {
-                      '--cz-card-accent': `var(--cz-pack-${pAccent})`
-                    } as React.CSSProperties
-                  }
-                  onClick={() => switchTo(p.manifest.id)}
-                >
-                  <span aria-hidden="true"><PackMark id={p.manifest.id} /></span>
-                  <span>{p.customTitle || p.manifest.name}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="cz-panel-body" key={pack.manifest.id} {...swipe}>
-          {pack.manifest.crossPackLinks.length > 0 && (
-            <div className="cz-cabin-synergy-box">
-              <div className="cz-section-mini-label">跨板块联动</div>
-              <div className="cz-synergy-strip is-wrap">
-                {pack.manifest.crossPackLinks.map((link) => {
-                  const target = allPacks.find(
-                    (p) => p.manifest.id === link.targetPackId
-                  );
-                  return (
-                    <button
-                      key={link.targetPackId}
-                      type="button"
-                      className="cz-synergy-pill"
-                      onClick={() => switchTo(link.targetPackId)}
-                    >
-                      <PackMark id={link.targetPackId} />
-                      <span className="cz-synergy-text">
-                        <strong>{target?.manifest.name ?? link.targetPackId}</strong>：
-                        {link.relation}
-                      </span>
-                      <span className="cz-synergy-arrow" aria-hidden="true">→</span>
-                    </button>
-                  );
-                })}
-              </div>
+        <header className="cabin-tools">
+          {allPacks.length > 1 && (
+            <div
+              ref={switcher}
+              className="cabin-switcher"
+              onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setChoosing(false);
+              }}
+            >
+              <button
+                ref={trigger}
+                className="cabin-switch-trigger"
+                type="button"
+                aria-label="切换板块"
+                aria-expanded={choosing}
+                onClick={() => setChoosing(!choosing)}
+              >
+                <LayoutGrid size={16} /><span>切换板块</span><ChevronDown size={14} />
+              </button>
+              {choosing && (
+                <nav className="cabin-options" aria-label="切换分舱">
+                  {allPacks.map(item => {
+                    const current = item.manifest.id === pack.manifest.id;
+                    return (
+                      <button
+                        type="button"
+                        key={item.manifest.id}
+                        style={packColor(item)}
+                        aria-current={current ? 'true' : undefined}
+                        onClick={() => switchTo(item.manifest.id)}
+                      >
+                        <PackMark id={item.manifest.id} />
+                        <span>{item.customTitle || item.manifest.name}</span>
+                        {current ? <Check size={16} /> : <small>{item.cards.length} 张</small>}
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
             </div>
           )}
 
-          <div className="cz-search-wrap">
-            <svg
-              className="cz-search-icon"
-              viewBox="0 0 16 16"
-              width="15"
-              height="15"
-              fill="none"
-              aria-hidden="true"
-            >
-              <circle cx="7" cy="7" r="4.8" stroke="currentColor" strokeWidth="1.5" />
-              <path d="M10.8 10.8L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
+          <div className="cabin-search">
+            <Search size={17} aria-hidden="true" />
             <input
+              ref={search}
               type="search"
-              className="cz-search-input"
               placeholder="搜索当前板块"
               value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
+              onChange={event => setKeyword(event.target.value)}
               aria-label="关键词筛选分舱卡片"
+              aria-keyshortcuts="/"
             />
-            {keyword && (
-              <button
-                type="button"
-                className="cz-search-clear"
-                aria-label="清空搜索"
-                onClick={() => setKeyword('')}
-              >
-                ×
-              </button>
+            {keyword ? (
+              <button type="button" aria-label="清空搜索" onClick={clearSearch}><X size={15} /></button>
+            ) : (
+              <kbd aria-hidden="true">/</kbd>
+            )}
+          </div>
+          <button type="button" className="cabin-close" aria-label="关闭分舱" onClick={onClose}>
+            <X size={19} />
+          </button>
+        </header>
+
+        <div className="cz-panel-body cabin-content" ref={content} key={pack.manifest.id} {...swipe}>
+          <div className={`cabin-intro${query ? ' is-searching' : ''}`}>
+            <div>
+              {pack.source === 'custom' && <small>AI 自造板块</small>}
+              {pack.source === 'installed' && <small>扩展包</small>}
+              <h2>{packTitle}</h2>
+              {query
+                ? <p role="status">找到 {filteredCards.length} 张卡片</p>
+                : <p>{pack.manifest.description}</p>}
+            </div>
+            {!query && (
+              <div className="cabin-art" aria-hidden="true">
+                {portrait
+                  ? <img src={portrait} alt="" width="420" height="250" />
+                  : <PackMark id={pack.manifest.id} />}
+              </div>
             )}
           </div>
 
-          {filteredCards.length === 0 ? (
-            <div className="cz-empty-state">没有匹配「{keyword}」的卡片内容。</div>
-          ) : (
-            filteredCards.map((card) => (
-              <section
-                key={card.id}
-                className={`cz-cabin-card${initialCardId === card.id ? ' is-highlighted' : ''}`}
-              >
-                <div className="bento-card-header cz-cabin-card-head">
-                  <div>
-                    <h3 className="bento-card-title">{card.title}</h3>
-                    {card.subtitle && (
-                      <p className="bento-card-subtitle">{card.subtitle}</p>
-                    )}
-                    {card.description && (
-                      <p className="cz-muted-text cz-cabin-card-desc">
-                        {card.description}
-                      </p>
-                    )}
-                  </div>
-                  <span className="cz-badge cz-mono-num">{card.mold}</span>
+          {filteredCards.length === 0 && (
+            <div className="cabin-empty">
+              <SearchX size={28} />
+              <strong>没有找到匹配的卡片</strong>
+              <button type="button" onClick={clearSearch}>查看全部卡片</button>
+            </div>
+          )}
+          {filteredCards.map(card => {
+            const Icon = cardIcons[card.mold];
+            const hint = query && card.description?.toLowerCase().includes(query)
+              ? card.description : card.subtitle || card.description;
+            return (
+              <section key={card.id} className="cz-cabin-card">
+                <div className="cabin-heading">
+                  <h3><Icon size={21} aria-hidden="true" />{card.title}</h3>
+                  {hint && <p title={card.description}>{hint}</p>}
                 </div>
-
                 <MoldRenderer
                   packId={pack.manifest.id}
                   card={card}
@@ -254,7 +276,32 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                   onToggleItem={onToggleItem}
                 />
               </section>
-            ))
+            );
+          })}
+
+          {!query && pack.manifest.crossPackLinks.length > 0 && (
+            <section className="cabin-links">
+              <h3>跨板块联动</h3>
+              {pack.manifest.crossPackLinks.map(link => {
+                const target = allPacks.find(item => item.manifest.id === link.targetPackId);
+                return (
+                  <button
+                    key={link.targetPackId}
+                    type="button"
+                    disabled={!target}
+                    style={target && packColor(target)}
+                    onClick={() => switchTo(link.targetPackId)}
+                  >
+                    <PackMark id={link.targetPackId} />
+                    <span>
+                      <strong>{target?.customTitle || target?.manifest.name || link.targetPackId}</strong>
+                      {link.relation}
+                    </span>
+                    {target && <ArrowUpRight size={17} />}
+                  </button>
+                );
+              })}
+            </section>
           )}
         </div>
       </aside>

@@ -165,7 +165,7 @@ button svg { flex-shrink: 0; }
 .buddy.core-inbox { transform:rotate(7deg); }
 .buddy.core-inbox i { inset:2px 1px 2px; border-radius:52% 52% 34% 34% / 69% 69% 34% 34%; background:radial-gradient(ellipse at 35% 20%,#c39dff,#9765fb 54%,#6130cc 100%); }
 .buddy.core-inbox b { width:10px; height:6px; background:#733fde; bottom:0; border-radius:0 0 8px 8px; box-shadow:-8px -2px #874fee,8px -2px #6633d7; z-index:-1; }
-:is(.bento-card,.cz-explore-link,.cz-rail-chip):hover .buddy { transform: translateY(-3px) rotate(9deg) scale(1.08); }
+:is(.bento-card,.cz-explore-link,.cabin-options button):hover .buddy { transform: translateY(-3px) rotate(9deg) scale(1.08); }
 .buddy i:before,.buddy i:after { animation:blink 6s infinite; }
 .buddy.core-review i:before,.buddy.core-review i:after { animation-delay:2s; }
 .buddy.core-inbox i:before,.buddy.core-inbox i:after { animation-delay:4s; }
@@ -274,9 +274,8 @@ button svg { flex-shrink: 0; }
 .cz-btn.is-primary:hover { background:#383835; border-color:#383835; }
 .cz-backdrop { background:#1a191633; backdrop-filter:blur(5px); -webkit-backdrop-filter:blur(5px); }
 .cz-drawer { box-shadow:-12px 0 64px #20201e17; border:0; }
-.cz-panel-header, .cz-cabin-header { background:#fff; }
+.cz-panel-header { background:#fff; }
 .cz-cabin-title, .cz-modal-title { letter-spacing:-.025em; }
-.cz-drawer-pack-rail .buddy { zoom:.75; }
 .cz-v2-panel,.cz-connector-card,.cz-pack-manager-item { box-shadow:var(--cz-shadow-card); }
 .cz-synergy-grid { grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr)); }
 .cz-synergy-pill { border-radius:14px; text-align:left; }

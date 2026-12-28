@@ -367,6 +367,23 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
       ).toBeTruthy();
     });
 
+    const switcher = within(dialog).getByRole('button', { name: '切换板块' });
+    fireEvent.click(switcher);
+    const options = within(dialog).getByRole('navigation', { name: '切换分舱' });
+    expect(options.querySelector('[aria-current]')?.textContent).toContain('健身减脂活力包');
+    fireEvent.keyDown(switcher, { key: 'Escape' });
+    expect(switcher.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(switcher);
+    const search = within(dialog).getByRole('searchbox');
+    fireEvent.change(search, { target: { value: '体重' } });
+    fireEvent.click(switcher);
+    const menu = within(dialog).getByRole('navigation', { name: '切换分舱' });
+    fireEvent.click(within(menu).getByRole('button', { name: /今日主焦/ }));
+    expect(dialog.getAttribute('aria-label')).toBe('今日主焦深度分舱');
+    expect(within(dialog).queryByRole('navigation')).toBeNull();
+    expect((search as HTMLInputElement).value).toBe('');
+    expect(within(dialog).getByRole('progressbar', { name: '完成进度' }).getAttribute('aria-valuenow')).toBe('25');
+
     expect(appDemo.consoleErrors).toHaveLength(0);
     appDemo.restore();
 
