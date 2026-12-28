@@ -20,6 +20,15 @@ For beginner 3-minute setup and double-click OS launchers, see [GETTING-STARTED.
 - **NEVER** delete or overwrite `my-space/` without first creating a snapshot or running `npm run migrate` (which automatically backs up `my-space/` to `my-space/.backups/<YYYYMMDD-HHmmss>/` while excluding `.secrets/` and `kb/index.sqlite*`).
 - **NEVER** commit `my-space/`, `packs/installed/`, `themes/installed/`, or `connectors/installed/` to Git (all protected by `.gitignore`), and **NEVER** run `git push` unless explicitly instructed by the repository owner.
 
+### Git Auto-Commit After Code Changes (Mandatory Workflow)
+
+Every time an AI session modifies repository code, scripts, tests, or tracked documentation, **automatically create one local `git commit` before finishing the turn**:
+
+1. **Scope**: Stage **only** the files changed for the current task (prefer explicit `git add <file...>` over `git add -A`). Do **not** bundle unrelated pre-existing uncommitted changes.
+2. **Safety Check**: Verify with `git status` / `git diff --cached` that `my-space/`, `.secrets/`, `packs/installed/`, `themes/installed/`, `connectors/installed/`, and any credentials or private data are NOT staged.
+3. **Commit Message (Chinese, Clear & Specific)**: Write the commit message in **Chinese**, clearly describing what was modified and why (e.g., `修复顶栏折叠状态下主题切换按钮错位问题` or `补充 AI 会话代码改动后自动提交中文 commit 规范`).
+4. **No Empty Commits / No Auto-Push**: Skip committing if the session made no changes to tracked project files. **NEVER** run `git push` unless explicitly instructed by the user.
+
 ---
 
 ## 2. Converged 9-Tool MCP Server (Primary Integration Mode)

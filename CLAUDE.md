@@ -29,6 +29,15 @@ npm run mcp:config -- --client claude
 | **Layer 2 · Assets** | `packs/`, `themes/`, `connectors/` (plus gitignored `*/installed/`) | 4 core packs (incl. `core-jarvis`) + 6 official life packs + 5 official themes (incl. `jarvis-hud`) + 7 official read-only connectors live here. Third-party plugins go ONLY into `packs/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
 | **Layer 3 · User Space** | `my-space/` (gitignored; seeded from `my-space.example/`) | Personal profile, layout, custom packs, card data, `kb/`, `connectors/`, `inbox/chat-stream/`, `.secrets/` (`0700`/`0600`), and `.backups/` live here. NEVER leak `.secrets/` plaintext, NEVER overwrite `my-space/` without a snapshot, NEVER commit `my-space/` to Git, and NEVER run `git push` unless explicitly asked. |
 
+### Git Auto-Commit Rule (Mandatory)
+
+After **every** Claude Code session that modifies repository code, tests, scripts, or tracked documentation, **automatically run a local `git commit`** before ending the response:
+
+- Stage **only** the files modified in the current task (use explicit `git add <file...>` rather than `git add -A`).
+- Never stage `my-space/`, `.secrets/`, `packs/installed/`, `themes/installed/`, `connectors/installed/`, or unrelated pre-existing changes.
+- Write the commit message in **Chinese**, clearly describing the current changes (what changed and why).
+- Skip committing when no tracked files were modified; **never** run `git push` unless explicitly instructed.
+
 ---
 
 ## 3. Using the 9 Converged MCP Tools
