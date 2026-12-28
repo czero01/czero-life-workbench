@@ -15,7 +15,7 @@
     transition: padding-inline var(--rail-motion);
   }
   .cz-desk-layout:has(> .work-rail[data-collapsed=true]) { --rail-size: 72px; }
-  :root[data-cabin-motion] :is(.cz-desk-layout, .work-rail) { transition: none; }
+  :root[data-cabin-motion] :is(.cz-desk-layout, .work-rail, .cabin-overlay) { transition: none; }
   .desk-hero { margin-top: 16px; }
   .desk-hero::before { right: -1%; }
   .cz-desk-canvas { container: desk / inline-size; }

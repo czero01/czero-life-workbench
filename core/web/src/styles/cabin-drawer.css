@@ -13,8 +13,9 @@ html:has(.cabin-overlay) { overflow: hidden; }
   --cabin-paper: color-mix(in srgb, var(--cz-bg-canvas) 82%, var(--cz-bg-surface));
   --soft-ink: color-mix(in srgb, var(--cz-text-muted) 82%, var(--cz-text-primary));
   --hairline: color-mix(in srgb, var(--cz-border-subtle) 73%, transparent);
-  /* Equal outer insets put the panel's left edge on the viewport midpoint. */
-  width: 50%;
+  position: relative;
+  z-index: 1;
+  width: 100%;
   min-width: 0;
   border-radius: 28px;
   border: 1px solid var(--cz-bg-surface);
@@ -367,16 +368,7 @@ html:has(.cabin-overlay) { overflow: hidden; }
     border: 0;
     border-radius: 26px 26px 0 0;
   }
-  .cabin-tools { padding-block: 0 5px; }
-  .cz-cabin-drawer .cz-panel-body.cabin-content {
-    scrollbar-width: none;
-    padding-bottom: calc(26px + env(safe-area-inset-bottom));
-  }
-}
-
-/* A narrow desktop panel needs the same compact controls as a phone. */
-@media (max-width: 1080px) {
-  .cabin-tools { gap: 6px; }
+  .cabin-tools { padding-block: 0 5px; gap: 6px; }
   .cabin-tools .cabin-switch-trigger { min-height: 40px; padding-inline: 6px; }
   .cabin-tools .cabin-close { width: 38px; height: 38px; }
   .cabin-search kbd { display: none; }
@@ -389,7 +381,11 @@ html:has(.cabin-overlay) { overflow: hidden; }
     display: none;
   }
   .cabin-search:focus-within, .cabin-search:has(input:not(:placeholder-shown)) { flex: 1; }
-  .cz-cabin-drawer .cz-panel-body.cabin-content { gap: 13px; }
+  .cz-cabin-drawer .cz-panel-body.cabin-content {
+    gap: 13px;
+    scrollbar-width: none;
+    padding-bottom: calc(26px + env(safe-area-inset-bottom));
+  }
   .cabin-intro { padding: 4px 6px; gap: 4px; }
   .cabin-intro h2 { font-size: clamp(22px, 6.6vw, 26px); }
   .cabin-intro p { font-size: 12px; line-height: 1.65; margin-top: 6px; }
@@ -411,7 +407,7 @@ html:has(.cabin-overlay) { overflow: hidden; }
   .cz-cabin-card .cz-recipe-hud-val { font-size: clamp(14px, 4vw, 18px); }
 }
 
-@media (max-width: 359px), (720px < width < 760px) {
+@media (max-width: 359px) {
   .cabin-art { width: 33%; }
   .cabin-intro p, .cz-cabin-card .cz-checklist-text { text-wrap: balance; }
   .cz-cabin-card { padding: 15px; gap: 12px; }
@@ -420,21 +416,47 @@ html:has(.cabin-overlay) { overflow: hidden; }
   .cz-cabin-card .cz-checklist-toggle { gap: 8px; }
 }
 
+/* Keep the left rail clear, crisp, and clickable beside the main-area popup. */
 @media (width > 720px) {
+  .cz-backdrop.cabin-overlay {
+    --frame: 20px;
+    left: calc(var(--rail-edge) + var(--rail-size));
+    z-index: 13;
+    justify-content: flex-start;
+    padding: var(--frame) var(--rail-edge) var(--frame) var(--rail-gap);
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    transition: left var(--rail-motion), padding var(--rail-motion);
+  }
+  .cz-backdrop.cabin-overlay::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: color-mix(in srgb, var(--cz-bg-canvas) 68%, transparent);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    mask-image: linear-gradient(to right, transparent, #000 var(--rail-gap));
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--rail-gap));
+  }
   .cz-backdrop.cabin-overlay > .cz-drawer.cz-cabin-drawer {
+    width: min(100%, 1224px);
     animation: cabin-expand 380ms cubic-bezier(.2,.8,.22,1);
   }
   .cabin-content { scrollbar-gutter: stable; }
-  .cabin-intro h2 { font-size: clamp(24px, 2.25vw, 38px); }
-  .cabin-intro p, .cabin-intro:has(img) p { max-width: 30em; text-wrap: balance; }
-  .cabin-art { max-width: 264px; }
+  .cabin-intro h2 { font-size: clamp(26px, 2.5vw, 40px); }
+  .cabin-intro p, .cabin-intro:has(img) p { max-width: 34em; text-wrap: balance; }
+  .cabin-art { width: clamp(180px, 21%, 268px); max-width: 268px; }
+}
+@media (width > 720px) and (max-width: 1099px) {
+  .cz-backdrop.cabin-overlay {
+    --frame: 14px;
+    left: calc(var(--rail-edge) + 72px);
+  }
 }
 @keyframes cabin-expand {
-  from {
-    opacity: 0;
-    transform: translate(calc(var(--source-x, 75vw) - 75vw + var(--frame) / 2),
-      calc(var(--source-y, 50vh) - 50vh)) scale(.25);
-  }
+  from { opacity: 0; transform: translateX(-18px) scale(.97); }
 }
 
 /* Keep the source's content crisp while its outline opens into the detail view. */

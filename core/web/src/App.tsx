@@ -44,6 +44,7 @@ export const App: React.FC = () => {
     const origin = !mobile && source && cabin !== activeCabin ? cabinOrigin(source) : undefined;
     transitionCabin(origin, 'navigate', () => {
       if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
+      setSelectedCabin(null);
       setActiveCabin(cabin);
     });
   }
@@ -56,8 +57,16 @@ export const App: React.FC = () => {
   } | null>(null);
 
   function openCabin(packId: string, cardId?: string, source?: HTMLElement) {
-    const origin = source && cabinOrigin(source);
-    transitionCabin(origin, 'open', () => setSelectedCabin({ packId, cardId, origin }));
+    if (selectedCabin?.packId === packId && selectedCabin.cardId === cardId) return;
+    const rawOrigin = source && cabinOrigin(source);
+    if (selectedCabin) {
+      const origin = rawOrigin && selectedCabin.origin
+        ? { ...rawOrigin, gutter: selectedCabin.origin.gutter }
+        : rawOrigin ?? selectedCabin.origin;
+      setSelectedCabin({ packId, cardId, origin });
+      return;
+    }
+    transitionCabin(rawOrigin, 'open', () => setSelectedCabin({ packId, cardId, origin: rawOrigin }));
   }
 
   const [lanModalOpen, setLanModalOpen] = useState(false);

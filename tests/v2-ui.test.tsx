@@ -1004,6 +1004,39 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     }
   });
 
+  it('keeps the sidebar interactive while a detail panel is open', async () => {
+    const snapshot = await buildMockSnapshot();
+    const cards = snapshot.packs[0].cards;
+    cards.push({
+      ...cards[0],
+      id: 'extra-list',
+      title: '第二清单',
+      data: {
+        showProgress: true,
+        groups: [{ id: 'g', label: '日常', items: [{ id: 'item', text: '测试待办', checked: false, priority: 'normal' }] }]
+      }
+    });
+    const state = createDefaultMockState(snapshot, await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    render(<App />);
+    const first = await screen.findByRole('button', { name: /今日三件要事，已完成/ });
+    const second = screen.getByRole('button', { name: /第二清单，已完成/ });
+    fireEvent.click(first);
+    const dialog = screen.getByRole('dialog', { name: '今日主焦深度分舱' });
+    expect(dialog.querySelector('.cabin-subject')?.textContent).toBe('今日三件要事');
+    const shell = document.querySelector('.cz-desk-layout') as HTMLElement;
+    const gutter = shell.style.getPropertyValue('--cabin-gutter');
+
+    fireEvent.click(second);
+    expect(screen.getByRole('dialog', { name: '今日主焦深度分舱' }).querySelector('.cabin-subject')?.textContent).toBe('第二清单');
+    expect(shell.style.getPropertyValue('--cabin-gutter')).toBe(gutter);
+
+    const nav = screen.getByRole('tablist', { name: '四大工作舱导航' });
+    fireEvent.click(within(nav).getByRole('tab', { name: /知识库/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '今日主焦深度分舱' })).toBeNull());
+    expect(shell.dataset.cabin).toBe('knowledge');
+  });
+
   it('remembers checklist choices, recomputes progress on sync and drops unavailable shortcuts', async () => {
     const snapshot = await buildMockSnapshot();
     const cards = snapshot.packs[0].cards;
