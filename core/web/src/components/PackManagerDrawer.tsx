@@ -91,7 +91,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
 
   return (
     <div
-      className="cz-backdrop"
+      className="cz-backdrop rail-popup"
       role="dialog"
       aria-modal="true"
       aria-label="板块与首页卡片管理"

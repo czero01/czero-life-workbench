@@ -1,15 +1,21 @@
 /* Desktop navigation and canvas move together. The phone keeps its bottom dock. */
 @media (width > 720px) {
+  /* Short and long pages must use the same horizontal space. */
+  html:not(:has(.cabin-overlay)) { scrollbar-gutter: stable; }
   .cz-desk-layout {
+    /* Hold the workspace in place while the full-screen detail uses the scrollbar lane. */
+    --workspace-width: calc(100% - var(--cabin-gutter, 0px));
+    width: var(--workspace-width);
     --rail-size: 254px;
-    --rail-gap: clamp(24px, 2.7vw, 50px);
-    --rail-edge: max(20px, (100% - 1224px - var(--rail-size) - var(--rail-gap)) / 2);
+    --rail-gap: clamp(24px, var(--workspace-width) * .027, 50px);
+    --rail-edge: max(20px, (var(--workspace-width) - 1224px - var(--rail-size) - var(--rail-gap)) / 2);
     --rail-motion: 380ms cubic-bezier(.22,.86,.22,1);
     --page-width: min(100%, 1224px);
     padding-inline: calc(var(--rail-edge) + var(--rail-size) + var(--rail-gap)) var(--rail-edge);
     transition: padding-inline var(--rail-motion);
   }
   .cz-desk-layout:has(> .work-rail[data-collapsed=true]) { --rail-size: 72px; }
+  :root[data-cabin-motion] :is(.cz-desk-layout, .work-rail) { transition: none; }
   .desk-hero { margin-top: 16px; }
   .desk-hero::before { right: -1%; }
   .cz-desk-canvas { container: desk / inline-size; }
@@ -136,6 +142,7 @@
   color: #131820;
 }
 .work-rail button:active { transform: scale(.97); }
+.work-rail .rail-tabs button:active { transform: none; }
 .rail-ring {
   position: relative;
   display: grid;
@@ -162,6 +169,7 @@
   text-overflow: ellipsis;
 }
 .rail-copy strong, .rail-user strong { font-size: 13px; font-weight: 600; }
+.rail-copy strong { justify-self: start; max-width: 100%; }
 .rail-copy small, .rail-user small { font-size: 11px; color: #656970; }
 .rail-count, .rail-pack small, .rail-tabs small { margin-left: auto; font-size: 12px; font-weight: 450; color: #595e65; }
 .rail-count b { display: inline-block; margin-right: 2px; font-size: 14px; font-weight: 600; color: #272a2e; }
@@ -189,6 +197,22 @@
 }
 .rail-tabs button[aria-selected=true] { font-weight: 650; color: #15181c; }
 .rail-tabs button[aria-selected=true] svg { stroke-width: 2.2; }
+
+/* Reveal the new page from the clicked tab without translating either column. */
+:root[data-rail-navigation] .work-rail { view-transition-name: work-rail; }
+:root[data-rail-navigation]::view-transition { pointer-events: none; }
+:root[data-rail-navigation]::view-transition-old(work-rail) { display: none; }
+:root[data-rail-navigation]::view-transition-new(work-rail) { animation: none; }
+:root[data-rail-navigation]::view-transition-old(root) { animation: rail-page-out 240ms ease-out both; }
+:root[data-rail-navigation]::view-transition-new(root) {
+  animation: rail-page-in 320ms cubic-bezier(.2,.8,.22,1) both;
+  mix-blend-mode: normal;
+}
+@keyframes rail-page-out { to { opacity: 0; } }
+@keyframes rail-page-in {
+  from { clip-path: var(--rail-from); }
+  to { clip-path: inset(0 round 0); }
+}
 .rail-packs::before { margin-block: 13px; }
 .rail-group { scroll-margin-bottom: min(150px, 25vh); }
 .rail-group small { margin-left: auto; color: #595e65; font-size: 12px; }
@@ -336,4 +360,33 @@
   .rail-tide { display: none; }
   .work-rail .bar-tools { gap: 0; }
   .work-rail .menu-sheet { max-height: calc(100dvh - 60px); }
+}
+
+/* Anchor desktop panels to the live rail, including its compact width. */
+@media (width > 720px) {
+  .cz-desk-layout > .rail-popup {
+    --panel-inset: clamp(16px, 5dvh, 44px);
+    --panel-start: calc(var(--rail-edge) + var(--rail-size) + min(28px, var(--rail-gap)));
+    --panel-width: 760px;
+    justify-content: flex-start;
+    padding: var(--panel-inset) 20px var(--panel-inset) var(--panel-start);
+    background: #24211d2b;
+    backdrop-filter: blur(4px) saturate(.88);
+    -webkit-backdrop-filter: blur(4px) saturate(.88);
+  }
+  .rail-popup > :is(.cz-drawer, .cz-modal, .cz-hobby-modal) {
+    min-width: 0;
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 26px;
+    transform-origin: left clamp(24px, var(--source-y, 50vh) - var(--panel-inset), 100% - 24px);
+    animation: rail-panel-in 380ms cubic-bezier(.18,.8,.23,1) both;
+    box-shadow: 0 24px 80px #23191226, 0 4px 18px #241a1112;
+  }
+  .cz-desk-layout .rail-popup > .cz-drawer { width: min(100%, var(--panel-width)); }
+}
+@keyframes rail-panel-in {
+  from { opacity: 0; transform: translateX(-24px) scale(.88, .94); clip-path: inset(0 78% 0 0 round 26px); }
+  42% { opacity: 1; }
+  to { opacity: 1; transform: none; clip-path: inset(-90px round 26px); }
 }

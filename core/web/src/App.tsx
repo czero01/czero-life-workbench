@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ThemeProvider } from '../../theme-runtime/index.js';
 import { AutopilotMcpHub } from './components/AutopilotMcpHub.js';
 import { BentoGrid } from './components/BentoGrid.js';
+import { cabinOrigin, transitionCabin, type CabinOrigin } from './components/cabinMotion.js';
 import { ConnectorsHub } from './components/ConnectorsHub.js';
 import { DeepCabinDrawer } from './components/DeepCabinDrawer.js';
 import { FirstRunTourModal } from './components/FirstRunTourModal.js';
@@ -39,16 +40,26 @@ export const App: React.FC = () => {
   const [activeCabin, setActiveCabin] = useState<CabinId>('desk');
   const mobile = useMobileLayout();
 
-  function navigate(cabin: CabinId) {
-    if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
-    setActiveCabin(cabin);
+  function navigate(cabin: CabinId, source?: HTMLElement) {
+    const origin = !mobile && source && cabin !== activeCabin ? cabinOrigin(source) : undefined;
+    transitionCabin(origin, 'navigate', () => {
+      if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
+      setActiveCabin(cabin);
+    });
   }
 
   // Existing v1 drawers & modals
   const [selectedCabin, setSelectedCabin] = useState<{
     packId: string;
     cardId?: string;
+    origin?: CabinOrigin;
   } | null>(null);
+
+  function openCabin(packId: string, cardId?: string, source?: HTMLElement) {
+    const origin = source && cabinOrigin(source);
+    transitionCabin(origin, 'open', () => setSelectedCabin({ packId, cardId, origin }));
+  }
+
   const [lanModalOpen, setLanModalOpen] = useState(false);
   const [packManagerOpen, setPackManagerOpen] = useState(false);
   const [hobbyModalOpen, setHobbyModalOpen] = useState(false);
@@ -203,7 +214,10 @@ export const App: React.FC = () => {
       theme={snapshot.themes.find(t => t.manifest.id === STUDIO_THEME_ID)}
       colorMode="light"
     >
-      <div className="cz-app-shell cz-desk-layout" data-cabin={activeCabin}>
+      <div className="cz-app-shell cz-desk-layout" data-cabin={activeCabin}
+        style={selectedPack && selectedCabin?.origin
+          ? { '--cabin-gutter': selectedCabin.origin.gutter + 'px' } as React.CSSProperties
+          : undefined}>
         <TopBar
           profile={snapshot.profile}
           isDemoFallback={snapshot.isDemoFallback}
@@ -216,7 +230,7 @@ export const App: React.FC = () => {
           connectorsConfiguredCount={connectorsConfiguredCount}
           mobile={mobile}
           onChangeCabin={navigate}
-          onSelectPack={(packId, cardId) => setSelectedCabin({ packId, cardId })}
+          onSelectPack={openCabin}
           onOpenHobbyStudio={() => setHobbyModalOpen(true)}
           onOpenFirstRunTour={() => setTourOpen(true)}
           onOpenJarvisChat={() => setChatOpen(true)}
@@ -240,7 +254,7 @@ export const App: React.FC = () => {
                 layout={snapshot.layout}
                 packs={snapshot.packs}
                 synergyHints={snapshot.crossPackSynergyHints}
-                onSelectPack={(packId, cardId) => setSelectedCabin({ packId, cardId })}
+                onSelectPack={openCabin}
                 onToggleItem={(packId, cardId, itemId, nextChecked) =>
                   toggleChecklistItem(packId, cardId, itemId, nextChecked)
                 }
@@ -355,8 +369,9 @@ export const App: React.FC = () => {
           pack={selectedPack}
           allPacks={snapshot.packs}
           initialCardId={selectedCabin?.cardId}
+          origin={selectedCabin?.origin}
           onClose={() => setSelectedCabin(null)}
-          onSwitchPack={(packId) => setSelectedCabin({ packId })}
+          onSwitchPack={packId => setSelectedCabin({ packId, origin: selectedCabin?.origin })}
           onToggleItem={(packId, cardId, itemId, nextChecked) =>
             toggleChecklistItem(packId, cardId, itemId, nextChecked)
           }

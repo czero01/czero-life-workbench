@@ -964,6 +964,46 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(state.calls.every(call => call.method === 'GET')).toBe(true);
   });
 
+  it('pairs the original board card and sidebar shortcut with the selected detail in both directions', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    const transitions: [string | undefined, Element | null][] = [];
+    const start = (update: () => void) => {
+      transitions.push([document.documentElement.dataset.cabinMotion, document.querySelector('[data-cabin-source]')]);
+      update();
+      return { finished: Promise.resolve(), skipTransition: vi.fn() };
+    };
+    const previous = Object.getOwnPropertyDescriptor(document, 'startViewTransition');
+    Object.defineProperty(document, 'startViewTransition', { configurable: true, value: start });
+    try {
+      render(<App />);
+      const card = await screen.findByRole('button', { name: /今日主焦 - 今日三件要事/ });
+      const shortcut = screen.getByRole('button', { name: /今日三件要事，已完成/ });
+      for (const source of [card, shortcut]) {
+        source.focus();
+        fireEvent.click(within(source).getByText('今日三件要事'));
+        const dialog = screen.getByRole('dialog', { name: '今日主焦深度分舱' });
+        expect(dialog.dataset.origin).toBe(source === card ? 'card' : 'rail');
+        expect(dialog.querySelector('.cabin-subject')?.textContent).toBe('今日三件要事');
+        expect(source.isConnected).toBe(true);
+        await waitFor(() => expect(document.querySelector('[data-cabin-source]')).toBeNull());
+        fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        await waitFor(() => expect(document.documentElement.dataset.cabinMotion).toBeUndefined());
+        expect(document.activeElement).toBe(source);
+        expect(dialog.isConnected).toBe(false);
+      }
+      expect(transitions).toEqual([['open', card], ['close', card], ['open', shortcut], ['close', shortcut]]);
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      fireEvent.keyDown(card, { key: 'Enter' });
+      expect(screen.getByRole('dialog', { name: '今日主焦深度分舱' })).toBeTruthy();
+      expect(transitions).toHaveLength(4);
+    } finally {
+      vi.unstubAllGlobals();
+      if (previous) Object.defineProperty(document, 'startViewTransition', previous);
+      else Reflect.deleteProperty(document, 'startViewTransition');
+    }
+  });
+
   it('remembers checklist choices, recomputes progress on sync and drops unavailable shortcuts', async () => {
     const snapshot = await buildMockSnapshot();
     const cards = snapshot.packs[0].cards;

@@ -259,7 +259,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
 
   return (
     <div
-      className="cz-backdrop is-center"
+      className="cz-backdrop is-center rail-popup"
       role="dialog"
       aria-modal="true"
       aria-label="个人爱好与专属看板定制"

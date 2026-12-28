@@ -23,7 +23,7 @@ export interface BentoGridProps {
   layout: Layout;
   packs: ResolvedPack[];
   synergyHints: CrossPackSynergyHint[];
-  onSelectPack: (packId: string, cardId?: string) => void;
+  onSelectPack: (packId: string, cardId: string | undefined, source: HTMLElement) => void;
   onToggleItem: MoldToggleHandler;
   onUpdateLayout?: (patch: LayoutPatchPayload) => Promise<void>;
   onOpenPackManager?: () => void;
@@ -778,7 +778,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                   key={hint.id}
                   type="button"
                   className={`cz-synergy-pill${hint.severity === 'warning' ? ' is-warning' : ''}`}
-                  onClick={() => onSelectPack(hint.targetPackId)}
+                  onClick={e => onSelectPack(hint.targetPackId, undefined, e.currentTarget)}
                 >
                   <span className="cz-synergy-icon" aria-hidden="true">
                     {hint.severity === 'warning' ? '⚡' : '✦'}
@@ -869,15 +869,15 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                       carryCheck(e.currentTarget, e.target, progress);
                     }
                   }}
-                  onClick={() => {
+                  onClick={e => {
                     if (editMode || justDraggedRef.current) return;
-                    onSelectPack(pack.manifest.id, card.id);
+                    onSelectPack(pack.manifest.id, card.id, e.currentTarget);
                   }}
                   onKeyDown={(e) => {
                     if (editMode || e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      onSelectPack(pack.manifest.id, card.id);
+                      onSelectPack(pack.manifest.id, card.id, e.currentTarget);
                     }
                   }}
                 >
@@ -957,7 +957,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                   <div className="bento-card-inner">
                     <div className="bento-card-header">
                       <PackMark id={pack.manifest.id} />
-                      <h2 className="bento-card-title">{card.title}</h2>
+                      <h2 className="bento-card-title"><span>{card.title}</span></h2>
                       {canDrag && !editMode && (
                         <span className="bento-card-drag-grip" data-drag-handle="true" title="拖拽换位" aria-hidden="true">
                           <GripVertical size={17} />
@@ -1006,7 +1006,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                               '--cz-card-accent': `var(--cz-pack-${accentToken})`
                             } as React.CSSProperties
                           }
-                          onClick={() => onSelectPack(pack.manifest.id, card.id)}
+                          onClick={e => onSelectPack(pack.manifest.id, card.id, e.currentTarget)}
                         >
                           <span className="cz-explore-link-icon" aria-hidden="true">
                             <PackMark id={pack.manifest.id} />

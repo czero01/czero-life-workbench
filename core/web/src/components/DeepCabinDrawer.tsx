@@ -1,5 +1,6 @@
 import { usePackSwipe } from '../hooks/usePackSwipe.js';
 import { SheetHandle } from './SheetHandle.js';
+import { transitionCabin, type CabinOrigin } from './cabinMotion.js';
 import { PackMark } from './PackMark.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -15,6 +16,7 @@ export interface DeepCabinDrawerProps {
   pack: ResolvedPack | null;
   allPacks: ResolvedPack[];
   initialCardId?: string;
+  origin?: CabinOrigin;
   onClose: () => void;
   onSwitchPack: (packId: string) => void;
   onToggleItem: MoldToggleHandler;
@@ -46,7 +48,8 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   pack,
   allPacks,
   initialCardId,
-  onClose,
+  origin,
+  onClose: dismiss,
   onSwitchPack,
   onToggleItem
 }) => {
@@ -58,6 +61,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   const search = useRef<HTMLInputElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const isOpen = !!pack;
+  const onClose = () => transitionCabin(origin, 'close', dismiss);
   const currentIndex = allPacks.findIndex(item => item.manifest.id === pack?.manifest.id);
 
   const switchTo = (id: string) => {
@@ -145,6 +149,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
 
   const packTitle = pack.customTitle || pack.manifest.name;
   const portrait = portraits.get(pack.manifest.id);
+  const fromCard = origin?.kind === 'card';
   const clearSearch = () => {
     setKeyword('');
     search.current?.focus();
@@ -153,6 +158,8 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   return (
     <div
       className="cz-backdrop cabin-overlay"
+      data-origin={origin?.kind}
+      style={origin?.style}
       role="dialog"
       aria-modal="true"
       aria-label={`${packTitle}深度分舱`}
@@ -168,7 +175,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
           if (!switcher.current?.contains(event.target as Node)) setChoosing(false);
         }}
       >
-        <SheetHandle onClose={onClose} />
+        <SheetHandle onClose={dismiss} />
         <header className="cabin-tools">
           {allPacks.length > 1 && (
             <div
@@ -238,7 +245,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             <div>
               {pack.source === 'custom' && <small>AI 自造板块</small>}
               {pack.source === 'installed' && <small>扩展包</small>}
-              <h2>{packTitle}</h2>
+              <h2><span className={!initialCardId ? 'cabin-subject' : undefined}>{packTitle}</span></h2>
               {query
                 ? <p role="status">找到 {filteredCards.length} 张卡片</p>
                 : <p>{pack.manifest.description}</p>}
@@ -259,25 +266,32 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               <button type="button" onClick={clearSearch}>查看全部卡片</button>
             </div>
           )}
-          {filteredCards.map(card => {
-            const Icon = cardIcons[card.mold];
-            const hint = query && card.description?.toLowerCase().includes(query)
-              ? card.description : card.subtitle || card.description;
-            return (
-              <section key={card.id} className="cz-cabin-card">
-                <div className="cabin-heading">
-                  <h3><Icon size={21} aria-hidden="true" />{card.title}</h3>
-                  {hint && <p title={card.description}>{hint}</p>}
-                </div>
-                <MoldRenderer
-                  packId={pack.manifest.id}
-                  card={card}
-                  compact={false}
-                  onToggleItem={onToggleItem}
-                />
-              </section>
-            );
-          })}
+          <div className="cabin-cards">
+            {filteredCards.map(card => {
+              const Icon = cardIcons[card.mold];
+              const hint = query && card.description?.toLowerCase().includes(query)
+                ? card.description : card.subtitle || card.description;
+              return (
+                <section key={card.id} className="cz-cabin-card">
+                  <div className="cabin-heading">
+                    <h3>
+                      {fromCard && card.id === initialCardId
+                        ? <PackMark id={pack.manifest.id} />
+                        : <Icon size={21} aria-hidden="true" />}
+                      <span className={card.id === initialCardId ? 'cabin-subject' : undefined}>{card.title}</span>
+                    </h3>
+                    {hint && <p title={card.description}>{hint}</p>}
+                  </div>
+                  <MoldRenderer
+                    packId={pack.manifest.id}
+                    card={card}
+                    compact={false}
+                    onToggleItem={onToggleItem}
+                  />
+                </section>
+              );
+            })}
+          </div>
 
           {!query && pack.manifest.crossPackLinks.length > 0 && (
             <section className="cabin-links">

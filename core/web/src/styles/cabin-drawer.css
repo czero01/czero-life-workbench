@@ -158,6 +158,8 @@ html:has(.cabin-overlay) { overflow: hidden; }
   overflow-wrap: anywhere;
 }
 .cabin-content > * { flex: none; }
+.cabin-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; align-items: start; }
+.cabin-cards:empty { display: none; }
 .cabin-intro {
   position: relative;
   display: flex;
@@ -238,7 +240,7 @@ html:has(.cabin-overlay) { overflow: hidden; }
   font: 650 18px/1.45 var(--cz-font-heading);
   letter-spacing: -.02em;
 }
-.cabin-heading svg { flex: none; color: var(--cz-card-accent); stroke-width: 2.15; }
+.cabin-heading h3 > svg { flex: none; color: var(--cz-card-accent); stroke-width: 2.15; }
 .cabin-heading p { margin: 5px 0 0; font-size: 13px; line-height: 1.6; color: var(--soft-ink); }
 
 /* Put the live checklist total next to the title, including when the title wraps. */
@@ -407,4 +409,144 @@ html:has(.cabin-overlay) { overflow: hidden; }
   .cz-checklist-dial { min-width: 44px; }
   .cz-checklist-dial svg { width: 44px; height: 44px; }
   .cz-cabin-card .cz-checklist-toggle { gap: 8px; }
+}
+
+/* Give the selected card the larger reading column in the full-screen workspace. */
+@media (width > 720px) {
+  .cz-desk-layout > .cz-backdrop.cabin-overlay {
+    padding: 0;
+    background: transparent;
+    backdrop-filter: none;
+    animation: none;
+  }
+  .cz-backdrop.cabin-overlay > .cz-drawer.cz-cabin-drawer {
+    --inset: clamp(24px, 4vw, 70px);
+    --reading-width: 1240px;
+    width: 100%;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: radial-gradient(ellipse 48% 380px at 75% 0,
+      color-mix(in srgb, var(--cz-card-accent) 11%, transparent), transparent), var(--cabin-paper);
+    transform-origin: var(--source-x, 50%) var(--source-y, 50%);
+    animation: cabin-expand 380ms cubic-bezier(.2,.8,.22,1);
+  }
+  .cabin-tools, .cabin-content > * {
+    width: min(100%, var(--reading-width));
+    margin-inline: auto;
+  }
+  .cabin-tools {
+    width: min(calc(100% - 2 * var(--inset)), var(--reading-width));
+    padding: 20px 0 10px;
+  }
+  .cabin-content { scrollbar-gutter: stable both-edges; }
+  .cz-cabin-drawer .cz-panel-body.cabin-content { gap: 24px; padding-bottom: 64px; }
+  .cabin-intro { padding-inline: 6px; }
+  .cabin-intro h2 { font-size: clamp(32px, 3.2vw, 48px); }
+  .cabin-intro p, .cabin-intro:has(img) p { max-width: 38em; font-size: 15px; }
+  .cabin-art { width: clamp(220px, 22vw, 300px); margin-right: 5%; }
+  .cz-cabin-card { min-width: 0; }
+  .cz-cabin-card { padding: clamp(22px, 2vw, 32px); border-radius: 24px; }
+  .cabin-heading h3 { font-size: 20px; }
+  .cabin-links { padding: 8px; }
+  .cabin-links button { gap: 18px; }
+}
+@media (min-width: 1080px) {
+  .cabin-cards:has(> :nth-child(2)) { grid-template-columns: minmax(0, 1.46fr) minmax(0, 1fr); }
+  .cabin-cards:has(> :nth-child(3):last-child) > :first-child { grid-row: span 2; }
+}
+@keyframes cabin-expand {
+  from { clip-path: var(--source-rect, inset(10% round 24px)); transform: scale(.96); }
+  to { clip-path: inset(0 round 0); transform: none; }
+}
+
+/* Keep the source's content crisp while its outline opens into the detail view. */
+:root[data-cabin-motion]:not(:has(.cabin-overlay)) [data-cabin-source],
+:root[data-cabin-motion] .cz-cabin-drawer { view-transition-name: cabin-surface; }
+.bento-card-title > span, .cabin-subject { display: inline-block; }
+:root[data-cabin-motion]:not(:has(.cabin-overlay)) [data-cabin-source] :is(
+  .bento-card-title > span, .cz-explore-link-title, .rail-copy strong, .rail-pack > span),
+:root[data-cabin-motion] .cabin-subject { view-transition-name: cabin-label; }
+:root[data-cabin-motion]:not(:has(.cabin-overlay)) [data-cabin-source] :is(.bento-card-header, .cz-explore-link-icon) > :is(.buddy, .pack-icon),
+:root[data-cabin-motion] .cabin-heading h3 > :is(.buddy, .pack-icon),
+:root[data-cabin-motion]:not(:has(.cabin-overlay)) [data-cabin-source] .rail-ring,
+:root[data-cabin-motion] [data-origin=rail] .cz-cabin-card:has(.cabin-subject) .cz-checklist-dial { view-transition-name: cabin-mark; }
+:root[data-cabin-motion]:not(:has(.cabin-overlay)) [data-cabin-source] .bento-card-body,
+:root[data-cabin-motion] [data-origin=card] .cz-cabin-card:has(.cabin-subject) > :not(.cabin-heading, .cz-checklist-mold),
+:root[data-cabin-motion] [data-origin=card] .cz-cabin-card:has(.cabin-subject) .cz-checklist-groups { view-transition-name: cabin-body; }
+
+/* Suppress the fallback for the lifetime of the dialog, including after cleanup. */
+@supports (view-transition-name: cabin-surface) {
+  .cz-desk-layout > .cabin-overlay[data-origin],
+  .cabin-overlay[data-origin] > .cz-drawer.cz-cabin-drawer { animation: none; }
+}
+
+:root[data-cabin-motion] { --cabin-duration: 460ms; }
+:root[data-cabin-motion=close] { --cabin-duration: 330ms; }
+:root[data-cabin-motion]::view-transition-group(*) {
+  animation-duration: var(--cabin-duration);
+  animation-timing-function: cubic-bezier(.32,.68,.2,1);
+}
+:root[data-cabin-motion=close]::view-transition-group(*) {
+  animation-timing-function: cubic-bezier(.46,.08,.62,.32);
+}
+:root::view-transition-group(cabin-surface) { z-index: 1; }
+:root::view-transition-group(cabin-body) { z-index: 2; }
+:root::view-transition-group(cabin-label), :root::view-transition-group(cabin-mark) { z-index: 3; }
+/* Keep a single, stationary copy of the workbench beneath the moving surface. */
+:root[data-cabin-motion=open]::view-transition-old(root),
+:root[data-cabin-motion=close]::view-transition-new(root) { animation: none; }
+:root[data-cabin-motion=open]::view-transition-new(root),
+:root[data-cabin-motion=close]::view-transition-old(root) { display: none; }
+/* Matched titles use one crisp layer at every intermediate size. */
+:root[data-cabin-motion=open]::view-transition-old(cabin-label):not(:only-child),
+:root[data-cabin-motion=close]::view-transition-new(cabin-label):not(:only-child) { display: none; }
+:root[data-cabin-motion=open]::view-transition-new(cabin-label):not(:only-child),
+:root[data-cabin-motion=close]::view-transition-old(cabin-label):not(:only-child) { animation: none; }
+:root::view-transition-image-pair(cabin-body) { overflow: clip; }
+:root::view-transition-image-pair(cabin-surface) {
+  overflow: clip;
+  border-radius: 22px;
+  background: var(--cz-bg-surface);
+  box-shadow: 0 24px 70px #23191221;
+}
+:root::view-transition-old(cabin-surface), :root::view-transition-new(cabin-surface) {
+  width: 100%;
+  height: 100%;
+  object-position: top left;
+  object-fit: cover;
+  mix-blend-mode: normal;
+}
+:root[data-cabin-motion=open]::view-transition-old(cabin-surface),
+:root[data-cabin-motion=close]::view-transition-new(cabin-surface) { object-fit: none; }
+:root::view-transition-old(cabin-body), :root::view-transition-new(cabin-body) {
+  width: 100%;
+  height: 100%;
+  object-fit: none;
+  object-position: top left;
+  mix-blend-mode: normal;
+}
+:root[data-cabin-motion=open]::view-transition-old(cabin-surface) { animation: cabin-preview var(--cabin-duration) both; }
+:root[data-cabin-motion=close]::view-transition-new(cabin-surface) { animation: cabin-preview var(--cabin-duration) reverse both; }
+:root[data-cabin-motion=open]::view-transition-new(cabin-surface) { animation: cabin-detail var(--cabin-duration) both; }
+:root[data-cabin-motion=close]::view-transition-old(cabin-surface) { animation: cabin-detail var(--cabin-duration) reverse both; }
+:root[data-cabin-motion=open]::view-transition-old(cabin-body) { animation: cabin-summary var(--cabin-duration) both; }
+:root[data-cabin-motion=close]::view-transition-new(cabin-body) { animation: cabin-summary var(--cabin-duration) reverse both; }
+:root[data-cabin-motion=open]::view-transition-new(cabin-body) { animation: cabin-text var(--cabin-duration) both; }
+:root[data-cabin-motion=close]::view-transition-old(cabin-body) { animation: cabin-text var(--cabin-duration) reverse both; }
+@keyframes cabin-preview {
+  0%, 8% { opacity: 1; }
+  23%, 100% { opacity: 0; }
+}
+@keyframes cabin-detail {
+  0%, 8% { opacity: 0; }
+  42%, 100% { opacity: 1; }
+}
+@keyframes cabin-summary {
+  0%, 20% { opacity: 1; }
+  29%, 100% { opacity: 0; }
+}
+@keyframes cabin-text {
+  0%, 26% { opacity: 0; }
+  42%, 100% { opacity: 1; }
 }

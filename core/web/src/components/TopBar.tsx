@@ -21,8 +21,8 @@ export interface TopBarProps {
   kbDocCount?: number;
   connectorsConfiguredCount?: number;
   attachedCount?: number;
-  onChangeCabin?: (cabin: CabinId) => void;
-  onSelectPack?: (packId: string, cardId?: string) => void;
+  onChangeCabin?: (cabin: CabinId, source?: HTMLElement) => void;
+  onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
   onOpenHobbyStudio?: () => void;
   onOpenFirstRunTour?: () => void;
   onOpenJarvisChat?: () => void;
@@ -117,7 +117,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         return (
           <button key={id} data-tour={id} type="button" role="tab" aria-selected={activeCabin === id}
             tabIndex={activeCabin === id ? 0 : -1} aria-label={label} aria-description={detail}
-            data-hint={label} data-detail={detail} onClick={() => onChangeCabin?.(id)}>
+            data-hint={label} data-detail={detail} onClick={event => onChangeCabin?.(id, event.currentTarget)}>
             <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
             {!mobile && count !== undefined && <small key={count}>{count}</small>}
           </button>
@@ -152,7 +152,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button type="button" onClick={onOpenHobbyStudio}><Palette />定制爱好看板</button>
           <button type="button" onClick={onOpenFirstRunTour}><CircleHelp />新手引导</button>
           {enabledPacks.length > 0 && <div className="menu-packs">
-            {enabledPacks.map(p => <button type="button" key={p.manifest.id} onClick={() => onSelectPack?.(p.manifest.id)}>
+            {enabledPacks.map(p => <button type="button" key={p.manifest.id} onClick={event => onSelectPack?.(p.manifest.id, undefined, event.currentTarget)}>
               <i style={{ background: 'var(--cz-pack-' + (p.accentOverride ?? p.manifest.accentToken) + ')' }} />
               {p.customTitle || p.manifest.name}
             </button>)}
@@ -187,7 +187,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <p>{rest.join(' · ') || profile.todayInsight || '今天想完成什么？'}</p>
         {!mobile && chat}
       </div>
-      <DeskScene enabled={enabledPackIds} onSelect={onSelectPack} completed={done} />
+      <DeskScene enabled={enabledPackIds} onSelect={(id, source) => onSelectPack?.(id, undefined, source)} completed={done} />
     </section>}
   </>;
 };

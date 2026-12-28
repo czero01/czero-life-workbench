@@ -85,7 +85,7 @@ export const LanQrModal: React.FC<LanQrModalProps> = ({
 
   return (
     <div
-      className="cz-backdrop is-center"
+      className="cz-backdrop is-center rail-popup"
       role="dialog"
       aria-modal="true"
       aria-label="手机扫码局域网同步"

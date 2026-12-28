@@ -12,7 +12,7 @@ interface SidebarProps {
   children: React.ReactNode;
   tools: React.ReactNode;
   packs: ResolvedPack[];
-  onSelectPack?: (packId: string, cardId?: string) => void;
+  onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
   onOpenPackManager: () => void;
 }
 
@@ -201,7 +201,7 @@ export function WorkbenchSidebar({ brand, children, tools, packs, onSelectPack, 
                 data-hint={list.title} data-detail={`${list.done}/${list.total} 已完成`}
                 title={collapsed ? undefined : list.next}
                 aria-label={`${list.title}，已完成 ${list.done} 项，共 ${list.total} 项`}
-                onClick={() => onSelectPack?.(list.packId, list.cardId)}>
+                onClick={event => onSelectPack?.(list.packId, list.cardId, event.currentTarget)}>
                 <CompletionRing packId={list.packId} done={list.done} total={list.total} />
                 <span className="rail-copy">
                   <strong>{list.title}</strong>
@@ -235,7 +235,7 @@ export function WorkbenchSidebar({ brand, children, tools, packs, onSelectPack, 
               {packs.map(pack => (
                 <button type="button" key={pack.manifest.id} className="rail-pack"
                   aria-label={`${pack.customTitle || pack.manifest.name}，${pack.cards.length} 张卡片`}
-                  onClick={() => onSelectPack?.(pack.manifest.id)}>
+                  onClick={event => onSelectPack?.(pack.manifest.id, undefined, event.currentTarget)}>
                   <i style={{ background: `var(--cz-pack-${pack.accentOverride ?? pack.manifest.accentToken})` }} />
                   <span>{pack.customTitle || pack.manifest.name}</span>
                   <small>{pack.cards.length}</small>

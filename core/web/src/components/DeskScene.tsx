@@ -8,7 +8,7 @@ const characters = [
 ];
 
 export function DeskScene({ onSelect, enabled, completed }: {
-  onSelect?: (id: string) => void;
+  onSelect?: (id: string, source: HTMLElement) => void;
   enabled: string[];
   completed: number;
 }) {
@@ -55,7 +55,7 @@ export function DeskScene({ onSelect, enabled, completed }: {
         aria-label={enabled.includes(id) ? '打开' + label : '和小伙伴打招呼'}
         onPointerEnter={() => scene.current?.focus(i)} onPointerLeave={() => scene.current?.focus(-1)}
         onFocus={() => scene.current?.focus(i)} onBlur={() => scene.current?.focus(-1)}
-        onClick={() => enabled.includes(id) ? onSelect?.(id) : scene.current?.celebrate()}>
+        onClick={event => enabled.includes(id) ? onSelect?.(id, event.currentTarget) : scene.current?.celebrate()}>
         <span>{enabled.includes(id) ? label : '打个招呼'}</span>
       </button>
     )}
