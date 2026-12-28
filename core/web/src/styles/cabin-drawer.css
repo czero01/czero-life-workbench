@@ -1,18 +1,21 @@
 /* The toolbar stays put. The illustration and cards share one scroll area. */
 html:has(.cabin-overlay) { overflow: hidden; }
 .cz-backdrop.cabin-overlay {
-  padding: 16px;
-  background: #24211d38;
-  backdrop-filter: blur(5px) saturate(.8);
-  -webkit-backdrop-filter: blur(5px) saturate(.8);
+  --frame: clamp(10px, 1vw, 18px);
+  padding: var(--frame);
+  background: #24211d22;
+  backdrop-filter: blur(2px) saturate(.9);
+  -webkit-backdrop-filter: blur(2px) saturate(.9);
 }
 
 .cz-backdrop.cabin-overlay > .cz-drawer.cz-cabin-drawer {
-  --inset: 22px;
+  --inset: clamp(14px, 1.75vw, 32px);
   --cabin-paper: color-mix(in srgb, var(--cz-bg-canvas) 82%, var(--cz-bg-surface));
   --soft-ink: color-mix(in srgb, var(--cz-text-muted) 82%, var(--cz-text-primary));
   --hairline: color-mix(in srgb, var(--cz-border-subtle) 73%, transparent);
-  width: min(644px, 100%);
+  /* Equal outer insets put the panel's left edge on the viewport midpoint. */
+  width: 50%;
+  min-width: 0;
   border-radius: 28px;
   border: 1px solid var(--cz-bg-surface);
   background: radial-gradient(ellipse 65% 235px at 82% 8%,
@@ -222,6 +225,7 @@ html:has(.cabin-overlay) { overflow: hidden; }
 .cabin-intro.is-searching p { margin-top: 3px; font-size: 13px; }
 
 .cz-cabin-card {
+  min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
@@ -363,7 +367,16 @@ html:has(.cabin-overlay) { overflow: hidden; }
     border: 0;
     border-radius: 26px 26px 0 0;
   }
-  .cabin-tools { padding-block: 0 5px; gap: 6px; }
+  .cabin-tools { padding-block: 0 5px; }
+  .cz-cabin-drawer .cz-panel-body.cabin-content {
+    scrollbar-width: none;
+    padding-bottom: calc(26px + env(safe-area-inset-bottom));
+  }
+}
+
+/* A narrow desktop panel needs the same compact controls as a phone. */
+@media (max-width: 1080px) {
+  .cabin-tools { gap: 6px; }
   .cabin-tools .cabin-switch-trigger { min-height: 40px; padding-inline: 6px; }
   .cabin-tools .cabin-close { width: 38px; height: 38px; }
   .cabin-search kbd { display: none; }
@@ -376,11 +389,7 @@ html:has(.cabin-overlay) { overflow: hidden; }
     display: none;
   }
   .cabin-search:focus-within, .cabin-search:has(input:not(:placeholder-shown)) { flex: 1; }
-  .cz-cabin-drawer .cz-panel-body.cabin-content {
-    gap: 13px;
-    scrollbar-width: none;
-    padding-bottom: calc(26px + env(safe-area-inset-bottom));
-  }
+  .cz-cabin-drawer .cz-panel-body.cabin-content { gap: 13px; }
   .cabin-intro { padding: 4px 6px; gap: 4px; }
   .cabin-intro h2 { font-size: clamp(22px, 6.6vw, 26px); }
   .cabin-intro p { font-size: 12px; line-height: 1.65; margin-top: 6px; }
@@ -402,7 +411,7 @@ html:has(.cabin-overlay) { overflow: hidden; }
   .cz-cabin-card .cz-recipe-hud-val { font-size: clamp(14px, 4vw, 18px); }
 }
 
-@media (max-width: 359px) {
+@media (max-width: 359px), (720px < width < 760px) {
   .cabin-art { width: 33%; }
   .cabin-intro p, .cz-cabin-card .cz-checklist-text { text-wrap: balance; }
   .cz-cabin-card { padding: 15px; gap: 12px; }
@@ -411,53 +420,21 @@ html:has(.cabin-overlay) { overflow: hidden; }
   .cz-cabin-card .cz-checklist-toggle { gap: 8px; }
 }
 
-/* Give the selected card the larger reading column in the full-screen workspace. */
 @media (width > 720px) {
-  .cz-desk-layout > .cz-backdrop.cabin-overlay {
-    padding: 0;
-    background: transparent;
-    backdrop-filter: none;
-    animation: none;
-  }
   .cz-backdrop.cabin-overlay > .cz-drawer.cz-cabin-drawer {
-    --inset: clamp(24px, 4vw, 70px);
-    --reading-width: 1240px;
-    width: 100%;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    background: radial-gradient(ellipse 48% 380px at 75% 0,
-      color-mix(in srgb, var(--cz-card-accent) 11%, transparent), transparent), var(--cabin-paper);
-    transform-origin: var(--source-x, 50%) var(--source-y, 50%);
     animation: cabin-expand 380ms cubic-bezier(.2,.8,.22,1);
   }
-  .cabin-tools, .cabin-content > * {
-    width: min(100%, var(--reading-width));
-    margin-inline: auto;
-  }
-  .cabin-tools {
-    width: min(calc(100% - 2 * var(--inset)), var(--reading-width));
-    padding: 20px 0 10px;
-  }
-  .cabin-content { scrollbar-gutter: stable both-edges; }
-  .cz-cabin-drawer .cz-panel-body.cabin-content { gap: 24px; padding-bottom: 64px; }
-  .cabin-intro { padding-inline: 6px; }
-  .cabin-intro h2 { font-size: clamp(32px, 3.2vw, 48px); }
-  .cabin-intro p, .cabin-intro:has(img) p { max-width: 38em; font-size: 15px; }
-  .cabin-art { width: clamp(220px, 22vw, 300px); margin-right: 5%; }
-  .cz-cabin-card { min-width: 0; }
-  .cz-cabin-card { padding: clamp(22px, 2vw, 32px); border-radius: 24px; }
-  .cabin-heading h3 { font-size: 20px; }
-  .cabin-links { padding: 8px; }
-  .cabin-links button { gap: 18px; }
-}
-@media (min-width: 1080px) {
-  .cabin-cards:has(> :nth-child(2)) { grid-template-columns: minmax(0, 1.46fr) minmax(0, 1fr); }
-  .cabin-cards:has(> :nth-child(3):last-child) > :first-child { grid-row: span 2; }
+  .cabin-content { scrollbar-gutter: stable; }
+  .cabin-intro h2 { font-size: clamp(24px, 2.25vw, 38px); }
+  .cabin-intro p, .cabin-intro:has(img) p { max-width: 30em; text-wrap: balance; }
+  .cabin-art { max-width: 264px; }
 }
 @keyframes cabin-expand {
-  from { clip-path: var(--source-rect, inset(10% round 24px)); transform: scale(.96); }
-  to { clip-path: inset(0 round 0); transform: none; }
+  from {
+    opacity: 0;
+    transform: translate(calc(var(--source-x, 75vw) - 75vw + var(--frame) / 2),
+      calc(var(--source-y, 50vh) - 50vh)) scale(.25);
+  }
 }
 
 /* Keep the source's content crisp while its outline opens into the detail view. */
@@ -493,11 +470,6 @@ html:has(.cabin-overlay) { overflow: hidden; }
 :root::view-transition-group(cabin-surface) { z-index: 1; }
 :root::view-transition-group(cabin-body) { z-index: 2; }
 :root::view-transition-group(cabin-label), :root::view-transition-group(cabin-mark) { z-index: 3; }
-/* Keep a single, stationary copy of the workbench beneath the moving surface. */
-:root[data-cabin-motion=open]::view-transition-old(root),
-:root[data-cabin-motion=close]::view-transition-new(root) { animation: none; }
-:root[data-cabin-motion=open]::view-transition-new(root),
-:root[data-cabin-motion=close]::view-transition-old(root) { display: none; }
 /* Matched titles use one crisp layer at every intermediate size. */
 :root[data-cabin-motion=open]::view-transition-old(cabin-label):not(:only-child),
 :root[data-cabin-motion=close]::view-transition-new(cabin-label):not(:only-child) { display: none; }
@@ -514,7 +486,7 @@ html:has(.cabin-overlay) { overflow: hidden; }
   width: 100%;
   height: 100%;
   object-position: top left;
-  object-fit: cover;
+  object-fit: fill;
   mix-blend-mode: normal;
 }
 :root[data-cabin-motion=open]::view-transition-old(cabin-surface),

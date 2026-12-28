@@ -3,7 +3,7 @@
   /* Short and long pages must use the same horizontal space. */
   html:not(:has(.cabin-overlay)) { scrollbar-gutter: stable; }
   .cz-desk-layout {
-    /* Hold the workspace in place while the full-screen detail uses the scrollbar lane. */
+    /* Hold the workspace in place while the detail panel locks page scrolling. */
     --workspace-width: calc(100% - var(--cabin-gutter, 0px));
     width: var(--workspace-width);
     --rail-size: 254px;
