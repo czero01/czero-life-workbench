@@ -315,7 +315,7 @@ function createDefaultMockState(
         title: '桌面端 AI 同样零门槛接管',
         summary: '使用 WorkBuddy / DeepSeek Harness / Cursor 挂载 MCP 或直接粘贴带上下文提问。',
         steps: [
-          '打开「巡航与 MCP」复制对应客户端配置',
+          '打开「设置」复制 MCP 客户端配置',
           '或点击下方按钮一键复制上下文与提问'
         ],
         supportedGuiClients: ['WorkBuddy', 'DeepSeek Harness', 'Cursor'],
@@ -905,54 +905,153 @@ afterEach(() => {
 });
 
 describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
-  it('1. runs First-Run Interactive Onboarding Tour (3 steps + Demo Seed + Knowledge launch + TopBar replay)', async () => {
-    const state = createDefaultMockState(
-      await buildMockSnapshot(),
-      await buildMockConnectors()
-    );
-    const net = installMockNetwork(state);
-    restoreNetwork = net.restore;
-
+  it('guides the user through real controls without changing tabs or writing data', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
     render(React.createElement(App));
-
-    // First visits land directly on the board. The tour is opt-in.
     await screen.findByRole('heading', { name: /阿泽/ });
     expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '新手引导' }));
-    const tourDialog = await screen.findByRole('dialog', { name: '新手初次使用引导' });
-    expect(within(tourDialog).getByText('欢迎认识你的本地贾维斯')).toBeTruthy();
-    expect(within(tourDialog).getByText(/纯本地隐私安全/)).toBeTruthy();
 
-    // Live doctor & CLI readiness shown in Step 1
-    await waitFor(() => {
-      expect(within(tourDialog).getByText(/探测到本机 CLI：Codex \/ OpenCode/)).toBeTruthy();
-    });
+    const launcher = screen.getByRole('button', { name: '新手引导' });
+    launcher.focus();
+    fireEvent.click(launcher);
+    const dialog = await screen.findByRole('dialog', { name: '新手初次使用引导' });
+    const ui = within(dialog);
+    const highlighted = () => document.querySelector('[aria-describedby="tour-description"][data-tour]');
+    const next = () => fireEvent.click(ui.getByRole('button', { name: '下一步' }));
+    expect(highlighted()).toBe(screen.getByRole('button', { name: /打开贾维斯对话舱/ }));
+    expect(document.activeElement).toBe(ui.getByRole('button', { name: '下一步' }));
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(highlighted());
+    next();
+    expect(highlighted()).toBe(screen.getByRole('button', { name: '网格编排' }));
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(highlighted()).toBe(screen.getByRole('button', { name: '板块管理' }));
+    fireEvent.click(ui.getByRole('button', { name: '上一步' }));
+    expect(highlighted()?.getAttribute('data-tour')).toBe('layout');
+    next();
+    for (const name of ['连接器', '知识库', '设置']) {
+      next();
+      expect(highlighted()).toBe(screen.getByRole('tab', { name }));
+    }
+    expect(ui.getByRole('heading', { name: '工作台设置' })).toBeTruthy();
+    expect(ui.getByText(/复制 MCP 客户端配置/, { selector: 'p' })).toBeTruthy();
+    expect(await ui.findByText(/Codex \/ OpenCode/)).toBeTruthy();
+    next();
+    expect(ui.getByLabelText('第 7 步，共 7 步')).toBeTruthy();
+    expect(highlighted()).toBe(screen.getByRole('button', { name: '个人菜单' }));
+    fireEvent.click(ui.getByRole('button', { name: '完成' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(highlighted()).toBeNull();
+    expect(document.activeElement).toBe(launcher);
+    expect(screen.getByRole('tab', { name: '工作台', selected: true })).toBeTruthy();
+    expect(state.calls.filter(c => c.method !== 'GET')).toHaveLength(0);
+  });
 
-    expect(within(tourDialog).getAllByRole('tab')).toHaveLength(3);
-    expect(within(tourDialog).queryByText(/指挥舱风格/)).toBeNull();
-    // Step 2: seed demo data
-    fireEvent.click(within(tourDialog).getByRole('button', { name: /下一步/ }));
-    expect(within(tourDialog).getByText('10 秒点亮首批知识库数据')).toBeTruthy();
+  it('keeps demo seeding explicit, opens a knowledge search and replays from the profile menu', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    render(React.createElement(App));
+    fireEvent.click(await screen.findByRole('button', { name: '新手引导' }));
+    const ui = within(screen.getByRole('dialog', { name: '新手初次使用引导' }));
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(state.calls.some(c => c.url === '/api/demo/seed')).toBe(false);
+    fireEvent.click(ui.getByRole('button', { name: /载入 16 条演示数据/ }));
+    expect(await ui.findByText(/已收录 16 篇/)).toBeTruthy();
+    fireEvent.click(ui.getByRole('button', { name: /试搜.*报价单/ }));
+    expect(await screen.findByText('华南区客户 Q1 项目报价单确认邮件')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const profile = screen.getByRole('button', { name: '个人菜单' });
+    fireEvent.click(profile);
+    fireEvent.click(within(profile.parentElement!).getByRole('button', { name: '新手引导' }));
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(screen.getByRole('heading', { name: '回到工作台' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('tab', { name: '知识库', selected: true })).toBeTruthy();
+    expect(document.activeElement).toBe(profile);
+  });
 
-    fireEvent.click(within(tourDialog).getByRole('button', { name: /载入 16 条演示数据/ }));
-    await waitFor(() => {
-      expect(within(tourDialog).getByText(/本地知识库已就绪（当前共有 16 篇可检索文档）/)).toBeTruthy();
-    });
-
-    // Step 3: jump straight to Knowledge search for "报价单"
-    fireEvent.click(within(tourDialog).getByRole('button', { name: /下一步/ }));
-    expect(within(tourDialog).getByText('马上体验跨源检索与贾维斯对话')).toBeTruthy();
-
-    fireEvent.click(within(tourDialog).getByRole('button', { name: /去知识库搜“报价单”/ }));
-
-    await waitFor(() => {
+  it('hands a click on the spotlighted control to its normal action, including via #tour', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    const initialUrl = window.location.href;
+    window.history.replaceState(null, '', '/#tour');
+    try {
+      render(React.createElement(App));
+      await screen.findByRole('dialog', { name: '新手初次使用引导' });
+      fireEvent.click(screen.getByRole('button', { name: /打开贾维斯对话舱/ }));
+      expect(await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' })).toBeTruthy();
       expect(screen.queryByRole('dialog', { name: '新手初次使用引导' })).toBeNull();
-      expect(screen.getByText('华南区客户 Q1 项目报价单确认邮件')).toBeTruthy();
-    });
+      expect(window.location.hash).toBe('');
+    } finally {
+      window.history.replaceState(null, '', initialUrl);
+    }
+  });
 
-    // Replay tour anytime from TopBar "新手引导" button
-    fireEvent.click(screen.getByRole('button', { name: /新手引导/ }));
-    expect(await screen.findByRole('dialog', { name: '新手初次使用引导' })).toBeTruthy();
+  it('keeps a single live Jarvis shortcut and its tour target across phone rotation', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    const viewport = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal('matchMedia', (q: string) => q.includes('max-width') ? viewport : { matches: false });
+    try {
+      render(React.createElement(App));
+      const prompt = () => screen.getByRole('button', { name: /打开贾维斯对话舱/ });
+      fireEvent.click(await screen.findByRole('button', { name: '新手引导' }));
+      expect(prompt().closest('.cz-subbar-right')).toBeTruthy();
+      expect(prompt().getAttribute('aria-describedby')).toBe('tour-description');
+      act(() => {
+        viewport.matches = false;
+        viewport.dispatchEvent(new Event('change'));
+      });
+      expect(prompt().closest('.hero-copy')).toBeTruthy();
+      expect(prompt().getAttribute('aria-describedby')).toBe('tour-description');
+      act(() => {
+        viewport.matches = true;
+        viewport.dispatchEvent(new Event('change'));
+      });
+      fireEvent.click(prompt());
+      expect(await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' })).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('changes packs only for deliberate horizontal swipes outside mobile sheet controls', async () => {
+    const snapshot = await buildMockSnapshot();
+    const focus = snapshot.packs[0];
+    snapshot.packs.push({
+      ...focus,
+      manifest: { ...focus.manifest, id: 'core-inbox', name: '灵感速记' }
+    });
+    const state = createDefaultMockState(snapshot, await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      matches: q.includes('max-width'), addEventListener: vi.fn(), removeEventListener: vi.fn()
+    }));
+    try {
+      render(React.createElement(App));
+      fireEvent.click(await screen.findByRole('button', { name: /今日主焦 - 今日三件要事/ }));
+      const swipe = (el: HTMLElement, dx: number, dy: number) => {
+        const touch = { clientX: 180 + dx, clientY: 300 + dy };
+        fireEvent.touchStart(el, { touches: [{ clientX: 180, clientY: 300 }] });
+        fireEvent.touchMove(el, { touches: [touch] });
+        fireEvent.touchEnd(el, { changedTouches: [touch] });
+      };
+      const dialog = screen.getByRole('dialog', { name: '今日主焦深度分舱' });
+      const panel = dialog.querySelector<HTMLElement>('.cz-panel-body')!;
+      swipe(panel, -90, 190);
+      swipe(panel, -20, 0);
+      swipe(within(dialog).getByRole('searchbox'), -120, 0);
+      expect(screen.getByRole('dialog', { name: '今日主焦深度分舱' })).toBeTruthy();
+      swipe(panel, -110, 2);
+      const inbox = screen.getByRole('dialog', { name: '灵感速记深度分舱' });
+      swipe(inbox.querySelector<HTMLElement>('.cz-panel-body')!, 150, 8);
+      expect(screen.getByRole('dialog', { name: '今日主焦深度分舱' })).toBeTruthy();
+      expect(state.calls.some(c => c.method === 'POST')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('2. navigates 4 cabins, runs email-imap Guided Wizard (showWhen, Test Connection, Save & Sync) + SSE reactivity', async () => {
@@ -1310,7 +1409,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
 
     fireEvent.click(within(fallbackCard).getByRole('button', { name: /前往 MCP 一键配置/ }));
     await waitFor(() => {
-      expect(screen.getByText('巡航调度与 MCP 中心')).toBeTruthy();
+      expect(screen.getByRole('heading', { name: '工作台设置' })).toBeTruthy();
     });
   });
 
@@ -1324,10 +1423,13 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
 
     render(React.createElement(App));
     const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
-    fireEvent.click(within(nav).getByRole('tab', { name: /巡航与 MCP/ }));
+    fireEvent.click(within(nav).getByRole('tab', { name: '设置' }));
 
     await waitFor(() => {
-      expect(screen.getByText('运行环境体检报告')).toBeTruthy();
+      expect(screen.getByRole('heading', { name: '工作台设置' })).toBeTruthy();
+      for (const name of ['每日晨报', '运行环境', '本机 AI 引擎', 'MCP 客户端配置']) {
+        expect(screen.getByRole('region', { name })).toBeTruthy();
+      }
       expect(screen.getByText('Node.js 与内置 SQLite FTS5')).toBeTruthy();
     });
 
@@ -1368,11 +1470,11 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     });
 
     // Save optional low-frequency daily autopilot config with circuit breaker
-    fireEvent.click(screen.getByLabelText(/开启可选低频每日巡航/));
-    fireEvent.change(screen.getByLabelText('每日熔断上限'), { target: { value: '3' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存巡航策略' }));
+    fireEvent.click(screen.getByLabelText(/开启自动巡航/));
+    fireEvent.change(screen.getByLabelText('每日生成上限'), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存晨报设置' }));
     await waitFor(() => {
-      expect(screen.getByText(/低频巡航与熔断策略已保存/)).toBeTruthy();
+      expect(screen.getByText(/晨报设置已保存/)).toBeTruthy();
       expect(state.scheduler.state.autopilot.enabled).toBe(true);
       expect(state.scheduler.state.autopilot.maxDailyRuns).toBe(3);
     });

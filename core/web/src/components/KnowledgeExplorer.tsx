@@ -119,7 +119,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
     []
   );
 
-  // Consume external search trigger (e.g., from FirstRunTourModal Step 4 "去知识库搜报价单")
+  // Consume external search trigger (e.g., from the guided tour)
   useEffect(() => {
     if (externalQuery === undefined || externalQuery === null) return;
     setQueryInput(externalQuery);

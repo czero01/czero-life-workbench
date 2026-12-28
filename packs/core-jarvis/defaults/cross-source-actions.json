@@ -17,7 +17,7 @@
         },
         {
           "id": "action-first-briefing",
-          "text": "在「巡航与 MCP」运行一次「一键生成今日简报」校验本机 CLI 联动",
+          "text": "在「设置」的「每日晨报」中点击「生成今日跨源晨报」，确认本机 AI 引擎可用",
           "checked": false,
           "meta": "贾维斯",
           "priority": "high",

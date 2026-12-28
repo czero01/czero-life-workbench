@@ -110,7 +110,7 @@ export async function runCliChatTurn(
     if (!found) {
       const err = {
         code: 'CLI_NOT_FOUND',
-        message: `未在本机检测到 ${adapterId} CLI。请安装并登录该工具，或在「巡航与 MCP 中心」复制 MCP 配置到 WorkBuddy / Cursor / DeepSeek Harness 使用。`
+        message: `未在本机检测到 ${adapterId} CLI。请安装并登录该工具，或在「设置」中复制 MCP 客户端配置到 WorkBuddy / Cursor / DeepSeek Harness 使用。`
       };
       emit({
         type: 'error',

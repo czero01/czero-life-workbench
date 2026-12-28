@@ -397,7 +397,7 @@ export async function updateAutopilotConfig(
       method: 'POST',
       body: JSON.stringify(patch)
     },
-    '保存巡航策略失败'
+    '保存晨报设置失败'
   );
 }
 

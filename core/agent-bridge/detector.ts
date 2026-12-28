@@ -205,7 +205,7 @@ export function buildGuiFallbackAdvice(): CliFallbackAdvice {
     summary:
       '本工作台坚持零内置 API Key，直接复用你电脑上已登录的 AI 工具。如果你平时使用 WorkBuddy、DeepSeek Harness 或 Cursor 桌面端，可以通过下方 2 种方式无缝联动：',
     steps: [
-      '方式一（推荐 · 挂载 MCP）：在「巡航与 MCP 中心」复制配置（或运行 npm run mcp:config），一键接入 WorkBuddy / DeepSeek Harness / Cursor，即可直接读写工作台卡片并检索本地知识库。',
+      '方式一（推荐 · 挂载 MCP）：在「设置」的「MCP 客户端配置」中复制配置（或运行 npm run mcp:config），一键接入 WorkBuddy / DeepSeek Harness / Cursor，即可直接读写工作台卡片并检索本地知识库。',
       '方式二（零配置 · 带入片段提问）：在「知识库检索」舱位搜索命中片段后，点击「复制片段 + 提问」直接贴入你常用的桌面端 AI 对话框。',
       '如需解锁网页右侧贾维斯流式对话舱：任选安装 Codex CLI、Claude Code、OpenCode 或 Gemini CLI（或配置自定义 CLI 命令模板），刷新即可自动亮灯。'
     ],

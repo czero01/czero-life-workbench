@@ -201,7 +201,7 @@ export function createWorkbenchServer(
       return {
         ok: false,
         error:
-          '未检测到可用的本机 AI CLI（Codex / Claude / OpenCode / Gemini），请在「巡航与 MCP 中心」复制 MCP 配置到桌面端客户端或安装本机 CLI。'
+          '未检测到可用的本机 AI CLI（Codex / Claude / OpenCode / Gemini），请在「设置」中复制 MCP 客户端配置并添加到桌面应用或安装本机 CLI。'
       };
     }
 

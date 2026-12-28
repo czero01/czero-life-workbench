@@ -1,0 +1,227 @@
+/* Keep the real highlighted control interactive, even across stacking contexts. */
+html:has(.cz-guide) {
+  overflow: hidden;
+  scroll-behavior: auto;
+}
+.cz-desk-layout:has(> .cz-guide) > :not(.cz-guide) {
+  pointer-events: none;
+}
+.cz-desk-layout:has(> .cz-guide) .hero-copy {
+  animation-duration: 0s;
+}
+[data-tour][aria-describedby='tour-description'] {
+  pointer-events: auto;
+}
+.cz-guide {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+  overflow: hidden;
+  color: #1f201e;
+}
+.cz-guide-ring {
+  position: absolute;
+  border-radius: 16px;
+  box-shadow:
+    0 0 0 2px #ff713c,
+    0 0 0 6px #ffffff42,
+    0 0 0 150vmax rgba(19, 21, 25, 0.56);
+  transition:
+    left 0.26s,
+    top 0.26s,
+    width 0.26s,
+    height 0.26s;
+  transition-timing-function: cubic-bezier(0.23, 0.78, 0.23, 1);
+}
+.cz-guide[data-step='jarvis'] .cz-guide-ring {
+  border-radius: 19px;
+}
+.cz-guide[data-step='profile'] .cz-guide-ring {
+  border-radius: 24px;
+}
+.cz-guide-ring::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 1px #ff9063;
+  animation: cz-guide-pulse 1.8s ease-out infinite;
+}
+@keyframes cz-guide-pulse {
+  0% {
+    opacity: 0.9;
+  }
+  70%,
+  100% {
+    opacity: 0;
+    box-shadow: 0 0 0 12px #ff9063;
+  }
+}
+.cz-guide-tip {
+  position: absolute;
+  width: min(320px, calc(100% - 28px));
+  background: white;
+  border-radius: 18px;
+  box-shadow:
+    0 18px 50px #1213132b,
+    0 3px 10px #1b191514;
+  pointer-events: auto;
+  transition:
+    left 0.26s,
+    top 0.26s;
+  transition-timing-function: cubic-bezier(0.23, 0.78, 0.23, 1);
+}
+.cz-guide-tip::before {
+  content: '';
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  background: white;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.cz-guide-tip[data-side='left']::before {
+  left: 100%;
+  top: var(--tip-arrow);
+}
+.cz-guide-tip[data-side='right']::before {
+  left: 0;
+  top: var(--tip-arrow);
+}
+.cz-guide-tip[data-side='below']::before {
+  left: var(--tip-arrow);
+  top: 0;
+}
+.cz-guide-tip[data-side='above']::before {
+  left: var(--tip-arrow);
+  top: 100%;
+}
+.cz-guide-inner {
+  position: relative;
+  padding: 17px 20px 18px;
+  max-height: inherit;
+  overflow: auto;
+  overscroll-behavior: contain;
+  animation: cz-guide-in 0.28s ease both;
+}
+@keyframes cz-guide-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+.cz-guide-heading,
+.cz-guide-footer,
+.cz-guide-progress,
+.cz-guide-shortcuts,
+.cz-guide button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cz-guide-heading > svg {
+  color: #f05b22;
+}
+.cz-guide h2 {
+  margin: 0 auto 0 0;
+  font-size: 17px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+}
+.cz-guide p {
+  margin: 7px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: #555650;
+  text-wrap: pretty;
+}
+.cz-guide small {
+  display: block;
+  font-size: 12px;
+  color: #70716b;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.cz-guide [role='alert'] {
+  color: #ab3619;
+}
+.cz-guide button {
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 7px 9px;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  color: #686962;
+  cursor: pointer;
+  transition:
+    background 0.18s,
+    color 0.18s;
+  white-space: nowrap;
+}
+.cz-guide-heading button {
+  margin-right: -8px;
+}
+.cz-guide button:hover {
+  background: #f3f3f1;
+  color: #1b1c19;
+}
+.cz-guide button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+.cz-guide-shortcuts {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.cz-guide-shortcuts button {
+  background: #f4f4f2;
+  color: #41423c;
+}
+.cz-guide-shortcuts button:hover {
+  background: #ffefe7;
+  color: #ba4011;
+}
+.cz-guide-footer {
+  margin-top: 18px;
+}
+.cz-guide-progress {
+  gap: 5px;
+  margin-right: auto;
+}
+.cz-guide-progress i {
+  width: 5px;
+  height: 5px;
+  border-radius: 6px;
+  background: #dfdfdb;
+}
+.cz-guide-progress i[aria-current] {
+  background: var(--orange);
+  width: 16px;
+}
+.cz-guide .cz-guide-next {
+  background: #242422;
+  padding: 9px 14px;
+  color: #fff;
+  border-radius: 11px;
+  font-weight: 600;
+}
+.cz-guide .cz-guide-next:hover {
+  background: #090908;
+  color: #fff;
+}
+@media (max-width: 360px), (max-height: 440px) {
+  .cz-guide-inner {
+    padding: 12px 15px;
+  }
+  .cz-guide-progress {
+    gap: 3px;
+  }
+  .cz-guide-footer {
+    margin-top: 12px;
+    gap: 4px;
+  }
+}

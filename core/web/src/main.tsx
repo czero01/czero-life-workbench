@@ -6,6 +6,7 @@ import './styles/v2-cabins.css';
 import './styles/studio.css';
 import './styles/jarvis.css';
 import './styles/voice.css';
+import './styles/mobile.css';
 
 const rootElement = document.getElementById('root');
 if (rootElement) {

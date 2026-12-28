@@ -1,3 +1,4 @@
+import { SheetHandle } from './SheetHandle.js';
 import React, { useEffect, useState } from 'react';
 import type { LanInfoResponse } from '../hooks/useWorkbench.js';
 
@@ -85,6 +86,7 @@ export const LanQrModal: React.FC<LanQrModalProps> = ({
       onClick={onClose}
     >
       <div className="cz-modal" onClick={(e) => e.stopPropagation()}>
+        <SheetHandle onClose={onClose} />
         <div className="cz-panel-header">
           <div>
             <div className="cz-section-mini-label">局域网实时联动</div>

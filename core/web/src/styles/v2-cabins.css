@@ -1836,116 +1836,6 @@
 }
 
 /* =========================================================
-   First-Run Beginner Onboarding Tour
-   ========================================================= */
-.cz-tour-feature-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.cz-tour-feature-card,
-.cz-tour-shortcut-card,
-.cz-tour-launch-card {
-  padding: 16px;
-  border-radius: 12px;
-  border: 1px solid var(--cz-border-subtle);
-  background: color-mix(in srgb, var(--cz-bg-surface-muted) 42%, var(--cz-bg-surface));
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  text-align: left;
-}
-
-.cz-tour-shortcut-card,
-.cz-tour-launch-card {
-  cursor: pointer;
-  transition: transform var(--cz-transition), border-color var(--cz-transition);
-}
-
-.cz-tour-shortcut-card:hover,
-.cz-tour-launch-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--cz-accent-primary);
-}
-
-.cz-tour-feature-card p,
-.cz-tour-shortcut-card p,
-.cz-tour-launch-card p {
-  margin: 0;
-  font-size: 0.84rem;
-  color: var(--cz-text-secondary);
-  line-height: 1.5;
-}
-
-.cz-tour-feature-icon {
-  font-size: 1.5rem;
-  line-height: 1;
-}
-
-.cz-tour-shortcut-cta {
-  margin-top: auto;
-  padding-top: 6px;
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--cz-accent-primary);
-}
-
-.cz-tour-readiness-box {
-  padding: 14px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--cz-border-subtle);
-  background: var(--cz-bg-surface);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.cz-tour-readiness-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.cz-tour-mode-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.cz-tour-demo-hero {
-  padding: 18px;
-  border-radius: 12px;
-  border: 1.5px solid color-mix(in srgb, var(--cz-accent-primary) 42%, var(--cz-border-subtle));
-  background: color-mix(in srgb, var(--cz-accent-primary) 8%, var(--cz-bg-surface));
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.cz-tour-demo-hero p {
-  margin: 4px 0 0;
-}
-
-.cz-tour-quick-connectors {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.cz-tour-launch-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.cz-tour-launch-card .cz-btn {
-  margin-top: auto;
-  align-self: flex-start;
-}
-
-/* =========================================================
    Responsive Breakpoints for v2 Cabins & Drawers
    ========================================================= */
 @media (max-width: 1024px) {
@@ -1960,10 +1850,6 @@
   .cz-autopilot-controls-row {
     grid-template-columns: minmax(0, 1fr);
   }
-
-  .cz-tour-feature-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 @media (max-width: 720px) {
@@ -1971,7 +1857,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .cz-tour-launch-grid,
   .cz-two-col-fields {
     grid-template-columns: minmax(0, 1fr);
   }

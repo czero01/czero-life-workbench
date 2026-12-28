@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen, Cable, ChevronDown, CircleHelp, Command, LayoutGrid, Layers3, Moon,
-  Orbit, Palette, Smartphone, Sparkles, Sun
+  Palette, QrCode, Settings, Smartphone, Sparkles, Sun
 } from 'lucide-react';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { Profile } from '../../../schema/profile.js';
@@ -11,6 +11,7 @@ import { DeskScene } from './DeskScene.js';
 
 export interface TopBarProps {
   profile: Profile;
+  mobile?: boolean;
   isDemoFallback: boolean;
   liveConnected: boolean;
   packs?: ResolvedPack[];
@@ -32,11 +33,11 @@ const tabs = [
   { id: 'desk', label: '工作台', icon: LayoutGrid },
   { id: 'knowledge', label: '知识库', icon: BookOpen },
   { id: 'connectors', label: '连接器', icon: Cable },
-  { id: 'autopilot', label: '自动巡航', icon: Orbit }
+  { id: 'autopilot', label: '设置', icon: Settings }
 ] as const;
 
 export const TopBar: React.FC<TopBarProps> = ({
-  profile, isDemoFallback, liveConnected, packs = [], enabledPackIds = [],
+  profile, mobile = false, isDemoFallback, liveConnected, packs = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, attachedCount,
   onChangeCabin, onSelectPack, onOpenHobbyStudio, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager
@@ -72,7 +73,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const items = (todo?.data as ChecklistPayload | null)?.groups?.flatMap(g=>g.items) ?? [];
   const done = items.filter(item=>item.checked).length;
   const chat = (
-    <button className="ask-button" type="button" onClick={onOpenJarvisChat} aria-label="打开贾维斯对话舱 (Cmd/Ctrl+K)">
+    <button className="ask-button" data-tour="jarvis" type="button" onClick={onOpenJarvisChat} aria-label="打开贾维斯对话舱 (Cmd/Ctrl+K)">
       <Sparkles size={17} fill="currentColor" strokeWidth={1.6} />
       <span>问问贾维斯</span>
       {attachedCount ? <b>{attachedCount}</b> : <kbd><Command size={12} /> K</kbd>}
@@ -86,10 +87,11 @@ export const TopBar: React.FC<TopBarProps> = ({
           <img width="31" height="31" src="/mark.svg" alt="" />
           <strong>C-Zero</strong><span>LifeOS</span>
         </button>
-        <nav className="site-tabs" role="tablist" aria-label="四大工作舱导航">
+        <nav className="site-tabs" role="tablist" aria-label="四大工作舱导航"
+          style={{ '--tab-index': tabs.findIndex(tab => tab.id === activeCabin) } as React.CSSProperties}>
           {tabs.map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" role="tab" aria-selected={activeCabin===id}
-              aria-label={id==='autopilot' ? '自动巡航与 MCP' : label}
+            <button key={id} data-tour={id} type="button" role="tab" aria-selected={activeCabin===id}
+              aria-label={label}
               title={id==='knowledge' && kbDocCount!==undefined ? kbDocCount+' 篇文档' :
                 id==='connectors' && connectorsConfiguredCount!==undefined ? '已配置 '+connectorsConfiguredCount+' 个连接器' : label}
               onClick={()=>onChangeCabin?.(id)}>
@@ -104,10 +106,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             <i />{liveConnected ? '本地在线' : '重新连接中'}
           </span> : chat}
           <button type="button" className="tool-icon" aria-label="手机扫码看" title="手机扫码看" onClick={onOpenLanQr}>
-            <Smartphone size={19} strokeWidth={1.8} />
+            {mobile ? <QrCode size={19} /> : <Smartphone size={19} strokeWidth={1.8} />}
           </button>
           <div className="profile-menu" ref={profileMenu}>
-            <button type="button" className="profile-trigger" onClick={()=>setMenu(!menu)}
+            <button type="button" className="profile-trigger" data-tour="profile" onClick={()=>setMenu(!menu)}
               aria-expanded={menu} aria-label="个人菜单">
               <span>{Array.from(profile.nickname).at(-1) || 'C'}</span>
               <ChevronDown size={14} />
@@ -141,7 +143,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <path d="M5 14 9 3M13 20 26 10M17 29 31 27" fill="none" stroke="currentColor" strokeWidth="4.5" strokeLinecap="round"/>
         </svg></h1>
         <p>{rest.join(' · ') || profile.todayInsight || '今天想完成什么？'}</p>
-        {chat}
+        {!mobile && chat}
       </div>
       <DeskScene enabled={enabledPackIds} onSelect={onSelectPack} completed={done} />
     </section>}

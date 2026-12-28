@@ -10,7 +10,7 @@ import React, {
 import { MoldRenderer, type MoldToggleHandler } from '../../../molds/index.js';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { BentoCardPlacement, CardSize, Layout } from '../../../schema/layout.js';
-import { ArrowUpRight, Check, GripVertical, LayoutDashboard, Layers, Lightbulb, Plus } from 'lucide-react';
+import { ArrowUpRight, Check, GripVertical, LayoutDashboard, Layers, Lightbulb, Plus, Sparkles } from 'lucide-react';
 import { PackMark } from './PackMark.js';
 import type {
   CrossPackSynergyHint,
@@ -28,6 +28,8 @@ export interface BentoGridProps {
   onUpdateLayout?: (patch: LayoutPatchPayload) => Promise<void>;
   onOpenPackManager?: () => void;
   onOpenHobbyStudio?: () => void;
+  onAskJarvis?: () => void;
+  attachedCount?: number;
 }
 
 interface BentoRenderItem {
@@ -87,7 +89,9 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
   onToggleItem,
   onUpdateLayout,
   onOpenPackManager,
-  onOpenHobbyStudio
+  onOpenHobbyStudio,
+  onAskJarvis,
+  attachedCount
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [synergyExpanded, setSynergyExpanded] = useState(false);
@@ -721,6 +725,13 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
             </div>
 
             <div className="cz-subbar-right">
+              {onAskJarvis && (
+                <button className="board-action board-jarvis" data-tour="jarvis" type="button"
+                  aria-label="打开贾维斯对话舱 (Cmd/Ctrl+K)" onClick={onAskJarvis}>
+                  <Sparkles size={22} strokeWidth={1.8} /><span>贾维斯</span>
+                  {!!attachedCount && <b>{attachedCount}</b>}
+                </button>
+              )}
               {!editMode && synergyHints.length > 0 && (
                 <button type="button" className="board-action" aria-expanded={synergyExpanded}
                   onClick={() => setSynergyExpanded(v => !v)} aria-label="跨板块联动提示">
@@ -729,14 +740,14 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                 </button>
               )}
               {onUpdateLayout && (
-                <button type="button" className="board-action" aria-pressed={editMode}
+                <button type="button" className="board-action" data-tour="layout" aria-pressed={editMode}
                   onClick={() => setEditMode(v => !v)}>
                   {editMode ? <Check size={16} /> : <LayoutDashboard size={16} />}
                   <span>{editMode ? '完成编排' : '网格编排'}</span>
                 </button>
               )}
               {onOpenPackManager && (
-                <button type="button" className="board-action add-pack" onClick={onOpenPackManager}>
+                <button type="button" className="board-action add-pack" data-tour="packs" onClick={onOpenPackManager}>
                   <Plus size={17} />板块管理
                 </button>
               )}

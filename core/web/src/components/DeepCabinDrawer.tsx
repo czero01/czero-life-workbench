@@ -1,5 +1,7 @@
+import { usePackSwipe } from '../hooks/usePackSwipe.js';
+import { SheetHandle } from './SheetHandle.js';
 import { PackMark } from './PackMark.js';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MoldRenderer, type MoldToggleHandler } from '../../../molds/index.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 
@@ -28,9 +30,29 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   onToggleItem
 }) => {
   const [keyword, setKeyword] = useState('');
+  const drawer = useRef<HTMLElement>(null);
+  const switchTo = (id: string) => {
+    const current = allPacks.findIndex(p => p.manifest.id === pack?.manifest.id);
+    const next = allPacks.findIndex(p => p.manifest.id === id);
+    drawer.current?.style.setProperty('--pack-entry', next > current ? '22%' : '-22%');
+    onSwitchPack(id);
+  };
+  const swipe = usePackSwipe(direction => {
+    const current = allPacks.findIndex(p => p.manifest.id === pack?.manifest.id);
+    const next = allPacks[current + direction];
+    if (current < 0 || !next) return false;
+    switchTo(next.manifest.id);
+    return true;
+  });
 
   useEffect(() => {
     setKeyword('');
+    const rail = drawer.current?.querySelector<HTMLElement>('.cz-drawer-pack-rail');
+    const current = rail?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (rail && current) {
+      const offset = current.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+      rail.scrollLeft += offset - (rail.clientWidth - current.offsetWidth) / 2;
+    }
   }, [pack?.manifest.id]);
 
   useEffect(() => {
@@ -83,10 +105,12 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
       onClick={onClose}
     >
       <aside
+        ref={drawer}
         className="cz-drawer cz-cabin-drawer"
         style={packStyle}
         onClick={(e) => e.stopPropagation()}
       >
+        <SheetHandle onClose={onClose} />
         <div className="cz-panel-header cz-cabin-header">
           <div className="cz-cabin-header-main">
             <div className="cz-cabin-eyebrow">
@@ -129,7 +153,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                       '--cz-card-accent': `var(--cz-pack-${pAccent})`
                     } as React.CSSProperties
                   }
-                  onClick={() => onSwitchPack(p.manifest.id)}
+                  onClick={() => switchTo(p.manifest.id)}
                 >
                   <span aria-hidden="true"><PackMark id={p.manifest.id} /></span>
                   <span>{p.customTitle || p.manifest.name}</span>
@@ -139,7 +163,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
           </div>
         )}
 
-        <div className="cz-panel-body">
+        <div className="cz-panel-body" key={pack.manifest.id} {...swipe}>
           {pack.manifest.crossPackLinks.length > 0 && (
             <div className="cz-cabin-synergy-box">
               <div className="cz-section-mini-label">跨板块联动</div>
@@ -153,7 +177,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                       key={link.targetPackId}
                       type="button"
                       className="cz-synergy-pill"
-                      onClick={() => onSwitchPack(link.targetPackId)}
+                      onClick={() => switchTo(link.targetPackId)}
                     >
                       <PackMark id={link.targetPackId} />
                       <span className="cz-synergy-text">
@@ -183,7 +207,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             <input
               type="search"
               className="cz-search-input"
-              placeholder="在当前板块内搜索卡片标题、食材、金句或任务..."
+              placeholder="搜索当前板块"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               aria-label="关键词筛选分舱卡片"

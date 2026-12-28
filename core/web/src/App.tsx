@@ -17,6 +17,7 @@ import {
   fetchConnectors,
   fetchKbStats
 } from './hooks/useV2Api.js';
+import { useMobileLayout } from './hooks/useMobileLayout.js';
 import { useWorkbench } from './hooks/useWorkbench.js';
 import type { AttachedKbSnippet, CabinId, CliAdapterId } from './types/v2.js';
 
@@ -36,6 +37,12 @@ export const App: React.FC = () => {
 
   // Four-Cabin Navigation
   const [activeCabin, setActiveCabin] = useState<CabinId>('desk');
+  const mobile = useMobileLayout();
+
+  function navigate(cabin: CabinId) {
+    if (mobile) window.scrollTo({ top: 0, behavior: 'instant' });
+    setActiveCabin(cabin);
+  }
 
   // Existing v1 drawers & modals
   const [selectedCabin, setSelectedCabin] = useState<{
@@ -47,7 +54,7 @@ export const App: React.FC = () => {
   const [hobbyModalOpen, setHobbyModalOpen] = useState(false);
 
   // v2 Onboarding Tour, Chat Drawer, Doc Reader & Cross-Cabin handoffs
-  const [tourOpen, setTourOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(() => window.location.hash === '#tour');
   const [chatOpen, setChatOpen] = useState(() => window.location.hash === '#jarvis');
   const [preferredChatAdapter, setPreferredChatAdapter] = useState<CliAdapterId | null>(null);
   const [attachedSnippets, setAttachedSnippets] = useState<AttachedKbSnippet[]>([]);
@@ -92,24 +99,29 @@ export const App: React.FC = () => {
     };
   }, [snapshot, v2Events.kb, v2Events.connectors, localV2Revision]);
 
-  // A direct link opens the interactive agent without starting a chat session.
+  // The tour and chat are opt-in, including when opened by a direct link.
   useEffect(() => {
-    const openFromLink = () => setChatOpen(window.location.hash === '#jarvis');
+    const openFromLink = () => {
+      setChatOpen(window.location.hash === '#jarvis');
+      setTourOpen(window.location.hash === '#tour');
+    };
     window.addEventListener('hashchange', openFromLink);
     return () => window.removeEventListener('hashchange', openFromLink);
   }, []);
 
   useEffect(() => {
-    if (!chatOpen && window.location.hash === '#jarvis') {
+    const hash = window.location.hash;
+    if ((!chatOpen && hash === '#jarvis') || (!tourOpen && hash === '#tour')) {
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
     }
-  }, [chatOpen]);
+  }, [chatOpen, tourOpen]);
 
   // Global Cmd/Ctrl + K shortcut to toggle Jarvis Chat Drawer from any cabin
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setTourOpen(false);
         setChatOpen((prev) => !prev);
       }
     };
@@ -191,7 +203,7 @@ export const App: React.FC = () => {
       theme={snapshot.themes.find(t => t.manifest.id === STUDIO_THEME_ID)}
       colorMode="light"
     >
-      <div className="cz-app-shell cz-desk-layout">
+      <div className="cz-app-shell cz-desk-layout" data-cabin={activeCabin}>
         <TopBar
           profile={snapshot.profile}
           isDemoFallback={snapshot.isDemoFallback}
@@ -202,7 +214,8 @@ export const App: React.FC = () => {
           activeCabin={activeCabin}
           kbDocCount={kbDocCount}
           connectorsConfiguredCount={connectorsConfiguredCount}
-          onChangeCabin={(cabin) => setActiveCabin(cabin)}
+          mobile={mobile}
+          onChangeCabin={navigate}
           onSelectPack={(packId) => {
             setActiveCabin('desk');
             setSelectedCabin({ packId });
@@ -225,6 +238,8 @@ export const App: React.FC = () => {
           {activeCabin === 'desk' && (
             <>
               <BentoGrid
+                onAskJarvis={mobile ? () => setChatOpen(true) : undefined}
+                attachedCount={attachedSnippets.length}
                 layout={snapshot.layout}
                 packs={snapshot.packs}
                 synergyHints={snapshot.crossPackSynergyHints}
@@ -248,7 +263,7 @@ export const App: React.FC = () => {
               onDataMutated={handleV2DataMutated}
               onGoToKnowledge={(q) => {
                 if (q) setExternalKbQuery(q);
-                setActiveCabin('knowledge');
+                navigate('knowledge');
               }}
             />
           )}
@@ -261,7 +276,7 @@ export const App: React.FC = () => {
               onConsumeExternalQuery={() => setExternalKbQuery(null)}
               onOpenDoc={(docId) => setActiveKbDocId(docId)}
               onAskInChat={handleAttachSnippetAndOpenChat}
-              onGoToConnectors={() => setActiveCabin('connectors')}
+              onGoToConnectors={() => navigate('connectors')}
               onDataMutated={handleV2DataMutated}
             />
           )}
@@ -284,22 +299,23 @@ export const App: React.FC = () => {
           </footer>
         </div>
 
-        {/* First-Run Interactive Beginner Onboarding Tour */}
-        <FirstRunTourModal
-          open={tourOpen}
-          kbDocCount={kbDocCount ?? 0}
-          onClose={() => setTourOpen(false)}
-          onSeededDemo={handleV2DataMutated}
-          onOpenConnectorWizard={(connectorId) => {
-            setInitialWizardConnectorId(connectorId);
-            setActiveCabin('connectors');
-          }}
-          onTryKnowledgeSearch={(query) => {
-            setExternalKbQuery(query);
-            setActiveCabin('knowledge');
-          }}
-          onOpenJarvisChat={() => setChatOpen(true)}
-        />
+        {tourOpen && (
+          <FirstRunTourModal
+            mobile={mobile}
+            activeCabin={activeCabin}
+            kbDocCount={kbDocCount ?? 0}
+            onClose={() => setTourOpen(false)}
+            onSeededDemo={handleV2DataMutated}
+            onOpenConnectorWizard={(connectorId) => {
+              setInitialWizardConnectorId(connectorId);
+              navigate('connectors');
+            }}
+            onTryKnowledgeSearch={(query) => {
+              setExternalKbQuery(query);
+              navigate('knowledge');
+            }}
+          />
+        )}
 
         {/* Full-screen Jarvis workspace */}
         <JarvisChatDrawer
@@ -308,13 +324,13 @@ export const App: React.FC = () => {
           readerOpen={!!activeKbDocId}
           kbDocCount={kbDocCount}
           packs={snapshot.packs.filter(pack=>snapshot.layout.enabledPacks.includes(pack.manifest.id))}
-          onOpenKnowledge={() => { setChatOpen(false); setActiveCabin('knowledge'); }}
+          onOpenKnowledge={() => { setChatOpen(false); navigate('knowledge'); }}
           onClose={() => setChatOpen(false)}
           attachedSnippets={attachedSnippets}
           onRemoveSnippet={handleRemoveSnippet}
           onClearSnippets={handleClearSnippets}
           onOpenKbDoc={(docId) => setActiveKbDocId(docId)}
-          onGoToMcpHub={() => setActiveCabin('autopilot')}
+          onGoToMcpHub={() => navigate('autopilot')}
           preferredAdapterId={preferredChatAdapter}
           onWorkbenchMutated={handleV2DataMutated}
         />

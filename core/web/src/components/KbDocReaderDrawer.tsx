@@ -1,3 +1,4 @@
+import { SheetHandle } from './SheetHandle.js';
 import { SourceIcon } from './SourceIcon.js';
 import React, { useEffect, useState } from 'react';
 import { fetchKbDoc } from '../hooks/useV2Api.js';
@@ -169,6 +170,7 @@ export const KbDocReaderDrawer: React.FC<KbDocReaderDrawerProps> = ({
       onClick={onClose}
     >
       <aside className="cz-drawer cz-kb-reader-drawer" onClick={(e) => e.stopPropagation()}>
+        <SheetHandle onClose={onClose} />
         <div className="cz-panel-header">
           <div className="cz-cabin-header-main">
             <div className="cz-cabin-eyebrow">

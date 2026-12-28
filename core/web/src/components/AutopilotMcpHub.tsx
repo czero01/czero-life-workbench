@@ -37,8 +37,8 @@ const OVERALL_STATUS_META: Record<
   DoctorReport['overallStatus'],
   { label: string; className: string }
 > = {
-  healthy: { label: '环境全绿就绪', className: 'is-ok' },
-  warning: { label: '核心可用 · 有可优化项', className: 'is-warn' },
+  healthy: { label: '运行正常', className: 'is-ok' },
+  warning: { label: '有优化建议', className: 'is-warn' },
   error: { label: '存在待修复项', className: 'is-error' }
 };
 
@@ -160,7 +160,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
         ...(apAdapter ? { preferredAdapter: apAdapter as CliAdapterId } : {})
       });
       setSchedulerResp((prev) => (prev ? { ...prev, state: res.state } : prev));
-      setAutopilotFeedback('✓ 低频巡航与熔断策略已保存。');
+      setAutopilotFeedback('晨报设置已保存。');
     } catch (err) {
       setAutopilotFeedback(err instanceof Error ? err.message : String(err));
     } finally {
@@ -196,11 +196,11 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     null;
 
   return (
-    <main className="cz-main cz-v2-cabin" aria-label="巡航调度与 MCP 接入中心">
+    <main className="cz-main cz-v2-cabin" aria-label="工作台设置">
       <div className="cz-cabin-page-head">
         <div>
-          <h2 className="cz-cabin-page-title">巡航调度与 MCP 中心</h2>
-          <p className="cz-cabin-page-desc">安排每日晨报，检查本机环境，配置 AI 客户端。</p>
+          <h2 className="cz-cabin-page-title">工作台设置</h2>
+          <p className="cz-cabin-page-desc">管理每日晨报，检查运行环境和本机 AI 引擎，配置 MCP 客户端。</p>
         </div>
 
         <div className="cz-cabin-head-actions">
@@ -228,14 +228,14 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
       ) : (
         <div className="cz-autopilot-grid">
           {/* 1. Tiered Scheduler & Briefing Card */}
-          <section className="cz-v2-panel cz-panel-span-2" aria-label="动静分层调度与跨源晨报">
+          <section className="cz-v2-panel cz-panel-span-2" aria-label="每日晨报">
             <div className="cz-v2-panel-head">
               <div>
                 <h3 className="cz-v2-panel-title"><PackMark id="core-focus" /> 每日晨报</h3>
               </div>
               {schedulerResp && (
                 <span className="cz-badge cz-mono-num">
-                  今日晨报额度：{schedulerResp.state.briefing.dailyRunCount} /{' '}
+                  今日已运行 {schedulerResp.state.briefing.dailyRunCount} /{' '}
                   {schedulerResp.state.autopilot.maxDailyRuns} 次
                 </span>
               )}
@@ -283,16 +283,16 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                   {briefingOutcome.status === 'success'
                     ? '✓ 今日跨源晨报已生成'
                     : briefingOutcome.status === 'skipped'
-                      ? '⏸ 已省额度跳过本次晨报'
+                      ? '已跳过本次晨报'
                       : '✕ 晨报生成失败'}
                 </div>
                 <p>
                   {briefingOutcome.summary ||
                     briefingOutcome.error ||
                     (briefingOutcome.reason === 'no_new_docs'
-                      ? '自上次晨报以来暂无新入库文档，已自动省下 CLI 额度（勾选「强制刷新」可手动重跑）。'
+                      ? '上次生成晨报后没有新增文档。勾选「没有新文档时也生成」即可再次生成。'
                       : briefingOutcome.reason === 'daily_cap_reached'
-                        ? '已达到今日每日熔断上限，保护本机 CLI 额度。'
+                        ? '已达到今天的晨报生成上限。'
                         : `状态：${briefingOutcome.reason ?? briefingOutcome.status}`)}
                 </p>
               </div>
@@ -308,7 +308,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                     onChange={(e) => setApEnabled(e.target.checked)}
                   />
                   <span className="cz-wiz-checkbox-label">
-                    开启可选低频每日巡航（默认关闭，保护 CLI 额度）
+                    开启自动巡航，定时生成晨报
                   </span>
                 </label>
 
@@ -319,14 +319,14 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                     onChange={(e) => setApOnlyNew(e.target.checked)}
                   />
                   <span className="cz-wiz-checkbox-label">
-                    新数据门禁：仅当有新入库文档时才唤醒 CLI
+                    仅在有新文档时生成
                   </span>
                 </label>
               </div>
 
               <div className="cz-autopilot-controls-row">
                 <div className="cz-wiz-field">
-                  <span className="cz-wiz-label">每日巡航触发时间（24h）</span>
+                  <span className="cz-wiz-label">生成时间（24 小时制）</span>
                   <div className="cz-wiz-tags-list">
                     {apHours.map((h) => (
                       <span key={h} className="cz-wiz-tag-chip cz-mono-num">
@@ -346,7 +346,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                   <div className="cz-wiz-tags-input-row">
                     <input
                       type="text"
-                      aria-label="新增巡航时间"
+                      aria-label="新增晨报时间"
                       className="cz-input cz-input-compact"
                       placeholder="HH:MM 如 20:00"
                       value={newHourInput}
@@ -363,12 +363,12 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                 </div>
 
                 <label className="cz-wiz-field">
-                  <span className="cz-wiz-label">每日熔断上限（次/天）</span>
+                  <span className="cz-wiz-label">每日生成上限（次）</span>
                   <input
                     type="number"
                     min={1}
                     max={10}
-                    aria-label="每日熔断上限"
+                    aria-label="每日生成上限"
                     className="cz-input cz-input-compact"
                     value={apMaxRuns}
                     onChange={(e) =>
@@ -378,14 +378,14 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                 </label>
 
                 <label className="cz-wiz-field">
-                  <span className="cz-wiz-label">首选本机 CLI 引擎</span>
+                  <span className="cz-wiz-label">晨报使用的 AI 引擎</span>
                   <select
-                    aria-label="巡航首选 CLI 引擎"
+                    aria-label="晨报使用的 AI 引擎"
                     className="cz-select cz-select-compact"
                     value={apAdapter}
                     onChange={(e) => setApAdapter(e.target.value)}
                   >
-                    <option value="">自动选择推荐 CLI</option>
+                    <option value="">自动选择</option>
                     {(cliReport?.clis ?? []).map((cli) => (
                       <option key={cli.id} value={cli.id}>
                         {cli.name} {cli.available ? '(已就绪)' : '(未检测到)'}
@@ -406,14 +406,14 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                   className="cz-btn"
                   disabled={savingAutopilot}
                 >
-                  {savingAutopilot ? '保存中...' : '保存巡航策略'}
+                  {savingAutopilot ? '保存中...' : '保存晨报设置'}
                 </button>
               </div>
             </form>
 
             {schedulerResp && schedulerResp.state.recentLogs.length > 0 && (
               <div className="cz-scheduler-logs">
-                <div className="cz-section-mini-label">最近调度流水</div>
+                <div className="cz-section-mini-label">最近运行记录</div>
                 <ul className="cz-scheduler-log-list">
                   {schedulerResp.state.recentLogs.slice(0, 6).map((log) => (
                     <li key={log.id} className="cz-scheduler-log-item">
@@ -435,10 +435,10 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
           </section>
 
           {/* 2. Live Doctor Diagnostics */}
-          <section className="cz-v2-panel" aria-label="系统环境健康体检">
+          <section className="cz-v2-panel" aria-label="运行环境">
             <div className="cz-v2-panel-head">
               <div>
-                <h3 className="cz-v2-panel-title">运行环境体检报告</h3>
+                <h3 className="cz-v2-panel-title">运行环境</h3>
               </div>
               {doctor && (
                 <span
@@ -508,10 +508,10 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
           </section>
 
           {/* 3. Local CLI Detection Cards */}
-          <section className="cz-v2-panel" aria-label="本机 CLI AI 大脑探测">
+          <section className="cz-v2-panel" aria-label="本机 AI 引擎">
             <div className="cz-v2-panel-head">
               <div>
-                <h3 className="cz-v2-panel-title">本机 AI CLI 探测</h3>
+                <h3 className="cz-v2-panel-title">本机 AI 引擎</h3>
               </div>
               {cliReport && (
                 <span className="cz-badge cz-mono-num">
@@ -584,11 +584,11 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
           {/* 4. 6-Client Copyable MCP Config Hub */}
           <section
             className="cz-v2-panel cz-panel-span-2"
-            aria-label="6 大客户端 MCP 一键配置中心"
+            aria-label="MCP 客户端配置"
           >
             <div className="cz-v2-panel-head">
               <div>
-                <h3 className="cz-v2-panel-title">6 大客户端 MCP 一键配置中心</h3>
+                <h3 className="cz-v2-panel-title">MCP 客户端配置</h3>
               </div>
               {mcpConfigs && (
                 <span className="cz-badge cz-mono-num">

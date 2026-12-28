@@ -1,3 +1,4 @@
+import { SheetHandle } from './SheetHandle.js';
 import { PackMark } from './PackMark.js';
 import React, { useEffect } from 'react';
 import type { BentoCardPlacement, CardSize, Layout } from '../../../schema/layout.js';
@@ -97,6 +98,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       onClick={onClose}
     >
       <aside className="cz-drawer" onClick={(e) => e.stopPropagation()}>
+        <SheetHandle onClose={onClose} />
         <div className="cz-panel-header">
           <div>
             <div className="cz-section-mini-label">
