@@ -34,7 +34,8 @@ export default defineConfig({
             'tests/v2-ui.test.tsx',
             'tests/voice.test.ts',
             'tests/mold-editors.test.tsx',
-            'tests/desk-shell-ux.test.tsx'
+            'tests/desk-shell-ux.test.tsx',
+            'tests/packs-cabin-synergy.test.tsx'
           ]
         }
       }
