@@ -2,10 +2,15 @@ import { usePackSwipe } from '../hooks/usePackSwipe.js';
 import { SheetHandle } from './SheetHandle.js';
 import { transitionCabin, type CabinOrigin } from './cabinMotion.js';
 import { PackMark } from './PackMark.js';
+import {
+  PackCabinActionStrip,
+  hasPackCabinActionStrip,
+  type ProfileConstraintsValue
+} from './PackCabinActionStrip.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight, CalendarDays, ChartNoAxesCombined, ChartPie, Check, ChevronDown,
-  CookingPot, GalleryHorizontalEnd, LayoutGrid, ListChecks, Loader2, NotebookPen,
+  Coffee, CookingPot, Dumbbell, GalleryHorizontalEnd, LayoutGrid, ListChecks, Loader2, NotebookPen,
   Plug, Search, SearchX, Sparkles, Timer, X
 } from 'lucide-react';
 import {
@@ -14,7 +19,7 @@ import {
   type MoldMutationHandler,
   type MoldToggleHandler
 } from '../../../molds/index.js';
-import type { ResolvedPack } from '../../../schema/workbench.js';
+import type { ResolvedCard, ResolvedPack } from '../../../schema/workbench.js';
 import '../styles/cabin-drawer.css';
 
 export interface DeepCabinDrawerProps {
@@ -28,6 +33,11 @@ export interface DeepCabinDrawerProps {
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
   onTriggerBriefing?: (mode?: 'auto' | 'local') => Promise<string | void>;
+  onTriggerWeeklyReview?: (opts?: {
+    syncActivityToday?: boolean;
+    syncOnly?: boolean;
+  }) => Promise<string | void>;
+  onSaveConstraints?: (patch: Partial<ProfileConstraintsValue>) => Promise<void>;
 }
 
 const cardIcons = {
@@ -40,6 +50,12 @@ const cardIcons = {
   'countdown-alert': Timer,
   'markdown-note': NotebookPen
 };
+
+function getCardIcon(card: ResolvedCard) {
+  if (card.id === 'split-plan') return Dumbbell;
+  if (card.id === 'brew-guide') return Coffee;
+  return cardIcons[card.mold];
+}
 
 const portraits = new Map([
   ['core-focus', '/cabin/focus.webp'],
@@ -62,7 +78,9 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   onToggleItem,
   onMutateCard,
   actionContext,
-  onTriggerBriefing
+  onTriggerBriefing,
+  onTriggerWeeklyReview,
+  onSaveConstraints
 }) => {
   const [keyword, setKeyword] = useState('');
   const [choosing, setChoosing] = useState(false);
@@ -126,9 +144,19 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
 
   const showJarvisHeaderStrip =
     keyword.trim().length === 0 && pack?.manifest.id === 'core-jarvis';
+  const showReviewHeaderStrip =
+    keyword.trim().length === 0 && pack?.manifest.id === 'core-review';
+  const showDomainActionStrip =
+    keyword.trim().length === 0 &&
+    Boolean(pack && hasPackCabinActionStrip(pack.manifest.id));
+
+  const effectiveReviewTrigger =
+    onTriggerWeeklyReview ?? actionContext?.onTriggerWeeklyReview;
 
   const drawerActionContext = useMemo<MoldActionContext | undefined>(() => {
-    if (!actionContext && !onTriggerBriefing) return undefined;
+    if (!actionContext && !onTriggerBriefing && !effectiveReviewTrigger && !showReviewHeaderStrip) {
+      return undefined;
+    }
     return {
       ...actionContext,
       onNavigateTab: actionContext?.onNavigateTab
@@ -144,6 +172,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               await handleRunBriefing(mode ?? 'auto');
             }
           : undefined,
+      onTriggerWeeklyReview: effectiveReviewTrigger,
       connectorSummary: actionContext?.connectorSummary
         ? {
             ...actionContext.connectorSummary,
@@ -151,9 +180,18 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               briefingBusy || Boolean(actionContext.connectorSummary.briefingBusy)
           }
         : undefined,
-      suppressBriefingBar: showJarvisHeaderStrip
+      suppressBriefingBar: showJarvisHeaderStrip,
+      suppressReviewBar: showReviewHeaderStrip
     };
-  }, [actionContext, briefingBusy, dismiss, onTriggerBriefing, showJarvisHeaderStrip]);
+  }, [
+    actionContext,
+    briefingBusy,
+    dismiss,
+    effectiveReviewTrigger,
+    onTriggerBriefing,
+    showJarvisHeaderStrip,
+    showReviewHeaderStrip
+  ]);
 
   useEffect(() => {
     if (content.current) content.current.scrollTop = 0;
@@ -412,6 +450,23 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             </div>
           )}
 
+          {showDomainActionStrip && (
+            <PackCabinActionStrip
+              pack={pack}
+              profileConstraints={drawerActionContext?.profileConstraints}
+              enabledPackIds={drawerActionContext?.enabledPackIds}
+              onMutateCard={onMutateCard}
+              onSaveConstraints={onSaveConstraints}
+              onTriggerWeeklyReview={effectiveReviewTrigger}
+              reviewBusy={drawerActionContext?.reviewBusy}
+              onSplitToFocus={drawerActionContext?.onSplitToFocus}
+              onAddMissingIngredientsToGrocery={
+                drawerActionContext?.onAddMissingIngredientsToGrocery
+              }
+              onNavigateTab={drawerActionContext?.onNavigateTab}
+            />
+          )}
+
           {filteredCards.length === 0 && (
             <div className="cabin-empty">
               <SearchX size={28} />
@@ -421,7 +476,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
           )}
           <div className="cabin-cards">
             {filteredCards.map(card => {
-              const Icon = cardIcons[card.mold];
+              const Icon = getCardIcon(card);
               const hint = query && card.description?.toLowerCase().includes(query)
                 ? card.description : card.subtitle || card.description;
               return (

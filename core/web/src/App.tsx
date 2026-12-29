@@ -1,6 +1,7 @@
 import { STUDIO_THEME_ID } from '../../schema/appearance.js';
 import type { ColorMode } from '../../schema/layout.js';
-import type { MoldActionContext } from '../../molds/types.js';
+import type { ChecklistPayload } from '../../schema/molds.js';
+import { generateSafeId, type MoldActionContext } from '../../molds/types.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThemeProvider } from '../../theme-runtime/index.js';
 import { AutopilotMcpHub } from './components/AutopilotMcpHub.js';
@@ -105,6 +106,7 @@ export const App: React.FC = () => {
 
   // Shell status & briefing state
   const [briefingBusy, setBriefingBusy] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
   const [shellToast, setShellToast] = useState<string | null>(null);
   const shellToastTimerRef = useRef<number | null>(null);
 
@@ -333,6 +335,172 @@ export const App: React.FC = () => {
     [snapshot?.profile.onboarding, updateLayout]
   );
 
+  const handleTriggerWeeklyReview = useCallback(
+    async (opts?: { syncActivityToday?: boolean; syncOnly?: boolean }): Promise<string> => {
+      if (reviewBusy) return '正在汇总复盘，请稍候…';
+      setReviewBusy(true);
+      try {
+        const res = await fetch('/api/review/weekly-draft', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            syncActivityToday: opts?.syncActivityToday ?? !opts?.syncOnly,
+            syncOnly: Boolean(opts?.syncOnly)
+          })
+        });
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(`汇总复盘失败 (${res.status}): ${text.slice(0, 160)}`);
+        }
+        const data = (await res.json()) as {
+          ok?: boolean;
+          mode?: 'draft' | 'sync-only';
+          summary?: string;
+        };
+        await refresh();
+        const message =
+          data.summary ||
+          (opts?.syncOnly
+            ? '今日活跃度已同步'
+            : '本周复盘草稿已汇总写入');
+        showShellToast(message);
+        return message;
+      } finally {
+        setReviewBusy(false);
+      }
+    },
+    [reviewBusy, refresh, showShellToast]
+  );
+
+  const handleSplitToFocus = useCallback(
+    async (item: { title: string; subtitle?: string }): Promise<void> => {
+      const cleanTitle = item.title.trim().slice(0, 160);
+      if (!cleanTitle) return;
+
+      const focusPack = snapshot?.packs.find((p) => p.manifest.id === 'core-focus');
+      const top3Card = focusPack?.cards.find((c) => c.id === 'today-top3');
+      const existing = top3Card?.data as ChecklistPayload | null | undefined;
+
+      const baseGroups =
+        existing && existing.groups.length > 0
+          ? existing.groups.map((g) => ({
+              ...g,
+              items: g.items.map((it) => ({ ...it }))
+            }))
+          : [{ id: 'default', label: '今日待办', items: [] }];
+
+      baseGroups[0].items.push({
+        id: generateSafeId('focus'),
+        text: `25 分钟专注：${cleanTitle}`.slice(0, 200),
+        checked: false,
+        meta: (item.subtitle?.trim() || '阅读学习联动').slice(0, 60),
+        priority: 'normal'
+      });
+
+      const nextData: ChecklistPayload = {
+        title: existing?.title ?? top3Card?.title ?? '今日三件要事',
+        ...(existing?.subtitle ? { subtitle: existing.subtitle } : {}),
+        showProgress: existing?.showProgress ?? true,
+        groups: baseGroups
+      };
+
+      await upsertCardData('core-focus', 'today-top3', 'replace', nextData);
+      showShellToast(`已将「25 分钟专注：${cleanTitle}」加入今日三件要事`);
+    },
+    [snapshot?.packs, upsertCardData, showShellToast]
+  );
+
+  const handleAddMissingIngredientsToGrocery = useCallback(
+    async (items: Array<{ name: string; amount?: string }>): Promise<number> => {
+      const chefPack = snapshot?.packs.find((p) => p.manifest.id === 'pack-chef');
+      const groceryCard = chefPack?.cards.find((c) => c.id === 'grocery-list');
+      const existing = groceryCard?.data as ChecklistPayload | null | undefined;
+
+      const baseGroups =
+        existing && existing.groups.length > 0
+          ? existing.groups.map((g) => ({
+              ...g,
+              items: g.items.map((it) => ({ ...it }))
+            }))
+          : [
+              { id: 'fresh', label: '生鲜蔬菜', items: [] },
+              { id: 'pantry', label: '蛋白与调味', items: [] }
+            ];
+
+      const existingTexts = baseGroups.flatMap((g) =>
+        g.items.map((it) => it.text.trim().toLowerCase())
+      );
+      const seenBatch = new Set<string>();
+      const newItems: ChecklistPayload['groups'][number]['items'] = [];
+
+      for (const ing of items) {
+        const cleanName = ing.name.trim();
+        if (!cleanName) continue;
+        const lower = cleanName.toLowerCase();
+        if (seenBatch.has(lower)) continue;
+        const alreadyPresent = existingTexts.some(
+          (t) =>
+            t === lower ||
+            t.startsWith(`${lower} `) ||
+            t.startsWith(`${lower}·`) ||
+            t.startsWith(`${lower}（`) ||
+            t.startsWith(`${lower}(`)
+        );
+        if (alreadyPresent) continue;
+
+        seenBatch.add(lower);
+        const amountText = ing.amount?.trim();
+        newItems.push({
+          id: generateSafeId('grocery'),
+          text: cleanName.slice(0, 200),
+          checked: false,
+          ...(amountText ? { meta: amountText.slice(0, 60) } : {}),
+          priority: 'normal'
+        });
+      }
+
+      if (newItems.length === 0) {
+        showShellToast('买菜清单里已有这些缺料');
+        return 0;
+      }
+
+      baseGroups[0].items.push(...newItems);
+
+      const nextData: ChecklistPayload = {
+        title: existing?.title ?? groceryCard?.title ?? '顺路买菜采购单',
+        ...(existing?.subtitle ? { subtitle: existing.subtitle } : {}),
+        showProgress: existing?.showProgress ?? true,
+        groups: baseGroups
+      };
+
+      await upsertCardData('pack-chef', 'grocery-list', 'replace', nextData);
+      showShellToast(`已将 ${newItems.length} 项缺料加入买菜清单`);
+      return newItems.length;
+    },
+    [snapshot?.packs, upsertCardData, showShellToast]
+  );
+
+  const handleSaveConstraints = useCallback(
+    async (
+      patch: Partial<NonNullable<MoldActionContext['profileConstraints']>>
+    ): Promise<void> => {
+      const merged = {
+        ...(snapshot?.profile.crossPackConstraints ?? {}),
+        ...patch
+      };
+      await updateLayout({
+        profilePatch: {
+          crossPackConstraints: merged
+        }
+      });
+      showShellToast('跨板块联动设置已保存');
+    },
+    [snapshot?.profile.crossPackConstraints, updateLayout, showShellToast]
+  );
+
   const moldActionContext = useMemo<MoldActionContext>(
     () => ({
       onNavigateTab: (tab, opts) => navigateToTab(tab, opts),
@@ -343,9 +511,27 @@ export const App: React.FC = () => {
         configuredCount: connectorsConfiguredCount ?? 0,
         totalDocs: kbDocCount ?? 0,
         briefingBusy
-      }
+      },
+      onTriggerWeeklyReview: handleTriggerWeeklyReview,
+      reviewBusy,
+      onSplitToFocus: handleSplitToFocus,
+      onAddMissingIngredientsToGrocery: handleAddMissingIngredientsToGrocery,
+      profileConstraints: snapshot?.profile.crossPackConstraints,
+      enabledPackIds: snapshot?.layout.enabledPacks
     }),
-    [navigateToTab, handleTriggerBriefing, connectorsConfiguredCount, kbDocCount, briefingBusy]
+    [
+      navigateToTab,
+      handleTriggerBriefing,
+      connectorsConfiguredCount,
+      kbDocCount,
+      briefingBusy,
+      handleTriggerWeeklyReview,
+      reviewBusy,
+      handleSplitToFocus,
+      handleAddMissingIngredientsToGrocery,
+      snapshot?.profile.crossPackConstraints,
+      snapshot?.layout.enabledPacks
+    ]
   );
 
   const handleAttachSnippetAndOpenChat = useCallback((snippet: AttachedKbSnippet) => {
@@ -622,6 +808,8 @@ export const App: React.FC = () => {
           onMutateCard={upsertCardData}
           actionContext={moldActionContext}
           onTriggerBriefing={handleTriggerBriefing}
+          onTriggerWeeklyReview={handleTriggerWeeklyReview}
+          onSaveConstraints={handleSaveConstraints}
         />
 
         <LanQrModal
@@ -635,6 +823,7 @@ export const App: React.FC = () => {
           layout={snapshot.layout}
           packs={snapshot.packs}
           isCleanStart={isCleanStart}
+          profileConstraints={snapshot.profile.crossPackConstraints}
           onClose={() => setPackManagerOpen(false)}
           onUpdateLayout={updateLayout}
         />

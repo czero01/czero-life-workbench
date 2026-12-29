@@ -2,6 +2,7 @@ import { SheetHandle } from './SheetHandle.js';
 import { PackMark } from './PackMark.js';
 import React, { useEffect } from 'react';
 import type { BentoCardPlacement, CardSize, Layout } from '../../../schema/layout.js';
+import type { CrossPackConstraints } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import type { LayoutPatchPayload } from '../hooks/useWorkbench.js';
 
@@ -10,6 +11,7 @@ export interface PackManagerDrawerProps {
   layout: Layout;
   packs: ResolvedPack[];
   isCleanStart?: boolean;
+  profileConstraints?: Partial<CrossPackConstraints>;
   onClose: () => void;
   onUpdateLayout: (patch: LayoutPatchPayload) => Promise<void>;
 }
@@ -21,6 +23,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   layout,
   packs,
   isCleanStart = false,
+  profileConstraints,
   onClose,
   onUpdateLayout
 }) => {
@@ -49,9 +52,21 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       ? layout.enabledPacks.filter((id) => id !== packId)
       : [...layout.enabledPacks, packId];
 
+    const enablingPetPack = !isEnabled && packId === 'pack-pet';
+
     await onUpdateLayout({
       enabledPacks: nextEnabledPacks,
-      ...(!isEnabled && isCleanStart ? { seedMode: 'empty' as const } : {})
+      ...(!isEnabled && isCleanStart ? { seedMode: 'empty' as const } : {}),
+      ...(enablingPetPack
+        ? {
+            profilePatch: {
+              crossPackConstraints: {
+                ...(profileConstraints ?? {}),
+                hasPets: true
+              }
+            }
+          }
+        : {})
     });
   };
 

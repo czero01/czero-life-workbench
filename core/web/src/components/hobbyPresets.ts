@@ -114,12 +114,12 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
     id: 'pourover',
     packId: 'hobby-pourover',
     label: '精品手冲咖啡',
-    tagline: '风味豆单陈列架与晨间萃取配方票',
+    tagline: '风味豆单陈列架与晨间萃取参数卡',
     icon: '☕',
     accent: 'amber',
     lifeTag: '手冲咖啡',
     kind: 'niche',
-    previewBoards: ['书影陈列架 · 风味豆单', '厨房食谱票 · 黄金冲煮'],
+    previewBoards: ['陈列架 · 风味豆单', '步骤参数卡 · 黄金冲煮'],
     customBlueprint: (options) => {
       const withExamples = Boolean(options?.includeStarterExamples);
       return {
@@ -209,7 +209,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
     accent: 'slate',
     lifeTag: '街头摄影',
     kind: 'niche',
-    previewBoards: ['书影陈列架 · 胶片样片', '活页任务单 · 扫街装备'],
+    previewBoards: ['陈列架 · 胶片样片', '装备检查单 · 扫街器材'],
     customBlueprint: (options) => {
       const withExamples = Boolean(options?.includeStarterExamples);
       return {
@@ -448,12 +448,12 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
     id: 'gaming',
     packId: 'hobby-gaming',
     label: '独立游戏收藏库',
-    tagline: '正在通关陈列架与大作发售翻页牌',
+    tagline: '正在通关陈列架与通关备忘灵感手记',
     icon: '🎮',
     accent: 'indigo',
     lifeTag: '独立游戏',
     kind: 'niche',
-    previewBoards: ['书影陈列架 · 在玩清单', '翻页倒计时 · 发售日程'],
+    previewBoards: ['陈列架 · 在玩清单', '灵感手记 · 通关备忘'],
     customBlueprint: (options) => {
       const withExamples = Boolean(options?.includeStarterExamples);
       return {

@@ -41,7 +41,7 @@ interface DraftCustomHobby {
 export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
   open,
   isFirstVisit = false,
-  isCleanStart = false,
+  isCleanStart: _isCleanStart = false,
   profile,
   enabledPacks,
   allPacks,
@@ -271,7 +271,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
       await onApplyLayout({
         enabledPacks: nextEnabledPacks,
         bentoCards: nextBentoCards,
-        ...(!includeStarterExamples && isCleanStart ? { seedMode: 'empty' as const } : {}),
+        seedMode: includeStarterExamples ? 'defaults' : 'empty',
         profilePatch: {
           lifeTags: nextLifeTags,
           crossPackConstraints: { hasPets: hasPets || existingHasPets }
