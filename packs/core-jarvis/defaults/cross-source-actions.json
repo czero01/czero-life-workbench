@@ -9,7 +9,7 @@
       "items": [
         {
           "id": "action-connect-first-source",
-          "text": "在「连接器中心」接入第 1 个常用数据源（推荐：本地文档目录或 163/QQ 邮箱）",
+          "text": "在左侧「数据源」接入第 1 个常用数据源（推荐：本地文档目录或 163/QQ 邮箱）",
           "checked": false,
           "meta": "连接器",
           "priority": "high",

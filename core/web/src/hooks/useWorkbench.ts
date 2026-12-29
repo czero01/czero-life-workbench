@@ -1,5 +1,6 @@
 import { studioLayout } from '../../../schema/appearance.js';
 import { useCallback, useEffect, useState } from 'react';
+import type { MoldMutationHandler, MoldOperation } from '../../../molds/types.js';
 import type { AccentToken } from '../../../schema/ids.js';
 import type { BentoCardPlacement, CardSize, ColorMode } from '../../../schema/layout.js';
 import type { ChecklistPayload, MoldId } from '../../../schema/molds.js';
@@ -23,6 +24,13 @@ export interface LanInfoResponse {
   troubleshootingHints: string[];
 }
 
+export interface ProfileOnboardingPatch {
+  completed?: boolean;
+  cleanStartApplied?: boolean;
+  completedSteps?: string[];
+  dismissedAt?: string | null;
+}
+
 export interface ProfilePatchPayload {
   nickname?: string;
   greeting?: string;
@@ -30,6 +38,7 @@ export interface ProfilePatchPayload {
   bio?: string;
   lifeTags?: string[];
   crossPackConstraints?: Record<string, unknown>;
+  onboarding?: ProfileOnboardingPatch;
 }
 
 export interface LayoutPatchPayload {
@@ -38,6 +47,7 @@ export interface LayoutPatchPayload {
   enabledPacks?: string[];
   enablePacks?: string[];
   disablePacks?: string[];
+  seedMode?: 'empty' | 'defaults';
   bentoCards?: BentoCardPlacement[];
   updateCard?: {
     packId: string;
@@ -48,6 +58,23 @@ export interface LayoutPatchPayload {
   };
   packOverrides?: Record<string, { customTitle?: string; accentOverride?: string }>;
   profilePatch?: ProfilePatchPayload;
+}
+
+export interface SpaceResetOptions {
+  mode?: 'clean-start' | 'clear-kb';
+  clearKb?: boolean;
+  clearChatSessions?: boolean;
+  keepPacks?: string[];
+  nickname?: string;
+}
+
+export interface SpaceResetResponse {
+  ok: boolean;
+  mode?: 'clean-start' | 'clear-kb';
+  backupDir?: string;
+  enabledPacks?: string[];
+  clearedKb?: boolean;
+  clearedChatSessions?: boolean;
 }
 
 export interface CustomPackCardCreateInput {
@@ -86,9 +113,28 @@ export interface UseWorkbenchResult {
     itemId: string,
     checked?: boolean
   ) => Promise<void>;
+  upsertCardData: MoldMutationHandler;
   updateLayout: (patch: LayoutPatchPayload) => Promise<void>;
   createCustomPack: (payload: CustomPackCreatePayload) => Promise<void>;
+  resetSpace: (opts?: SpaceResetOptions) => Promise<SpaceResetResponse>;
   fetchLanInfo: () => Promise<LanInfoResponse>;
+}
+
+async function readApiError(res: Response, fallback: string): Promise<string> {
+  try {
+    const text = await res.text();
+    if (!text) return `${fallback} (${res.status})`;
+    try {
+      const json = JSON.parse(text) as { message?: string; error?: string };
+      if (json.message) return `${fallback}: ${json.message}`;
+      if (json.error) return `${fallback}: ${json.error}`;
+    } catch {
+      // plain text fallback
+    }
+    return `${fallback} (${res.status}): ${text.slice(0, 200)}`;
+  } catch {
+    return `${fallback} (${res.status})`;
+  }
 }
 
 export function useWorkbench(): UseWorkbenchResult {
@@ -225,8 +271,57 @@ export function useWorkbench(): UseWorkbenchResult {
 
       if (!res.ok) {
         await refresh();
-        const body = await res.text();
-        throw new Error(`勾选保存失败 (${res.status}): ${body}`);
+        throw new Error(await readApiError(res, '勾选保存失败'));
+      }
+
+      await refresh();
+    },
+    [refresh]
+  );
+
+  const upsertCardData = useCallback<MoldMutationHandler>(
+    async (
+      packId: string,
+      cardId: string,
+      operation: MoldOperation,
+      payload: unknown
+    ) => {
+      const res = await fetch('/api/cards/upsert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ packId, cardId, operation, payload })
+      });
+
+      if (!res.ok) {
+        throw new Error(await readApiError(res, '保存卡片数据失败'));
+      }
+
+      let nextCardData: unknown = undefined;
+      try {
+        const result = (await res.json()) as { ok?: boolean; data?: unknown };
+        nextCardData = result.data;
+      } catch {
+        // Response body may be empty in minimal mocks
+      }
+
+      if (nextCardData !== undefined) {
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            packs: prev.packs.map((pack) => {
+              if (pack.manifest.id !== packId) return pack;
+              return {
+                ...pack,
+                cards: pack.cards.map((card) =>
+                  card.id === cardId
+                    ? ({ ...card, data: nextCardData, error: undefined } as typeof card)
+                    : card
+                )
+              };
+            })
+          };
+        });
       }
 
       await refresh();
@@ -259,8 +354,7 @@ export function useWorkbench(): UseWorkbenchResult {
       });
       if (!res.ok) {
         await refresh();
-        const body = await res.text();
-        throw new Error(`更新布局失败 (${res.status}): ${body}`);
+        throw new Error(await readApiError(res, '更新布局失败'));
       }
       await refresh();
     },
@@ -275,10 +369,33 @@ export function useWorkbench(): UseWorkbenchResult {
         body: JSON.stringify(payload)
       });
       if (!res.ok) {
-        const body = await res.text();
-        throw new Error(`创建自定义爱好板块失败 (${res.status}): ${body}`);
+        throw new Error(await readApiError(res, '创建自定义爱好板块失败'));
       }
       await refresh();
+    },
+    [refresh]
+  );
+
+  const resetSpace = useCallback(
+    async (opts?: SpaceResetOptions): Promise<SpaceResetResponse> => {
+      const res = await fetch('/api/space/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(opts ?? { mode: 'clean-start', clearKb: true, clearChatSessions: true })
+      });
+      if (!res.ok) {
+        throw new Error(await readApiError(res, '清空空间失败'));
+      }
+      const data = (await res.json()) as SpaceResetResponse;
+      await refresh();
+      return {
+        ok: Boolean(data.ok),
+        mode: data.mode,
+        backupDir: data.backupDir,
+        enabledPacks: data.enabledPacks,
+        clearedKb: data.clearedKb,
+        clearedChatSessions: data.clearedChatSessions
+      };
     },
     [refresh]
   );
@@ -288,8 +405,7 @@ export function useWorkbench(): UseWorkbenchResult {
       headers: { Accept: 'application/json' }
     });
     if (!res.ok) {
-      const body = await res.text();
-      throw new Error(`获取局域网扫码信息失败 (${res.status}): ${body}`);
+      throw new Error(await readApiError(res, '获取局域网扫码信息失败'));
     }
     return (await res.json()) as LanInfoResponse;
   }, []);
@@ -302,8 +418,10 @@ export function useWorkbench(): UseWorkbenchResult {
     v2Events,
     refresh,
     toggleChecklistItem,
+    upsertCardData,
     updateLayout,
     createCustomPack,
+    resetSpace,
     fetchLanInfo
   };
 }

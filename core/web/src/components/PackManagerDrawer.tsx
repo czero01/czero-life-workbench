@@ -9,6 +9,7 @@ export interface PackManagerDrawerProps {
   open: boolean;
   layout: Layout;
   packs: ResolvedPack[];
+  isCleanStart?: boolean;
   onClose: () => void;
   onUpdateLayout: (patch: LayoutPatchPayload) => Promise<void>;
 }
@@ -19,6 +20,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   open,
   layout,
   packs,
+  isCleanStart = false,
   onClose,
   onUpdateLayout
 }) => {
@@ -47,7 +49,10 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       ? layout.enabledPacks.filter((id) => id !== packId)
       : [...layout.enabledPacks, packId];
 
-    await onUpdateLayout({ enabledPacks: nextEnabledPacks });
+    await onUpdateLayout({
+      enabledPacks: nextEnabledPacks,
+      ...(!isEnabled && isCleanStart ? { seedMode: 'empty' as const } : {})
+    });
   };
 
   const getPlacement = (packId: string, cardId: string): BentoCardPlacement | undefined => {
@@ -107,7 +112,9 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
             </div>
             <h2 className="cz-cabin-title">板块管理</h2>
             <p className="bento-card-subtitle">
-              选择要显示的板块和卡片，至少保留一个板块。
+              {isCleanStart
+                ? '选择要显示的板块和卡片，至少保留一个板块。新开启的板块默认空白起步，不会混入示例数据。'
+                : '选择要显示的板块和卡片，至少保留一个板块。'}
             </p>
           </div>
           <button

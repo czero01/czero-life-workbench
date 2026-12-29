@@ -225,6 +225,65 @@ html:has(.cabin-overlay) { overflow: hidden; }
 .cabin-intro.is-searching h2 { font-size: 23px; }
 .cabin-intro.is-searching p { margin-top: 3px; font-size: 13px; }
 
+.cabin-jarvis-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 16px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--cz-card-accent) 22%, var(--hairline));
+  background: color-mix(in srgb, var(--cz-card-accent) 6%, var(--cz-bg-surface));
+}
+.cabin-jarvis-strip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.cabin-jarvis-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--cz-text-secondary);
+}
+.cabin-jarvis-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cz-text-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+.cabin-jarvis-dot.is-live {
+  background: var(--cz-pack-sage, #359463);
+  opacity: 1;
+}
+.cabin-jarvis-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cabin-jarvis-actions .cz-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cabin-jarvis-toast {
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--cz-pack-sage, #2b7a50);
+  background: color-mix(in srgb, var(--cz-pack-sage, #359463) 10%, var(--cz-bg-surface));
+}
+.cabin-jarvis-toast.is-error {
+  color: var(--cz-accent-primary);
+  background: color-mix(in srgb, var(--cz-accent-primary) 10%, var(--cz-bg-surface));
+}
+
 .cz-cabin-card {
   min-width: 0;
   display: grid;

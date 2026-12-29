@@ -29,49 +29,49 @@ export interface FirstRunTourModalProps {
 const steps = {
   jarvis: {
     icon: Sparkles,
-    title: '和贾维斯聊聊',
-    text: '点高亮按钮，打字或用语音问一句「今天有哪些事需要我跟进？」'
+    title: '直接记录，或问问贾维斯',
+    text: '看板上的待办、灵感和进度卡都能直接点击添加与编辑；需要跨源汇总时，点这里或按 ⌘/Ctrl+K 问贾维斯。'
   },
   layout: {
     icon: LayoutDashboard,
-    title: '调整卡片位置',
-    text: '开启网格编排，拖动卡片或用箭头调整顺序。把常用的放在最前面，改动会自动保存。'
+    title: '自由编排你的看板',
+    text: '开启网格编排，拖动卡片或调整占格尺寸，把最常用的待办与灵感放到顺手位置，改动会自动保存。'
   },
   packs: {
     icon: Layers3,
-    title: '挑选你的板块',
-    text: '在这里添加或隐藏板块，也能单独选择要显示在看板上的卡片。'
+    title: '按需开启板块',
+    text: '在这里添加或隐藏板块，新板块默认空白起步，也能单独决定哪些卡片显示在首页看板上。'
   },
   desk: {
     icon: LayoutGrid,
     title: '回到工作台',
-    text: '在看板上勾选待办、查看进度。用「网格编排」调整卡片顺序。'
+    text: '直接在卡片上添加待办、随手记灵感或一键生成今日晨报，也可以用「网格编排」调整卡片顺序。'
   },
   connectors: {
     icon: Cable,
-    title: '接入常用资料',
-    text: '连接数据源后，资料会同步到本地知识库。选一种试试，也可以稍后再设置。'
+    title: '在左侧「数据源」接入资料',
+    text: '接入本地文档、邮箱或行业雷达后，资料会自动 0 额度同步到本地知识库，也可以随时跳过稍后再配。'
   },
   knowledge: {
     icon: BookOpen,
-    title: '用关键词找原文',
-    text: '搜索邮件和笔记，点开结果查看原文，或带着这段资料继续问贾维斯。'
+    title: '用关键词秒找原文',
+    text: '接入数据源后，在这里检索邮件和笔记原文，点开查看出处或带入对话深问。'
   },
   autopilot: {
     icon: Settings,
     title: '工作台设置',
-    text: '在这里设置每日晨报，检查运行环境和本机 AI 引擎，或复制 MCP 客户端配置。'
+    text: '在这里一键生成每日晨报（0 文档也能本地汇总待办与灵感）、检查运行环境和本机 AI 引擎，或复制 MCP 客户端配置。'
   },
   profile: {
     icon: CircleUserRound,
-    title: '随时回来看看',
-    text: '点头像可以定制爱好看板、打开常用板块，也能随时重看新手引导。'
+    title: '个人资料、主题与重置',
+    text: '点头像可修改称呼与主题外观、一键清空示例数据从零开始、定制爱好看板，也能随时重看新手引导。'
   }
 };
 
 const sources = [
-  ['email-imap', '邮箱'],
   ['local-docs', '本地文件'],
+  ['email-imap', '邮箱'],
   ['industry-radar', '行业雷达']
 ] as const;
 
@@ -324,13 +324,26 @@ export const FirstRunTourModal: React.FC<FirstRunTourModalProps> = ({
               {documents > 0 ? (
                 <small>已收录 {documents} 篇文档</small>
               ) : (
-                <small>载入演示数据会同时启用贾维斯板块。</small>
+                <small>推荐先从左侧「数据源」接入本地文件夹或上传文档。</small>
               )}
               <div className="cz-guide-shortcuts">
                 {!documents && (
-                  <button type="button" onClick={seed} disabled={seeding}>
-                    {seeding ? '正在载入…' : '载入 16 条演示数据'}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => launch(() => onOpenConnectorWizard('local-docs'))}
+                    >
+                      接入本地文件
+                    </button>
+                    <button
+                      type="button"
+                      className="cz-guide-demo-link"
+                      onClick={seed}
+                      disabled={seeding}
+                    >
+                      {seeding ? '正在载入…' : '或者先载入 16 条演示数据体验'}
+                    </button>
+                  </>
                 )}
                 {documents > 0 && (
                   <button type="button" onClick={() => launch(() => onTryKnowledgeSearch('报价单'))}>

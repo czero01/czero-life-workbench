@@ -1,4 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, CheckCircle2, Circle, Plug, Sparkles, X } from 'lucide-react';
+import type { ChecklistPayload, MarkdownNotePayload } from '../../../schema/molds.js';
+import type { Profile } from '../../../schema/profile.js';
+import type { ResolvedPack } from '../../../schema/workbench.js';
 import type { Studio } from './studio.js';
 
 const characters = [
@@ -61,3 +65,151 @@ export function DeskScene({ onSelect, enabled, completed }: {
     )}
   </div>;
 }
+
+export interface BeginnerQuickStartStripProps {
+  profile: Profile;
+  packs: ResolvedPack[];
+  configuredConnectorsCount: number;
+  onFocusCardInput: (packId: string, cardId: string) => void;
+  onOpenConnectors: () => void;
+  onDismiss: (payload: { completed: boolean; completedSteps: string[] }) => Promise<void>;
+}
+
+function hasRealMarkdownNoteContent(cardTitle: string, data: unknown): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const payload = data as MarkdownNotePayload;
+  const trimmed = (payload.content ?? '').trim();
+  if (!trimmed) return false;
+  const effectiveTitle = (cardTitle || payload.title || '').trim();
+  if (effectiveTitle && (trimmed === effectiveTitle || trimmed === `# ${effectiveTitle}`)) {
+    return false;
+  }
+  return true;
+}
+
+export const BeginnerQuickStartStrip: React.FC<BeginnerQuickStartStripProps> = ({
+  profile,
+  packs,
+  configuredConnectorsCount,
+  onFocusCardInput,
+  onOpenConnectors,
+  onDismiss
+}) => {
+  const [localDismissed, setLocalDismissed] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
+
+  const steps = useMemo(() => {
+    const focusCard = packs
+      .find((p) => p.manifest.id === 'core-focus')
+      ?.cards.find((c) => c.id === 'today-top3');
+    const todoCount =
+      focusCard && !focusCard.error && focusCard.data
+        ? ((focusCard.data as ChecklistPayload).groups ?? []).flatMap((g) => g.items).length
+        : 0;
+
+    const inboxCard = packs
+      .find((p) => p.manifest.id === 'core-inbox')
+      ?.cards.find((c) => c.id === 'quick-inbox');
+    const hasInboxNote = Boolean(
+      inboxCard && !inboxCard.error && hasRealMarkdownNoteContent(inboxCard.title, inboxCard.data)
+    );
+
+    const hasConnector = configuredConnectorsCount >= 1;
+
+    return [
+      {
+        id: 'first-todo',
+        label: '写下第一条今日待办',
+        done: todoCount >= 1,
+        onClick: () => onFocusCardInput('core-focus', 'today-top3')
+      },
+      {
+        id: 'first-note',
+        label: '随手记一条灵感',
+        done: hasInboxNote,
+        onClick: () => onFocusCardInput('core-inbox', 'quick-inbox')
+      },
+      {
+        id: 'first-connector',
+        label: '接入第一个数据源',
+        done: hasConnector,
+        onClick: onOpenConnectors
+      }
+    ];
+  }, [packs, configuredConnectorsCount, onFocusCardInput, onOpenConnectors]);
+
+  const completedSteps = steps.filter((s) => s.done).map((s) => s.id);
+  const doneCount = completedSteps.length;
+  const allDone = doneCount === steps.length;
+  const onboarding = profile.onboarding;
+
+  // Hide once dismissed/completed, or if user already completed all 3 steps on a non-clean-start space
+  if (
+    localDismissed ||
+    onboarding?.completed ||
+    Boolean(onboarding?.dismissedAt) ||
+    (allDone && !onboarding?.cleanStartApplied)
+  ) {
+    return null;
+  }
+
+  const handleDismiss = async () => {
+    if (dismissing) return;
+    setDismissing(true);
+    setLocalDismissed(true);
+    try {
+      await onDismiss({ completed: allDone, completedSteps });
+    } catch {
+      // Even if offline, keep collapsed for this session
+    } finally {
+      setDismissing(false);
+    }
+  };
+
+  return (
+    <section className="cz-quickstart-strip" aria-label="新手快速上手清单">
+      <div className="cz-quickstart-head">
+        <span className="cz-quickstart-badge">
+          {allDone ? <Check size={13} /> : <Sparkles size={13} />}
+          <span>{allDone ? '入门三步已完成' : '快速上手'}</span>
+        </span>
+        <span className="cz-quickstart-progress cz-mono-num">
+          {doneCount}/{steps.length}
+        </span>
+      </div>
+
+      <div className="cz-quickstart-steps">
+        {steps.map((step, index) => (
+          <button
+            key={step.id}
+            type="button"
+            className={`cz-quickstart-step${step.done ? ' is-done' : ''}`}
+            onClick={step.onClick}
+          >
+            {step.done ? (
+              <CheckCircle2 size={15} className="cz-quickstart-icon is-done" aria-hidden="true" />
+            ) : step.id === 'first-connector' ? (
+              <Plug size={14} className="cz-quickstart-icon" aria-hidden="true" />
+            ) : (
+              <Circle size={14} className="cz-quickstart-icon" aria-hidden="true" />
+            )}
+            <span>
+              {index + 1}. {step.label}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <button
+        type="button"
+        className="cz-quickstart-dismiss"
+        disabled={dismissing}
+        onClick={() => void handleDismiss()}
+        aria-label="收起新手快速上手提示"
+      >
+        <span>{allDone ? '收起' : '不再提示'}</span>
+        <X size={13} aria-hidden="true" />
+      </button>
+    </section>
+  );
+};

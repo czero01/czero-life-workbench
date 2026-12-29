@@ -185,6 +185,18 @@ html:has(.cz-guide) {
   background: #ffefe7;
   color: #ba4011;
 }
+.cz-guide-shortcuts .cz-guide-demo-link {
+  background: transparent;
+  color: #7b7c75;
+  font-size: 12px;
+  padding-inline: 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cz-guide-shortcuts .cz-guide-demo-link:hover {
+  background: transparent;
+  color: #41423c;
+}
 .cz-guide-footer {
   margin-top: 18px;
 }

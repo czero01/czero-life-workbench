@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen, Cable, ChevronDown, CircleHelp, Command, LayoutGrid, Layers3, Moon,
-  Palette, QrCode, Settings, Smartphone, Sparkles, Sun
+  BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, LayoutGrid, Layers3,
+  Monitor, Moon, Palette, QrCode, RotateCcw, Settings, ShieldCheck, Smartphone,
+  Sparkles, Sun, UserRoundPen, X
 } from 'lucide-react';
+import type { ColorMode } from '../../../schema/layout.js';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { Profile } from '../../../schema/profile.js';
-import type { ResolvedPack } from '../../../schema/workbench.js';
+import type { ResolvedPack, ResolvedTheme } from '../../../schema/workbench.js';
+import type { SpaceResetOptions, SpaceResetResponse } from '../hooks/useWorkbench.js';
 import type { CabinId } from '../types/v2.js';
 import { DeskScene } from './DeskScene.js';
 import { WorkbenchSidebar } from './WorkbenchSidebar.js';
@@ -28,20 +31,23 @@ export interface TopBarProps {
   onOpenJarvisChat?: () => void;
   onOpenLanQr: () => void;
   onOpenPackManager: () => void;
+  onOpenProfileAppearance?: () => void;
+  onOpenCleanStart?: () => void;
 }
 
 const tabs = [
-  { id: 'desk', label: '工作台', icon: LayoutGrid },
-  { id: 'knowledge', label: '知识库', icon: BookOpen },
-  { id: 'connectors', label: '连接器', icon: Cable },
-  { id: 'autopilot', label: '设置', icon: Settings }
+  { id: 'desk', label: '工作台', ariaLabel: '工作台', title: '工作台', icon: LayoutGrid },
+  { id: 'knowledge', label: '知识库', ariaLabel: '知识库', title: '知识库', icon: BookOpen },
+  { id: 'connectors', label: '数据源', ariaLabel: '连接器', title: '数据源（连接器）', icon: Cable },
+  { id: 'autopilot', label: '设置', ariaLabel: '设置', title: '设置', icon: Settings }
 ] as const;
 
 export const TopBar: React.FC<TopBarProps> = ({
   profile, mobile = false, isDemoFallback, liveConnected, packs = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, attachedCount,
   onChangeCabin, onSelectPack, onOpenHobbyStudio, onOpenFirstRunTour,
-  onOpenJarvisChat, onOpenLanQr, onOpenPackManager
+  onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
+  onOpenProfileAppearance, onOpenCleanStart
 }) => {
   const [now, setNow] = useState(() => new Date());
   const [menu, setMenu] = useState(false);
@@ -70,9 +76,21 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const hour = now.getHours();
   const night = hour < 6 || hour >= 18;
-  const [salutation, ...rest] = profile.greeting.split(/\s*·\s*/);
+  const rawGreeting = (profile.greeting ?? '').trim();
+  const [rawSalutation, ...rest] = rawGreeting ? rawGreeting.split(/\s*·\s*/) : [''];
   const period = hour < 6 ? '夜深了' : hour < 11 ? '早安' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
-  const greeting = salutation.replace(/^(早安|早上好|上午好|中午好|下午好|晚上好|晚安)(?=，)/,period);
+  const baseSalutation = rawSalutation.trim() || `${period}，${profile.nickname || '朋友'}`;
+  const greeting = baseSalutation.replace(/^(早安|早上好|上午好|中午好|下午好|晚上好|晚安)(?=，)/, period);
+  const restSubtitle = rest.map((s) => s.trim()).filter(Boolean).join(' · ');
+  const insightCandidate = (profile.todayInsight ?? '').trim();
+  const bioCandidate = (profile.bio ?? '').trim();
+  const heroSubtitle =
+    restSubtitle ||
+    (insightCandidate && insightCandidate !== greeting ? insightCandidate : '') ||
+    (bioCandidate && bioCandidate !== greeting ? bioCandidate : '') ||
+    '直接在下方卡片记录待办与灵感，或在左侧接入数据源';
+  const isLongGreeting = Array.from(greeting).length > 9;
+
   const enabledPacks = useMemo(() => {
     const byId = new Map(packs.map(pack => [pack.manifest.id, pack]));
     return enabledPackIds.flatMap(id => byId.get(id) ?? []);
@@ -111,12 +129,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         event.currentTarget.querySelectorAll('button')[index].focus();
         onChangeCabin?.(tabs[index].id);
       }}>
-      {tabs.map(({ id, label, icon: Icon }) => {
+      {tabs.map(({ id, label, ariaLabel, title, icon: Icon }) => {
         const count = id === 'knowledge' ? kbDocCount : id === 'connectors' ? connectorsConfiguredCount : undefined;
-        const detail = count === undefined ? undefined : id === 'knowledge' ? count + ' 篇文档' : '已配置 ' + count + ' 个连接器';
+        const detail = count === undefined ? undefined : id === 'knowledge' ? count + ' 篇文档' : '已接入 ' + count + ' 个数据源';
         return (
           <button key={id} data-tour={id} type="button" role="tab" aria-selected={activeCabin === id}
-            tabIndex={activeCabin === id ? 0 : -1} aria-label={label} aria-description={detail}
+            tabIndex={activeCabin === id ? 0 : -1} aria-label={ariaLabel} title={title} aria-description={detail}
             data-hint={label} data-detail={detail} onClick={event => onChangeCabin?.(id, event.currentTarget)}>
             <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
             {!mobile && count !== undefined && <small key={count}>{count}</small>}
@@ -147,10 +165,18 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
         {menu && <div className="menu-sheet" onClick={() => setMenu(false)}>
           <strong>{profile.nickname}</strong>
-          {profile.todayInsight && <p>{profile.todayInsight}</p>}
+          {(profile.bio || profile.todayInsight) && <p>{profile.bio || profile.todayInsight}</p>}
+          {onOpenProfileAppearance && (
+            <button type="button" onClick={onOpenProfileAppearance}><UserRoundPen />个人资料与主题外观</button>
+          )}
           <button type="button" onClick={onOpenPackManager}><Layers3 />板块管理</button>
           <button type="button" onClick={onOpenHobbyStudio}><Palette />定制爱好看板</button>
           <button type="button" onClick={onOpenFirstRunTour}><CircleHelp />新手引导</button>
+          {onOpenCleanStart && (
+            <button type="button" className="menu-reset-btn" onClick={onOpenCleanStart}>
+              <RotateCcw />清空示例数据 · 从零开始
+            </button>
+          )}
           {enabledPacks.length > 0 && <div className="menu-packs">
             {enabledPacks.map(p => <button type="button" key={p.manifest.id} onClick={event => onSelectPack?.(p.manifest.id, undefined, event.currentTarget)}>
               <i style={{ background: 'var(--cz-pack-' + (p.accentOverride ?? p.manifest.accentToken) + ')' }} />
@@ -173,7 +199,20 @@ export const TopBar: React.FC<TopBarProps> = ({
         {navigation}
       </WorkbenchSidebar>
     )}
-    {isDemoFallback && <div className="cz-demo-banner" role="status">当前正在预览内置示例空间 my-space.example</div>}
+    {isDemoFallback && (
+      <div className="cz-demo-banner cz-demo-banner-row" role="status">
+        <span>当前正在预览内置示例空间 my-space.example</span>
+        {onOpenCleanStart && (
+          <button
+            type="button"
+            className="cz-btn cz-btn-compact is-primary"
+            onClick={onOpenCleanStart}
+          >
+            清空示例数据 · 从零开始
+          </button>
+        )}
+      </div>
+    )}
     {activeCabin==='desk' && <section className="desk-hero" aria-label="今日概览">
       <div className="hero-copy">
         <div className="hero-date">
@@ -181,13 +220,432 @@ export const TopBar: React.FC<TopBarProps> = ({
           <time>{now.toLocaleDateString('zh-CN',{month:'long',day:'numeric'})} {now.toLocaleDateString('zh-CN',{weekday:'long'})}</time>
           <i /> <time>{now.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})}</time>
         </div>
-        <h1>{greeting}<svg className="rays" viewBox="0 0 36 36" aria-hidden="true">
-          <path d="M5 14 9 3M13 20 26 10M17 29 31 27" fill="none" stroke="currentColor" strokeWidth="4.5" strokeLinecap="round"/>
-        </svg></h1>
-        <p>{rest.join(' · ') || profile.todayInsight || '今天想完成什么？'}</p>
+        <h1 className={isLongGreeting ? 'is-long-greeting' : undefined}>
+          {greeting}
+          <svg className="rays" viewBox="0 0 36 36" aria-hidden="true">
+            <path d="M5 14 9 3M13 20 26 10M17 29 31 27" fill="none" stroke="currentColor" strokeWidth="4.5" strokeLinecap="round"/>
+          </svg>
+        </h1>
+        <p>{heroSubtitle}</p>
         {!mobile && chat}
       </div>
       <DeskScene enabled={enabledPackIds} onSelect={(id, source) => onSelectPack?.(id, undefined, source)} completed={done} />
     </section>}
   </>;
+};
+
+/* =========================================================
+   Profile & Appearance Quick Modal (Decoupled from Pack Layout)
+   ========================================================= */
+export interface ProfileAppearanceModalProps {
+  open: boolean;
+  profile: Profile;
+  themes: ResolvedTheme[];
+  activeTheme: string;
+  colorMode: ColorMode;
+  onClose: () => void;
+  onSaveProfile: (patch: { nickname?: string; greeting?: string; bio?: string }) => Promise<void>;
+  onChangeTheme: (patch: { activeTheme?: string; colorMode?: ColorMode }) => Promise<void>;
+}
+
+const COLOR_MODES: Array<{ value: ColorMode; label: string; icon: React.ComponentType<{ size?: number }> }> = [
+  { value: 'light', label: '浅色', icon: Sun },
+  { value: 'dark', label: '深色', icon: Moon },
+  { value: 'system', label: '跟随系统', icon: Monitor }
+];
+
+export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
+  open,
+  profile,
+  themes,
+  activeTheme,
+  colorMode,
+  onClose,
+  onSaveProfile,
+  onChangeTheme
+}) => {
+  const [nickname, setNickname] = useState(profile.nickname);
+  const [greeting, setGreeting] = useState(profile.greeting ?? '');
+  const [bio, setBio] = useState(profile.bio ?? '');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingTheme, setSavingTheme] = useState(false);
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setNickname(profile.nickname);
+    setGreeting(profile.greeting ?? '');
+    setBio(profile.bio ?? '');
+    setNotice(null);
+  }, [open, profile.nickname, profile.greeting, profile.bio]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingProfile && !savingTheme) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, savingProfile, savingTheme, onClose]);
+
+  if (!open) return null;
+
+  const selectedThemeObj = themes.find((t) => t.manifest.id === activeTheme) ?? themes[0];
+  const themeHasDistinctDark = Boolean(
+    selectedThemeObj &&
+      selectedThemeObj.manifest.dimensions.palette.light.bgCanvas !==
+        selectedThemeObj.manifest.dimensions.palette.dark.bgCanvas
+  );
+
+  const handleSubmitProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedNick = nickname.trim();
+    if (!trimmedNick || savingProfile) return;
+    setSavingProfile(true);
+    setNotice(null);
+    try {
+      await onSaveProfile({
+        nickname: trimmedNick.slice(0, 40),
+        greeting: greeting.trim().slice(0, 120),
+        bio: bio.trim().slice(0, 300)
+      });
+      setNotice({ kind: 'ok', text: '个人资料已保存（不影响已开启的板块）' });
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : '保存失败' });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleThemePick = async (patch: { activeTheme?: string; colorMode?: ColorMode }) => {
+    if (savingTheme) return;
+    setSavingTheme(true);
+    setNotice(null);
+    try {
+      await onChangeTheme(patch);
+      setNotice({ kind: 'ok', text: '主题外观设置已更新' });
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : '切换主题失败' });
+    } finally {
+      setSavingTheme(false);
+    }
+  };
+
+  return (
+    <div
+      className="cz-backdrop is-center rail-popup"
+      role="dialog"
+      aria-modal="true"
+      aria-label="个人资料与主题外观"
+      onClick={() => {
+        if (!savingProfile && !savingTheme) onClose();
+      }}
+    >
+      <div className="cz-modal cz-shell-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="cz-panel-header">
+          <div className="cz-cabin-header-main">
+            <div className="cz-section-mini-label">PROFILE & APPEARANCE</div>
+            <h2 className="cz-cabin-title">个人资料与主题外观</h2>
+            <p className="bento-card-subtitle">
+              独立修改称呼、问候语、简介与外观，不会覆盖或重置已开启的板块。
+            </p>
+          </div>
+          <button
+            type="button"
+            className="cz-btn cz-close-btn"
+            aria-label="关闭个人资料与主题外观"
+            disabled={savingProfile || savingTheme}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="cz-panel-body cz-shell-modal-body">
+          {notice && (
+            <div
+              className={`cz-shell-notice${notice.kind === 'error' ? ' is-error' : ''}`}
+              role="status"
+            >
+              {notice.text}
+            </div>
+          )}
+
+          <form className="cz-shell-form" onSubmit={(e) => void handleSubmitProfile(e)}>
+            <div className="cz-shell-field">
+              <label htmlFor="cz-profile-nickname">称呼</label>
+              <input
+                id="cz-profile-nickname"
+                type="text"
+                className="cz-mold-input"
+                value={nickname}
+                maxLength={40}
+                required
+                placeholder="输入你的称呼"
+                onChange={(e) => setNickname(e.target.value)}
+              />
+            </div>
+
+            <div className="cz-shell-field">
+              <label htmlFor="cz-profile-greeting">首页问候语</label>
+              <input
+                id="cz-profile-greeting"
+                type="text"
+                className="cz-mold-input"
+                value={greeting}
+                maxLength={120}
+                placeholder="如：早安，小林 · 今天专注最重要的一件事（用 · 分隔副标题）"
+                onChange={(e) => setGreeting(e.target.value)}
+              />
+            </div>
+
+            <div className="cz-shell-field">
+              <label htmlFor="cz-profile-bio">个人简介</label>
+              <textarea
+                id="cz-profile-bio"
+                className="cz-mold-textarea cz-shell-textarea"
+                rows={2}
+                value={bio}
+                maxLength={300}
+                placeholder="一句话记录你目前关注的节奏或目标（可选）"
+                onChange={(e) => setBio(e.target.value)}
+              />
+            </div>
+
+            <div className="cz-shell-form-foot">
+              <button
+                type="submit"
+                className="cz-btn is-primary"
+                disabled={savingProfile || !nickname.trim()}
+              >
+                {savingProfile ? '保存中…' : '保存个人资料'}
+              </button>
+            </div>
+          </form>
+
+          <section className="cz-shell-section" aria-label="视觉主题与明暗模式">
+            <h3 className="cz-shell-section-title">视觉主题</h3>
+            <div className="cz-theme-cards-grid">
+              {themes.map((t) => {
+                const isSelected = t.manifest.id === activeTheme;
+                const palette = t.manifest.dimensions.palette.light;
+                return (
+                  <button
+                    key={t.manifest.id}
+                    type="button"
+                    className={`cz-theme-card${isSelected ? ' is-selected' : ''}`}
+                    aria-pressed={isSelected}
+                    disabled={savingTheme}
+                    onClick={() => void handleThemePick({ activeTheme: t.manifest.id })}
+                  >
+                    <div className="cz-theme-swatches" aria-hidden="true">
+                      <span style={{ background: palette.bgCanvas }} />
+                      <span style={{ background: palette.bgSurface }} />
+                      <span style={{ background: palette.accentPrimary }} />
+                    </div>
+                    <div className="cz-theme-meta">
+                      <strong>{t.manifest.name}</strong>
+                      <span>{t.manifest.description}</span>
+                    </div>
+                    {isSelected && <Check size={16} className="cz-theme-check" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="cz-colormode-row">
+              <span className="cz-shell-field-label">明暗模式</span>
+              <div className="cz-colormode-group" role="group" aria-label="选择明暗模式">
+                {COLOR_MODES.map(({ value, label, icon: Icon }) => {
+                  const active = colorMode === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      className={`cz-colormode-btn${active ? ' is-active' : ''}`}
+                      aria-pressed={active}
+                      disabled={savingTheme}
+                      onClick={() => void handleThemePick({ colorMode: value })}
+                    >
+                      <Icon size={14} />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {!themeHasDistinctDark && (
+                <p className="cz-shell-hint">
+                  当前内置主题为暖白浅色风格；将支持深色模式的扩展主题放入 <code>themes/installed/</code> 后即可完整切换。
+                </p>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* =========================================================
+   Clean-Start Confirm Modal (Safe Backup + Zero-Data Reset)
+   ========================================================= */
+export interface CleanStartModalProps {
+  open: boolean;
+  profile: Profile;
+  onClose: () => void;
+  onResetSpace: (opts?: SpaceResetOptions) => Promise<SpaceResetResponse>;
+}
+
+export const CleanStartModal: React.FC<CleanStartModalProps> = ({
+  open,
+  profile,
+  onClose,
+  onResetSpace
+}) => {
+  const [nickname, setNickname] = useState('');
+  const [clearKb, setClearKb] = useState(true);
+  const [clearChatSessions, setClearChatSessions] = useState(true);
+  const [resetting, setResetting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setNickname(profile.nickname === '阿泽' ? '' : profile.nickname);
+    setClearKb(true);
+    setClearChatSessions(true);
+    setErrorMsg(null);
+  }, [open, profile.nickname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !resetting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, resetting, onClose]);
+
+  if (!open) return null;
+
+  const handleConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (resetting) return;
+    setResetting(true);
+    setErrorMsg(null);
+    try {
+      await onResetSpace({
+        mode: 'clean-start',
+        clearKb,
+        clearChatSessions,
+        ...(nickname.trim() ? { nickname: nickname.trim().slice(0, 40) } : {})
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '清空失败，请稍后重试');
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  return (
+    <div
+      className="cz-backdrop is-center rail-popup"
+      role="dialog"
+      aria-modal="true"
+      aria-label="清空示例数据并从零开始"
+      onClick={() => {
+        if (!resetting) onClose();
+      }}
+    >
+      <div className="cz-modal cz-shell-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="cz-panel-header">
+          <div className="cz-cabin-header-main">
+            <div className="cz-section-mini-label">CLEAN START · 安全重置</div>
+            <h2 className="cz-cabin-title">清空示例数据 · 从零开始</h2>
+          </div>
+          <button
+            type="button"
+            className="cz-btn cz-close-btn"
+            aria-label="关闭清空示例数据窗口"
+            disabled={resetting}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <form className="cz-panel-body cz-shell-modal-body" onSubmit={(e) => void handleConfirm(e)}>
+          <div className="cz-cleanstart-safety">
+            <ShieldCheck size={18} aria-hidden="true" />
+            <div>
+              <strong>操作前自动安全备份</strong>
+              <p>
+                将自动备份当前空间到 <code>my-space/.backups/</code>，保留已配置的密钥与数据源凭证，清空示例数据与演示文档，让你从干净的 3 个核心空白板块重新开始。
+              </p>
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div className="cz-shell-notice is-error" role="alert">
+              {errorMsg}
+            </div>
+          )}
+
+          <div className="cz-shell-field">
+            <label htmlFor="cz-cleanstart-nickname">你的称呼（可选）</label>
+            <input
+              id="cz-cleanstart-nickname"
+              type="text"
+              className="cz-mold-input"
+              value={nickname}
+              maxLength={40}
+              placeholder="输入你的称呼，留空默认「朋友」"
+              onChange={(e) => setNickname(e.target.value)}
+            />
+          </div>
+
+          <div className="cz-cleanstart-checks">
+            <label className="cz-shell-checkbox">
+              <input
+                type="checkbox"
+                checked={clearKb}
+                onChange={(e) => setClearKb(e.target.checked)}
+              />
+              <span>同时清空演示知识库文档</span>
+            </label>
+            <label className="cz-shell-checkbox">
+              <input
+                type="checkbox"
+                checked={clearChatSessions}
+                onChange={(e) => setClearChatSessions(e.target.checked)}
+              />
+              <span>同时清空历史对话</span>
+            </label>
+          </div>
+
+          <div className="cz-shell-modal-actions">
+            <button
+              type="button"
+              className="cz-btn"
+              disabled={resetting}
+              onClick={onClose}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="cz-btn is-primary"
+              disabled={resetting}
+            >
+              {resetting ? '正在备份并清理…' : '确认备份并从零开始'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
 };

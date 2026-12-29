@@ -5,10 +5,15 @@ import { PackMark } from './PackMark.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight, CalendarDays, ChartNoAxesCombined, ChartPie, Check, ChevronDown,
-  CookingPot, GalleryHorizontalEnd, LayoutGrid, ListChecks, NotebookPen, Search,
-  SearchX, Timer, X
+  CookingPot, GalleryHorizontalEnd, LayoutGrid, ListChecks, Loader2, NotebookPen,
+  Plug, Search, SearchX, Sparkles, Timer, X
 } from 'lucide-react';
-import { MoldRenderer, type MoldToggleHandler } from '../../../molds/index.js';
+import {
+  MoldRenderer,
+  type MoldActionContext,
+  type MoldMutationHandler,
+  type MoldToggleHandler
+} from '../../../molds/index.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import '../styles/cabin-drawer.css';
 
@@ -20,6 +25,9 @@ export interface DeepCabinDrawerProps {
   onClose: () => void;
   onSwitchPack: (packId: string) => void;
   onToggleItem: MoldToggleHandler;
+  onMutateCard?: MoldMutationHandler;
+  actionContext?: MoldActionContext;
+  onTriggerBriefing?: (mode?: 'auto' | 'local') => Promise<string | void>;
 }
 
 const cardIcons = {
@@ -51,10 +59,18 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   origin,
   onClose: dismiss,
   onSwitchPack,
-  onToggleItem
+  onToggleItem,
+  onMutateCard,
+  actionContext,
+  onTriggerBriefing
 }) => {
   const [keyword, setKeyword] = useState('');
   const [choosing, setChoosing] = useState(false);
+  const [briefingBusy, setBriefingBusy] = useState(false);
+  const [briefingNotice, setBriefingNotice] = useState<{
+    kind: 'ok' | 'error';
+    text: string;
+  } | null>(null);
   const drawer = useRef<HTMLElement>(null);
   const switcher = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -82,7 +98,58 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   useEffect(() => {
     setKeyword('');
     setChoosing(false);
+    setBriefingNotice(null);
   }, [pack?.manifest.id]);
+
+  const handleRunBriefing = async (mode: 'auto' | 'local' = 'auto') => {
+    const runner = onTriggerBriefing ?? actionContext?.onTriggerBriefing;
+    if (!runner || briefingBusy) return;
+    setBriefingBusy(true);
+    setBriefingNotice(null);
+    try {
+      const summary = await runner(mode);
+      setBriefingNotice({
+        kind: 'ok',
+        text: typeof summary === 'string' && summary.trim()
+          ? summary.trim()
+          : '今日晨报已生成并写入卡片'
+      });
+    } catch (err) {
+      setBriefingNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : '生成晨报失败，请稍后重试'
+      });
+    } finally {
+      setBriefingBusy(false);
+    }
+  };
+
+  const drawerActionContext = useMemo<MoldActionContext | undefined>(() => {
+    if (!actionContext && !onTriggerBriefing) return undefined;
+    return {
+      ...actionContext,
+      onNavigateTab: actionContext?.onNavigateTab
+        ? (tab, opts) => {
+            dismiss();
+            if (opts !== undefined) actionContext.onNavigateTab?.(tab, opts);
+            else actionContext.onNavigateTab?.(tab);
+          }
+        : undefined,
+      onTriggerBriefing:
+        onTriggerBriefing || actionContext?.onTriggerBriefing
+          ? async (mode) => {
+              await handleRunBriefing(mode ?? 'auto');
+            }
+          : undefined,
+      connectorSummary: actionContext?.connectorSummary
+        ? {
+            ...actionContext.connectorSummary,
+            briefingBusy:
+              briefingBusy || Boolean(actionContext.connectorSummary.briefingBusy)
+          }
+        : undefined
+    };
+  }, [actionContext, briefingBusy, dismiss, onTriggerBriefing]);
 
   useEffect(() => {
     if (content.current) content.current.scrollTop = 0;
@@ -103,8 +170,21 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
       const panel = drawer.current;
       if (!panel || event.isComposing || event.defaultPrevented) return;
       if (event.target instanceof Element && !panel.contains(event.target) && event.target !== document.body) return;
+      const activeEl = event.target instanceof HTMLElement ? event.target : null;
+      const inInlineInput = Boolean(
+        activeEl &&
+          activeEl !== search.current &&
+          (activeEl.tagName === 'INPUT' ||
+            activeEl.tagName === 'TEXTAREA' ||
+            activeEl.tagName === 'SELECT' ||
+            activeEl.isContentEditable)
+      );
       if (event.key === 'Escape') {
         event.preventDefault();
+        if (inInlineInput && activeEl) {
+          activeEl.blur();
+          return;
+        }
         if (choosing) {
           setChoosing(false);
           trigger.current?.focus();
@@ -114,12 +194,18 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
         } else {
           onClose();
         }
-      } else if (event.key === '/' && !event.metaKey && !event.ctrlKey && event.target !== search.current) {
+      } else if (
+        event.key === '/' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !inInlineInput &&
+        event.target !== search.current
+      ) {
         event.preventDefault();
         search.current?.focus();
       } else if (event.key === 'Tab') {
         const controls = panel.querySelectorAll<HTMLElement>(
-          'button:enabled, input:enabled, a[href], [tabindex="0"]'
+          'button:enabled, input:enabled, textarea:enabled, select:enabled, a[href], [tabindex="0"]'
         );
         const first = controls[0];
         const last = controls[controls.length - 1];
@@ -259,6 +345,69 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             )}
           </div>
 
+          {!query && pack.manifest.id === 'core-jarvis' && (
+            <div className="cabin-jarvis-strip" role="region" aria-label="贾维斯情报舱快捷操作">
+              <div className="cabin-jarvis-strip-row">
+                <div className="cabin-jarvis-status">
+                  <span
+                    className={`cabin-jarvis-dot${
+                      (drawerActionContext?.connectorSummary?.configuredCount ?? 0) > 0
+                        ? ' is-live'
+                        : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    已接入{' '}
+                    <strong className="cz-mono-num">
+                      {drawerActionContext?.connectorSummary?.configuredCount ?? 0}
+                    </strong>{' '}
+                    个数据源 · 已同步{' '}
+                    <strong className="cz-mono-num">
+                      {drawerActionContext?.connectorSummary?.totalDocs ?? 0}
+                    </strong>{' '}
+                    篇文档
+                  </span>
+                </div>
+                <div className="cabin-jarvis-actions">
+                  {drawerActionContext?.onNavigateTab && (
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact"
+                      onClick={() => drawerActionContext.onNavigateTab?.('connectors')}
+                    >
+                      <Plug size={14} />
+                      <span>配置数据源</span>
+                    </button>
+                  )}
+                  {(onTriggerBriefing || actionContext?.onTriggerBriefing) && (
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact is-primary"
+                      disabled={briefingBusy}
+                      onClick={() => void handleRunBriefing('auto')}
+                    >
+                      {briefingBusy ? (
+                        <Loader2 size={14} className="cz-spin" />
+                      ) : (
+                        <Sparkles size={14} />
+                      )}
+                      <span>{briefingBusy ? '正在生成晨报…' : '立即生成晨报'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+              {briefingNotice && (
+                <div
+                  className={`cabin-jarvis-toast${briefingNotice.kind === 'error' ? ' is-error' : ''}`}
+                  role="status"
+                >
+                  {briefingNotice.text}
+                </div>
+              )}
+            </div>
+          )}
+
           {filteredCards.length === 0 && (
             <div className="cabin-empty">
               <SearchX size={28} />
@@ -287,6 +436,8 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                     card={card}
                     compact={false}
                     onToggleItem={onToggleItem}
+                    onMutateCard={onMutateCard}
+                    actionContext={drawerActionContext}
                   />
                 </section>
               );

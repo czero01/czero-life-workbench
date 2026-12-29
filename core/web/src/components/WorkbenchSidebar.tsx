@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check, ChevronDown, Layers3, ListChecks, PanelLeftClose, PanelLeftOpen, Plus, Waves
+  Check, ChevronDown, Layers3, ListChecks, PanelLeftClose, PanelLeftOpen, Plus, SlidersHorizontal, Waves
 } from 'lucide-react';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
@@ -179,10 +179,13 @@ export function WorkbenchSidebar({ brand, children, tools, packs, onSelectPack, 
           <section className="rail-progress" aria-label="清单进度">
             <div className="rail-label" inert={collapsed} aria-hidden={collapsed}>
               {choosing ? `选择清单 · ${visible.length}/${maxPins}` : '清单进度'}
-              {lists.length > 1 && <button type="button" ref={picker} aria-expanded={choosing}
-                aria-label={choosing ? '完成清单选择' : '选择侧栏清单'} title={choosing ? '完成' : '选择侧栏清单'}
+              {lists.length > 1 && <button type="button" ref={picker}
+                className={`rail-filter-btn${choosing ? ' is-active' : ''}`}
+                aria-expanded={choosing}
+                aria-label={choosing ? '完成清单选择' : '选择侧栏清单'}
+                title={choosing ? '完成筛选' : '筛选侧栏显示的清单进度'}
                 onClick={() => setEditing(!choosing)}>
-                {choosing ? <Check size={16} /> : <Plus size={16} />}
+                {choosing ? <><Check size={14} /><span>完成</span></> : <><SlidersHorizontal size={13} /><span>筛选</span></>}
               </button>}
             </div>
             {choosing ? <div className="rail-picker">

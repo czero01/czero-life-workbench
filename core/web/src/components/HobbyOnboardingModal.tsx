@@ -18,6 +18,7 @@ import {
 export interface HobbyOnboardingModalProps {
   open: boolean;
   isFirstVisit?: boolean;
+  isCleanStart?: boolean;
   profile: Profile;
   enabledPacks: string[];
   allPacks: ResolvedPack[];
@@ -34,12 +35,13 @@ interface DraftCustomHobby {
   name: string;
   icon: string;
   accent: AccentToken;
-  blueprint: CustomPackCreatePayload;
+  packId: string;
 }
 
 export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
   open,
   isFirstVisit = false,
+  isCleanStart = false,
   profile,
   enabledPacks,
   allPacks,
@@ -53,14 +55,30 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
   const [customHobbies, setCustomHobbies] = useState<DraftCustomHobby[]>([]);
   const [customNameInput, setCustomNameInput] = useState('');
   const [customIcon, setCustomIcon] = useState('✨');
-  const [nickname, setNickname] = useState(profile.nickname);
+  const [includeStarterExamples, setIncludeStarterExamples] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const knownModalPackIds = useMemo(
+    () =>
+      new Set([
+        ...CORE_RHYTHM_OPTIONS.map((c) => c.packId),
+        ...OFFICIAL_HOBBY_OPTIONS.map((h) => h.packId),
+        ...NICHE_HOBBY_OPTIONS.map((h) => h.packId)
+      ]),
+    []
+  );
+
+  // Preserve any other enabled custom/installed packs so saving hobbies never wipes them
+  const preservedExternalPackIds = useMemo(
+    () => enabledPacks.filter((id) => !knownModalPackIds.has(id)),
+    [enabledPacks, knownModalPackIds]
+  );
 
   useEffect(() => {
     if (!open) return;
     setErrorMsg(null);
-    setNickname(profile.nickname);
+    setIncludeStarterExamples(false);
 
     const enabledSet = new Set(enabledPacks);
     const activeCore = CORE_RHYTHM_OPTIONS.map((c) => c.packId).filter((id) =>
@@ -71,9 +89,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
     const activeOfficial = OFFICIAL_HOBBY_OPTIONS.map((h) => h.packId).filter((id) =>
       enabledSet.has(id)
     );
-    setSelectedOfficialIds(
-      activeOfficial.length > 0 ? activeOfficial : ['pack-fitness', 'pack-chef', 'pack-learning']
-    );
+    setSelectedOfficialIds(activeOfficial);
 
     const activeNiche = NICHE_HOBBY_OPTIONS.map((h) => h.packId).filter((id) =>
       enabledSet.has(id)
@@ -81,7 +97,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
     setSelectedNicheIds(activeNiche);
     setCustomHobbies([]);
     setCustomNameInput('');
-  }, [open, profile.nickname, enabledPacks]);
+  }, [open, enabledPacks]);
 
   useEffect(() => {
     if (!open) return;
@@ -110,15 +126,15 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
     const trimmed = customNameInput.trim();
     if (!trimmed) return;
     const accent = CUSTOM_ACCENTS[customHobbies.length % CUSTOM_ACCENTS.length];
-    const blueprint = buildUserCustomHobbyBlueprint(trimmed, customIcon, accent);
+    const previewBlueprint = buildUserCustomHobbyBlueprint(trimmed, customIcon, accent);
     setCustomHobbies((prev) => [
       ...prev,
       {
-        tempId: `${blueprint.id}-${Date.now()}`,
+        tempId: `${previewBlueprint.id}-${Date.now()}`,
         name: trimmed,
         icon: customIcon,
         accent,
-        blueprint
+        packId: previewBlueprint.id
       }
     ]);
     setCustomNameInput('');
@@ -126,11 +142,12 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
 
   const totalSelectedHobbies =
     selectedOfficialIds.length + selectedNicheIds.length + customHobbies.length;
-  const totalSelectedPacks = selectedCoreIds.length + totalSelectedHobbies;
+  const totalSelectedPacks =
+    selectedCoreIds.length + totalSelectedHobbies + preservedExternalPackIds.length;
 
   const estimatedCards = useMemo(() => {
     let count = 0;
-    for (const packId of [...selectedCoreIds, ...selectedOfficialIds]) {
+    for (const packId of [...selectedCoreIds, ...selectedOfficialIds, ...preservedExternalPackIds]) {
       const existing = existingPackMap.get(packId);
       if (existing) {
         const featured = existing.cards.filter((c) => c.homeFeatured).length;
@@ -141,7 +158,14 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
     }
     count += selectedNicheIds.length + customHobbies.length;
     return count;
-  }, [selectedCoreIds, selectedOfficialIds, selectedNicheIds, customHobbies, existingPackMap]);
+  }, [
+    selectedCoreIds,
+    selectedOfficialIds,
+    preservedExternalPackIds,
+    selectedNicheIds,
+    customHobbies,
+    existingPackMap
+  ]);
 
   if (!open) return null;
 
@@ -152,13 +176,14 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
 
     try {
       const newlyCreatedPacks: CustomPackCreatePayload[] = [];
+      const blueprintOpts = { includeStarterExamples };
 
       // 1. Ensure selected niche hobby packs exist on disk
       for (const nichePackId of selectedNicheIds) {
         if (!existingPackMap.has(nichePackId)) {
           const preset = NICHE_HOBBY_OPTIONS.find((h) => h.packId === nichePackId);
           if (preset?.customBlueprint) {
-            const payload = preset.customBlueprint();
+            const payload = preset.customBlueprint(blueprintOpts);
             await onCreateCustomPack(payload);
             newlyCreatedPacks.push(payload);
           }
@@ -167,19 +192,26 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
 
       // 2. Create user-typed custom hobbies
       for (const custom of customHobbies) {
-        if (!existingPackMap.has(custom.blueprint.id)) {
-          await onCreateCustomPack(custom.blueprint);
-          newlyCreatedPacks.push(custom.blueprint);
+        if (!existingPackMap.has(custom.packId)) {
+          const payload = buildUserCustomHobbyBlueprint(
+            custom.name,
+            custom.icon,
+            custom.accent,
+            blueprintOpts
+          );
+          await onCreateCustomPack(payload);
+          newlyCreatedPacks.push(payload);
         }
       }
 
-      // 3. Build curated enabledPacks & ordered bentoCards grid placements
+      // 3. Build merged enabledPacks & ordered bentoCards grid placements
       const nextEnabledPacks = Array.from(
         new Set([
           ...selectedCoreIds,
+          ...preservedExternalPackIds,
           ...selectedOfficialIds,
           ...selectedNicheIds,
-          ...customHobbies.map((c) => c.blueprint.id)
+          ...customHobbies.map((c) => c.packId)
         ])
       );
 
@@ -233,19 +265,16 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
         ])
       ).slice(0, 8);
 
-      const cleanNickname = nickname.trim() || profile.nickname || '生活家';
       const hasPets = selectedOfficialIds.includes('pack-pet');
+      const existingHasPets = Boolean(profile.crossPackConstraints?.hasPets);
 
       await onApplyLayout({
         enabledPacks: nextEnabledPacks,
         bentoCards: nextBentoCards,
+        ...(!includeStarterExamples && isCleanStart ? { seedMode: 'empty' as const } : {}),
         profilePatch: {
-          nickname: cleanNickname,
-          ...(cleanNickname !== profile.nickname
-            ? { greeting: `早安，${cleanNickname} · 今天也把热爱留给生活` }
-            : {}),
           lifeTags: nextLifeTags,
-          crossPackConstraints: { hasPets }
+          crossPackConstraints: { hasPets: hasPets || existingHasPets }
         }
       });
 
@@ -346,7 +375,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
           <section className="cz-hobby-section">
             <div className="cz-hobby-section-head">
               <h3>小众兴趣器物</h3>
-              <span className="cz-muted-text">选中即刻自动生成专属看板与初始数据，写入私有空间</span>
+              <span className="cz-muted-text">选中即刻自动生成专属空白看板，写入你的私有空间，打开即可直接填写</span>
             </div>
             <div className="cz-hobby-grid">
               {NICHE_HOBBY_OPTIONS.map((hobby) => {
@@ -451,7 +480,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
             </div>
           </section>
 
-          {/* Section 3: Core Rhythm + Nickname */}
+          {/* Section 3: Core Rhythm + Starter Seed Option */}
           <section className="cz-hobby-section cz-hobby-meta-grid">
             <div className="cz-hobby-meta-box">
               <div className="cz-section-mini-label">基础节奏底座</div>
@@ -475,19 +504,15 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
                 })}
               </div>
 
-              <label className="cz-hobby-nick-field">
-                <span className="cz-section-mini-label">桌台主人称呼</span>
+              <label className="cz-hobby-seed-toggle">
                 <input
-                  type="text"
-                  className="cz-search-input cz-custom-hobby-input"
-                  value={nickname}
-                  maxLength={24}
-                  onChange={(e) => setNickname(e.target.value)}
-                  placeholder="输入你的昵称"
+                  type="checkbox"
+                  checked={includeStarterExamples}
+                  onChange={(e) => setIncludeStarterExamples(e.target.checked)}
                 />
+                <span>顺便填入几条入门示例（默认以空白卡片开始，不混入虚构内容）</span>
               </label>
             </div>
-
           </section>
         </div>
 

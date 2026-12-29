@@ -7,7 +7,12 @@ import React, {
   useRef,
   useState
 } from 'react';
-import { MoldRenderer, type MoldToggleHandler } from '../../../molds/index.js';
+import {
+  MoldRenderer,
+  type MoldActionContext,
+  type MoldMutationHandler,
+  type MoldToggleHandler
+} from '../../../molds/index.js';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { BentoCardPlacement, CardSize, Layout } from '../../../schema/layout.js';
 import { ArrowUpRight, Check, GripVertical, LayoutDashboard, Layers, Lightbulb, Plus, Sparkles } from 'lucide-react';
@@ -25,6 +30,8 @@ export interface BentoGridProps {
   synergyHints: CrossPackSynergyHint[];
   onSelectPack: (packId: string, cardId: string | undefined, source: HTMLElement) => void;
   onToggleItem: MoldToggleHandler;
+  onMutateCard?: MoldMutationHandler;
+  actionContext?: MoldActionContext;
   onUpdateLayout?: (patch: LayoutPatchPayload) => Promise<void>;
   onOpenPackManager?: () => void;
   onOpenHobbyStudio?: () => void;
@@ -72,7 +79,11 @@ function isInteractiveDescendant(target: EventTarget | null, boundary: HTMLEleme
       tag === 'SELECT' ||
       tag === 'A' ||
       tag === 'LABEL' ||
-      node.getAttribute('role') === 'checkbox'
+      tag === 'FORM' ||
+      node.hasAttribute('data-mold-interactive') ||
+      node.getAttribute('contenteditable') === 'true' ||
+      node.getAttribute('role') === 'checkbox' ||
+      node.getAttribute('role') === 'button'
     ) {
       return true;
     }
@@ -87,6 +98,8 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
   synergyHints,
   onSelectPack,
   onToggleItem,
+  onMutateCard,
+  actionContext,
   onUpdateLayout,
   onOpenPackManager,
   onOpenHobbyStudio,
@@ -871,6 +884,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                   }}
                   onClick={e => {
                     if (editMode || justDraggedRef.current) return;
+                    if (isInteractiveDescendant(e.target, e.currentTarget)) return;
                     onSelectPack(pack.manifest.id, card.id, e.currentTarget);
                   }}
                   onKeyDown={(e) => {
@@ -972,6 +986,8 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                         compact
                         cardSize={size}
                         onToggleItem={onToggleItem}
+                        onMutateCard={onMutateCard}
+                        actionContext={actionContext}
                       />
                     </div>
                   </div>

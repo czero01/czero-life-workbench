@@ -1,11 +1,14 @@
 import { STUDIO_THEME_ID } from '../../schema/appearance.js';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ColorMode } from '../../schema/layout.js';
+import type { MoldActionContext } from '../../molds/types.js';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThemeProvider } from '../../theme-runtime/index.js';
 import { AutopilotMcpHub } from './components/AutopilotMcpHub.js';
 import { BentoGrid } from './components/BentoGrid.js';
 import { cabinOrigin, transitionCabin, type CabinOrigin } from './components/cabinMotion.js';
 import { ConnectorsHub } from './components/ConnectorsHub.js';
 import { DeepCabinDrawer } from './components/DeepCabinDrawer.js';
+import { BeginnerQuickStartStrip } from './components/DeskScene.js';
 import { FirstRunTourModal } from './components/FirstRunTourModal.js';
 import { HobbyOnboardingModal } from './components/HobbyOnboardingModal.js';
 import { JarvisChatDrawer } from './components/JarvisChatDrawer.js';
@@ -13,13 +16,20 @@ import { KbDocReaderDrawer } from './components/KbDocReaderDrawer.js';
 import { KnowledgeExplorer } from './components/KnowledgeExplorer.js';
 import { LanQrModal } from './components/LanQrModal.js';
 import { PackManagerDrawer } from './components/PackManagerDrawer.js';
-import { TopBar } from './components/TopBar.js';
+import {
+  CleanStartModal,
+  ProfileAppearanceModal,
+  TopBar
+} from './components/TopBar.js';
 import {
   fetchConnectors,
   fetchKbStats
 } from './hooks/useV2Api.js';
 import { useMobileLayout } from './hooks/useMobileLayout.js';
-import { useWorkbench } from './hooks/useWorkbench.js';
+import {
+  useWorkbench,
+  type SpaceResetOptions
+} from './hooks/useWorkbench.js';
 import type { AttachedKbSnippet, CabinId, CliAdapterId } from './types/v2.js';
 
 export const App: React.FC = () => {
@@ -31,8 +41,10 @@ export const App: React.FC = () => {
     v2Events,
     refresh,
     toggleChecklistItem,
+    upsertCardData,
     updateLayout,
     createCustomPack,
+    resetSpace,
     fetchLanInfo
   } = useWorkbench();
 
@@ -40,14 +52,17 @@ export const App: React.FC = () => {
   const [activeCabin, setActiveCabin] = useState<CabinId>('desk');
   const mobile = useMobileLayout();
 
-  function navigate(cabin: CabinId, source?: HTMLElement) {
-    const origin = !mobile && source && cabin !== activeCabin ? cabinOrigin(source) : undefined;
-    transitionCabin(origin, 'navigate', () => {
-      if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
-      setSelectedCabin(null);
-      setActiveCabin(cabin);
-    });
-  }
+  const navigate = useCallback(
+    (cabin: CabinId, source?: HTMLElement) => {
+      const origin = !mobile && source && cabin !== activeCabin ? cabinOrigin(source) : undefined;
+      transitionCabin(origin, 'navigate', () => {
+        if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
+        setSelectedCabin(null);
+        setActiveCabin(cabin);
+      });
+    },
+    [activeCabin, mobile]
+  );
 
   // Existing v1 drawers & modals
   const [selectedCabin, setSelectedCabin] = useState<{
@@ -72,6 +87,8 @@ export const App: React.FC = () => {
   const [lanModalOpen, setLanModalOpen] = useState(false);
   const [packManagerOpen, setPackManagerOpen] = useState(false);
   const [hobbyModalOpen, setHobbyModalOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
 
   // v2 Onboarding Tour, Chat Drawer, Doc Reader & Cross-Cabin handoffs
   const [tourOpen, setTourOpen] = useState(() => window.location.hash === '#tour');
@@ -82,42 +99,67 @@ export const App: React.FC = () => {
   const [initialWizardConnectorId, setInitialWizardConnectorId] = useState<string | null>(null);
   const [externalKbQuery, setExternalKbQuery] = useState<string | null>(null);
 
-  // Live v2 summary badges (reacts automatically to SSE events)
+  // Shared cross-cabin navigation states (ready for v2-cabins-ux optional prop bridge)
+  const [knowledgeConnectorFilter, setKnowledgeConnectorFilter] = useState<string | null>(null);
+  const [settingsSection, setSettingsSection] = useState<'profile' | 'briefing' | 'reset' | null>(null);
+  const [pendingConnectorId, setPendingConnectorId] = useState<string | null>(null);
+
+  // Shell status & briefing state
+  const [briefingBusy, setBriefingBusy] = useState(false);
+  const [shellToast, setShellToast] = useState<string | null>(null);
+  const shellToastTimerRef = useRef<number | null>(null);
+
+  const showShellToast = useCallback((message: string) => {
+    setShellToast(message);
+    if (shellToastTimerRef.current !== null) {
+      window.clearTimeout(shellToastTimerRef.current);
+    }
+    shellToastTimerRef.current = window.setTimeout(() => {
+      setShellToast(null);
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (shellToastTimerRef.current !== null) {
+        window.clearTimeout(shellToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Live v2 summary badges (deduplicated so briefing/SSE bursts don't spam /api/kb/stats)
   const [kbDocCount, setKbDocCount] = useState<number | undefined>(undefined);
   const [connectorsConfiguredCount, setConnectorsConfiguredCount] = useState<number | undefined>(
     undefined
   );
   const [localV2Revision, setLocalV2Revision] = useState(0);
-  // Fetch compact KB & Connector counts for navigation
+  const badgeFetchInFlightRef = useRef<Promise<void> | null>(null);
+
   const refreshV2Badges = useCallback(async () => {
-    const [kbRes, connRes] = await Promise.allSettled([
-      fetchKbStats(),
-      fetchConnectors()
-    ]);
-    if (kbRes.status === 'fulfilled') {
-      setKbDocCount(kbRes.value.totalDocuments);
+    if (badgeFetchInFlightRef.current) {
+      return badgeFetchInFlightRef.current;
     }
-    if (connRes.status === 'fulfilled') {
-      setConnectorsConfiguredCount(connRes.value.healthSummary.configuredCount);
-    }
+    const task = Promise.allSettled([fetchKbStats(), fetchConnectors()])
+      .then(([kbRes, connRes]) => {
+        if (kbRes.status === 'fulfilled') {
+          setKbDocCount(kbRes.value.totalDocuments);
+        }
+        if (connRes.status === 'fulfilled') {
+          setConnectorsConfiguredCount(connRes.value.healthSummary.configuredCount);
+        }
+      })
+      .finally(() => {
+        badgeFetchInFlightRef.current = null;
+      });
+    badgeFetchInFlightRef.current = task;
+    return task;
   }, []);
 
+  const hasSnapshot = Boolean(snapshot);
   useEffect(() => {
-    if (!snapshot) return;
-    let cancelled = false;
-    Promise.allSettled([fetchKbStats(), fetchConnectors()]).then(([kbRes, connRes]) => {
-      if (cancelled) return;
-      if (kbRes.status === 'fulfilled') {
-        setKbDocCount(kbRes.value.totalDocuments);
-      }
-      if (connRes.status === 'fulfilled') {
-        setConnectorsConfiguredCount(connRes.value.healthSummary.configuredCount);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [snapshot, v2Events.kb, v2Events.connectors, localV2Revision]);
+    if (!hasSnapshot) return;
+    void refreshV2Badges();
+  }, [hasSnapshot, v2Events.kb, v2Events.connectors, localV2Revision, refreshV2Badges]);
 
   // The tour and chat are opt-in, including when opened by a direct link.
   useEffect(() => {
@@ -151,9 +193,164 @@ export const App: React.FC = () => {
 
   const handleV2DataMutated = useCallback(() => {
     setLocalV2Revision((n) => n + 1);
-    void refreshV2Badges();
     void refresh();
-  }, [refresh, refreshV2Badges]);
+  }, [refresh]);
+
+  const navigateToTab = useCallback(
+    (
+      tab: CabinId,
+      opts?: { connectorId?: string; section?: 'profile' | 'briefing' | 'reset' }
+    ) => {
+      setChatOpen(false);
+      setSelectedCabin(null);
+      if (tab === 'connectors' && opts?.connectorId) {
+        setInitialWizardConnectorId(opts.connectorId);
+        setPendingConnectorId(opts.connectorId);
+      }
+      if (tab === 'knowledge' && opts?.connectorId) {
+        setKnowledgeConnectorFilter(opts.connectorId);
+      }
+      if (tab === 'autopilot' && opts?.section) {
+        setSettingsSection(opts.section);
+      }
+      navigate(tab);
+    },
+    [navigate]
+  );
+
+  const handleOpenConnectors = useCallback(
+    (connectorId?: string) => {
+      navigateToTab('connectors', connectorId ? { connectorId } : undefined);
+    },
+    [navigateToTab]
+  );
+
+  const handleOpenKnowledgeWithConnector = useCallback(
+    (connectorId?: string) => {
+      navigateToTab('knowledge', connectorId ? { connectorId } : undefined);
+    },
+    [navigateToTab]
+  );
+
+  const handleSaveProfile = useCallback(
+    async (patch: { nickname?: string; greeting?: string; bio?: string }) => {
+      await updateLayout({ profilePatch: patch });
+      showShellToast('个人资料已保存');
+    },
+    [updateLayout, showShellToast]
+  );
+
+  const handleChangeTheme = useCallback(
+    async (patch: { activeTheme?: string; colorMode?: ColorMode }) => {
+      await updateLayout(patch);
+      showShellToast('主题外观已更新');
+    },
+    [updateLayout, showShellToast]
+  );
+
+  const handleResetSpace = useCallback(
+    async (opts?: SpaceResetOptions) => {
+      const result = await resetSpace(opts);
+      setSelectedCabin(null);
+      setAttachedSnippets([]);
+      setActiveKbDocId(null);
+      setKnowledgeConnectorFilter(null);
+      setLocalV2Revision((n) => n + 1);
+      showShellToast(
+        result.backupDir
+          ? `已备份至 ${result.backupDir.split('/').slice(-2).join('/')}，空间已焕新`
+          : '已备份并清空示例数据，工作台已焕新'
+      );
+      return result;
+    },
+    [resetSpace, showShellToast]
+  );
+
+  const handleTriggerBriefing = useCallback(
+    async (mode: 'auto' | 'local' = 'auto'): Promise<string> => {
+      if (briefingBusy) return '正在生成今日晨报，请稍候…';
+      setBriefingBusy(true);
+      try {
+        const res = await fetch('/api/scheduler/briefing', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ mode, force: true })
+        });
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(`触发晨报失败 (${res.status}): ${text.slice(0, 160)}`);
+        }
+        const data = (await res.json()) as {
+          ok?: boolean;
+          engine?: 'ai' | 'local';
+          summary?: string;
+          outcome?: { summary?: string; status?: string };
+        };
+        await refresh();
+        const message =
+          data.summary ||
+          data.outcome?.summary ||
+          (data.engine === 'local'
+            ? '已基于当前待办与灵感生成本地晨报（0 额度）'
+            : '今日跨源晨报已更新');
+        showShellToast(message);
+        return message;
+      } finally {
+        setBriefingBusy(false);
+      }
+    },
+    [briefingBusy, refresh, showShellToast]
+  );
+
+  const handleFocusCardInput = useCallback(
+    (packId: string, cardId: string) => {
+      const selector = `[data-card-key="${packId}:${cardId}"] .cz-mold-quickinput`;
+      const input = document.querySelector<HTMLInputElement>(selector);
+      if (input) {
+        input.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        input.focus();
+        return;
+      }
+      openCabin(packId, cardId);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedCabin]
+  );
+
+  const handleDismissQuickStart = useCallback(
+    async (payload: { completed: boolean; completedSteps: string[] }) => {
+      const currentOnboarding = snapshot?.profile.onboarding;
+      await updateLayout({
+        profilePatch: {
+          onboarding: {
+            ...(currentOnboarding ?? {}),
+            completed: payload.completed,
+            completedSteps: payload.completedSteps,
+            dismissedAt: new Date().toISOString()
+          }
+        }
+      });
+    },
+    [snapshot?.profile.onboarding, updateLayout]
+  );
+
+  const moldActionContext = useMemo<MoldActionContext>(
+    () => ({
+      onNavigateTab: (tab, opts) => navigateToTab(tab, opts),
+      onTriggerBriefing: async (mode) => {
+        await handleTriggerBriefing(mode ?? 'auto');
+      },
+      connectorSummary: {
+        configuredCount: connectorsConfiguredCount ?? 0,
+        totalDocs: kbDocCount ?? 0,
+        briefingBusy
+      }
+    }),
+    [navigateToTab, handleTriggerBriefing, connectorsConfiguredCount, kbDocCount, briefingBusy]
+  );
 
   const handleAttachSnippetAndOpenChat = useCallback((snippet: AttachedKbSnippet) => {
     setAttachedSnippets((prev) => {
@@ -217,11 +414,22 @@ export const App: React.FC = () => {
   const effectiveConnectorTick = v2Events.connectors + localV2Revision;
   const effectiveKbTick = v2Events.kb + localV2Revision;
   const effectiveSchedulerTick = v2Events.scheduler + localV2Revision;
+  const isCleanStart = Boolean(snapshot.profile.onboarding?.cleanStartApplied);
+  const resolvedActiveTheme =
+    snapshot.activeTheme ??
+    snapshot.themes.find((t) => t.manifest.id === snapshot.layout.activeTheme) ??
+    snapshot.themes.find((t) => t.manifest.id === STUDIO_THEME_ID);
+
+  // Ready-to-wire shared bridge values for v2-cabins-ux merge (zero unused warnings)
+  void knowledgeConnectorFilter;
+  void settingsSection;
+  void pendingConnectorId;
+  void handleOpenKnowledgeWithConnector;
 
   return (
     <ThemeProvider
-      theme={snapshot.themes.find(t => t.manifest.id === STUDIO_THEME_ID)}
-      colorMode="light"
+      theme={resolvedActiveTheme}
+      colorMode={snapshot.layout.colorMode}
     >
       <div className="cz-app-shell cz-desk-layout" data-cabin={activeCabin}
         style={selectedPack && selectedCabin?.origin
@@ -245,6 +453,8 @@ export const App: React.FC = () => {
           onOpenJarvisChat={() => setChatOpen(true)}
           onOpenLanQr={() => setLanModalOpen(true)}
           onOpenPackManager={() => setPackManagerOpen(true)}
+          onOpenProfileAppearance={() => setProfileModalOpen(true)}
+          onOpenCleanStart={() => setResetModalOpen(true)}
         />
 
         <div className="cz-desk-canvas">
@@ -257,6 +467,14 @@ export const App: React.FC = () => {
           {/* Cabin 1: Bento Desk */}
           {activeCabin === 'desk' && (
             <>
+              <BeginnerQuickStartStrip
+                profile={snapshot.profile}
+                packs={snapshot.packs}
+                configuredConnectorsCount={connectorsConfiguredCount ?? 0}
+                onFocusCardInput={handleFocusCardInput}
+                onOpenConnectors={() => handleOpenConnectors()}
+                onDismiss={handleDismissQuickStart}
+              />
               <BentoGrid
                 onAskJarvis={mobile ? () => setChatOpen(true) : undefined}
                 attachedCount={attachedSnippets.length}
@@ -267,6 +485,8 @@ export const App: React.FC = () => {
                 onToggleItem={(packId, cardId, itemId, nextChecked) =>
                   toggleChecklistItem(packId, cardId, itemId, nextChecked)
                 }
+                onMutateCard={upsertCardData}
+                actionContext={moldActionContext}
                 onUpdateLayout={updateLayout}
                 onOpenPackManager={() => setPackManagerOpen(true)}
                 onOpenHobbyStudio={() => setHobbyModalOpen(true)}
@@ -279,7 +499,10 @@ export const App: React.FC = () => {
             <ConnectorsHub
               sseTick={effectiveConnectorTick}
               initialWizardConnectorId={initialWizardConnectorId}
-              onClearInitialWizard={() => setInitialWizardConnectorId(null)}
+              onClearInitialWizard={() => {
+                setInitialWizardConnectorId(null);
+                setPendingConnectorId(null);
+              }}
               onDataMutated={handleV2DataMutated}
               onGoToKnowledge={(q) => {
                 if (q) setExternalKbQuery(q);
@@ -296,7 +519,7 @@ export const App: React.FC = () => {
               onConsumeExternalQuery={() => setExternalKbQuery(null)}
               onOpenDoc={(docId) => setActiveKbDocId(docId)}
               onAskInChat={handleAttachSnippetAndOpenChat}
-              onGoToConnectors={() => navigate('connectors')}
+              onGoToConnectors={() => handleOpenConnectors()}
               onDataMutated={handleV2DataMutated}
             />
           )}
@@ -327,8 +550,7 @@ export const App: React.FC = () => {
             onClose={() => setTourOpen(false)}
             onSeededDemo={handleV2DataMutated}
             onOpenConnectorWizard={(connectorId) => {
-              setInitialWizardConnectorId(connectorId);
-              navigate('connectors');
+              handleOpenConnectors(connectorId);
             }}
             onTryKnowledgeSearch={(query) => {
               setExternalKbQuery(query);
@@ -362,10 +584,11 @@ export const App: React.FC = () => {
           onAskInChat={handleAttachSnippetAndOpenChat}
         />
 
-        {/* Existing v1 Modals & Drawers (100% preserved) */}
+        {/* Existing v1 Modals & Drawers + Shell Profile/Reset Modals */}
         <HobbyOnboardingModal
           open={hobbyModalOpen}
           isFirstVisit={false}
+          isCleanStart={isCleanStart}
           profile={snapshot.profile}
           enabledPacks={snapshot.layout.enabledPacks}
           allPacks={snapshot.packs}
@@ -384,6 +607,9 @@ export const App: React.FC = () => {
           onToggleItem={(packId, cardId, itemId, nextChecked) =>
             toggleChecklistItem(packId, cardId, itemId, nextChecked)
           }
+          onMutateCard={upsertCardData}
+          actionContext={moldActionContext}
+          onTriggerBriefing={handleTriggerBriefing}
         />
 
         <LanQrModal
@@ -396,9 +622,34 @@ export const App: React.FC = () => {
           open={packManagerOpen}
           layout={snapshot.layout}
           packs={snapshot.packs}
+          isCleanStart={isCleanStart}
           onClose={() => setPackManagerOpen(false)}
           onUpdateLayout={updateLayout}
         />
+
+        <ProfileAppearanceModal
+          open={profileModalOpen}
+          profile={snapshot.profile}
+          themes={snapshot.themes}
+          activeTheme={snapshot.layout.activeTheme}
+          colorMode={snapshot.layout.colorMode}
+          onClose={() => setProfileModalOpen(false)}
+          onSaveProfile={handleSaveProfile}
+          onChangeTheme={handleChangeTheme}
+        />
+
+        <CleanStartModal
+          open={resetModalOpen}
+          profile={snapshot.profile}
+          onClose={() => setResetModalOpen(false)}
+          onResetSpace={handleResetSpace}
+        />
+
+        {shellToast && (
+          <div className="cz-shell-toast" role="status" aria-live="polite">
+            {shellToast}
+          </div>
+        )}
       </div>
     </ThemeProvider>
   );
