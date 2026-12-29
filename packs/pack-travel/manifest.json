@@ -16,7 +16,7 @@
     {
       "id": "trip-countdown",
       "title": "下一次出发倒计时",
-      "subtitle": "周末轻徒步 & 跨年短途计划",
+      "subtitle": "下一次出发倒计时与行程提醒",
       "mold": "countdown-alert",
       "dataFile": "trip-countdown.json",
       "defaultSize": "1x1",

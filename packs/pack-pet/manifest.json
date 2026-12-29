@@ -16,16 +16,16 @@
     {
       "id": "pet-countdowns",
       "title": "毛孩子健康与口粮倒计时",
-      "subtitle": "驱虫 / 疫苗 / 猫粮余量周期提醒",
+      "subtitle": "驱虫 / 疫苗 / 主粮余量周期提醒",
       "mold": "countdown-alert",
       "dataFile": "pet-countdowns.json",
       "defaultSize": "1x1",
       "homeFeatured": true,
-      "description": "清晰展示距离下次驱虫、体检与猫粮见底还有几天。"
+      "description": "清晰展示距离下次驱虫、体检与主粮见底还有几天。"
     },
     {
       "id": "pet-weight",
-      "title": "煤球体重成长曲线",
+      "title": "毛孩子体重成长曲线",
       "subtitle": "每月居家抱称监测体态",
       "mold": "metric-trend",
       "dataFile": "pet-weight.json",

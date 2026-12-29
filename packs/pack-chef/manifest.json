@@ -20,7 +20,7 @@
     {
       "id": "tonight-recipe",
       "title": "今晚快手主菜方案",
-      "subtitle": "清冰箱余粮 · 18 分钟高蛋白热菜",
+      "subtitle": "按手头食材安排一顿快手好菜",
       "mold": "recipe-steps",
       "dataFile": "tonight-recipe.json",
       "defaultSize": "2x2",
@@ -45,7 +45,7 @@
       "dataFile": "fridge-inventory.md",
       "defaultSize": "1x1",
       "homeFeatured": false,
-      "description": "随口告诉 Agent 买了什么或吃了什么，自动刷新库存。"
+      "description": "随手记录近期采买与余粮消耗，方便按需排菜清库存。"
     }
   ]
 }

@@ -486,7 +486,7 @@ export function createWorkbenchServer(
           }
         }
         if (!previewPayload && cleanStart) {
-          previewPayload = buildEmptyMoldPayload(card) as ChecklistPayload;
+          previewPayload = buildEmptyMoldPayload(card, packId) as ChecklistPayload;
         }
         if (!previewPayload && lookup.packDir) {
           const defaultPath = resolveSafeChild(lookup.packDir, 'defaults', card.dataFile);

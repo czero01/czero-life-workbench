@@ -16,7 +16,7 @@
     {
       "id": "wishlist-saving",
       "title": "心愿单攒钱蓄力条",
-      "subtitle": "富士 35mm 定焦镜头 · 拒绝冲动分期",
+      "subtitle": "为真正想要的东西攒一笔专款",
       "mold": "progress-ring",
       "dataFile": "wishlist-saving.json",
       "defaultSize": "1x1",
@@ -36,7 +36,7 @@
     {
       "id": "expense-notes",
       "title": "一句话流水快记",
-      "subtitle": "跟 Agent 随口报一笔开销即刻入账",
+      "subtitle": "随时记一笔花销与复盘备注",
       "mold": "markdown-note",
       "dataFile": "expense-notes.md",
       "defaultSize": "1x1",

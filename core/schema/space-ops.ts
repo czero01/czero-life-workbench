@@ -434,17 +434,56 @@ export function isCleanStartSpace(spaceDir: string): boolean {
   }
 }
 
-export function buildEmptyMoldPayload(card: PackCardDef): AnyMoldPayload {
+export function buildEmptyMoldPayload(
+  card: PackCardDef,
+  packId?: string
+): AnyMoldPayload {
+  const matches = (expectedPackId: string, expectedCardId: string): boolean =>
+    card.id === expectedCardId && (!packId || packId === expectedPackId);
+
   switch (card.mold) {
     case 'checklist-card': {
-      const defaultGroupLabel =
-        card.id === 'today-top3'
-          ? '今日待办'
-          : card.id === 'cross-source-actions'
-            ? '跟进事项'
-            : card.id === 'pending-triage'
-              ? '待整理'
-              : '待办事项';
+      if (matches('pack-chef', 'grocery-list')) {
+        return {
+          title: card.title,
+          subtitle: card.subtitle,
+          showProgress: true,
+          groups: [
+            { id: 'produce', label: '生鲜蔬菜', items: [] },
+            { id: 'protein-pantry', label: '蛋白与调味', items: [] }
+          ]
+        };
+      }
+      if (matches('pack-pet', 'pet-care-checklist')) {
+        return {
+          title: card.title,
+          subtitle: card.subtitle,
+          showProgress: true,
+          groups: [
+            { id: 'daily-care', label: '居家护理', items: [] },
+            { id: 'restock', label: '用品补货', items: [] }
+          ]
+        };
+      }
+      if (matches('pack-travel', 'packing-checklist')) {
+        return {
+          title: card.title,
+          subtitle: card.subtitle,
+          showProgress: true,
+          groups: [
+            { id: 'essentials', label: '证件与随身', items: [] },
+            { id: 'gear', label: '出行装备', items: [] }
+          ]
+        };
+      }
+
+      const defaultGroupLabel = matches('core-focus', 'today-top3')
+        ? '今日待办'
+        : matches('core-jarvis', 'cross-source-actions')
+          ? '跟进事项'
+          : matches('core-inbox', 'pending-triage')
+            ? '待整理'
+            : '待办事项';
       return {
         title: card.title,
         subtitle: card.subtitle,
@@ -458,7 +497,27 @@ export function buildEmptyMoldPayload(card: PackCardDef): AnyMoldPayload {
         ]
       };
     }
-    case 'heatmap-streak':
+    case 'heatmap-streak': {
+      if (matches('core-review', 'activity-heatmap')) {
+        return {
+          title: card.title,
+          unitLabel: '次联动打卡',
+          currentStreak: 0,
+          bestStreak: 0,
+          targetPerDay: 2,
+          entries: []
+        };
+      }
+      if (matches('pack-fitness', 'workout-streak')) {
+        return {
+          title: card.title,
+          unitLabel: '节训练',
+          currentStreak: 0,
+          bestStreak: 0,
+          targetPerDay: 1,
+          entries: []
+        };
+      }
       return {
         title: card.title,
         unitLabel: '次',
@@ -467,7 +526,41 @@ export function buildEmptyMoldPayload(card: PackCardDef): AnyMoldPayload {
         targetPerDay: 1,
         entries: []
       };
-    case 'progress-ring':
+    }
+    case 'progress-ring': {
+      if (matches('pack-finance', 'wishlist-saving')) {
+        return {
+          title: card.title,
+          label: '我的心愿基金',
+          current: 0,
+          target: 3000,
+          unit: '元',
+          variant: 'bar',
+          milestones: []
+        };
+      }
+      if (matches('pack-fitness', 'fat-loss-goal')) {
+        return {
+          title: card.title,
+          label: '本周期减重目标',
+          current: 0,
+          target: 4,
+          unit: 'kg',
+          variant: 'ring',
+          milestones: []
+        };
+      }
+      if (matches('pack-learning', 'study-progress')) {
+        return {
+          title: card.title,
+          label: '深度阅读与学习时长',
+          current: 0,
+          target: 20,
+          unit: '小时',
+          variant: 'ring',
+          milestones: []
+        };
+      }
       return {
         title: card.title,
         label: card.subtitle || card.title,
@@ -477,7 +570,26 @@ export function buildEmptyMoldPayload(card: PackCardDef): AnyMoldPayload {
         variant: 'ring',
         milestones: []
       };
-    case 'recipe-steps':
+    }
+    case 'recipe-steps': {
+      if (matches('pack-chef', 'tonight-recipe')) {
+        return {
+          title: card.title,
+          prepTimeMinutes: 0,
+          tags: ['快手私厨'],
+          ingredients: [],
+          steps: []
+        };
+      }
+      if (matches('pack-fitness', 'split-plan')) {
+        return {
+          title: card.title,
+          prepTimeMinutes: 0,
+          tags: ['力量训练'],
+          ingredients: [],
+          steps: []
+        };
+      }
       return {
         title: card.title,
         prepTimeMinutes: 0,
@@ -485,33 +597,82 @@ export function buildEmptyMoldPayload(card: PackCardDef): AnyMoldPayload {
         ingredients: [],
         steps: []
       };
+    }
     case 'metric-trend': {
-      const isKbPulse = card.id === 'kb-pulse';
+      if (matches('core-jarvis', 'kb-pulse')) {
+        return {
+          title: card.title,
+          metricName: '每日新增文档',
+          unit: '篇',
+          chartType: 'bar',
+          points: []
+        };
+      }
+      if (matches('pack-finance', 'monthly-budget')) {
+        return {
+          title: card.title,
+          metricName: '每周可变消费支出',
+          unit: '元',
+          chartType: 'bar',
+          points: []
+        };
+      }
+      if (matches('pack-fitness', 'weight-trend')) {
+        return {
+          title: card.title,
+          metricName: '晨起空腹体重',
+          unit: 'kg',
+          chartType: 'line',
+          points: []
+        };
+      }
+      if (matches('pack-pet', 'pet-weight')) {
+        return {
+          title: card.title,
+          metricName: '毛孩子体重',
+          unit: 'kg',
+          chartType: 'line',
+          points: []
+        };
+      }
       return {
         title: card.title,
-        metricName: isKbPulse ? '每日新增文档' : card.title,
-        unit: isKbPulse ? '篇' : '次',
-        chartType: isKbPulse ? 'bar' : 'line',
+        metricName: card.title,
+        unit: '次',
+        chartType: 'line',
         points: []
       };
     }
-    case 'gallery-shelf':
+    case 'gallery-shelf': {
       return {
         title: card.title,
         columns: 2,
         items: []
       };
-    case 'countdown-alert':
+    }
+    case 'countdown-alert': {
       return {
         title: card.title,
         events: []
       };
-    case 'markdown-note':
+    }
+    case 'markdown-note': {
+      let tags: string[] = [];
+      if (matches('core-review', 'weekly-review')) {
+        tags = ['周复盘'];
+      } else if (matches('pack-chef', 'fridge-inventory')) {
+        tags = ['清库存'];
+      } else if (matches('pack-finance', 'expense-notes')) {
+        tags = ['记账'];
+      } else if (matches('pack-learning', 'reading-quotes')) {
+        tags = ['金句', '阅读'];
+      }
       return {
         title: card.title,
         content: '',
-        tags: []
+        tags
       };
+    }
   }
 }
 
@@ -697,7 +858,7 @@ export async function seedPackDefaultsIfMissing(
 
     let payload: AnyMoldPayload | null = null;
     if (mode === 'empty') {
-      payload = buildEmptyMoldPayload(card);
+      payload = buildEmptyMoldPayload(card, packId);
     } else {
       if (lookup.packDir) {
         const defaultPath = resolveSafeChild(

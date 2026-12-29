@@ -38,7 +38,8 @@ import {
   SecurityError,
   SpaceOperationError,
   applyLayoutUpdate,
-  safeIdSchema
+  safeIdSchema,
+  withSpaceLock
 } from '../schema/index.js';
 import { runDoctor } from '../../scripts/doctor.js';
 import {
@@ -60,6 +61,7 @@ import {
   generateLocalBriefing,
   writeReal7DayKbPulse
 } from './local-briefing.js';
+import { generateLocalWeeklyReview } from './local-review.js';
 import { seedSpaceFromExampleIfNeeded } from './workbench-loader.js';
 
 export interface V2RouteContext {
@@ -158,6 +160,11 @@ const ChatStreamBodySchema = z
 const TriggerBriefingBodySchema = z.object({
   mode: z.enum(['auto', 'ai', 'local']).optional(),
   force: z.boolean().optional()
+});
+
+const WeeklyReviewDraftBodySchema = z.object({
+  syncActivityToday: z.boolean().optional(),
+  syncOnly: z.boolean().optional()
 });
 
 const CheckPathBodySchema = z.object({
@@ -1207,6 +1214,37 @@ export async function handleV2ApiRequest(
       outcome,
       state
     });
+    return true;
+  }
+
+  // =========================================================================
+  // 5b. Zero-Token Local Weekly Review & Today Activity Sync Endpoint
+  // =========================================================================
+  if (method === 'POST' && pathname === '/api/review/weekly-draft') {
+    const body = await readJsonBody(req);
+    const parsed = WeeklyReviewDraftBodySchema.safeParse(body);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+
+    const result = await withSpaceLock(ctx.spaceDir, async () =>
+      generateLocalWeeklyReview(ctx.spaceDir, {
+        syncActivityToday: parsed.data.syncActivityToday,
+        syncOnly: parsed.data.syncOnly
+      })
+    );
+
+    ctx.broadcastWorkbenchUpdate(
+      parsed.data.syncOnly ? 'activity-sync' : 'weekly-review-draft',
+      parsed.data.syncOnly
+        ? 'data/core-review/activity-heatmap.json'
+        : 'data/core-review/weekly-review.md'
+    );
+
+    sendJson(res, 200, result);
     return true;
   }
 

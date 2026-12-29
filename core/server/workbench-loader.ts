@@ -179,7 +179,7 @@ export async function loadWorkbenchSnapshot(
           }
         } else if (cleanStart) {
           // Clean-start space must NEVER resurrect fake demo data from packs/*/defaults/*
-          data = buildEmptyMoldPayload(cardDef);
+          data = buildEmptyMoldPayload(cardDef, packId);
         } else if (packLookup.packDir) {
           const defaultPath = resolveSafeChild(
             packLookup.packDir,
