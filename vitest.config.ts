@@ -31,7 +31,8 @@ export default defineConfig({
             'tests/molds-themes.test.ts',
             'tests/e2e-workbench.test.ts',
             'tests/v2-ui.test.tsx',
-            'tests/voice.test.ts'
+            'tests/voice.test.ts',
+            'tests/mold-editors.test.tsx'
           ]
         }
       }
