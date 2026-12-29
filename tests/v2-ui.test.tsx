@@ -20,8 +20,19 @@ import {
 } from '../core/schema/index.js';
 import type { WorkbenchSnapshot } from '../core/schema/workbench.js';
 import { App } from '../core/web/src/App.js';
+import { AutopilotMcpHub } from '../core/web/src/components/AutopilotMcpHub.js';
+import { ConnectorsHub } from '../core/web/src/components/ConnectorsHub.js';
+import { JarvisChatDrawer } from '../core/web/src/components/JarvisChatDrawer.js';
+import { KnowledgeExplorer } from '../core/web/src/components/KnowledgeExplorer.js';
 import { LanQrModal } from '../core/web/src/components/LanQrModal.js';
+import { jarvisBrief } from '../core/web/src/components/jarvisBrief.js';
 import { bindJarvisGesture } from '../core/web/src/components/jarvisGesture.js';
+import {
+  fetchConnectors,
+  fetchKbStats,
+  resetV2ApiCache,
+  triggerBriefing
+} from '../core/web/src/hooks/useV2Api.js';
 import type {
   ChatSession,
   CliDetectionReport,
@@ -583,6 +594,98 @@ function installMockNetwork(state: MockServerState) {
       });
     }
 
+    if (urlStr.startsWith('/api/connectors/') && urlStr.includes('/config') && method === 'DELETE') {
+      const match = /^\/api\/connectors\/([^/?]+)\/config(?:\?(.*))?$/.exec(urlStr);
+      const connectorId = match?.[1] ?? '';
+      const qs = new URLSearchParams(match?.[2] ?? '');
+      const purgeDocs = qs.get('purgeDocs') === 'true';
+      const target = state.connectors.find((c) => c.id === connectorId);
+      const prevDocs = target?.totalSyncedDocs ?? 0;
+      if (target) {
+        target.configured = false;
+        target.enabled = false;
+        target.status = 'unconfigured';
+        target.totalSyncedDocs = 0;
+        target.secrets = { hasSecret: false, maskedPreview: '', keys: {} };
+      }
+      if (purgeDocs) {
+        state.kbStats = {
+          ...state.kbStats,
+          totalDocuments: Math.max(0, state.kbStats.totalDocuments - prevDocs)
+        };
+      }
+      return jsonRes({
+        ok: true,
+        connectorId,
+        connector: target,
+        healthSummary: {
+          totalConnectors: state.connectors.length,
+          configuredCount: state.connectors.filter((c) => c.configured).length,
+          enabledCount: state.connectors.filter((c) => c.enabled).length,
+          healthyCount: state.connectors.filter((c) => c.status === 'ok').length,
+          errorCount: 0,
+          totalSyncedDocs: state.connectors.reduce((s, c) => s + c.totalSyncedDocs, 0),
+          connectors: []
+        },
+        purgedDocs: purgeDocs,
+        ...(purgeDocs
+          ? {
+              purgeResult: {
+                connectorId,
+                deletedDocuments: prevDocs,
+                deletedChunks: prevDocs * 2,
+                deletedFiles: prevDocs
+              },
+              kbStats: state.kbStats
+            }
+          : {})
+      });
+    }
+
+    if (urlStr === '/api/system/common-dirs' && method === 'GET') {
+      return jsonRes({
+        ok: true,
+        dirs: [
+          {
+            label: '文稿 (Documents)',
+            path: '/Users/demo/Documents',
+            displayPath: '~/Documents',
+            exists: true
+          },
+          {
+            label: '桌面 (Desktop)',
+            path: '/Users/demo/Desktop',
+            displayPath: '~/Desktop',
+            exists: true
+          }
+        ]
+      });
+    }
+
+    if (urlStr === '/api/system/check-path' && method === 'POST') {
+      const body = (parsedBody ?? {}) as { path?: string };
+      const p = String(body.path ?? '');
+      const exists = p.includes('Documents') || p.includes('Desktop') || p.includes('ValidDir');
+      return jsonRes({
+        ok: true,
+        exists,
+        isDirectory: exists,
+        resolvedPath: p.replace(/^~/, '/Users/demo'),
+        displayPath: p
+      });
+    }
+
+    if (urlStr === '/api/space/reset' && method === 'POST') {
+      return jsonRes({
+        ok: true,
+        mode: 'clean-start',
+        backupDir: 'my-space/.backups/20261229-231500',
+        enabledPacks: ['core-focus', 'core-inbox', 'core-jarvis'],
+        clearedKb: true,
+        clearedChatSessions: false
+      });
+    }
+
     if (urlStr === '/api/connectors/chat-stream/manual' && method === 'POST') {
       state.kbStats = { ...state.kbStats, totalDocuments: state.kbStats.totalDocuments + 1 };
       return jsonRes({
@@ -894,12 +997,14 @@ let restoreNetwork: (() => void) | null = null;
 beforeEach(() => {
   MockEventSource.instances = [];
   window.localStorage.clear();
+  resetV2ApiCache();
 });
 
 afterEach(() => {
   cleanup();
   restoreNetwork?.();
   restoreNetwork = null;
+  resetV2ApiCache();
   document.documentElement.removeAttribute('data-theme');
   document.documentElement.removeAttribute('data-color-mode');
   document.head.querySelectorAll('link[data-cz-theme-css]').forEach((el) => el.remove());
@@ -1719,5 +1824,480 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     await waitFor(() => {
       expect(state.sessions.length).toBe(1);
     });
+  });
+
+  it('7. demotes demo seed in ConnectorsHub, shows zero-source guide, supports 查看已同步文档, purgeDocs disconnect & Escape modal close', async () => {
+    const connectors = await buildMockConnectors();
+    const state = createDefaultMockState(await buildMockSnapshot(), connectors);
+    restoreNetwork = installMockNetwork(state).restore;
+
+    const onOpenKnowledge = vi.fn();
+    const onDataMutated = vi.fn();
+
+    render(
+      <ConnectorsHub
+        sseTick={0}
+        onOpenKnowledge={onOpenKnowledge}
+        onDataMutated={onDataMutated}
+      />
+    );
+
+    // Primary header CTA is 导入本地文件; demo seed is demoted to a quiet ghost button
+    const importBtn = await screen.findByRole('button', { name: /导入本地文件/ });
+    expect(importBtn.className).toContain('is-primary');
+    const demoBtn = screen.getByRole('button', { name: /体验示例数据（载入 16 条演示文档）/ });
+    expect(demoBtn.className).not.toContain('is-primary');
+    expect(demoBtn.className).toContain('cz-btn-ghost');
+
+    // Zero-source beginner guide strip appears when configuredCount === 0
+    const guide = screen.getByRole('region', { name: '新手数据源接入建议' });
+    expect(within(guide).getByRole('button', { name: /① 导入本地文件/ })).toBeTruthy();
+    expect(within(guide).getByRole('button', { name: /② 连接邮箱收件箱/ })).toBeTruthy();
+    expect(within(guide).getByRole('button', { name: /③ 订阅行业 RSS 雷达/ })).toBeTruthy();
+
+    // Open Upload File dialog via header CTA and close with Escape
+    fireEvent.click(importBtn);
+    expect(await screen.findByRole('dialog', { name: /导入文件/ })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /导入文件/ })).toBeNull();
+    });
+
+    // Open Paste Chat modal and close with Escape
+    fireEvent.click(screen.getByRole('button', { name: /粘贴对话摘录/ }));
+    expect(await screen.findByRole('dialog', { name: '粘贴对话摘录入库' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '粘贴对话摘录入库' })).toBeNull();
+    });
+
+    // Now test a configured connector with synced docs -> 查看已同步文档 + disconnect with purgeDocs
+    cleanup();
+    const emailConn = connectors.find((c) => c.id === 'email-imap')!;
+    emailConn.configured = true;
+    emailConn.enabled = true;
+    emailConn.status = 'ok';
+    emailConn.totalSyncedDocs = 6;
+    state.kbStats.totalDocuments = 6;
+
+    render(
+      <ConnectorsHub
+        sseTick={1}
+        onOpenKnowledge={onOpenKnowledge}
+        onDataMutated={onDataMutated}
+      />
+    );
+
+    const emailCard = await screen.findByRole('button', { name: /配置连接器 邮箱收件箱/ });
+    // Beginner zero-source banner disappears once at least 1 connector is configured
+    expect(screen.queryByRole('region', { name: '新手数据源接入建议' })).toBeNull();
+
+    fireEvent.click(within(emailCard).getByRole('button', { name: /查看已同步文档/ }));
+    expect(onOpenKnowledge).toHaveBeenCalledWith('email-imap');
+
+    // Disconnect with purgeDocs checkbox checked
+    fireEvent.click(within(emailCard).getByRole('button', { name: '断开' }));
+    const purgeCheckbox = within(emailCard).getByLabelText('同时清理该数据源已入库的知识库文档');
+    fireEvent.click(purgeCheckbox);
+    fireEvent.click(within(emailCard).getByRole('button', { name: '确认断开' }));
+
+    await waitFor(() => {
+      expect(
+        state.calls.some(
+          (c) =>
+            c.method === 'DELETE' &&
+            c.url === '/api/connectors/email-imap/config?purgeDocs=true'
+        )
+      ).toBe(true);
+    });
+    expect(onDataMutated).toHaveBeenCalled();
+    expect(await screen.findByText(/清理了 6 篇已入库知识库文档/)).toBeTruthy();
+  });
+
+  it('8. validates local-docs folder step, loads common-dirs quick chips, live-checks path, and closes wizard on Escape', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    restoreNetwork = installMockNetwork(state).restore;
+
+    render(<ConnectorsHub sseTick={0} />);
+
+    const localCard = await screen.findByRole('button', { name: /配置连接器 本地文档与笔记/ });
+    fireEvent.click(within(localCard).getByRole('button', { name: '本地文件夹' }));
+
+    const wizard = await screen.findByRole('dialog', {
+      name: /本地文档与笔记.*通用文档文件夹.*接入引导向导/
+    });
+
+    // Common-dirs quick-pick chips + direct upload shortcut appear
+    expect(await within(wizard).findByRole('button', { name: /文稿 \(Documents\)/ })).toBeTruthy();
+    expect(
+      within(wizard).getByRole('button', { name: /不想配置目录？直接上传单个文件 ->/ })
+    ).toBeTruthy();
+
+    // Clicking Next with 0 directories blocks advancing and shows crisp validation message
+    fireEvent.click(within(wizard).getByRole('button', { name: /下一步/ }));
+    expect(within(wizard).getByText('请先填写或选择一个本地目录路径')).toBeTruthy();
+    expect(within(wizard).queryByText('测试并开启同步')).toBeNull();
+
+    // Live check shows amber hint for missing path and green hint for existing path
+    const dirInput = within(wizard).getByLabelText(/文档目录路径/);
+    fireEvent.change(dirInput, { target: { value: '~/NoSuchFolderXYZ' } });
+    expect(await within(wizard).findByText('目录不存在，请检查路径')).toBeTruthy();
+
+    fireEvent.change(dirInput, { target: { value: '~/Documents/ValidDir' } });
+    expect(await within(wizard).findByText('✓ 目录存在')).toBeTruthy();
+
+    // Clicking Next directly without clicking "添加" auto-commits typed path and advances
+    fireEvent.click(within(wizard).getByRole('button', { name: /下一步/ }));
+    expect(await within(wizard).findByText('测试并开启同步')).toBeTruthy();
+
+    // Go back and click a common-dirs chip to add ~/Desktop
+    fireEvent.click(within(wizard).getByRole('button', { name: /上一步/ }));
+    fireEvent.click(await within(wizard).findByRole('button', { name: /桌面 \(Desktop\)/ }));
+    expect(within(wizard).getByRole('button', { name: '移除 ~/Desktop' })).toBeTruthy();
+
+    // Escape closes wizard cleanly
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /接入引导向导/ })).toBeNull();
+    });
+  });
+
+  it('9. renders clean zero-state in KnowledgeExplorer and honors externalConnectorId filter with clear pill', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    restoreNetwork = installMockNetwork(state).restore;
+
+    const onOpenConnectors = vi.fn();
+    const onClearExternalConnector = vi.fn();
+
+    render(
+      <KnowledgeExplorer
+        sseTick={0}
+        externalConnectorId="local-docs"
+        onClearExternalConnector={onClearExternalConnector}
+        onOpenDoc={vi.fn()}
+        onAskInChat={vi.fn()}
+        onOpenConnectors={onOpenConnectors}
+      />
+    );
+
+    // Zero-state promotes real source setup over demo seed and hides demo search chips
+    const setupBtn = await screen.findByRole('button', { name: /前往数据源接入/ });
+    expect(setupBtn.className).toContain('is-primary');
+    const demoBtn = screen.getByRole('button', { name: '载入 16 条演示数据' });
+    expect(demoBtn.className).not.toContain('is-primary');
+    expect(demoBtn.className).toContain('cz-btn-ghost');
+    expect(screen.queryByRole('button', { name: '报价单' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '小红书' })).toBeNull();
+
+    // Active connector filter pill from externalConnectorId is displayed and clearable
+    expect(screen.getByText('仅看：本地文档')).toBeTruthy();
+    expect(
+      state.calls.some((c) => c.url.includes('/api/kb/recent') && c.url.includes('connectorIds=local-docs'))
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: '清除来源筛选' }));
+    expect(onClearExternalConnector).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('仅看：本地文档')).toBeNull();
+
+    fireEvent.click(setupBtn);
+    expect(onOpenConnectors).toHaveBeenCalledTimes(1);
+  });
+
+  it('10. supports local 0-token briefing feedback, profile/theme controls, and clean-start reset in AutopilotMcpHub', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    restoreNetwork = installMockNetwork(state).restore;
+
+    // Override fetch to return rich local zero-token briefing response for /api/scheduler/briefing
+    const baseFetch = globalThis.fetch;
+    const wrappedFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr === '/api/scheduler/briefing' && (init?.method ?? 'GET').toUpperCase() === 'POST') {
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+        state.calls.push({ method: 'POST', url: urlStr, body });
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: 'generated',
+            engine: 'local',
+            summary: '已基于当前待办、灵感与已接入数据源生成本地晨报（0 额度）。',
+            generatedAt: new Date().toISOString(),
+            docCount: 0,
+            todoCount: 2,
+            noteCount: 1,
+            connectorCount: 0,
+            outcome: {
+              status: 'success',
+              trigger: 'manual',
+              dailyRunCount: 0,
+              maxDailyRuns: 2,
+              summary: '已基于当前待办、灵感与已接入数据源生成本地晨报（0 额度）。',
+              durationMs: 12
+            },
+            state: state.scheduler.state
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return baseFetch(input, init);
+    });
+    globalThis.fetch = wrappedFetch as unknown as typeof fetch;
+    window.fetch = wrappedFetch as unknown as typeof fetch;
+
+    const onSaveProfile = vi.fn().mockResolvedValue(undefined);
+    const onChangeTheme = vi.fn().mockResolvedValue(undefined);
+    const onResetSpace = vi
+      .fn()
+      .mockResolvedValue({ ok: true, backupDir: 'my-space/.backups/20261229-231500' });
+    const onOpenConnectors = vi.fn();
+
+    render(
+      <AutopilotMcpHub
+        sseTick={0}
+        profile={{ nickname: '林晨', greeting: '今天想先推进哪件事', bio: '效率爱好者' }}
+        themes={[
+          { id: 'czero-editorial', name: '编辑部白昼', description: '暖白纸感', supportsDark: true },
+          { id: 'jarvis-hud', name: '贾维斯指挥舱', description: '深空雷达', supportsDark: true }
+        ]}
+        activeTheme="czero-editorial"
+        colorMode="light"
+        onSaveProfile={onSaveProfile}
+        onChangeTheme={onChangeTheme}
+        onResetSpace={onResetSpace}
+        onOpenConnectors={onOpenConnectors}
+      />
+    );
+
+    // Profile & Appearance controls work without touching packs
+    const profileRegion = await screen.findByRole('region', { name: '个人资料与主题外观' });
+    fireEvent.change(within(profileRegion).getByLabelText('称呼'), {
+      target: { value: '小许' }
+    });
+    fireEvent.change(within(profileRegion).getByLabelText('欢迎问候语'), {
+      target: { value: '早安，专注最重要的一件事' }
+    });
+    fireEvent.click(within(profileRegion).getByRole('button', { name: '保存个人资料' }));
+    await waitFor(() => {
+      expect(onSaveProfile).toHaveBeenCalledWith({
+        nickname: '小许',
+        greeting: '早安，专注最重要的一件事',
+        bio: '效率爱好者'
+      });
+      expect(within(profileRegion).getByText('✓ 个人资料已保存')).toBeTruthy();
+    });
+
+    // Switch theme and dark mode
+    fireEvent.click(within(profileRegion).getByRole('radio', { name: /贾维斯指挥舱/ }));
+    expect(onChangeTheme).toHaveBeenCalledWith({ activeTheme: 'jarvis-hud' });
+    fireEvent.click(within(profileRegion).getByRole('radio', { name: '深色' }));
+    expect(onChangeTheme).toHaveBeenCalledWith({ colorMode: 'dark' });
+
+    // Local 0-token briefing feedback & "去接入更多数据源" CTA when connectorCount === 0
+    fireEvent.click(screen.getByRole('button', { name: /生成今日跨源晨报/ }));
+    expect(await screen.findByText(/已生成本地晨报（0 额度）/)).toBeTruthy();
+    expect(screen.getByText(/待办 2 项/)).toBeTruthy();
+    const goConnBtn = screen.getByRole('button', { name: /去接入更多数据源/ });
+    fireEvent.click(goConnBtn);
+    expect(onOpenConnectors).toHaveBeenCalledTimes(1);
+
+    // Two-step clean-start workspace reset
+    const resetRegion = screen.getByRole('region', { name: '数据空间与重置' });
+    expect(within(resetRegion).getByText(/自动备份到 my-space\/\.backups\//)).toBeTruthy();
+    fireEvent.click(within(resetRegion).getByRole('button', { name: '清空示例数据 · 从零开始' }));
+    fireEvent.click(within(resetRegion).getByRole('button', { name: '确认清空并从零开始' }));
+    await waitFor(() => {
+      expect(onResetSpace).toHaveBeenCalledWith({
+        mode: 'clean-start',
+        clearKb: true,
+        clearChatSessions: false
+      });
+      expect(within(resetRegion).getByText(/20261229-231500/)).toBeTruthy();
+    });
+  });
+
+  it('11. reports 0 条灵感 on empty inbox, 3 张卡片 on empty kb-pulse, neutral beginner prompts, clickable KB badge & Escape close in JarvisChatDrawer', async () => {
+    const emptyInboxPack = {
+      manifest: PackManifestSchema.parse({
+        id: 'core-inbox',
+        name: '灵感速记',
+        category: 'core',
+        icon: '💡',
+        accentToken: 'amber',
+        description: '快速捕捉灵感',
+        cards: [
+          {
+            id: 'quick-inbox',
+            title: '灵感速记收件箱',
+            mold: 'markdown-note',
+            dataFile: 'quick-inbox.md',
+            defaultSize: '2x1'
+          }
+        ]
+      }),
+      source: 'core' as const,
+      cards: [
+        {
+          id: 'quick-inbox',
+          title: '灵感速记收件箱',
+          mold: 'markdown-note' as const,
+          dataFile: 'quick-inbox.md',
+          defaultSize: '2x1' as const,
+          homeFeatured: true,
+          data: { title: '灵感速记收件箱', content: '', tags: [] }
+        }
+      ]
+    };
+
+    const jarvisPack = {
+      manifest: PackManifestSchema.parse({
+        id: 'core-jarvis',
+        name: '贾维斯情报舱',
+        category: 'core',
+        icon: '✦',
+        accentToken: 'indigo',
+        description: '跨源晨报',
+        cards: [
+          {
+            id: 'daily-briefing',
+            title: '今日跨源晨报',
+            mold: 'markdown-note',
+            dataFile: 'daily-briefing.md',
+            defaultSize: '2x2'
+          },
+          {
+            id: 'cross-source-actions',
+            title: '跨源待办与跟进',
+            mold: 'checklist-card',
+            dataFile: 'cross-source-actions.json',
+            defaultSize: '2x1'
+          },
+          {
+            id: 'kb-pulse',
+            title: '知识库入库脉搏',
+            mold: 'metric-trend',
+            dataFile: 'kb-pulse.json',
+            defaultSize: '1x1'
+          }
+        ]
+      }),
+      source: 'core' as const,
+      cards: [
+        {
+          id: 'daily-briefing',
+          title: '今日跨源晨报',
+          mold: 'markdown-note' as const,
+          dataFile: 'daily-briefing.md',
+          defaultSize: '2x2' as const,
+          homeFeatured: true,
+          data: { title: '今日跨源晨报', content: '', tags: [] }
+        },
+        {
+          id: 'cross-source-actions',
+          title: '跨源待办与跟进',
+          mold: 'checklist-card' as const,
+          dataFile: 'cross-source-actions.json',
+          defaultSize: '2x1' as const,
+          homeFeatured: true,
+          data: { groups: [{ id: 'g1', label: '待跟进', items: [] }], showProgress: true }
+        },
+        {
+          id: 'kb-pulse',
+          title: '知识库入库脉搏',
+          mold: 'metric-trend' as const,
+          dataFile: 'kb-pulse.json',
+          defaultSize: '1x1' as const,
+          homeFeatured: false,
+          data: { metricName: '每日入库文档', unit: '篇', points: [] }
+        }
+      ]
+    };
+
+    // Unit-check jarvisBrief on empty content, whitespace/headings-only, and empty kb-pulse
+    for (const emptyText of ['', '   \n\t ', '# 灵感速记\n\n- ', '灵感速记收件箱']) {
+      emptyInboxPack.cards[0].data.content = emptyText;
+      const items = jarvisBrief([emptyInboxPack, jarvisPack], 0);
+      const inboxBrief = items.find((i) => i.label === '灵感速记');
+      expect(inboxBrief?.value).toBe('0');
+      expect(inboxBrief?.summary).toBe('0 条灵感');
+      const jarvisItem = items.find((i) => i.label === '贾维斯情报舱');
+      expect(jarvisItem?.value).toBe('3');
+      expect(jarvisItem?.summary).toBe('3 张卡片');
+    }
+
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    restoreNetwork = installMockNetwork(state).restore;
+
+    const onClose = vi.fn();
+    const onOpenConnectors = vi.fn();
+
+    render(
+      <JarvisChatDrawer
+        open
+        nickname="小许"
+        packs={[emptyInboxPack, jarvisPack]}
+        kbDocCount={0}
+        onOpenKnowledge={vi.fn()}
+        onOpenConnectors={onOpenConnectors}
+        onClose={onClose}
+        attachedSnippets={[]}
+        onRemoveSnippet={vi.fn()}
+        onClearSnippets={vi.fn()}
+        onOpenKbDoc={vi.fn()}
+        onGoToMcpHub={vi.fn()}
+      />
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' });
+    // Neutral beginner starter prompts shown on 0 KB docs (no demo prompts)
+    const suggestions = within(dialog).getByLabelText('推荐问题');
+    expect(within(suggestions).getByRole('button', { name: '排列今日待办' })).toBeTruthy();
+    expect(within(suggestions).getByRole('button', { name: '整理灵感清单' })).toBeTruthy();
+    expect(within(suggestions).getByRole('button', { name: '推荐接入数据源' })).toBeTruthy();
+    expect(within(suggestions).queryByRole('button', { name: '跟进项目' })).toBeNull();
+
+    // Clickable "个人知识库 · 待接入" badge jumps straight to connectors
+    const kbBadgeBtn = within(dialog).getByRole('button', { name: /个人知识库 · 待接入/ });
+    fireEvent.click(kbBadgeBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onOpenConnectors).toHaveBeenCalledTimes(1);
+
+    // Escape closes JarvisChatDrawer cleanly
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('12. deduplicates burst /api/kb/stats and /api/connectors fetches after triggerBriefing completes', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    restoreNetwork = installMockNetwork(state).restore;
+
+    await triggerBriefing({ mode: 'auto', force: false });
+
+    const beforeStats = state.calls.filter((c) => c.url === '/api/kb/stats').length;
+    const beforeConns = state.calls.filter((c) => c.url === '/api/connectors').length;
+
+    // Simulate overlapping manual + SSE + snapshot refresh bursts right after briefing
+    await Promise.all([fetchKbStats(), fetchKbStats(), fetchConnectors(), fetchConnectors()]);
+    await fetchKbStats();
+    await fetchConnectors();
+
+    const afterStats = state.calls.filter((c) => c.url === '/api/kb/stats').length;
+    const afterConns = state.calls.filter((c) => c.url === '/api/connectors').length;
+
+    expect(afterStats - beforeStats).toBe(1);
+    expect(afterConns - beforeConns).toBe(1);
   });
 });

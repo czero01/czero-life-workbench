@@ -5,6 +5,7 @@ import {
   BookOpen,
   BriefcaseBusiness,
   ChevronDown,
+  Compass,
   FileText,
   History,
   Lightbulb,
@@ -50,6 +51,7 @@ export interface JarvisChatDrawerProps {
   kbDocCount?: number;
   readerOpen?: boolean;
   onOpenKnowledge?: () => void;
+  onOpenConnectors?: (connectorId?: string) => void;
   onClose: () => void;
   attachedSnippets: AttachedKbSnippet[];
   onRemoveSnippet: (docId: string) => void;
@@ -60,10 +62,40 @@ export interface JarvisChatDrawerProps {
   onWorkbenchMutated?: () => void;
 }
 
-const STARTER_PROMPTS = [
-  '结合我的本地知识库，总结最近最紧急的 3 件跟进事项',
-  '帮我梳理最近与客户沟通的报价与项目进展，附上原文出处',
-  '对比我最近的行业资讯雷达和自媒体表现，给我 3 个爆款选题建议'
+const KB_STARTER_PROMPTS = [
+  {
+    label: '梳理今日要事',
+    prompt: '结合我的本地知识库，总结最近最紧急的 3 件跟进事项',
+    icon: ListChecks
+  },
+  {
+    label: '跟进项目',
+    prompt: '帮我梳理最近与客户沟通的报价与项目进展，附上原文出处',
+    icon: BriefcaseBusiness
+  },
+  {
+    label: '寻找创作灵感',
+    prompt: '对比我最近的行业资讯雷达和自媒体表现，给我 3 个爆款选题建议',
+    icon: Lightbulb
+  }
+];
+
+const BEGINNER_STARTER_PROMPTS = [
+  {
+    label: '排列今日待办',
+    prompt: '帮我把今天的待办按优先级排一下',
+    icon: ListChecks
+  },
+  {
+    label: '整理灵感清单',
+    prompt: '把我的灵感速记整理成行动清单',
+    icon: Lightbulb
+  },
+  {
+    label: '推荐接入数据源',
+    prompt: '我该先接入哪些数据源？',
+    icon: Compass
+  }
 ];
 
 interface StreamingTurnState {
@@ -80,6 +112,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   kbDocCount,
   readerOpen,
   onOpenKnowledge,
+  onOpenConnectors,
   onClose,
   attachedSnippets,
   onRemoveSnippet,
@@ -234,7 +267,8 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   useEffect(() => {
     if (!open || readerOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
+      if ((e.key === 'Escape' || e.key === 'Esc') && !e.isComposing) {
+        e.preventDefault();
         e.stopImmediatePropagation();
         if (inCall) voice.stop();
         else if (historyOpen) setHistoryOpen(false);
@@ -1023,7 +1057,26 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                     )}
                   </select>
                 </label>
-                {onOpenKnowledge && (
+                {kbDocCount === 0 && (onOpenConnectors || onOpenKnowledge) ? (
+                  <button
+                    type="button"
+                    className="j-attach j-attach-empty"
+                    onClick={() => {
+                      if (onOpenConnectors) {
+                        onClose();
+                        onOpenConnectors();
+                      } else {
+                        onOpenKnowledge?.();
+                      }
+                    }}
+                    disabled={streaming}
+                    title="前往数据源接入你的第一份笔记、邮件或文档"
+                  >
+                    <BookOpen size={16} />
+                    <span>个人知识库 · 待接入</span>
+                    <ArrowUpRight size={13} aria-hidden="true" />
+                  </button>
+                ) : onOpenKnowledge ? (
                   <button
                     type="button"
                     className="j-attach"
@@ -1034,7 +1087,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                     <BookOpen size={16} />
                     知识库{kbDocCount ? <small>{kbDocCount}</small> : null}
                   </button>
-                )}
+                ) : null}
                 {!streaming && (
                   <button
                     type="button"
@@ -1085,9 +1138,8 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
             </div>
             {!compact && (
               <div className="j-suggestions" aria-label="推荐问题">
-                {STARTER_PROMPTS.map((prompt, i) => {
-                  const Icon = [ListChecks, BriefcaseBusiness, Lightbulb][i];
-                  return (
+                {((kbDocCount ?? 0) > 0 ? KB_STARTER_PROMPTS : BEGINNER_STARTER_PROMPTS).map(
+                  ({ label, prompt, icon: Icon }) => (
                     <button
                       type="button"
                       key={prompt}
@@ -1095,10 +1147,10 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                       onClick={() => insertPrompt(prompt)}
                     >
                       <Icon size={16} />
-                      {['梳理今日要事', '跟进项目', '寻找创作灵感'][i]}
+                      {label}
                     </button>
-                  );
-                })}
+                  )
+                )}
               </div>
             )}
           </div>

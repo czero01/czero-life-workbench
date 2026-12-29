@@ -514,6 +514,60 @@ export interface SchedulerStateResponse {
   briefingInFlight: boolean;
 }
 
+export interface DeleteConnectorConfigResponse {
+  ok: true;
+  connectorId: string;
+  connector: ConnectorSummary;
+  healthSummary: ConnectorHealthSummary;
+  purgedDocs?: boolean;
+  purgeResult?: {
+    connectorId: string;
+    deletedDocuments: number;
+    deletedChunks: number;
+    deletedFiles: number;
+  };
+  kbStats?: KbStats;
+}
+
+export interface CommonDirItem {
+  label: string;
+  path: string;
+  displayPath: string;
+  exists: boolean;
+}
+
+export interface CommonDirsResponse {
+  ok: true;
+  dirs: CommonDirItem[];
+}
+
+export interface CheckLocalPathResponse {
+  ok: true;
+  exists: boolean;
+  isDirectory: boolean;
+  resolvedPath: string;
+  displayPath: string;
+}
+
+export interface SpaceResetOptions {
+  mode?: 'clean-start' | 'clear-kb';
+  clearKb?: boolean;
+  clearChatSessions?: boolean;
+  keepPacks?: string[];
+  nickname?: string;
+}
+
+export interface SpaceResetResponse {
+  ok: boolean;
+  mode?: 'clean-start' | 'clear-kb';
+  backupDir?: string;
+  enabledPacks?: string[];
+  clearedKb?: boolean;
+  clearedChatSessions?: boolean;
+}
+
+export type BriefingTriggerMode = 'auto' | 'ai' | 'local';
+
 export interface BriefingOutcome {
   status: 'success' | 'skipped' | 'error';
   trigger: 'manual' | 'scheduled';
@@ -528,6 +582,20 @@ export interface BriefingOutcome {
   summary?: string;
   error?: string;
   durationMs: number;
+}
+
+export interface BriefingTriggerResponse {
+  ok: boolean;
+  status?: 'generated' | 'skipped' | 'error';
+  engine?: 'ai' | 'local';
+  summary?: string;
+  generatedAt?: string;
+  docCount?: number;
+  todoCount?: number;
+  noteCount?: number;
+  connectorCount?: number;
+  outcome: BriefingOutcome;
+  state: SchedulerState;
 }
 
 export type DoctorCheckStatus = 'pass' | 'warn' | 'fail';

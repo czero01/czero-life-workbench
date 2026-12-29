@@ -68,12 +68,22 @@ function packItem(pack: ResolvedPack): BriefItem {
   if (pack.manifest.id === 'core-inbox') {
     const card = pack.cards.find((c) => c.id === 'quick-inbox' && c.mold === 'markdown-note');
     const note = card?.data as MarkdownNotePayload | null;
-    const text = note?.content.trim() ?? '';
-    const bullets = text
-      .split(/\r?\n/)
-      .filter((line) => /^\s*(?:[-*+]|\d+\.)\s+/.test(line))
-      .map((line) => line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, ''));
-    const entries = bullets.length ? bullets : text ? [text] : [];
+    const rawLines = (note?.content ?? '').split(/\r?\n/);
+    const bullets = rawLines
+      .map((line) => line.trim())
+      .filter((line) => /^(?:[-*+]|\d+\.)\s+\S/.test(line))
+      .map((line) => line.replace(/^(?:[-*+]|\d+\.)\s+/, '').trim());
+    const meaningfulLines = rawLines
+      .map((line) => line.trim())
+      .filter((line) => {
+        if (!line) return false;
+        if (/^#{1,6}\s*/.test(line)) return false;
+        if (/^[-*_]{3,}$/.test(line)) return false;
+        if (/^(?:[-*+]|\d+\.)\s*$/.test(line)) return false;
+        if (card?.title && line === card.title.trim()) return false;
+        return true;
+      });
+    const entries = bullets.length > 0 ? bullets : meaningfulLines;
     return {
       label: pack.customTitle || '灵感速记',
       icon: Lightbulb,
@@ -84,7 +94,7 @@ function packItem(pack: ResolvedPack): BriefItem {
       prompt: '整理灵感速记收件箱，把相近的想法归类，找出最值得推进的一个。'
     };
   }
-  const available = pack.cards.filter((c) => c.data);
+  const available = pack.cards.filter((c) => c.data !== null && c.data !== undefined);
   return {
     label,
     icon: ScanLine,

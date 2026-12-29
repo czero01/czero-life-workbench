@@ -1,6 +1,6 @@
 import { SourceIcon } from './SourceIcon.js';
 import { PackMark } from './PackMark.js';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchKbStats,
   fetchRecentKbDocs,
@@ -27,15 +27,16 @@ export interface KnowledgeExplorerProps {
   sseTick: number;
   externalQuery?: string | null;
   onConsumeExternalQuery?: () => void;
+  externalConnectorId?: string | null;
+  onClearExternalConnector?: () => void;
   onOpenDoc: (docId: string) => void;
   onAskInChat: (snippet: AttachedKbSnippet) => void;
-  onGoToConnectors: () => void;
+  onGoToConnectors?: () => void;
+  onOpenConnectors?: (connectorId?: string) => void;
   onDataMutated?: () => void;
 }
 
 type DatePreset = 'all' | '7d' | '30d' | '90d';
-
-const QUICK_SEARCH_TERMS = ['报价单', '会议', '小红书', 'AI Agent', '账单'];
 
 function computeDateFrom(preset: DatePreset): string | undefined {
   if (preset === 'all') return undefined;
@@ -48,15 +49,20 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
   sseTick,
   externalQuery,
   onConsumeExternalQuery,
+  externalConnectorId,
+  onClearExternalConnector,
   onOpenDoc,
   onAskInChat,
   onGoToConnectors,
+  onOpenConnectors,
   onDataMutated
 }) => {
   const [stats, setStats] = useState<KbStats | null>(null);
   const [queryInput, setQueryInput] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
-  const [selectedConnector, setSelectedConnector] = useState<string>('all');
+  const [selectedConnector, setSelectedConnector] = useState<string>(
+    externalConnectorId || 'all'
+  );
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
   const [authorFilter, setAuthorFilter] = useState('');
 
@@ -69,6 +75,39 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
   const [seeding, setSeeding] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const prevExternalConnectorRef = useRef<string | null | undefined>(externalConnectorId);
+
+  useEffect(() => {
+    if (externalConnectorId === prevExternalConnectorRef.current) return;
+    prevExternalConnectorRef.current = externalConnectorId;
+    if (externalConnectorId) {
+      setSelectedConnector(externalConnectorId);
+    } else if (externalConnectorId === null) {
+      setSelectedConnector('all');
+    }
+  }, [externalConnectorId]);
+
+  const handleOpenConnectors = useCallback(
+    (connectorId?: string) => {
+      if (onOpenConnectors) {
+        onOpenConnectors(connectorId);
+      } else {
+        onGoToConnectors?.();
+      }
+    },
+    [onOpenConnectors, onGoToConnectors]
+  );
+
+  const handleSelectConnector = useCallback(
+    (nextConnector: string) => {
+      setSelectedConnector(nextConnector);
+      if (nextConnector === 'all') {
+        onClearExternalConnector?.();
+      }
+    },
+    [onClearExternalConnector]
+  );
 
   const loadStats = useCallback(async () => {
     try {
@@ -209,6 +248,30 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
     (stats?.byConnector ?? []).map((c) => [c.connectorId, c.documentCount])
   );
 
+  // Derive quick search terms ONLY from tags actually present in the user's KB (never show demo terms on 0 docs)
+  const dynamicQuickTerms = useMemo(() => {
+    if (!stats || stats.totalDocuments === 0) return [];
+    const freq = new Map<string, number>();
+    for (const doc of recentDocs) {
+      for (const rawTag of doc.tags ?? []) {
+        const tag = rawTag.trim();
+        if (!tag) continue;
+        freq.set(tag, (freq.get(tag) ?? 0) + 1);
+      }
+    }
+    for (const hit of hits) {
+      for (const rawTag of hit.tags ?? []) {
+        const tag = rawTag.trim();
+        if (!tag) continue;
+        freq.set(tag, (freq.get(tag) ?? 0) + 1);
+      }
+    }
+    return Array.from(freq.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([tag]) => tag);
+  }, [stats, recentDocs, hits]);
+
   return (
     <main className="cz-main cz-v2-cabin" aria-label="本地知识库检索中心">
       <div className="cz-cabin-page-head">
@@ -319,24 +382,28 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
           </button>
         </div>
 
-        {/* Quick Preset Keywords + Author & Date Filters */}
+        {/* Dynamic Quick Terms (hidden on empty KB) + Author & Date Filters */}
         <div className="cz-kb-subfilters">
-          <div className="cz-kb-quick-terms">
-            <span className="cz-muted-text">试试</span>
-            {QUICK_SEARCH_TERMS.map((term) => (
-              <button
-                key={term}
-                type="button"
-                className="cz-quick-term-chip"
-                onClick={() => {
-                  setQueryInput(term);
-                  setActiveQuery(term);
-                }}
-              >
-                {term}
-              </button>
-            ))}
-          </div>
+          {dynamicQuickTerms.length > 0 ? (
+            <div className="cz-kb-quick-terms">
+              <span className="cz-muted-text">常见标签</span>
+              {dynamicQuickTerms.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  className="cz-quick-term-chip"
+                  onClick={() => {
+                    setQueryInput(term);
+                    setActiveQuery(term);
+                  }}
+                >
+                  {term}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="cz-kb-quick-terms-spacer" />
+          )}
 
           <div className="cz-kb-extra-filters">
             <input
@@ -361,6 +428,24 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
           </div>
         </div>
 
+        {/* Active Connector Filter Pill (especially clear on cross-cabin filtered jump) */}
+        {selectedConnector !== 'all' && (
+          <div className="cz-kb-active-filter-row" role="status" aria-live="polite">
+            <span className="cz-kb-active-filter-pill">
+              <SourceIcon id={selectedConnector} small />
+              <span>仅看：{getConnectorLabel(selectedConnector).label}</span>
+              <button
+                type="button"
+                className="cz-kb-active-filter-clear"
+                aria-label="清除来源筛选"
+                onClick={() => handleSelectConnector('all')}
+              >
+                ×
+              </button>
+            </span>
+          </div>
+        )}
+
         {/* Connector Filter Pills */}
         <div className="cz-filter-pill-row" role="tablist" aria-label="按来源连接器筛选">
           <button
@@ -368,7 +453,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
             role="tab"
             aria-selected={selectedConnector === 'all'}
             className={`cz-filter-pill${selectedConnector === 'all' ? ' is-active' : ''}`}
-            onClick={() => setSelectedConnector('all')}
+            onClick={() => handleSelectConnector('all')}
           >
             全部来源 ({stats?.totalDocuments ?? 0})
           </button>
@@ -381,7 +466,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
                 role="tab"
                 aria-selected={selectedConnector === id}
                 className={`cz-filter-pill${selectedConnector === id ? ' is-active' : ''}`}
-                onClick={() => setSelectedConnector(id)}
+                onClick={() => handleSelectConnector(id)}
               >
                 <SourceIcon id={id} small />
                 <span>{meta.label}</span>
@@ -393,26 +478,34 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
       </form>
 
       {/* Empty KB Onboarding State */}
-      {stats && stats.totalDocuments === 0 && !searching ? (
+      {stats && stats.totalDocuments === 0 ? (
         <section className="cz-empty-kb-card">
           <div className="cz-empty-kb-icon" aria-hidden="true">
             <PackMark id="core-inbox" />
           </div>
-          <h3>你的本地知识库还没有任何文档</h3>
+          <h3>你的本地知识库还没有文档</h3>
           <p className="cz-muted-text">
-            接入自己的数据源，或先用演示数据试试搜索。
+            接入本地文档目录、邮箱收件箱或 RSS 订阅后，所有内容都会离线建立索引，随时检索并带入对话。
           </p>
           <div className="cz-empty-kb-actions">
             <button
               type="button"
               className="cz-btn is-primary"
+              onClick={() =>
+                handleOpenConnectors(
+                  selectedConnector !== 'all' ? selectedConnector : undefined
+                )
+              }
+            >
+              前往数据源接入 →
+            </button>
+            <button
+              type="button"
+              className="cz-btn cz-btn-ghost cz-btn-compact"
               disabled={seeding}
               onClick={() => void handleSeedDemo()}
             >
-              {seeding ? '正在载入演示数据...' : '✦ 一键载入 16 条演示数据'}
-            </button>
-            <button type="button" className="cz-btn" onClick={onGoToConnectors}>
-              去连接器中心接入数据源 →
+              {seeding ? '正在载入演示数据...' : '载入 16 条演示数据'}
             </button>
           </div>
         </section>
@@ -505,6 +598,28 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
                 })}
               </div>
             )
+          ) : recentDocs.length === 0 && !searching && selectedConnector !== 'all' ? (
+            <div className="cz-empty-state cz-kb-filtered-empty">
+              <p>
+                「{getConnectorLabel(selectedConnector).label}」暂未同步到文档，可清除筛选查看全部或前往数据源同步。
+              </p>
+              <div className="cz-empty-kb-actions">
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact"
+                  onClick={() => handleSelectConnector('all')}
+                >
+                  查看全部来源
+                </button>
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact is-primary"
+                  onClick={() => handleOpenConnectors(selectedConnector)}
+                >
+                  前往数据源同步 →
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="cz-kb-hits-list">
               {recentDocs.map((doc) => {

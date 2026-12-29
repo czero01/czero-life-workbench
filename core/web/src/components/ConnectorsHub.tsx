@@ -1,5 +1,5 @@
 import { SourceIcon } from './SourceIcon.js';
-import { FolderUp, MessageSquareText, LockKeyhole } from 'lucide-react';
+import { FolderUp, MessageSquareText, LockKeyhole, BookOpen, Compass } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   deleteConnectorConfig,
@@ -28,8 +28,11 @@ export interface ConnectorsHubProps {
   sseTick: number;
   initialWizardConnectorId?: string | null;
   onClearInitialWizard?: () => void;
+  initialConnectorId?: string | null;
+  onClearInitialConnector?: () => void;
   onDataMutated?: () => void;
   onGoToKnowledge?: (query?: string) => void;
+  onOpenKnowledge?: (connectorId?: string) => void;
 }
 
 const CATEGORY_FILTERS: Array<{ id: 'all' | ConnectorCategory; label: string }> = [
@@ -82,8 +85,11 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   sseTick,
   initialWizardConnectorId,
   onClearInitialWizard,
+  initialConnectorId,
+  onClearInitialConnector,
   onDataMutated,
-  onGoToKnowledge
+  onGoToKnowledge,
+  onOpenKnowledge
 }) => {
   const [connectors, setConnectors] = useState<ConnectorSummary[]>([]);
   const [health, setHealth] = useState<ConnectorHealthSummary | null>(null);
@@ -97,6 +103,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   const [busyMap, setBusyMap] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [confirmDisconnectId, setConfirmDisconnectId] = useState<string | null>(null);
+  const [disconnectPurgeDocs, setDisconnectPurgeDocs] = useState(false);
 
   // Quick Modals: Manual Chat Paste & File Import
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
@@ -130,19 +137,65 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     void loadConnectors();
   }, [loadConnectors, sseTick]);
 
-  // Honor deep-link wizard launch from FirstRunTourModal
+  // Honor deep-link wizard launch from FirstRunTourModal or Desk/Jarvis shortcuts
+  const effectiveInitialConnectorId = initialConnectorId ?? initialWizardConnectorId ?? null;
   useEffect(() => {
-    if (!initialWizardConnectorId || connectors.length === 0) return;
-    const match = connectors.find((c) => c.id === initialWizardConnectorId);
+    if (!effectiveInitialConnectorId || connectors.length === 0) return;
+    const match = connectors.find((c) => c.id === effectiveInitialConnectorId);
     if (match) {
       setWizardState({ connectorId: match.id, entryId: null });
+      onClearInitialConnector?.();
       onClearInitialWizard?.();
     }
-  }, [initialWizardConnectorId, connectors, onClearInitialWizard]);
+  }, [
+    effectiveInitialConnectorId,
+    connectors,
+    onClearInitialConnector,
+    onClearInitialWizard
+  ]);
+
+  // Close Paste Chat or Upload File modals cleanly on Escape
+  useEffect(() => {
+    if (!pasteModalOpen && !importTarget) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.key === 'Escape' || e.key === 'Esc') && !e.isComposing) {
+        if (importTarget && !importBusy) {
+          e.preventDefault();
+          e.stopPropagation();
+          setImportTarget(null);
+        } else if (pasteModalOpen && !pasteSubmitting) {
+          e.preventDefault();
+          e.stopPropagation();
+          setPasteModalOpen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [pasteModalOpen, pasteSubmitting, importTarget, importBusy]);
 
   const activeWizardConnector = useMemo(
     () => (wizardState ? connectors.find((c) => c.id === wizardState.connectorId) ?? null : null),
     [connectors, wizardState]
+  );
+
+  const defaultFileImportConnector = useMemo(
+    () =>
+      connectors.find((c) => c.id === 'local-docs') ??
+      connectors.find((c) => c.manifest.supportsFileImport) ??
+      null,
+    [connectors]
+  );
+
+  const openKnowledgeForConnector = useCallback(
+    (connectorId?: string) => {
+      if (onOpenKnowledge) {
+        onOpenKnowledge(connectorId);
+      } else {
+        onGoToKnowledge?.();
+      }
+    },
+    [onOpenKnowledge, onGoToKnowledge]
   );
 
   const handleQuickAction = useCallback(
@@ -237,11 +290,21 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   const handleDisconnect = async (connector: ConnectorSummary) => {
     setBusyMap((prev) => ({ ...prev, [connector.id]: 'delete' }));
     try {
-      await deleteConnectorConfig(connector.id);
+      const purge = disconnectPurgeDocs;
+      const res = await deleteConnectorConfig(connector.id, { purgeDocs: purge });
       setConfirmDisconnectId(null);
-      showToast('ok', `已断开「${connector.manifest.name}」并清理本地密钥配置。`);
-      await loadConnectors();
+      setDisconnectPurgeDocs(false);
+      if (purge) {
+        const deletedDocs = res.purgeResult?.deletedDocuments ?? 0;
+        showToast(
+          'ok',
+          `已断开「${connector.manifest.name}」，并清理了 ${deletedDocs} 篇已入库知识库文档。`
+        );
+      } else {
+        showToast('ok', `已断开「${connector.manifest.name}」并清理本地密钥配置。`);
+      }
       onDataMutated?.();
+      await loadConnectors();
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : String(err));
     } finally {
@@ -335,21 +398,67 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         <div className="cz-cabin-head-actions">
           <button
             type="button"
+            className="cz-btn is-primary"
+            disabled={!defaultFileImportConnector}
+            onClick={() => {
+              if (defaultFileImportConnector) {
+                setImportTarget(defaultFileImportConnector);
+              }
+            }}
+          >
+            <FolderUp size={16} /> 导入本地文件
+          </button>
+          <button
+            type="button"
             className="cz-btn"
             onClick={() => setPasteModalOpen(true)}
           >
             <MessageSquareText size={16} /> 粘贴对话摘录
           </button>
-          <button
-            type="button"
-            className="cz-btn is-primary"
-            disabled={demoSeeding}
-            onClick={() => void handleSeedDemo()}
-          >
-            {demoSeeding ? '正在载入演示数据...' : '✦ 一键载入 16 条演示数据'}
-          </button>
         </div>
       </div>
+
+      {/* Zero-Source Beginner Guide Strip */}
+      {!loading && health && health.configuredCount === 0 && connectors.length > 0 && (
+        <section className="cz-zero-source-strip" aria-label="新手数据源接入建议">
+          <div className="cz-zero-source-head">
+            <Compass size={16} aria-hidden="true" />
+            <span>推荐从最容易的一步开始接入你的真实资料：</span>
+          </div>
+          <div className="cz-zero-source-steps">
+            <button
+              type="button"
+              className="cz-zero-step-btn"
+              onClick={() => {
+                const localDocs = connectors.find((c) => c.id === 'local-docs');
+                if (localDocs) openConnectorEntry(localDocs, null);
+              }}
+            >
+              ① 导入本地文件 / 接入本地笔记目录
+            </button>
+            <button
+              type="button"
+              className="cz-zero-step-btn"
+              onClick={() => {
+                const email = connectors.find((c) => c.id === 'email-imap');
+                if (email) openConnectorEntry(email, null);
+              }}
+            >
+              ② 连接邮箱收件箱
+            </button>
+            <button
+              type="button"
+              className="cz-zero-step-btn"
+              onClick={() => {
+                const radar = connectors.find((c) => c.id === 'industry-radar');
+                if (radar) openConnectorEntry(radar, null);
+              }}
+            >
+              ③ 订阅行业 RSS 雷达
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Health Summary Bar */}
       {health && (
@@ -378,11 +487,11 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
             <span className="cz-health-time">
               最近同步：{formatRelativeTime(health.lastSyncAt)}
             </span>
-            {onGoToKnowledge && (
+            {(onOpenKnowledge || onGoToKnowledge) && (
               <button
                 type="button"
                 className="cz-btn cz-btn-compact"
-                onClick={() => onGoToKnowledge()}
+                onClick={() => openKnowledgeForConnector()}
               >
                 去知识库检索 →
               </button>
@@ -563,6 +672,17 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                     </>
                   )}
 
+                  {(conn.configured || conn.totalSyncedDocs > 0) &&
+                    (onOpenKnowledge || onGoToKnowledge) && (
+                      <button
+                        type="button"
+                        className="cz-btn cz-btn-compact"
+                        onClick={() => openKnowledgeForConnector(conn.id)}
+                      >
+                        <BookOpen size={13} aria-hidden="true" /> 查看已同步文档
+                      </button>
+                    )}
+
                   {conn.manifest.supportsFileImport && (
                     <button
                       type="button"
@@ -575,28 +695,44 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
 
                   {conn.configured &&
                     (isConfirmingDelete ? (
-                      <div className="cz-inline-confirm">
-                        <button
-                          type="button"
-                          className="cz-btn cz-btn-compact cz-btn-danger"
-                          disabled={Boolean(busyAction)}
-                          onClick={() => void handleDisconnect(conn)}
-                        >
-                          确认断开
-                        </button>
-                        <button
-                          type="button"
-                          className="cz-btn cz-btn-compact"
-                          onClick={() => setConfirmDisconnectId(null)}
-                        >
-                          取消
-                        </button>
+                      <div className="cz-disconnect-confirm" role="group" aria-label={`确认断开 ${conn.manifest.name}`}>
+                        <label className="cz-disconnect-purge-label">
+                          <input
+                            type="checkbox"
+                            checked={disconnectPurgeDocs}
+                            onChange={(e) => setDisconnectPurgeDocs(e.target.checked)}
+                          />
+                          <span>同时清理该数据源已入库的知识库文档</span>
+                        </label>
+                        <div className="cz-inline-confirm">
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact cz-btn-danger"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => void handleDisconnect(conn)}
+                          >
+                            确认断开
+                          </button>
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact"
+                            onClick={() => {
+                              setConfirmDisconnectId(null);
+                              setDisconnectPurgeDocs(false);
+                            }}
+                          >
+                            取消
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <button
                         type="button"
                         className="cz-btn cz-btn-compact cz-btn-ghost"
-                        onClick={() => setConfirmDisconnectId(conn.id)}
+                        onClick={() => {
+                          setConfirmDisconnectId(conn.id);
+                          setDisconnectPurgeDocs(false);
+                        }}
                       >
                         断开
                       </button>
@@ -605,6 +741,21 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Subtle Secondary Demo Data Footnote (Demoted from primary CTA) */}
+      {!loading && (
+        <div className="cz-demo-seed-foot">
+          <span className="cz-muted-text">还没准备好连接真实账号？可先用示例内容预览检索体验：</span>
+          <button
+            type="button"
+            className="cz-btn cz-btn-ghost cz-btn-compact"
+            disabled={demoSeeding}
+            onClick={() => void handleSeedDemo()}
+          >
+            {demoSeeding ? '正在载入演示数据...' : '体验示例数据（载入 16 条演示文档）'}
+          </button>
         </div>
       )}
 

@@ -2,16 +2,20 @@ import type {
   AgentStreamEvent,
   AttachedKbSnippet,
   AutopilotBriefingConfig,
-  BriefingOutcome,
+  BriefingTriggerMode,
+  BriefingTriggerResponse,
   ChatSession,
+  CheckLocalPathResponse,
   CliAdapterId,
   CliDetectionReport,
+  CommonDirsResponse,
   ConnectorHealthSummary,
   ConnectorImportResponse,
   ConnectorSummary,
   ConnectorSyncResponse,
   ConnectorTestResponse,
   ConnectorsListResponse,
+  DeleteConnectorConfigResponse,
   DemoSeedResponse,
   DoctorReport,
   GeneratedMcpConfig,
@@ -22,8 +26,47 @@ import type {
   ManualChatIngestResponse,
   SchedulerState,
   SchedulerStateResponse,
+  SpaceResetOptions,
+  SpaceResetResponse,
   StoredDocument
 } from '../types/v2.js';
+
+const inFlightGets = new Map<string, Promise<unknown>>();
+let briefingBurstUntil = 0;
+let briefingBurstKbStats: KbStats | null = null;
+let briefingBurstConnectors: ConnectorsListResponse | null = null;
+
+function invalidateBriefingBurstCache(): void {
+  briefingBurstUntil = 0;
+  briefingBurstKbStats = null;
+  briefingBurstConnectors = null;
+}
+
+/** Reset in-memory GET deduplication state (primarily for test isolation). */
+export function resetV2ApiCache(): void {
+  inFlightGets.clear();
+  invalidateBriefingBurstCache();
+}
+
+function startBriefingBurstWindow(durationMs = 350): void {
+  briefingBurstKbStats = null;
+  briefingBurstConnectors = null;
+  briefingBurstUntil = Date.now() + durationMs;
+}
+
+function dedupeInFlight<T>(key: string, factory: () => Promise<T>): Promise<T> {
+  const existing = inFlightGets.get(key) as Promise<T> | undefined;
+  if (existing) {
+    return existing;
+  }
+  const promise = factory().finally(() => {
+    if (inFlightGets.get(key) === promise) {
+      inFlightGets.delete(key);
+    }
+  });
+  inFlightGets.set(key, promise);
+  return promise;
+}
 
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
   try {
@@ -61,7 +104,20 @@ async function fetchJson<T>(url: string, init?: RequestInit, fallbackError = '�
    Connectors & Demo Seed API
    ========================================================= */
 export async function fetchConnectors(): Promise<ConnectorsListResponse> {
-  return fetchJson<ConnectorsListResponse>('/api/connectors', undefined, '加载连接器列表失败');
+  if (briefingBurstConnectors && Date.now() <= briefingBurstUntil) {
+    return briefingBurstConnectors;
+  }
+  return dedupeInFlight('GET:/api/connectors', async () => {
+    const res = await fetchJson<ConnectorsListResponse>(
+      '/api/connectors',
+      undefined,
+      '加载连接器列表失败'
+    );
+    if (Date.now() <= briefingBurstUntil) {
+      briefingBurstConnectors = res;
+    }
+    return res;
+  });
 }
 
 export async function saveConnectorConfig(
@@ -73,6 +129,7 @@ export async function saveConnectorConfig(
     intervalMinutes?: number;
   }
 ): Promise<{ ok: true; connector: ConnectorSummary; healthSummary: ConnectorHealthSummary }> {
+  invalidateBriefingBurstCache();
   return fetchJson(
     `/api/connectors/${encodeURIComponent(connectorId)}/config`,
     {
@@ -84,13 +141,24 @@ export async function saveConnectorConfig(
 }
 
 export async function deleteConnectorConfig(
-  connectorId: string
-): Promise<{ ok: true; connectorId: string; connector: ConnectorSummary; healthSummary: ConnectorHealthSummary }> {
-  return fetchJson(
-    `/api/connectors/${encodeURIComponent(connectorId)}/config`,
+  connectorId: string,
+  opts?: { purgeDocs?: boolean }
+): Promise<DeleteConnectorConfigResponse> {
+  invalidateBriefingBurstCache();
+  const qs = opts?.purgeDocs ? '?purgeDocs=true' : '';
+  const res = await fetchJson<DeleteConnectorConfigResponse>(
+    `/api/connectors/${encodeURIComponent(connectorId)}/config${qs}`,
     { method: 'DELETE' },
     '断开连接器失败'
   );
+  if (opts?.purgeDocs && !res.kbStats) {
+    try {
+      res.kbStats = await fetchKbStats();
+    } catch {
+      // Non-fatal; caller can still refresh stats separately
+    }
+  }
+  return res;
 }
 
 export async function testConnector(
@@ -114,6 +182,7 @@ export async function syncConnector(
   connectorId: string,
   mode: 'incremental' | 'full' = 'incremental'
 ): Promise<ConnectorSyncResponse> {
+  invalidateBriefingBurstCache();
   return fetchJson(
     `/api/connectors/${encodeURIComponent(connectorId)}/sync`,
     {
@@ -128,6 +197,7 @@ export async function importConnectorFiles(
   connectorId: string,
   files: Array<{ name: string; contentText?: string; contentBase64?: string }>
 ): Promise<ConnectorImportResponse> {
+  invalidateBriefingBurstCache();
   return fetchJson(
     `/api/connectors/${encodeURIComponent(connectorId)}/import`,
     {
@@ -145,6 +215,7 @@ export async function ingestManualChat(payload: {
   occurredAt?: string;
   tags?: string[];
 }): Promise<ManualChatIngestResponse> {
+  invalidateBriefingBurstCache();
   return fetchJson(
     '/api/connectors/chat-stream/manual',
     {
@@ -159,6 +230,7 @@ export async function seedDemoSandbox(options?: {
   enableJarvisPack?: boolean;
   switchTheme?: string;
 }): Promise<DemoSeedResponse> {
+  invalidateBriefingBurstCache();
   return fetchJson(
     '/api/demo/seed',
     {
@@ -170,15 +242,73 @@ export async function seedDemoSandbox(options?: {
 }
 
 /* =========================================================
+   System Local Path & Space Reset Helpers
+   ========================================================= */
+export async function fetchCommonDirs(): Promise<CommonDirsResponse> {
+  return dedupeInFlight('GET:/api/system/common-dirs', () =>
+    fetchJson<CommonDirsResponse>(
+      '/api/system/common-dirs',
+      undefined,
+      '读取常用本地目录失败'
+    )
+  );
+}
+
+export async function checkLocalPath(localPath: string): Promise<CheckLocalPathResponse> {
+  return fetchJson<CheckLocalPathResponse>(
+    '/api/system/check-path',
+    {
+      method: 'POST',
+      body: JSON.stringify({ path: localPath })
+    },
+    '校验本地路径失败'
+  );
+}
+
+export async function resetSpace(opts?: SpaceResetOptions): Promise<SpaceResetResponse> {
+  invalidateBriefingBurstCache();
+  return fetchJson<SpaceResetResponse>(
+    '/api/space/reset',
+    {
+      method: 'POST',
+      body: JSON.stringify(opts ?? { mode: 'clean-start', clearKb: true })
+    },
+    '重置个人工作空间失败'
+  );
+}
+
+export async function saveLayoutPatchFallback(
+  patch: Record<string, unknown>
+): Promise<{ ok: boolean }> {
+  return fetchJson<{ ok: boolean }>(
+    '/api/layout',
+    {
+      method: 'POST',
+      body: JSON.stringify(patch)
+    },
+    '保存工作台设置失败'
+  );
+}
+
+/* =========================================================
    Knowledge Base API
    ========================================================= */
 export async function fetchKbStats(): Promise<KbStats> {
-  const data = await fetchJson<KbStats & { ok?: boolean; stats?: KbStats }>(
-    '/api/kb/stats',
-    undefined,
-    '获取知识库统计失败'
-  );
-  return data.stats ?? data;
+  if (briefingBurstKbStats && Date.now() <= briefingBurstUntil) {
+    return briefingBurstKbStats;
+  }
+  return dedupeInFlight('GET:/api/kb/stats', async () => {
+    const data = await fetchJson<KbStats & { ok?: boolean; stats?: KbStats }>(
+      '/api/kb/stats',
+      undefined,
+      '获取知识库统计失败'
+    );
+    const stats = data.stats ?? data;
+    if (Date.now() <= briefingBurstUntil) {
+      briefingBurstKbStats = stats;
+    }
+    return stats;
+  });
 }
 
 export interface KbSearchParams {
@@ -230,6 +360,7 @@ export async function fetchKbDoc(docId: string): Promise<KbDocumentDetail> {
 }
 
 export async function reindexKb(): Promise<KbReindexResponse> {
+  invalidateBriefingBurstCache();
   return fetchJson<KbReindexResponse>(
     '/api/kb/reindex',
     { method: 'POST', body: JSON.stringify({}) },
@@ -381,10 +512,12 @@ export async function streamChatTurn(params: StreamChatTurnParams): Promise<void
    Scheduler, Doctor & MCP Configs API
    ========================================================= */
 export async function fetchSchedulerState(): Promise<SchedulerStateResponse> {
-  return fetchJson<SchedulerStateResponse>(
-    '/api/scheduler/state',
-    undefined,
-    '获取调度状态失败'
+  return dedupeInFlight('GET:/api/scheduler/state', () =>
+    fetchJson<SchedulerStateResponse>(
+      '/api/scheduler/state',
+      undefined,
+      '获取调度状态失败'
+    )
   );
 }
 
@@ -401,17 +534,34 @@ export async function updateAutopilotConfig(
   );
 }
 
-export async function triggerBriefingNow(
-  force = false
-): Promise<{ ok: boolean; outcome: BriefingOutcome; state: SchedulerState }> {
-  return fetchJson(
+export async function triggerBriefing(opts?: {
+  mode?: BriefingTriggerMode;
+  force?: boolean;
+}): Promise<BriefingTriggerResponse> {
+  const payload: { mode?: BriefingTriggerMode; force?: boolean } = {};
+  if (opts?.mode !== undefined) payload.mode = opts.mode;
+  if (opts?.force !== undefined) payload.force = opts.force;
+
+  const res = await fetchJson<BriefingTriggerResponse>(
     '/api/scheduler/briefing',
     {
       method: 'POST',
-      body: JSON.stringify({ force })
+      body: JSON.stringify(payload)
     },
     '触发跨源晨报失败'
   );
+  // Coalesce burst /api/kb/stats and /api/connectors refreshes triggered by SSE + manual reload
+  startBriefingBurstWindow(350);
+  return res;
+}
+
+export async function triggerBriefingNow(
+  forceOrOpts: boolean | { mode?: BriefingTriggerMode; force?: boolean } = false
+): Promise<BriefingTriggerResponse> {
+  if (typeof forceOrOpts === 'boolean') {
+    return triggerBriefing({ force: forceOrOpts });
+  }
+  return triggerBriefing(forceOrOpts);
 }
 
 export async function fetchDoctorReport(): Promise<DoctorReport> {

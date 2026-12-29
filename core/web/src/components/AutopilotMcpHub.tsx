@@ -1,16 +1,20 @@
 import { PackMark } from './PackMark.js';
-import React, { useCallback, useEffect, useState } from 'react';
+import { Palette, RotateCcw, ShieldCheck, User } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   copyTextToClipboard,
   fetchDoctorReport,
   fetchLocalClis,
   fetchMcpConfigs,
   fetchSchedulerState,
-  triggerBriefingNow,
+  resetSpace,
+  saveLayoutPatchFallback,
+  triggerBriefing,
   updateAutopilotConfig
 } from '../hooks/useV2Api.js';
 import type {
   BriefingOutcome,
+  BriefingTriggerMode,
   CliAdapterId,
   CliDetectionReport,
   DoctorCheckStatus,
@@ -25,7 +29,41 @@ export interface AutopilotMcpHubProps {
   sseTick: number;
   onOpenChatWithAdapter?: (adapterId: CliAdapterId) => void;
   onWorkbenchMutated?: () => void;
+  profile?: { nickname: string; greeting?: string; bio?: string };
+  themes?: Array<{ id: string; name: string; description?: string; supportsDark?: boolean }>;
+  activeTheme?: string;
+  colorMode?: 'light' | 'dark' | 'system';
+  onSaveProfile?: (patch: { nickname?: string; greeting?: string; bio?: string }) => Promise<void>;
+  onChangeTheme?: (patch: {
+    activeTheme?: string;
+    colorMode?: 'light' | 'dark' | 'system';
+  }) => Promise<void>;
+  onResetSpace?: (opts?: {
+    mode?: 'clean-start' | 'clear-kb';
+    clearKb?: boolean;
+    clearChatSessions?: boolean;
+    nickname?: string;
+  }) => Promise<{ ok: boolean; backupDir?: string } | void>;
+  onOpenConnectors?: (connectorId?: string) => void;
 }
+
+interface BriefingFeedbackState {
+  status: 'generated' | 'success' | 'skipped' | 'error';
+  engine?: 'ai' | 'local';
+  summary?: string;
+  error?: string;
+  reason?: BriefingOutcome['reason'];
+  docCount?: number;
+  todoCount?: number;
+  noteCount?: number;
+  connectorCount?: number;
+}
+
+const COLOR_MODE_OPTIONS: Array<{ id: 'light' | 'dark' | 'system'; label: string }> = [
+  { id: 'light', label: '浅色' },
+  { id: 'dark', label: '深色' },
+  { id: 'system', label: '跟随系统' }
+];
 
 const DOCTOR_STATUS_LABEL: Record<DoctorCheckStatus, string> = {
   pass: '通过',
@@ -47,7 +85,15 @@ const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   sseTick,
   onOpenChatWithAdapter,
-  onWorkbenchMutated
+  onWorkbenchMutated,
+  profile,
+  themes,
+  activeTheme,
+  colorMode,
+  onSaveProfile,
+  onChangeTheme,
+  onResetSpace,
+  onOpenConnectors
 }) => {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
   const [schedulerResp, setSchedulerResp] = useState<SchedulerStateResponse | null>(null);
@@ -58,6 +104,24 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Profile & Appearance form state
+  const showProfileAppearance = Boolean(
+    profile || (themes && themes.length > 0) || onSaveProfile || onChangeTheme
+  );
+  const [draftNickname, setDraftNickname] = useState(profile?.nickname ?? '');
+  const [draftGreeting, setDraftGreeting] = useState(profile?.greeting ?? '');
+  const [draftBio, setDraftBio] = useState(profile?.bio ?? '');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState<{
+    type: 'ok' | 'error';
+    text: string;
+  } | null>(null);
+  const [selectedThemeId, setSelectedThemeId] = useState(activeTheme ?? '');
+  const [selectedColorMode, setSelectedColorMode] = useState<'light' | 'dark' | 'system'>(
+    colorMode ?? 'light'
+  );
+  const [themeFeedback, setThemeFeedback] = useState<string | null>(null);
 
   // Autopilot form state
   const [apEnabled, setApEnabled] = useState(false);
@@ -72,7 +136,34 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   // Manual Briefing trigger state
   const [forceBriefing, setForceBriefing] = useState(false);
   const [runningBriefing, setRunningBriefing] = useState(false);
-  const [briefingOutcome, setBriefingOutcome] = useState<BriefingOutcome | null>(null);
+  const [briefingResult, setBriefingResult] = useState<BriefingFeedbackState | null>(null);
+  const lastLocalSchedulerSyncRef = useRef<number>(0);
+
+  // Workspace clean-start reset state (two-step inline confirmation)
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [resetClearKb, setResetClearKb] = useState(true);
+  const [resetClearChats, setResetClearChats] = useState(false);
+  const [resetNickname, setResetNickname] = useState('');
+  const [resettingSpace, setResettingSpace] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{
+    type: 'ok' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!profile) return;
+    setDraftNickname(profile.nickname ?? '');
+    setDraftGreeting(profile.greeting ?? '');
+    setDraftBio(profile.bio ?? '');
+  }, [profile?.nickname, profile?.greeting, profile?.bio]);
+
+  useEffect(() => {
+    if (activeTheme !== undefined) setSelectedThemeId(activeTheme);
+  }, [activeTheme]);
+
+  useEffect(() => {
+    if (colorMode !== undefined) setSelectedColorMode(colorMode);
+  }, [colorMode]);
 
   const loadAll = useCallback(async () => {
     setError(null);
@@ -116,10 +207,94 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
 
   useEffect(() => {
     if (sseTick === 0) return;
+    // Avoid redundant fetch right after our own briefing/autopilot save already returned fresh state
+    if (Date.now() - lastLocalSchedulerSyncRef.current < 800) return;
     void fetchSchedulerState()
       .then((sched) => setSchedulerResp(sched))
       .catch(() => undefined);
   }, [sseTick]);
+
+  const handleSaveProfileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = draftNickname.trim();
+    if (!trimmedName) {
+      setProfileFeedback({ type: 'error', text: '称呼不能为空。' });
+      return;
+    }
+    setSavingProfile(true);
+    setProfileFeedback(null);
+    const patch = {
+      nickname: trimmedName,
+      greeting: draftGreeting.trim(),
+      bio: draftBio.trim()
+    };
+    try {
+      if (onSaveProfile) {
+        await onSaveProfile(patch);
+      } else {
+        await saveLayoutPatchFallback({ profilePatch: patch });
+        onWorkbenchMutated?.();
+      }
+      setProfileFeedback({ type: 'ok', text: '✓ 个人资料已保存' });
+    } catch (err) {
+      setProfileFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : String(err)
+      });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleApplyThemePatch = async (patch: {
+    activeTheme?: string;
+    colorMode?: 'light' | 'dark' | 'system';
+  }) => {
+    if (patch.activeTheme !== undefined) setSelectedThemeId(patch.activeTheme);
+    if (patch.colorMode !== undefined) setSelectedColorMode(patch.colorMode);
+    setThemeFeedback(null);
+    try {
+      if (onChangeTheme) {
+        await onChangeTheme(patch);
+      } else {
+        await saveLayoutPatchFallback(patch);
+        onWorkbenchMutated?.();
+      }
+      setThemeFeedback('✓ 外观设置已生效');
+    } catch (err) {
+      setThemeFeedback(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleConfirmResetSpace = async () => {
+    setResettingSpace(true);
+    setResetFeedback(null);
+    const opts = {
+      mode: 'clean-start' as const,
+      clearKb: resetClearKb,
+      clearChatSessions: resetClearChats,
+      ...(resetNickname.trim() ? { nickname: resetNickname.trim() } : {})
+    };
+    try {
+      const res = onResetSpace ? await onResetSpace(opts) : await resetSpace(opts);
+      const backupDir = res && typeof res === 'object' ? res.backupDir : undefined;
+      setResetConfirmOpen(false);
+      setResetFeedback({
+        type: 'ok',
+        text: backupDir
+          ? `✓ 已清空示例数据并从零开始（已自动备份至 ${backupDir}）`
+          : '✓ 已清空示例数据并自动完成备份，工作台已焕然一新。'
+      });
+      onWorkbenchMutated?.();
+    } catch (err) {
+      setResetFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : String(err)
+      });
+    } finally {
+      setResettingSpace(false);
+    }
+  };
 
   const handleCopy = async (key: string, text: string) => {
     const ok = await copyTextToClipboard(text);
@@ -159,6 +334,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
         onlyWhenNewDocs: apOnlyNew,
         ...(apAdapter ? { preferredAdapter: apAdapter as CliAdapterId } : {})
       });
+      lastLocalSchedulerSyncRef.current = Date.now();
       setSchedulerResp((prev) => (prev ? { ...prev, state: res.state } : prev));
       setAutopilotFeedback('晨报设置已保存。');
     } catch (err) {
@@ -168,22 +344,44 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     }
   };
 
-  const handleTriggerBriefing = async () => {
+  const handleTriggerBriefing = async (mode: BriefingTriggerMode = 'auto') => {
     setRunningBriefing(true);
-    setBriefingOutcome(null);
+    setBriefingResult(null);
     try {
-      const res = await triggerBriefingNow(forceBriefing);
-      setBriefingOutcome(res.outcome);
-      setSchedulerResp((prev) => (prev ? { ...prev, state: res.state } : prev));
-      onWorkbenchMutated?.();
+      const res = await triggerBriefing({
+        mode,
+        force: mode === 'local' ? true : forceBriefing
+      });
+      lastLocalSchedulerSyncRef.current = Date.now();
+      if (res.state) {
+        setSchedulerResp((prev) => (prev ? { ...prev, state: res.state } : prev));
+      }
+
+      const resolvedStatus: BriefingFeedbackState['status'] =
+        res.status ??
+        (res.outcome?.status === 'success'
+          ? 'generated'
+          : res.outcome?.status ?? (res.ok ? 'generated' : 'error'));
+
+      setBriefingResult({
+        status: resolvedStatus,
+        engine: res.engine,
+        summary: res.summary ?? res.outcome?.summary,
+        error: res.outcome?.error,
+        reason: res.outcome?.reason,
+        docCount: res.docCount,
+        todoCount: res.todoCount,
+        noteCount: res.noteCount,
+        connectorCount: res.connectorCount
+      });
+
+      if (resolvedStatus === 'generated') {
+        onWorkbenchMutated?.();
+      }
     } catch (err) {
-      setBriefingOutcome({
+      setBriefingResult({
         status: 'error',
-        trigger: 'manual',
-        dailyRunCount: schedulerResp?.state.briefing.dailyRunCount ?? 0,
-        maxDailyRuns: schedulerResp?.state.autopilot.maxDailyRuns ?? 2,
-        error: err instanceof Error ? err.message : String(err),
-        durationMs: 0
+        error: err instanceof Error ? err.message : String(err)
       });
     } finally {
       setRunningBriefing(false);
@@ -227,6 +425,153 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
         </div>
       ) : (
         <div className="cz-autopilot-grid">
+          {/* 0. Profile & Appearance Settings (when callbacks/props provided) */}
+          {showProfileAppearance && (
+            <section
+              className="cz-v2-panel cz-panel-span-2"
+              aria-label="个人资料与主题外观"
+            >
+              <div className="cz-v2-panel-head">
+                <div>
+                  <h3 className="cz-v2-panel-title cz-panel-title-inline">
+                    <User size={18} aria-hidden="true" />
+                    <span>个人资料与主题外观</span>
+                  </h3>
+                  <p className="cz-muted-text">
+                    修改称呼、问候语或切换主题，不会影响你已开启的板块与个人数据。
+                  </p>
+                </div>
+              </div>
+
+              <div className="cz-settings-profile-grid">
+                {(profile || onSaveProfile) && (
+                  <form
+                    className="cz-settings-subpanel"
+                    onSubmit={(e) => void handleSaveProfileSubmit(e)}
+                  >
+                    <div className="cz-section-mini-label">个人资料</div>
+                    <label className="cz-wiz-field">
+                      <span className="cz-wiz-label">称呼</span>
+                      <input
+                        type="text"
+                        className="cz-input cz-input-compact"
+                        placeholder="你的名字或昵称"
+                        value={draftNickname}
+                        onChange={(e) => {
+                          setDraftNickname(e.target.value);
+                          setProfileFeedback(null);
+                        }}
+                      />
+                    </label>
+                    <label className="cz-wiz-field">
+                      <span className="cz-wiz-label">欢迎问候语</span>
+                      <input
+                        type="text"
+                        className="cz-input cz-input-compact"
+                        placeholder="例如：今天先推进最重要的一件事"
+                        value={draftGreeting}
+                        onChange={(e) => {
+                          setDraftGreeting(e.target.value);
+                          setProfileFeedback(null);
+                        }}
+                      />
+                    </label>
+                    <label className="cz-wiz-field">
+                      <span className="cz-wiz-label">简介（可选）</span>
+                      <textarea
+                        className="cz-textarea"
+                        rows={2}
+                        placeholder="记录你当前专注的方向或生活关键词..."
+                        value={draftBio}
+                        onChange={(e) => {
+                          setDraftBio(e.target.value);
+                          setProfileFeedback(null);
+                        }}
+                      />
+                    </label>
+                    <div className="cz-settings-form-foot">
+                      {profileFeedback && (
+                        <span
+                          className={`cz-settings-inline-feedback ${
+                            profileFeedback.type === 'ok' ? 'is-ok' : 'is-error'
+                          }`}
+                          role="status"
+                        >
+                          {profileFeedback.text}
+                        </span>
+                      )}
+                      <button
+                        type="submit"
+                        className="cz-btn cz-btn-compact is-primary"
+                        disabled={savingProfile}
+                      >
+                        {savingProfile ? '保存中...' : '保存个人资料'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {((themes && themes.length > 0) || onChangeTheme) && (
+                  <div className="cz-settings-subpanel">
+                    <div className="cz-section-mini-label cz-panel-title-inline">
+                      <Palette size={13} aria-hidden="true" />
+                      <span>主题与明暗模式</span>
+                    </div>
+
+                    {themes && themes.length > 0 && (
+                      <div className="cz-theme-option-grid" role="radiogroup" aria-label="选择工作台主题">
+                        {themes.map((t) => {
+                          const isSelected = selectedThemeId === t.id;
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              className={`cz-theme-option-card${isSelected ? ' is-active' : ''}`}
+                              onClick={() => void handleApplyThemePatch({ activeTheme: t.id })}
+                            >
+                              <strong>{t.name}</strong>
+                              {t.description && (
+                                <span className="cz-muted-text">{t.description}</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="cz-wiz-field">
+                      <span className="cz-wiz-label">外观明暗</span>
+                      <div className="cz-color-mode-row" role="radiogroup" aria-label="选择明暗模式">
+                        {COLOR_MODE_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selectedColorMode === opt.id}
+                            className={`cz-filter-pill${
+                              selectedColorMode === opt.id ? ' is-active' : ''
+                            }`}
+                            onClick={() => void handleApplyThemePatch({ colorMode: opt.id })}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {themeFeedback && (
+                      <span className="cz-settings-inline-feedback is-ok" role="status">
+                        {themeFeedback}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* 1. Tiered Scheduler & Briefing Card */}
           <section className="cz-v2-panel cz-panel-span-2" aria-label="每日晨报">
             <div className="cz-v2-panel-head">
@@ -245,7 +590,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
               <div className="cz-briefing-hero-copy">
                 <strong>汇总近期更新</strong>
                 <p className="cz-muted-text">
-                  用本机 AI 整理邮件、笔记、对话和行业动态，写入「贾维斯情报舱」与「今日主焦」。
+                  有本机 AI 与知识库时自动生成深度跨源晨报；尚未接入外部数据源时，也可 0 额度汇总当前待办与灵感。
                 </p>
                 <label className="cz-wiz-checkbox-row">
                   <input
@@ -256,45 +601,97 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                   <span className="cz-muted-text">没有新文档时也生成</span>
                 </label>
               </div>
-              <button
-                type="button"
-                className="cz-btn is-primary cz-briefing-trigger-btn"
-                disabled={runningBriefing || schedulerResp?.briefingInFlight}
-                onClick={() => void handleTriggerBriefing()}
-              >
-                {runningBriefing || schedulerResp?.briefingInFlight
-                  ? '正在生成今日跨源晨报...'
-                  : '✦ 生成今日跨源晨报'}
-              </button>
+              <div className="cz-briefing-action-col">
+                <button
+                  type="button"
+                  className="cz-btn is-primary cz-briefing-trigger-btn"
+                  disabled={runningBriefing || schedulerResp?.briefingInFlight}
+                  onClick={() => void handleTriggerBriefing('auto')}
+                >
+                  {runningBriefing || schedulerResp?.briefingInFlight
+                    ? '正在生成今日跨源晨报...'
+                    : '✦ 生成今日跨源晨报'}
+                </button>
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-ghost cz-btn-compact"
+                  disabled={runningBriefing || schedulerResp?.briefingInFlight}
+                  onClick={() => void handleTriggerBriefing('local')}
+                >
+                  仅用本地待办与灵感快速汇总（0 额度）
+                </button>
+              </div>
             </div>
 
-            {briefingOutcome && (
+            {briefingResult && (
               <div
                 className={`cz-wizard-result-banner ${
-                  briefingOutcome.status === 'success'
+                  briefingResult.status === 'generated' || briefingResult.status === 'success'
                     ? 'is-ok'
-                    : briefingOutcome.status === 'skipped'
+                    : briefingResult.status === 'skipped'
                       ? 'is-warn'
                       : 'is-error'
                 }`}
                 role="status"
               >
                 <div className="cz-wizard-result-title">
-                  {briefingOutcome.status === 'success'
-                    ? '✓ 今日跨源晨报已生成'
-                    : briefingOutcome.status === 'skipped'
+                  {briefingResult.status === 'generated' || briefingResult.status === 'success'
+                    ? briefingResult.engine === 'local'
+                      ? '✓ 已生成本地晨报（0 额度）'
+                      : '✓ 今日跨源晨报已生成'
+                    : briefingResult.status === 'skipped'
                       ? '已跳过本次晨报'
                       : '✕ 晨报生成失败'}
                 </div>
                 <p>
-                  {briefingOutcome.summary ||
-                    briefingOutcome.error ||
-                    (briefingOutcome.reason === 'no_new_docs'
-                      ? '上次生成晨报后没有新增文档。勾选「没有新文档时也生成」即可再次生成。'
-                      : briefingOutcome.reason === 'daily_cap_reached'
-                        ? '已达到今天的晨报生成上限。'
-                        : `状态：${briefingOutcome.reason ?? briefingOutcome.status}`)}
+                  {briefingResult.summary ||
+                    briefingResult.error ||
+                    (briefingResult.engine === 'local'
+                      ? '已基于当前待办、灵感与已接入数据源生成本地晨报（0 额度）。'
+                      : briefingResult.reason === 'no_new_docs'
+                        ? '上次生成晨报后没有新增文档。你可以直接用当前待办与灵感生成本地晨报，或接入更多数据源。'
+                        : briefingResult.reason === 'daily_cap_reached'
+                          ? '已达到今天的晨报生成上限。'
+                          : `状态：${briefingResult.reason ?? briefingResult.status}`)}
                 </p>
+
+                {briefingResult.engine === 'local' &&
+                  briefingResult.todoCount !== undefined && (
+                    <div className="cz-wizard-sync-stats cz-mono-num">
+                      <span>待办 {briefingResult.todoCount} 项</span>
+                      <span>灵感 {briefingResult.noteCount ?? 0} 条</span>
+                      <span>知识库 {briefingResult.docCount ?? 0} 篇</span>
+                      <span>数据源 {briefingResult.connectorCount ?? 0} 个</span>
+                    </div>
+                  )}
+
+                {((briefingResult.engine === 'local' &&
+                  briefingResult.connectorCount === 0) ||
+                  briefingResult.status === 'skipped' ||
+                  briefingResult.status === 'error') && (
+                  <div className="cz-briefing-result-actions">
+                    {(briefingResult.status === 'skipped' ||
+                      briefingResult.status === 'error') && (
+                      <button
+                        type="button"
+                        className="cz-btn cz-btn-compact"
+                        disabled={runningBriefing}
+                        onClick={() => void handleTriggerBriefing('local')}
+                      >
+                        用当前待办与灵感生成本地晨报
+                      </button>
+                    )}
+                    {onOpenConnectors && (
+                      <button
+                        type="button"
+                        className="cz-btn cz-btn-compact cz-btn-ghost"
+                        onClick={() => onOpenConnectors()}
+                      >
+                        去接入更多数据源 →
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -691,6 +1088,112 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
               </>
             ) : (
               <div className="cz-muted-text">暂未加载 MCP 配置模板。</div>
+            )}
+          </section>
+
+          {/* 5. Workspace Data & Clean-Start Reset */}
+          <section
+            className="cz-v2-panel cz-panel-span-2"
+            aria-label="数据空间与重置"
+          >
+            <div className="cz-v2-panel-head">
+              <div>
+                <h3 className="cz-v2-panel-title cz-panel-title-inline">
+                  <RotateCcw size={17} aria-hidden="true" />
+                  <span>数据空间与重置</span>
+                </h3>
+                <p className="cz-muted-text">
+                  如果你刚体验完演示内容，可以一键清空内置示例，从干净的空白工作台重新开始。
+                </p>
+              </div>
+            </div>
+
+            <div className="cz-reset-safety-note">
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>自动备份到 my-space/.backups/，保留密钥与数据源配置</span>
+            </div>
+
+            {resetFeedback && (
+              <div
+                className={`cz-wizard-result-banner ${
+                  resetFeedback.type === 'ok' ? 'is-ok' : 'is-error'
+                }`}
+                role="status"
+              >
+                <p>{resetFeedback.text}</p>
+              </div>
+            )}
+
+            {!resetConfirmOpen ? (
+              <div className="cz-reset-entry-row">
+                <button
+                  type="button"
+                  className="cz-btn"
+                  onClick={() => {
+                    setResetConfirmOpen(true);
+                    setResetFeedback(null);
+                  }}
+                >
+                  清空示例数据 · 从零开始
+                </button>
+              </div>
+            ) : (
+              <div className="cz-reset-confirm-box" role="group" aria-label="确认清空示例数据">
+                <strong>确认要清空示例数据并从零开始吗？</strong>
+                <p className="cz-muted-text">
+                  系统会先创建安全快照备份到 <code>my-space/.backups/</code>，所有已保存的数据源凭证与 <code>.secrets/</code> 均会完整保留。
+                </p>
+
+                <label className="cz-wiz-field">
+                  <span className="cz-wiz-label">重置后的称呼（可选）</span>
+                  <input
+                    type="text"
+                    className="cz-input cz-input-compact"
+                    placeholder="留空保持默认称呼"
+                    value={resetNickname}
+                    onChange={(e) => setResetNickname(e.target.value)}
+                  />
+                </label>
+
+                <div className="cz-reset-options-row">
+                  <label className="cz-wiz-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={resetClearKb}
+                      onChange={(e) => setResetClearKb(e.target.checked)}
+                    />
+                    <span className="cz-wiz-checkbox-label">同时清空演示知识库文档</span>
+                  </label>
+
+                  <label className="cz-wiz-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={resetClearChats}
+                      onChange={(e) => setResetClearChats(e.target.checked)}
+                    />
+                    <span className="cz-wiz-checkbox-label">同时清空历史对话会话</span>
+                  </label>
+                </div>
+
+                <div className="cz-inline-confirm">
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-danger"
+                    disabled={resettingSpace}
+                    onClick={() => void handleConfirmResetSpace()}
+                  >
+                    {resettingSpace ? '正在备份并重置...' : '确认清空并从零开始'}
+                  </button>
+                  <button
+                    type="button"
+                    className="cz-btn"
+                    disabled={resettingSpace}
+                    onClick={() => setResetConfirmOpen(false)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
             )}
           </section>
         </div>

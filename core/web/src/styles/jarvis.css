@@ -460,6 +460,17 @@ body:has(.j-space) {
   color: #acafc0;
   font-size: 12px;
 }
+.j-attach-empty {
+  border: 1px solid #ff875238;
+  background: #ff875212;
+  color: #ffc8a8;
+  font-weight: 500;
+}
+.j-attach-empty:not(:disabled):hover {
+  border-color: #ff875270;
+  background: #ff875222;
+  color: #fff;
+}
 .j-send {
   margin-left: auto;
   display: grid;

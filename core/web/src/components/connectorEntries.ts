@@ -432,6 +432,10 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
               placeholder: '例如：~/Documents/ObsidianVault（回车添加）',
               helpText: '支持添加多个笔记库，可用 ~ 表示当前用户主目录。'
             }
+          },
+          secondaryQuickAction: {
+            label: '不想配置目录？直接上传单个文件 ->',
+            action: 'import-file'
           }
         }
       },
@@ -535,6 +539,10 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
               placeholder: '例如：~/Documents/Work（回车添加）',
               helpText: '支持 Word (.docx)、PDF、Markdown、TXT、HTML、CSV、JSON。'
             }
+          },
+          secondaryQuickAction: {
+            label: '不想配置目录？直接上传单个文件 ->',
+            action: 'import-file'
           }
         }
       },
