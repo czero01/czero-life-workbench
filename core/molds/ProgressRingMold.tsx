@@ -1,5 +1,5 @@
 import React, { useId, useState } from 'react';
-import { Minus, Pencil, Plus, X } from 'lucide-react';
+import { Pencil, Plus, X } from 'lucide-react';
 import type { CardSize } from '../schema/layout.js';
 import type { ProgressRingPayload } from '../schema/molds.js';
 import {
@@ -336,7 +336,6 @@ export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
               disabled={saving || data.current <= 0}
               onClick={() => void handleStep(-1)}
             >
-              <Minus size={13} />
               <span>-1</span>
             </button>
             <button
@@ -346,7 +345,6 @@ export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
               disabled={saving}
               onClick={() => void handleStep(1)}
             >
-              <Plus size={13} />
               <span>+1</span>
             </button>
           </div>

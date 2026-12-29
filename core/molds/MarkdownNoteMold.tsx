@@ -269,8 +269,10 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
   };
 
   const connectorSummary = actionContext?.connectorSummary;
+  const suppressBriefingBar = Boolean(actionContext?.suppressBriefingBar);
   const showBriefingBar =
     isJarvisBriefing &&
+    !suppressBriefingBar &&
     (Boolean(actionContext?.onTriggerBriefing) ||
       Boolean(actionContext?.onNavigateTab) ||
       Boolean(connectorSummary) ||
@@ -473,29 +475,45 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
                   <p className="cz-mold-empty-text">
                     还没有生成今日跨源晨报。接入邮箱、文档等数据源后可自动汇总，也可以立刻基于现有待办与灵感生成一份本地晨报。
                   </p>
-                  <div className="cz-mold-empty-actions">
-                    {actionContext?.onTriggerBriefing && (
-                      <button
-                        type="button"
-                        className="cz-mold-pill-btn is-primary"
-                        disabled={briefingBusy}
-                        onClick={() => void handleTriggerBriefing()}
-                      >
-                        <Sparkles size={13} />
-                        <span>{briefingBusy ? '生成中…' : '立即生成晨报'}</span>
-                      </button>
-                    )}
-                    {actionContext?.onNavigateTab && (
-                      <button
-                        type="button"
-                        className="cz-mold-pill-btn"
-                        onClick={() => actionContext.onNavigateTab?.('connectors')}
-                      >
-                        <Plug size={13} />
-                        <span>配置数据源</span>
-                      </button>
-                    )}
-                  </div>
+                  {!suppressBriefingBar ? (
+                    <div className="cz-mold-empty-actions">
+                      {actionContext?.onTriggerBriefing && (
+                        <button
+                          type="button"
+                          className="cz-mold-pill-btn is-primary"
+                          disabled={briefingBusy}
+                          onClick={() => void handleTriggerBriefing()}
+                        >
+                          <Sparkles size={13} />
+                          <span>{briefingBusy ? '生成中…' : '立即生成晨报'}</span>
+                        </button>
+                      )}
+                      {actionContext?.onNavigateTab && (
+                        <button
+                          type="button"
+                          className="cz-mold-pill-btn"
+                          onClick={() => actionContext.onNavigateTab?.('connectors')}
+                        >
+                          <Plug size={13} />
+                          <span>配置数据源</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    canEdit && (
+                      <div className="cz-mold-empty-actions">
+                        <button
+                          type="button"
+                          className="cz-mold-pill-btn is-ghost"
+                          aria-label="编辑晨报内容"
+                          onClick={openEditor}
+                        >
+                          <Pencil size={13} />
+                          <span>手动编辑</span>
+                        </button>
+                      </div>
+                    )
+                  )}
                 </>
               ) : (
                 <p className="cz-mold-empty-text">
@@ -508,6 +526,25 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
           ) : (
             <div className={`cz-md-content${compact ? ' is-compact' : ''}`}>
               {renderMarkdownBlocks(displayContent, compact)}
+            </div>
+          )}
+
+          {!isEmpty && isJarvisBriefing && suppressBriefingBar && canEdit && (
+            <div
+              className="cz-mold-toolbar"
+              style={{ justifyContent: 'flex-end', marginTop: '8px' }}
+              onClick={stopCardEvent}
+              onPointerDown={stopCardEvent}
+            >
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-ghost"
+                aria-label="编辑晨报内容"
+                onClick={openEditor}
+              >
+                <Pencil size={13} />
+                <span>编辑</span>
+              </button>
             </div>
           )}
 

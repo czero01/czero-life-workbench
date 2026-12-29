@@ -420,7 +420,7 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
                 }}
               >
                 <Plus size={13} />
-                <span>+ 记录数据点</span>
+                <span>记录数据点</span>
               </button>
             )}
           </div>
@@ -525,8 +525,9 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
 
       <div className="cz-metric-chart-stage">
         <svg
-          className="cz-metric-svg"
+          className={`cz-metric-svg${compact ? ' is-compact' : ' is-full'}`}
           viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="xMidYMid meet"
           role="img"
           aria-label={`${data.metricName}趋势图`}
           onMouseLeave={() => setHoveredIdx(null)}

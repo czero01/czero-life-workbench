@@ -570,7 +570,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       expect(onNavigateTab).toHaveBeenCalledWith('connectors');
 
       // Add first point
-      fireEvent.click(screen.getByRole('button', { name: '+ 记录数据点' }));
+      fireEvent.click(screen.getByRole('button', { name: '记录数据点' }));
       fireEvent.change(screen.getByLabelText('数据日期'), { target: { value: '12-29' } });
       fireEvent.change(screen.getByLabelText('数据数值'), { target: { value: '12' } });
       fireEvent.change(screen.getByLabelText('数据备注'), { target: { value: '首次同步' } });

@@ -124,6 +124,9 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
     }
   };
 
+  const showJarvisHeaderStrip =
+    keyword.trim().length === 0 && pack?.manifest.id === 'core-jarvis';
+
   const drawerActionContext = useMemo<MoldActionContext | undefined>(() => {
     if (!actionContext && !onTriggerBriefing) return undefined;
     return {
@@ -147,9 +150,10 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             briefingBusy:
               briefingBusy || Boolean(actionContext.connectorSummary.briefingBusy)
           }
-        : undefined
+        : undefined,
+      suppressBriefingBar: showJarvisHeaderStrip
     };
-  }, [actionContext, briefingBusy, dismiss, onTriggerBriefing]);
+  }, [actionContext, briefingBusy, dismiss, onTriggerBriefing, showJarvisHeaderStrip]);
 
   useEffect(() => {
     if (content.current) content.current.scrollTop = 0;

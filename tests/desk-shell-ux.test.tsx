@@ -520,6 +520,8 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     expect(within(strip).getByText(/已接入/)).toBeTruthy();
     expect(within(strip).getByText('2')).toBeTruthy();
     expect(within(strip).getByText('14')).toBeTruthy();
+    // Should render only one 立即生成晨报 button across the entire drawer (no duplicate bar on daily-briefing card)
+    expect(screen.getAllByRole('button', { name: /立即生成晨报/ })).toHaveLength(1);
 
     // Trigger briefing from drawer header strip
     fireEvent.click(within(strip).getByRole('button', { name: /立即生成晨报/ }));

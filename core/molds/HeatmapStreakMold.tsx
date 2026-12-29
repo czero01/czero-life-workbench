@@ -467,7 +467,6 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
               disabled={saving}
               onClick={() => void handleCheckInToday()}
             >
-              <Plus size={13} />
               <span>+1 今日打卡</span>
             </button>
             {todayEntry && todayEntry.count > 0 && (
@@ -532,7 +531,6 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
               disabled={saving}
               onClick={() => void handleCheckInToday()}
             >
-              <Plus size={13} />
               <span>+1 今日打卡</span>
             </button>
             <button

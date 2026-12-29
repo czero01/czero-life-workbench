@@ -533,7 +533,10 @@ export const App: React.FC = () => {
               themes={snapshot.themes.map((t) => ({
                 id: t.manifest.id,
                 name: t.manifest.name,
-                description: t.manifest.description
+                description: t.manifest.description,
+                supportsDark:
+                  t.manifest.dimensions.palette.light.bgCanvas !==
+                  t.manifest.dimensions.palette.dark.bgCanvas
               }))}
               activeTheme={snapshot.layout.activeTheme}
               colorMode={snapshot.layout.colorMode}

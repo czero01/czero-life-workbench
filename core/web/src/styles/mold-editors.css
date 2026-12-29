@@ -657,6 +657,17 @@
 }
 
 /* Metric Trend Editor Specifics */
+.cz-metric-svg {
+  width: 100%;
+  height: auto;
+  max-height: 180px;
+  margin: 0 auto;
+}
+
+.cz-metric-svg.is-full {
+  max-height: 220px;
+}
+
 .cz-metric-header-actions {
   display: flex;
   flex-wrap: wrap;

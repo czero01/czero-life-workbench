@@ -20,6 +20,7 @@ export interface MoldActionContext {
     totalDocs: number;
     briefingBusy?: boolean;
   };
+  suppressBriefingBar?: boolean;
 }
 
 /**

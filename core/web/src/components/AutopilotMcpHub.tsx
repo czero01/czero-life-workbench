@@ -559,6 +559,20 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                           </button>
                         ))}
                       </div>
+                      {(() => {
+                        const selectedThemeObj =
+                          themes?.find((t) => t.id === selectedThemeId) ?? themes?.[0];
+                        const lacksDark =
+                          selectedColorMode !== 'light' &&
+                          Boolean(selectedThemeObj && !selectedThemeObj.supportsDark);
+                        if (!lacksDark || !selectedThemeObj) return null;
+                        return (
+                          <p className="cz-muted-text cz-settings-theme-note" role="note">
+                            当前主题「{selectedThemeObj.name}」暂仅提供浅色配色，将支持深色模式的扩展主题放入{' '}
+                            <code>themes/installed/</code> 后即可完整切换。
+                          </p>
+                        );
+                      })()}
                     </div>
 
                     {themeFeedback && (
