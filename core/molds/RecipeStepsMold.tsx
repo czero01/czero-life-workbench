@@ -71,9 +71,10 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
   const isCompletelyEmpty = ingredients.length === 0 && sortedSteps.length === 0;
   const missingIngredients = ingredients.filter((ing) => ing.inStock === false);
 
-  const showPrepCell = (data.prepTimeMinutes ?? 0) > 0 || !isCompletelyEmpty;
-  const showCalCell = profile.showCalories && typeof data.calories === 'number';
-  const showServingsCell = typeof data.servings === 'number';
+  const showPrepCell = (data.prepTimeMinutes ?? 0) > 0;
+  const showCalCell =
+    profile.showCalories && typeof data.calories === 'number' && data.calories > 0;
+  const showServingsCell = typeof data.servings === 'number' && data.servings > 0;
   const showHud = showPrepCell || showCalCell || showServingsCell;
 
   const constraints = actionContext?.profileConstraints;

@@ -42,6 +42,7 @@ export interface GalleryShelfDomainProfile {
   titlePlaceholder: string;
   subtitleLabel: string;
   subtitlePlaceholder: string;
+  tagsPlaceholder: string;
   defaultEmoji: string;
   defaultStatus: string;
   statusOptions: readonly string[];
@@ -92,6 +93,7 @@ export interface MetricTrendDomainProfile {
 
 export interface MarkdownNoteDomainProfile {
   emptyText: string;
+  suppressedEmptyText?: string;
   quickPlaceholder: string;
   quickAriaLabel: string;
   enableWeeklyReviewAction?: boolean;
@@ -302,6 +304,7 @@ export function getGalleryShelfProfile(
       titlePlaceholder: '书名、播客、课程或纪录片',
       subtitleLabel: '作者 / 讲师 / 平台',
       subtitlePlaceholder: '如：作者名 / 播客节目 / 平台',
+      tagsPlaceholder: '空格或逗号分隔，如 社科 方法论 推荐',
       defaultEmoji: '📘',
       defaultStatus: '想读',
       statusOptions: ['想读', '在读', '已读完', '想看', '已看完', '在听'],
@@ -316,6 +319,7 @@ export function getGalleryShelfProfile(
       titlePlaceholder: '目的地、营地或徒步路线',
       subtitleLabel: '车程 / 路线简介',
       subtitlePlaceholder: '如：车程 1.5h · 轻徒步 5km',
+      tagsPlaceholder: '空格或逗号分隔，如 徒步 露营 亲子',
       defaultEmoji: '⛰️',
       defaultStatus: '想去',
       statusOptions: ['想去', '本周拟去', '已打卡', '二刷推荐'],
@@ -330,6 +334,7 @@ export function getGalleryShelfProfile(
       titlePlaceholder: '产地 / 豆名 / 烘焙商',
       subtitleLabel: '烘焙度 / 风味笔记',
       subtitlePlaceholder: '如：浅烘 · 柑橘与白桃尾韵',
+      tagsPlaceholder: '空格或逗号分隔，如 浅烘 水洗 花香',
       defaultEmoji: '☕',
       defaultStatus: '在喝',
       statusOptions: ['待开封', '养豆中', '在喝', '已喝完'],
@@ -344,6 +349,7 @@ export function getGalleryShelfProfile(
       titlePlaceholder: '胶卷型号或专题卷名',
       subtitleLabel: '感光度 / 剩余张数',
       subtitlePlaceholder: '如：ISO 400 · 36 张',
+      tagsPlaceholder: '空格或逗号分隔，如 街拍 人像 夜景',
       defaultEmoji: '🎞️',
       defaultStatus: '待拍',
       statusOptions: ['待拍', '机内拍摄', '待冲扫', '已冲扫'],
@@ -358,6 +364,7 @@ export function getGalleryShelfProfile(
       titlePlaceholder: '游戏名称',
       subtitleLabel: '平台 / 游玩时长',
       subtitlePlaceholder: '如：Steam / Switch · 12h',
+      tagsPlaceholder: '空格或逗号分隔，如 独立 动作 剧情',
       defaultEmoji: '🎮',
       defaultStatus: '在玩',
       statusOptions: ['愿望单', '在玩', '常驻', '已通关', '搁置'],
@@ -371,6 +378,7 @@ export function getGalleryShelfProfile(
     titlePlaceholder: '书名、影片、豆单或目的地',
     subtitleLabel: '副标题 / 作者',
     subtitlePlaceholder: '可选，如作者或产地',
+    tagsPlaceholder: '空格或逗号分隔，如 收藏 推荐',
     defaultEmoji: '✨',
     defaultStatus: '收藏',
     statusOptions: ['收藏', '进行中', '已完成'],
@@ -660,6 +668,8 @@ export function getMarkdownNoteProfile(
     return {
       emptyText:
         '还没有本周复盘草稿。点击下方一键汇总各板块真实记录生成初稿，或直接写下本周反思。',
+      suppressedEmptyText:
+        '点击上方「汇总本周复盘草稿」自动整理，或直接开始书写本周复盘。',
       quickPlaceholder: '+ 补一条本周收获或下周调整，回车保存…',
       quickAriaLabel: '补充复盘要点',
       enableWeeklyReviewAction: true
@@ -674,7 +684,7 @@ export function getMarkdownNoteProfile(
       quickAriaLabel: '记录冰箱食材',
       starterTemplate: {
         buttonLabel: '套用冷藏 / 冷冻分区模板',
-        content: '### 冷藏室\n- \n\n### 冷冻室\n- \n\n### 干货与调味\n- ',
+        content: '### 冷藏室\n\n### 冷冻室\n\n### 干货与调味',
         defaultTags: ['清库存']
       }
     };

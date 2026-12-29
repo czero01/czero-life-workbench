@@ -362,7 +362,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
                 id={`gal-tags-${cardId}`}
                 type="text"
                 className="cz-mold-input"
-                placeholder="空格或逗号分隔，如 社科 推荐"
+                placeholder={profile.tagsPlaceholder}
                 value={draft.tags}
                 onChange={(e) => setDraft({ ...draft, tags: e.target.value })}
                 onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}

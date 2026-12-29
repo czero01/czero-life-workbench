@@ -437,7 +437,7 @@ export async function syncTodayActivityHeatmap(
 
     if (existingIdx >= 0) {
       nextEntries[existingIdx] = nextEntry;
-    } else {
+    } else if (finalCount > 0) {
       nextEntries.push(nextEntry);
     }
     nextEntries.sort((a, b) => a.date.localeCompare(b.date));

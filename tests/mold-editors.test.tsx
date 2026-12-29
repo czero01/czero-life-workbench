@@ -840,7 +840,29 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
         '收尾拉伸'
       ]);
 
-      // 2) Pour-over brew-guide: brew terminology and hides calories field
+      // 2a) Populated brew-guide with prepTimeMinutes === 0 must NOT render a 0m HUD box
+      rerender(
+        <MoldRenderer
+          packId="hobby-pourover"
+          card={makeCard({
+            id: 'brew-guide',
+            title: 'V60 萃取参数卡',
+            mold: 'recipe-steps',
+            data: {
+              prepTimeMinutes: 0,
+              tags: [],
+              ingredients: [{ name: '耶加雪菲浅烘豆', amount: '15g', inStock: true }],
+              steps: []
+            }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+      expect(screen.queryByText('0m')).toBeNull();
+      expect(screen.queryByText('总萃取时长')).toBeNull();
+
+      // 2b) Pour-over brew-guide: brew terminology and hides calories field
       const brewData: RecipeStepsPayload = {
         prepTimeMinutes: 3,
         calories: 5,
@@ -1327,6 +1349,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       expect(fridgeSaved.content).toContain('### 冷藏室');
       expect(fridgeSaved.content).toContain('### 冷冻室');
       expect(fridgeSaved.content).toContain('### 干货与调味');
+      expect(fridgeSaved.content).not.toMatch(/^- $/m);
       expect(fridgeSaved.tags).toEqual(['清库存']);
 
       // 2) Weekly review trigger in empty state
@@ -1364,6 +1387,8 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
         />
       );
       expect(screen.queryByRole('button', { name: '汇总本周复盘草稿' })).toBeNull();
+      expect(screen.getByText(/点击上方「汇总本周复盘草稿」/)).toBeTruthy();
+      expect(screen.queryByText(/点击下方/)).toBeNull();
     });
   });
 });

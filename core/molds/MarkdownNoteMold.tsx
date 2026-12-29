@@ -584,7 +584,11 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
                 </>
               ) : (
                 <>
-                  <p className="cz-mold-empty-text">{profile.emptyText}</p>
+                  <p className="cz-mold-empty-text">
+                    {suppressReviewBar && profile.suppressedEmptyText
+                      ? profile.suppressedEmptyText
+                      : profile.emptyText}
+                  </p>
                   {(showWeeklyReviewAction || (canEdit && profile.starterTemplate)) && (
                     <div className="cz-mold-empty-actions">
                       {showWeeklyReviewAction && (

@@ -564,6 +564,15 @@ describe('Zero-token weekly review synthesizer & POST /api/review/weekly-draft',
     expect(reviewMd.content).not.toContain('煤球');
     expect(reviewMd.content).not.toContain('富士');
 
+    // When today's activity count is 0 and today has no entry, heatmap stays genuinely empty (no 0-count dummy cell)
+    const emptyHeatmap = JSON.parse(
+      await fs.readFile(
+        path.join(spaceDir, 'data', 'core-review', 'activity-heatmap.json'),
+        'utf-8'
+      )
+    ) as HeatmapStreakPayload;
+    expect(emptyHeatmap.entries).toEqual([]);
+
     // 2. Edit weekly-review.md manually, then call syncOnly: true -> MUST NOT overwrite user's note!
     const customNote = serializeMarkdownNoteFile({
       title: '我的手工周记',
