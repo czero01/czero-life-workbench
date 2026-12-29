@@ -53,10 +53,10 @@ export const HeatmapEntrySchema = z.object({
 export const HeatmapStreakPayloadSchema = z.object({
   title: z.string().max(80).optional(),
   unitLabel: z.string().min(1).max(30),
-  currentStreak: z.number().int().min(0),
+  currentStreak: z.number().int().min(0).default(0),
   bestStreak: z.number().int().min(0).optional(),
   targetPerDay: z.number().positive().default(1),
-  entries: z.array(HeatmapEntrySchema)
+  entries: z.array(HeatmapEntrySchema).default([])
 });
 
 export const ProgressMilestoneSchema = z.object({
@@ -91,12 +91,12 @@ export const RecipeStepSchema = z.object({
 
 export const RecipeStepsPayloadSchema = z.object({
   title: z.string().max(80).optional(),
-  prepTimeMinutes: z.number().int().min(0),
+  prepTimeMinutes: z.number().int().min(0).default(0),
   calories: z.number().min(0).optional(),
   servings: z.number().positive().optional(),
   tags: z.array(z.string().min(1).max(30)).default([]),
-  ingredients: z.array(RecipeIngredientSchema),
-  steps: z.array(RecipeStepSchema).min(1),
+  ingredients: z.array(RecipeIngredientSchema).default([]),
+  steps: z.array(RecipeStepSchema).default([]),
   tips: z.string().max(300).optional()
 });
 
@@ -112,7 +112,7 @@ export const MetricTrendPayloadSchema = z.object({
   unit: z.string().min(1).max(20),
   chartType: z.enum(['line', 'bar']).default('line'),
   targetValue: z.number().optional(),
-  points: z.array(MetricPointSchema).min(1)
+  points: z.array(MetricPointSchema).default([])
 });
 
 export const GalleryItemSchema = z.object({
@@ -131,7 +131,7 @@ export const GalleryItemSchema = z.object({
 export const GalleryShelfPayloadSchema = z.object({
   title: z.string().max(80).optional(),
   columns: z.union([z.literal(2), z.literal(3)]).default(2),
-  items: z.array(GalleryItemSchema)
+  items: z.array(GalleryItemSchema).default([])
 });
 
 export const CountdownEventSchema = z.object({
@@ -147,12 +147,12 @@ export const CountdownEventSchema = z.object({
 
 export const CountdownAlertPayloadSchema = z.object({
   title: z.string().max(80).optional(),
-  events: z.array(CountdownEventSchema).min(1)
+  events: z.array(CountdownEventSchema).default([])
 });
 
 export const MarkdownNotePayloadSchema = z.object({
   title: z.string().max(80).optional(),
-  content: z.string().min(1).max(16000),
+  content: z.string().max(16000).default(''),
   tags: z.array(z.string().max(30)).default([]),
   mood: z.string().max(40).optional(),
   pinnedQuote: z.string().max(240).optional(),

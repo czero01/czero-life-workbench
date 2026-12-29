@@ -113,8 +113,7 @@ export function parseMarkdownNoteFile(
     }
   }
 
-  const trimmedBody = body.trimEnd();
-  const content = trimmedBody.length > 0 ? trimmedBody : title || fallbackTitle || ' ';
+  const content = body.trimEnd();
 
   const result: MarkdownNotePayload = {
     content,
@@ -158,9 +157,13 @@ export function serializeMarkdownNoteFile(payload: MarkdownNotePayload): string 
     fmLines.push(`updatedAt: ${JSON.stringify(payload.updatedAt)}`);
   }
 
-  const body = payload.content.replace(/\r\n/g, '\n').trimEnd();
+  const body = (payload.content ?? '').replace(/\r\n/g, '\n').trimEnd();
   if (fmLines.length === 0) {
-    return `${body}\n`;
+    return body.length > 0 ? `${body}\n` : '';
+  }
+
+  if (body.length === 0) {
+    return `---\n${fmLines.join('\n')}\n---\n`;
   }
 
   return `---\n${fmLines.join('\n')}\n---\n\n${body}\n`;

@@ -19,10 +19,17 @@ export const CrossPackConstraintsSchema = z.object({
   notes: z.string().max(500).default('')
 });
 
+export const ProfileOnboardingSchema = z.object({
+  completed: z.boolean().default(false),
+  cleanStartApplied: z.boolean().optional(),
+  completedSteps: z.array(z.string().max(64)).default([]),
+  dismissedAt: z.string().optional()
+});
+
 export const ProfileSchema = z.object({
   schemaVersion: z.enum(SUPPORTED_SCHEMA_VERSIONS).default(CURRENT_SCHEMA_VERSION),
   nickname: z.string().min(1).max(40),
-  greeting: z.string().min(1).max(120),
+  greeting: z.string().max(120).default(''),
   todayInsight: z.string().max(200).default(''),
   bio: z.string().max(300).default(''),
   lifeTags: z.array(z.string().min(1).max(24)).max(12).default([]),
@@ -42,9 +49,11 @@ export const ProfileSchema = z.object({
     petNames: [],
     notes: ''
   }),
+  onboarding: ProfileOnboardingSchema.optional(),
   updatedAt: z.string().optional()
 });
 
 export type ProfilePreferences = z.infer<typeof ProfilePreferencesSchema>;
 export type CrossPackConstraints = z.infer<typeof CrossPackConstraintsSchema>;
+export type ProfileOnboarding = z.infer<typeof ProfileOnboardingSchema>;
 export type Profile = z.infer<typeof ProfileSchema>;

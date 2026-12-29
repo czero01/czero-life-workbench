@@ -15,8 +15,10 @@ import {
   buildCrossPackSynergyHints,
   buildDefaultLayout,
   buildDefaultMoldPayload,
+  buildEmptyMoldPayload,
   createMinimalProfile,
   ensureMinimalSpace,
+  isCleanStartProfile,
   listAvailablePacksWithWarnings,
   listAvailableThemesWithWarnings,
   readCardDataFile,
@@ -149,6 +151,7 @@ export async function loadWorkbenchSnapshot(
   warnings.push(...packScan.warnings);
 
   const enabledSet = new Set(layout.enabledPacks);
+  const cleanStart = initialized && isCleanStartProfile(profile);
   const resolvedPacks: ResolvedPack[] = [];
 
   for (const packLookup of packScan.packs) {
@@ -174,6 +177,9 @@ export async function loadWorkbenchSnapshot(
             error = err instanceof Error ? err.message : String(err);
             warnings.push(`Card "${packId}/${cardDef.id}": ${error}`);
           }
+        } else if (cleanStart) {
+          // Clean-start space must NEVER resurrect fake demo data from packs/*/defaults/*
+          data = buildEmptyMoldPayload(cardDef);
         } else if (packLookup.packDir) {
           const defaultPath = resolveSafeChild(
             packLookup.packDir,

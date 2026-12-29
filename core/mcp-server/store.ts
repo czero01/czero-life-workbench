@@ -47,7 +47,9 @@ import {
   atomicWriteJson,
   buildCrossPackSynergyHints,
   buildDefaultMoldPayload,
+  buildEmptyMoldPayload,
   ensureMinimalSpace,
+  isCleanStartSpace,
   listAvailablePacks,
   listCatalog,
   readCardDataFile,
@@ -541,10 +543,21 @@ const ChecklistToggleSchema = z.object({
 async function loadExistingPayloadReadOnly(
   targetPath: string,
   packDir: string | null,
-  card: PackCardDef
+  card: PackCardDef,
+  options?: { cleanStart?: boolean; fallbackPath?: string }
 ): Promise<AnyMoldPayload> {
   if (fsSync.existsSync(targetPath)) {
     return await readCardDataFile(targetPath, card);
+  }
+  if (options?.cleanStart) {
+    return buildEmptyMoldPayload(card);
+  }
+  if (options?.fallbackPath && fsSync.existsSync(options.fallbackPath)) {
+    try {
+      return await readCardDataFile(options.fallbackPath, card);
+    } catch {
+      // fall through to pack default
+    }
   }
   if (packDir) {
     const defaultPath = resolveSafeChild(packDir, 'defaults', card.dataFile);
@@ -559,10 +572,26 @@ async function loadExistingPayloadReadOnly(
   return buildDefaultMoldPayload(card);
 }
 
+export interface UpsertCardDataOptions {
+  beforeInitSpace?: () => Promise<void>;
+  fallbackSpaceDir?: string;
+}
+
+export interface UpsertCardDataResult {
+  ok: true;
+  packId: string;
+  cardId: string;
+  mold: PackCardDef['mold'];
+  dataFile: string;
+  data: AnyMoldPayload;
+  updatedAt: string;
+}
+
 export async function upsertCardData(
   ctx: McpStoreContext,
-  rawInput: unknown
-): Promise<Record<string, unknown>> {
+  rawInput: unknown,
+  options?: UpsertCardDataOptions
+): Promise<UpsertCardDataResult> {
   const parsedInput = UpsertDataInputSchema.safeParse(rawInput);
   if (!parsedInput.success) {
     throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
@@ -575,9 +604,15 @@ export async function upsertCardData(
   const { packId, cardId, operation, payload } = parsedInput.data;
 
   return await withSpaceLock(ctx.spaceDir, async () => {
-    const lookup = await resolvePackManifest(ctx.repoRoot, ctx.spaceDir, packId);
+    const initialized = isSpaceInitialized(ctx.spaceDir);
+    const cleanStart = initialized && isCleanStartSpace(ctx.spaceDir);
+    const lookupSpaceDir = initialized
+      ? ctx.spaceDir
+      : options?.fallbackSpaceDir ?? ctx.spaceDir;
+
+    const lookup = await resolvePackManifest(ctx.repoRoot, lookupSpaceDir, packId);
     if (!lookup) {
-      const available = await listAvailablePacks(ctx.repoRoot, ctx.spaceDir);
+      const available = await listAvailablePacks(ctx.repoRoot, lookupSpaceDir);
       throw new SpaceOperationError(
         'UNKNOWN_PACK',
         `Pack "${packId}" was not found in packs/, packs/installed/, or custom-packs/.`,
@@ -601,6 +636,11 @@ export async function upsertCardData(
     }
 
     const targetPath = resolveSafeChild(ctx.spaceDir, 'data', packId, card.dataFile);
+    const fallbackPath =
+      !initialized && options?.fallbackSpaceDir
+        ? resolveSafeChild(options.fallbackSpaceDir, 'data', packId, card.dataFile)
+        : undefined;
+    const readOptions = { cleanStart, fallbackPath };
     let nextPayload: AnyMoldPayload;
 
     if (operation === 'replace') {
@@ -622,7 +662,12 @@ export async function upsertCardData(
           }
         );
       }
-      const existing = await loadExistingPayloadReadOnly(targetPath, lookup.packDir, card);
+      const existing = await loadExistingPayloadReadOnly(
+        targetPath,
+        lookup.packDir,
+        card,
+        readOptions
+      );
       const merged = { ...(existing as Record<string, unknown>), ...(payload as Record<string, unknown>) };
       const check = validateMoldPayload(card.mold, merged);
       if (!check.success) {
@@ -654,7 +699,8 @@ export async function upsertCardData(
       const existing = (await loadExistingPayloadReadOnly(
         targetPath,
         lookup.packDir,
-        card
+        card,
+        readOptions
       )) as ChecklistPayload;
 
       let found = false;
@@ -704,7 +750,12 @@ export async function upsertCardData(
         );
       }
 
-      const existing = await loadExistingPayloadReadOnly(targetPath, lookup.packDir, card);
+      const existing = await loadExistingPayloadReadOnly(
+        targetPath,
+        lookup.packDir,
+        card,
+        readOptions
+      );
       let candidate: unknown;
 
       switch (card.mold) {
@@ -889,7 +940,13 @@ export async function upsertCardData(
     }
 
     // All validations succeeded before any disk mutation.
-    await ensureMinimalSpace(ctx.repoRoot, ctx.spaceDir, { seedDefaults: true });
+    if (options?.beforeInitSpace) {
+      await options.beforeInitSpace();
+    }
+    await ensureMinimalSpace(ctx.repoRoot, ctx.spaceDir, {
+      seedDefaults: true,
+      seedMode: isCleanStartSpace(ctx.spaceDir) ? 'empty' : 'defaults'
+    });
     await writeCardDataFile(targetPath, card, nextPayload);
 
     return {
@@ -898,6 +955,7 @@ export async function upsertCardData(
       cardId,
       mold: card.mold,
       dataFile: card.dataFile,
+      data: nextPayload,
       updatedAt: new Date().toISOString()
     };
   });
@@ -1044,7 +1102,10 @@ export async function createCustomPack(
     if (options?.beforeInitSpace) {
       await options.beforeInitSpace();
     }
-    await ensureMinimalSpace(ctx.repoRoot, ctx.spaceDir, { seedDefaults: true });
+    await ensureMinimalSpace(ctx.repoRoot, ctx.spaceDir, {
+      seedDefaults: true,
+      seedMode: isCleanStartSpace(ctx.spaceDir) ? 'empty' : 'defaults'
+    });
 
     const manifestPath = resolveSafeChild(
       ctx.spaceDir,

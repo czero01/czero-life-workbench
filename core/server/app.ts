@@ -22,7 +22,7 @@ import {
   type KnowledgeBase,
   createKnowledgeBase
 } from '../kb/index.js';
-import { createCustomPack } from '../mcp-server/store.js';
+import { createCustomPack, upsertCardData } from '../mcp-server/store.js';
 import {
   type TieredScheduler,
   type TieredSchedulerOptions,
@@ -41,7 +41,9 @@ import {
   applyLayoutUpdate,
   buildDefaultLayout,
   buildDefaultMoldPayload,
+  buildEmptyMoldPayload,
   createMinimalProfile,
+  isCleanStartSpace,
   listAvailablePacks,
   listAvailableThemes,
   readCardDataFile,
@@ -56,6 +58,7 @@ import {
 } from '../schema/index.js';
 import { readJsonBody, sendError, sendJson } from './http-utils.js';
 import { detectLanInfo } from './lan.js';
+import { resetWorkbenchSpace } from './space-reset.js';
 import { handleVoice } from './voice.js';
 import { type V2RouteContext, handleV2ApiRequest } from './v2-routes.js';
 import {
@@ -315,7 +318,8 @@ export function createWorkbenchServer(
       watcher?.scheduleBroadcast(reason, relPath);
     },
     activeChatAborts,
-    resolveRemoteAddress: options.resolveRemoteAddress
+    resolveRemoteAddress: options.resolveRemoteAddress,
+    hasCustomBriefingRunner: Boolean(options.runBriefing)
   };
 
   const handleRequest = async (
@@ -473,12 +477,16 @@ export function createWorkbenchServer(
         }
 
         // Pre-validate item presence before seeding spaceDir
+        const cleanStart = hasInitializedSpace(spaceDir) && isCleanStartSpace(spaceDir);
         let previewPayload: ChecklistPayload | null = null;
         if (lookupSpaceDir) {
           const previewPath = resolveSafeChild(lookupSpaceDir, 'data', packId, card.dataFile);
           if (fsSync.existsSync(previewPath)) {
             previewPayload = (await readCardDataFile(previewPath, card)) as ChecklistPayload;
           }
+        }
+        if (!previewPayload && cleanStart) {
+          previewPayload = buildEmptyMoldPayload(card) as ChecklistPayload;
         }
         if (!previewPayload && lookup.packDir) {
           const defaultPath = resolveSafeChild(lookup.packDir, 'defaults', card.dataFile);
@@ -693,6 +701,30 @@ export function createWorkbenchServer(
                   ...update.profilePatch.crossPackConstraints
                 }
               : fallbackProfile.crossPackConstraints;
+            let mergedOnboarding = fallbackProfile.onboarding;
+            if (update.profilePatch.onboarding) {
+              const patchOnb = update.profilePatch.onboarding;
+              const baseOnb = fallbackProfile.onboarding ?? {
+                completed: false,
+                completedSteps: []
+              };
+              const nextOnb: Record<string, unknown> = {
+                ...baseOnb,
+                ...(patchOnb.completed !== undefined ? { completed: patchOnb.completed } : {}),
+                ...(patchOnb.cleanStartApplied !== undefined
+                  ? { cleanStartApplied: patchOnb.cleanStartApplied }
+                  : {}),
+                ...(patchOnb.completedSteps !== undefined
+                  ? { completedSteps: deduplicate(patchOnb.completedSteps) }
+                  : {})
+              };
+              if (patchOnb.dismissedAt === null) {
+                delete nextOnb.dismissedAt;
+              } else if (patchOnb.dismissedAt !== undefined) {
+                nextOnb.dismissedAt = patchOnb.dismissedAt;
+              }
+              mergedOnboarding = nextOnb as Profile['onboarding'];
+            }
             const profileCandidate = {
               ...fallbackProfile,
               ...(update.profilePatch.nickname !== undefined
@@ -710,6 +742,7 @@ export function createWorkbenchServer(
               ...(update.profilePatch.lifeTags !== undefined
                 ? { lifeTags: update.profilePatch.lifeTags }
                 : {}),
+              ...(mergedOnboarding !== undefined ? { onboarding: mergedOnboarding } : {}),
               crossPackConstraints: mergedConstraints
             };
             const profileCheck = ProfileSchema.safeParse(profileCandidate);
@@ -722,7 +755,12 @@ export function createWorkbenchServer(
             }
           }
 
-          await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+          const wantsCleanInit =
+            update.seedMode === 'empty' ||
+            update.profilePatch?.onboarding?.cleanStartApplied === true;
+          if (!wantsCleanInit) {
+            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+          }
         }
 
         const result = await applyLayoutUpdate(repoRoot, spaceDir, parsed.data);
@@ -737,6 +775,53 @@ export function createWorkbenchServer(
       });
 
       sendJson(res, 200, layoutOutcome);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/cards/upsert') {
+      const body = await readJsonBody(req);
+      const exampleDir = path.join(repoRoot, 'my-space.example');
+      const fallbackSpaceDir = hasInitializedSpace(exampleDir) ? exampleDir : undefined;
+
+      const outcome = await upsertCardData({ repoRoot, spaceDir }, body, {
+        fallbackSpaceDir,
+        beforeInitSpace: async () => {
+          if (!hasInitializedSpace(spaceDir)) {
+            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+          }
+        }
+      });
+      watcher?.scheduleBroadcast(
+        'card-upsert',
+        path.join('data', outcome.packId, outcome.dataFile)
+      );
+      sendJson(res, 200, outcome);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/space/reset') {
+      const body = await readJsonBody(req);
+      const outcome = await resetWorkbenchSpace({
+        repoRoot,
+        spaceDir,
+        kb,
+        input: body
+      });
+      const nowIso = new Date().toISOString();
+      watcher?.scheduleBroadcast('space-reset', null);
+      broadcastEvent('kb-updated', {
+        reason: 'space-reset',
+        mode: outcome.mode,
+        clearedKb: outcome.clearedKb,
+        timestamp: nowIso
+      });
+      broadcastEvent('connector-updated', {
+        reason: 'space-reset',
+        mode: outcome.mode,
+        clearedKb: outcome.clearedKb,
+        timestamp: nowIso
+      });
+      sendJson(res, 200, outcome);
       return;
     }
 

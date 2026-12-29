@@ -18,7 +18,8 @@ export default defineConfig({
             'tests/agent-bridge.test.ts',
             'tests/scheduler.test.ts',
             'tests/setup-doctor.test.ts',
-            'tests/v2-integration.test.ts'
+            'tests/v2-integration.test.ts',
+            'tests/card-crud-and-reset.test.ts'
           ]
         }
       },

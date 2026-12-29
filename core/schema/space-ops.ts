@@ -414,6 +414,107 @@ export async function resolveThemeManifest(
   return null;
 }
 
+export type PackSeedMode = 'defaults' | 'empty';
+
+export function isCleanStartProfile(profile: Profile | null | undefined): boolean {
+  return profile?.onboarding?.cleanStartApplied === true;
+}
+
+export function isCleanStartSpace(spaceDir: string): boolean {
+  const profilePath = path.join(spaceDir, 'profile.json');
+  if (!fsSync.existsSync(profilePath)) {
+    return false;
+  }
+  try {
+    const raw = fsSync.readFileSync(profilePath, 'utf-8');
+    const parsed = ProfileSchema.safeParse(JSON.parse(raw));
+    return parsed.success && isCleanStartProfile(parsed.data);
+  } catch {
+    return false;
+  }
+}
+
+export function buildEmptyMoldPayload(card: PackCardDef): AnyMoldPayload {
+  switch (card.mold) {
+    case 'checklist-card': {
+      const defaultGroupLabel =
+        card.id === 'today-top3'
+          ? '今日待办'
+          : card.id === 'cross-source-actions'
+            ? '跟进事项'
+            : card.id === 'pending-triage'
+              ? '待整理'
+              : '待办事项';
+      return {
+        title: card.title,
+        subtitle: card.subtitle,
+        showProgress: true,
+        groups: [
+          {
+            id: 'default',
+            label: defaultGroupLabel,
+            items: []
+          }
+        ]
+      };
+    }
+    case 'heatmap-streak':
+      return {
+        title: card.title,
+        unitLabel: '次',
+        currentStreak: 0,
+        bestStreak: 0,
+        targetPerDay: 1,
+        entries: []
+      };
+    case 'progress-ring':
+      return {
+        title: card.title,
+        label: card.subtitle || card.title,
+        current: 0,
+        target: 10,
+        unit: '次',
+        variant: 'ring',
+        milestones: []
+      };
+    case 'recipe-steps':
+      return {
+        title: card.title,
+        prepTimeMinutes: 0,
+        tags: [],
+        ingredients: [],
+        steps: []
+      };
+    case 'metric-trend': {
+      const isKbPulse = card.id === 'kb-pulse';
+      return {
+        title: card.title,
+        metricName: isKbPulse ? '每日新增文档' : card.title,
+        unit: isKbPulse ? '篇' : '次',
+        chartType: isKbPulse ? 'bar' : 'line',
+        points: []
+      };
+    }
+    case 'gallery-shelf':
+      return {
+        title: card.title,
+        columns: 2,
+        items: []
+      };
+    case 'countdown-alert':
+      return {
+        title: card.title,
+        events: []
+      };
+    case 'markdown-note':
+      return {
+        title: card.title,
+        content: '',
+        tags: []
+      };
+  }
+}
+
 export function buildDefaultMoldPayload(card: PackCardDef): AnyMoldPayload {
   const today = new Date().toISOString().slice(0, 10);
   switch (card.mold) {
@@ -579,7 +680,8 @@ export async function writeCardDataFile(
 export async function seedPackDefaultsIfMissing(
   repoRoot: string,
   spaceDir: string,
-  packId: string
+  packId: string,
+  mode: PackSeedMode = 'defaults'
 ): Promise<string[]> {
   const lookup = await resolvePackManifest(repoRoot, spaceDir, packId);
   if (!lookup) {
@@ -594,23 +696,27 @@ export async function seedPackDefaultsIfMissing(
     }
 
     let payload: AnyMoldPayload | null = null;
-    if (lookup.packDir) {
-      const defaultPath = resolveSafeChild(
-        lookup.packDir,
-        'defaults',
-        card.dataFile
-      );
-      if (await pathExists(defaultPath)) {
-        try {
-          payload = await readCardDataFile(defaultPath, card);
-        } catch {
-          payload = null;
+    if (mode === 'empty') {
+      payload = buildEmptyMoldPayload(card);
+    } else {
+      if (lookup.packDir) {
+        const defaultPath = resolveSafeChild(
+          lookup.packDir,
+          'defaults',
+          card.dataFile
+        );
+        if (await pathExists(defaultPath)) {
+          try {
+            payload = await readCardDataFile(defaultPath, card);
+          } catch {
+            payload = null;
+          }
         }
       }
-    }
 
-    if (!payload) {
-      payload = buildDefaultMoldPayload(card);
+      if (!payload) {
+        payload = buildDefaultMoldPayload(card);
+      }
     }
 
     await writeCardDataFile(targetPath, card, payload);
@@ -627,12 +733,16 @@ export function createMinimalProfile(overrides?: Partial<Profile>): Profile {
   return ProfileSchema.parse({
     schemaVersion: CURRENT_SCHEMA_VERSION,
     nickname,
-    greeting: overrides?.greeting?.trim() || `你好，${nickname}`,
+    greeting:
+      overrides?.greeting !== undefined ? overrides.greeting : `你好，${nickname}`,
     todayInsight: overrides?.todayInsight ?? '',
     bio: overrides?.bio ?? '',
     lifeTags: overrides?.lifeTags ?? [],
     preferences: overrides?.preferences,
     crossPackConstraints: overrides?.crossPackConstraints,
+    ...(overrides?.onboarding !== undefined
+      ? { onboarding: overrides.onboarding }
+      : {}),
     updatedAt: new Date().toISOString()
   });
 }
@@ -688,7 +798,7 @@ export async function buildDefaultLayout(
 export async function ensureMinimalSpace(
   repoRoot: string,
   spaceDir: string,
-  options?: { seedDefaults?: boolean }
+  options?: { seedDefaults?: boolean; seedMode?: PackSeedMode }
 ): Promise<{ created: boolean; profile: Profile; layout: Layout }> {
   return withSpaceLock(spaceDir, async () => {
     await fs.mkdir(spaceDir, { recursive: true });
@@ -723,8 +833,10 @@ export async function ensureMinimalSpace(
     }
 
     if (options?.seedDefaults !== false) {
+      const effectiveSeedMode: PackSeedMode =
+        options?.seedMode ?? (isCleanStartProfile(profile) ? 'empty' : 'defaults');
       for (const packId of layout.enabledPacks) {
-        await seedPackDefaultsIfMissing(repoRoot, spaceDir, packId);
+        await seedPackDefaultsIfMissing(repoRoot, spaceDir, packId, effectiveSeedMode);
       }
     }
 
@@ -738,6 +850,7 @@ export const LayoutUpdateInputSchema = z.object({
   enabledPacks: z.array(safeIdSchema).min(1).optional(),
   enablePacks: z.array(safeIdSchema).optional(),
   disablePacks: z.array(safeIdSchema).optional(),
+  seedMode: z.enum(['empty', 'defaults']).optional(),
   bentoCards: z
     .array(
       z.object({
@@ -762,11 +875,19 @@ export const LayoutUpdateInputSchema = z.object({
   profilePatch: z
     .object({
       nickname: z.string().min(1).max(40).optional(),
-      greeting: z.string().min(1).max(120).optional(),
+      greeting: z.string().max(120).optional(),
       todayInsight: z.string().max(200).optional(),
       bio: z.string().max(300).optional(),
       lifeTags: z.array(z.string().min(1).max(24)).max(12).optional(),
-      crossPackConstraints: z.record(z.string(), z.unknown()).optional()
+      crossPackConstraints: z.record(z.string(), z.unknown()).optional(),
+      onboarding: z
+        .object({
+          completed: z.boolean().optional(),
+          cleanStartApplied: z.boolean().optional(),
+          completedSteps: z.array(z.string().max(64)).optional(),
+          dismissedAt: z.string().nullable().optional()
+        })
+        .optional()
     })
     .optional()
 });
@@ -1023,6 +1144,31 @@ export async function applyLayoutUpdate(
           }
         : existingProfile.crossPackConstraints;
 
+      let mergedOnboarding = existingProfile.onboarding;
+      if (update.profilePatch.onboarding) {
+        const patchOnb = update.profilePatch.onboarding;
+        const baseOnb = existingProfile.onboarding ?? {
+          completed: false,
+          completedSteps: []
+        };
+        const nextOnb: Record<string, unknown> = {
+          ...baseOnb,
+          ...(patchOnb.completed !== undefined ? { completed: patchOnb.completed } : {}),
+          ...(patchOnb.cleanStartApplied !== undefined
+            ? { cleanStartApplied: patchOnb.cleanStartApplied }
+            : {}),
+          ...(patchOnb.completedSteps !== undefined
+            ? { completedSteps: deduplicateStrings(patchOnb.completedSteps) }
+            : {})
+        };
+        if (patchOnb.dismissedAt === null) {
+          delete nextOnb.dismissedAt;
+        } else if (patchOnb.dismissedAt !== undefined) {
+          nextOnb.dismissedAt = patchOnb.dismissedAt;
+        }
+        mergedOnboarding = nextOnb as Profile['onboarding'];
+      }
+
       const profileCandidate = {
         ...existingProfile,
         ...(update.profilePatch.nickname !== undefined
@@ -1040,6 +1186,7 @@ export async function applyLayoutUpdate(
         ...(update.profilePatch.lifeTags !== undefined
           ? { lifeTags: update.profilePatch.lifeTags }
           : {}),
+        ...(mergedOnboarding !== undefined ? { onboarding: mergedOnboarding } : {}),
         crossPackConstraints: mergedConstraints,
         updatedAt: now
       };
@@ -1060,9 +1207,17 @@ export async function applyLayoutUpdate(
     // All validations succeeded — now perform atomic disk writes!
     await ensureMinimalSpace(repoRoot, spaceDir, { seedDefaults: false });
 
+    const effectiveSeedMode: PackSeedMode =
+      update.seedMode ?? (isCleanStartProfile(nextProfile) ? 'empty' : 'defaults');
+
     const seededFiles: string[] = [];
     for (const packId of nextLayout.enabledPacks) {
-      const seeded = await seedPackDefaultsIfMissing(repoRoot, spaceDir, packId);
+      const seeded = await seedPackDefaultsIfMissing(
+        repoRoot,
+        spaceDir,
+        packId,
+        effectiveSeedMode
+      );
       seededFiles.push(...seeded);
     }
 

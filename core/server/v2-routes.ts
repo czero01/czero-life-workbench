@@ -1,4 +1,6 @@
 import fsSync from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import {
@@ -19,11 +21,13 @@ import {
   type IngestDocumentsFn
 } from '../connectors/index.js';
 import {
+  type DeleteByConnectorResult,
   KbSearchQuerySchema,
   type KbStats,
   type KnowledgeBase,
   ListRecentDocumentsOptionsSchema,
-  assertSafeKbId
+  assertSafeKbId,
+  deleteConnectorSourceFiles
 } from '../kb/index.js';
 import { emptyKbStats, readKbStatsZeroPollution } from '../mcp-server/store.js';
 import {
@@ -31,6 +35,7 @@ import {
   type TieredScheduler
 } from '../scheduler/index.js';
 import {
+  SecurityError,
   SpaceOperationError,
   applyLayoutUpdate,
   safeIdSchema
@@ -50,6 +55,11 @@ import {
   sendError,
   sendJson
 } from './http-utils.js';
+import {
+  collectSpaceBriefingCounts,
+  generateLocalBriefing,
+  writeReal7DayKbPulse
+} from './local-briefing.js';
 import { seedSpaceFromExampleIfNeeded } from './workbench-loader.js';
 
 export interface V2RouteContext {
@@ -64,6 +74,7 @@ export interface V2RouteContext {
   broadcastWorkbenchUpdate: (reason: string, relPath?: string | null) => void;
   activeChatAborts: Set<AbortController>;
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
+  hasCustomBriefingRunner?: boolean;
 }
 
 const SaveConnectorConfigBodySchema = z.object({
@@ -145,10 +156,111 @@ const ChatStreamBodySchema = z
   );
 
 const TriggerBriefingBodySchema = z.object({
+  mode: z.enum(['auto', 'ai', 'local']).optional(),
   force: z.boolean().optional()
 });
 
+const CheckPathBodySchema = z.object({
+  path: z
+    .string()
+    .trim()
+    .min(1, 'Field "path" must be a non-empty string.')
+    .max(1024)
+    .refine((value) => !value.includes('\0'), 'Path must not contain null bytes.')
+});
+
 const VALID_MCP_CLIENTS = new Set<string>(['all', ...MCP_CLIENTS]);
+
+function expandHomePath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  const home = os.homedir();
+  if (trimmed === '~') {
+    return path.resolve(home);
+  }
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.resolve(home, trimmed.slice(2));
+  }
+  return path.resolve(trimmed);
+}
+
+function formatDisplayPath(resolvedPath: string): string {
+  const home = path.resolve(os.homedir());
+  if (resolvedPath === home) {
+    return '~';
+  }
+  const homePrefix = home.endsWith(path.sep) ? home : `${home}${path.sep}`;
+  if (resolvedPath.startsWith(homePrefix)) {
+    const rel = resolvedPath.slice(homePrefix.length).split(path.sep).join('/');
+    return `~/${rel}`;
+  }
+  return resolvedPath;
+}
+
+function isPathInsideDir(targetPath: string, containerDir: string): boolean {
+  const resolvedTarget = path.resolve(targetPath);
+  const resolvedContainer = path.resolve(containerDir);
+  if (resolvedTarget === resolvedContainer) {
+    return true;
+  }
+  const prefix = resolvedContainer.endsWith(path.sep)
+    ? resolvedContainer
+    : `${resolvedContainer}${path.sep}`;
+  return resolvedTarget.startsWith(prefix);
+}
+
+interface CommonDirItem {
+  label: string;
+  path: string;
+  displayPath: string;
+  exists: boolean;
+}
+
+function getExistingCommonDirs(): CommonDirItem[] {
+  const home = os.homedir();
+  const candidates: Array<{ label: string; absPath: string; displayPath: string }> = [
+    { label: '文稿 (Documents)', absPath: path.join(home, 'Documents'), displayPath: '~/Documents' },
+    { label: '桌面 (Desktop)', absPath: path.join(home, 'Desktop'), displayPath: '~/Desktop' },
+    { label: '下载 (Downloads)', absPath: path.join(home, 'Downloads'), displayPath: '~/Downloads' },
+    {
+      label: 'Obsidian 笔记库',
+      absPath: path.join(home, 'Documents', 'Obsidian'),
+      displayPath: '~/Documents/Obsidian'
+    },
+    { label: 'Notes 笔记', absPath: path.join(home, 'Notes'), displayPath: '~/Notes' }
+  ];
+
+  if (process.platform === 'darwin') {
+    candidates.push({
+      label: 'iCloud Obsidian',
+      absPath: path.join(
+        home,
+        'Library',
+        'Mobile Documents',
+        'iCloud~md~obsidian',
+        'Documents'
+      ),
+      displayPath: '~/Library/Mobile Documents/iCloud~md~obsidian/Documents'
+    });
+  }
+
+  const dirs: CommonDirItem[] = [];
+  for (const candidate of candidates) {
+    try {
+      const stat = fsSync.statSync(candidate.absPath);
+      if (stat.isDirectory()) {
+        dirs.push({
+          label: candidate.label,
+          path: path.resolve(candidate.absPath),
+          displayPath: candidate.displayPath,
+          exists: true
+        });
+      }
+    } catch {
+      // Directory does not exist or is inaccessible; omit from results
+    }
+  }
+  return dirs;
+}
 
 async function getSafeKbStats(kb: KnowledgeBase): Promise<KbStats> {
   return readKbStatsZeroPollution(kb);
@@ -345,11 +457,39 @@ export async function handleV2ApiRequest(
       if (!manifest) {
         throw new ConnectorNotFoundError(connectorId);
       }
-      const deleteCursor = searchParams.get('deleteCursor') === 'true';
+      const purgeDocs = searchParams.get('purgeDocs') === 'true';
+      const deleteCursor = searchParams.get('deleteCursor') === 'true' || purgeDocs;
       await ctx.connectorManager.deleteConnectorConfig(connectorId, {
         deleteSecrets: true,
         deleteCursor
       });
+
+      let purgeResult: DeleteByConnectorResult | undefined;
+      let kbStats: KbStats | undefined;
+      const nowIso = new Date().toISOString();
+
+      if (purgeDocs) {
+        if (fsSync.existsSync(ctx.kb.dbPath)) {
+          purgeResult = await ctx.kb.deleteByConnector(connectorId);
+        } else {
+          const deletedFiles = await deleteConnectorSourceFiles(ctx.spaceDir, connectorId);
+          purgeResult = {
+            connectorId,
+            deletedDocuments: 0,
+            deletedChunks: 0,
+            deletedFiles
+          };
+        }
+        kbStats = await getSafeKbStats(ctx.kb);
+        ctx.broadcastEvent('kb-updated', {
+          reason: 'connector-purge',
+          connectorId,
+          deletedDocuments: purgeResult.deletedDocuments,
+          deletedFiles: purgeResult.deletedFiles,
+          timestamp: nowIso
+        });
+      }
+
       const [connector, healthSummary] = await Promise.all([
         ctx.connectorManager.getConnector(connectorId),
         ctx.connectorManager.getHealthSummary()
@@ -357,13 +497,17 @@ export async function handleV2ApiRequest(
       ctx.broadcastEvent('connector-updated', {
         connectorId,
         deleted: true,
-        timestamp: new Date().toISOString()
+        purgedDocs: purgeDocs,
+        timestamp: nowIso
       });
       sendJson(res, 200, {
         ok: true,
         connectorId,
         connector,
-        healthSummary
+        healthSummary,
+        purgedDocs: purgeDocs,
+        ...(purgeResult ? { purgeResult } : {}),
+        ...(kbStats ? { kbStats } : {})
       });
       return true;
     }
@@ -926,13 +1070,140 @@ export async function handleV2ApiRequest(
       });
       return true;
     }
+
+    const startedMs = Date.now();
+    const requestedMode = parsed.data.mode;
+    const effectiveMode =
+      requestedMode ?? (ctx.hasCustomBriefingRunner ? 'ai' : 'auto');
+
+    const respondWithLocalBriefing = async () => {
+      const localResult = await generateLocalBriefing({
+        repoRoot: ctx.repoRoot,
+        spaceDir: ctx.spaceDir,
+        kb: ctx.kb,
+        connectorManager: ctx.connectorManager
+      });
+      const durationMs = Math.max(0, Date.now() - startedMs);
+      ctx.broadcastWorkbenchUpdate(
+        'local-briefing',
+        'data/core-jarvis/daily-briefing.md'
+      );
+      const state = await ctx.scheduler.getState();
+      const outcome = {
+        status: 'success' as const,
+        trigger: 'manual' as const,
+        dailyRunCount: state.briefing.dailyRunCount,
+        maxDailyRuns: state.autopilot.maxDailyRuns,
+        summary: localResult.summary,
+        durationMs
+      };
+      sendJson(res, 200, {
+        ok: true,
+        status: 'generated',
+        engine: 'local',
+        summary: localResult.summary,
+        generatedAt: localResult.generatedAt,
+        docCount: localResult.docCount,
+        todoCount: localResult.todoCount,
+        noteCount: localResult.noteCount,
+        connectorCount: localResult.connectorCount,
+        outcome,
+        state
+      });
+    };
+
+    if (effectiveMode === 'local') {
+      await respondWithLocalBriefing();
+      return true;
+    }
+
+    if (effectiveMode === 'auto') {
+      const kbStats = await getSafeKbStats(ctx.kb);
+      const hasKbDocs = kbStats.totalDocuments > 0;
+      let canRunAi = false;
+
+      if (hasKbDocs) {
+        if (ctx.hasCustomBriefingRunner) {
+          canRunAi = true;
+        } else {
+          const [detection, schedState] = await Promise.all([
+            detectLocalClis({
+              repoRoot: ctx.repoRoot,
+              spaceDir: ctx.spaceDir,
+              probeVersion: false
+            }),
+            ctx.scheduler.getState()
+          ]);
+          canRunAi =
+            Boolean(detection.recommendedAdapter) ||
+            schedState.autopilot.preferredAdapter === 'custom';
+        }
+      }
+
+      if (canRunAi) {
+        const outcome = await ctx.scheduler.triggerBriefingNow({
+          force: parsed.data.force === true,
+          trigger: 'manual'
+        });
+        if (outcome.status === 'success') {
+          await writeReal7DayKbPulse(ctx.repoRoot, ctx.spaceDir, ctx.kb);
+          ctx.broadcastWorkbenchUpdate(
+            'ai-briefing',
+            'data/core-jarvis/daily-briefing.md'
+          );
+          const [counts, state] = await Promise.all([
+            collectSpaceBriefingCounts(ctx.spaceDir, ctx.kb, ctx.connectorManager),
+            ctx.scheduler.getState()
+          ]);
+          sendJson(res, 200, {
+            ok: true,
+            status: 'generated',
+            engine: 'ai',
+            summary: outcome.summary ?? '今日跨源晨报已生成。',
+            generatedAt: new Date().toISOString(),
+            docCount: counts.docCount,
+            todoCount: counts.todoCount,
+            noteCount: counts.noteCount,
+            connectorCount: counts.connectorCount,
+            outcome,
+            state
+          });
+          return true;
+        }
+      }
+
+      // Automatic zero-token local briefing fallback whenever no CLI, no KB docs,
+      // or AI run was skipped/unavailable so clicking "生成今日晨报" always succeeds!
+      await respondWithLocalBriefing();
+      return true;
+    }
+
+    // Explicit AI-only mode (or legacy custom runner test mode without explicit `mode`)
     const outcome = await ctx.scheduler.triggerBriefingNow({
       force: parsed.data.force === true,
       trigger: 'manual'
     });
-    const state = await ctx.scheduler.getState();
+    if (outcome.status === 'success') {
+      await writeReal7DayKbPulse(ctx.repoRoot, ctx.spaceDir, ctx.kb);
+      ctx.broadcastWorkbenchUpdate(
+        'ai-briefing',
+        'data/core-jarvis/daily-briefing.md'
+      );
+    }
+    const [counts, state] = await Promise.all([
+      collectSpaceBriefingCounts(ctx.spaceDir, ctx.kb, ctx.connectorManager),
+      ctx.scheduler.getState()
+    ]);
     sendJson(res, 200, {
       ok: outcome.status !== 'error',
+      status: outcome.status === 'success' ? 'generated' : outcome.status,
+      engine: 'ai',
+      summary: outcome.summary ?? outcome.error ?? '',
+      generatedAt: new Date().toISOString(),
+      docCount: counts.docCount,
+      todoCount: counts.todoCount,
+      noteCount: counts.noteCount,
+      connectorCount: counts.connectorCount,
       outcome,
       state
     });
@@ -940,7 +1211,57 @@ export async function handleV2ApiRequest(
   }
 
   // =========================================================================
-  // 6. MCP Configs & Diagnostics Endpoints
+  // 6. Local Path Helpers (Read-Only statSync, Never Reads Contents/.secrets)
+  // =========================================================================
+  if (method === 'GET' && pathname === '/api/system/common-dirs') {
+    const dirs = getExistingCommonDirs();
+    sendJson(res, 200, {
+      ok: true,
+      dirs
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/system/check-path') {
+    const body = await readJsonBody(req);
+    const parsed = CheckPathBodySchema.safeParse(body);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+
+    const resolvedPath = expandHomePath(parsed.data.path);
+    const secretsDir = path.join(ctx.spaceDir, '.secrets');
+    if (isPathInsideDir(resolvedPath, secretsDir)) {
+      throw new SecurityError('Access to .secrets directory is forbidden.');
+    }
+
+    const displayPath = formatDisplayPath(resolvedPath);
+    let exists = false;
+    let isDirectory = false;
+    try {
+      const stat = fsSync.statSync(resolvedPath);
+      exists = true;
+      isDirectory = stat.isDirectory();
+    } catch {
+      exists = false;
+      isDirectory = false;
+    }
+
+    sendJson(res, 200, {
+      ok: true,
+      exists,
+      isDirectory,
+      resolvedPath,
+      displayPath
+    });
+    return true;
+  }
+
+  // =========================================================================
+  // 7. MCP Configs & Diagnostics Endpoints
   // =========================================================================
   if (method === 'GET' && pathname === '/api/mcp-configs') {
     const requestedClient = searchParams.get('client') ?? 'all';
