@@ -32,7 +32,8 @@ export default defineConfig({
             'tests/e2e-workbench.test.ts',
             'tests/v2-ui.test.tsx',
             'tests/voice.test.ts',
-            'tests/mold-editors.test.tsx'
+            'tests/mold-editors.test.tsx',
+            'tests/desk-shell-ux.test.tsx'
           ]
         }
       }

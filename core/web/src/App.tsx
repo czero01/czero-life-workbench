@@ -99,9 +99,8 @@ export const App: React.FC = () => {
   const [initialWizardConnectorId, setInitialWizardConnectorId] = useState<string | null>(null);
   const [externalKbQuery, setExternalKbQuery] = useState<string | null>(null);
 
-  // Shared cross-cabin navigation states (ready for v2-cabins-ux optional prop bridge)
+  // Shared cross-cabin navigation states
   const [knowledgeConnectorFilter, setKnowledgeConnectorFilter] = useState<string | null>(null);
-  const [settingsSection, setSettingsSection] = useState<'profile' | 'briefing' | 'reset' | null>(null);
   const [pendingConnectorId, setPendingConnectorId] = useState<string | null>(null);
 
   // Shell status & briefing state
@@ -209,9 +208,6 @@ export const App: React.FC = () => {
       }
       if (tab === 'knowledge' && opts?.connectorId) {
         setKnowledgeConnectorFilter(opts.connectorId);
-      }
-      if (tab === 'autopilot' && opts?.section) {
-        setSettingsSection(opts.section);
       }
       navigate(tab);
     },
@@ -420,12 +416,6 @@ export const App: React.FC = () => {
     snapshot.themes.find((t) => t.manifest.id === snapshot.layout.activeTheme) ??
     snapshot.themes.find((t) => t.manifest.id === STUDIO_THEME_ID);
 
-  // Ready-to-wire shared bridge values for v2-cabins-ux merge (zero unused warnings)
-  void knowledgeConnectorFilter;
-  void settingsSection;
-  void pendingConnectorId;
-  void handleOpenKnowledgeWithConnector;
-
   return (
     <ThemeProvider
       theme={resolvedActiveTheme}
@@ -503,11 +493,14 @@ export const App: React.FC = () => {
                 setInitialWizardConnectorId(null);
                 setPendingConnectorId(null);
               }}
+              initialConnectorId={pendingConnectorId}
+              onClearInitialConnector={() => setPendingConnectorId(null)}
               onDataMutated={handleV2DataMutated}
               onGoToKnowledge={(q) => {
                 if (q) setExternalKbQuery(q);
                 navigate('knowledge');
               }}
+              onOpenKnowledge={handleOpenKnowledgeWithConnector}
             />
           )}
 
@@ -517,9 +510,12 @@ export const App: React.FC = () => {
               sseTick={effectiveKbTick}
               externalQuery={externalKbQuery}
               onConsumeExternalQuery={() => setExternalKbQuery(null)}
+              externalConnectorId={knowledgeConnectorFilter}
+              onClearExternalConnector={() => setKnowledgeConnectorFilter(null)}
               onOpenDoc={(docId) => setActiveKbDocId(docId)}
               onAskInChat={handleAttachSnippetAndOpenChat}
               onGoToConnectors={() => handleOpenConnectors()}
+              onOpenConnectors={handleOpenConnectors}
               onDataMutated={handleV2DataMutated}
             />
           )}
@@ -533,6 +529,18 @@ export const App: React.FC = () => {
                 setChatOpen(true);
               }}
               onWorkbenchMutated={handleV2DataMutated}
+              profile={snapshot.profile}
+              themes={snapshot.themes.map((t) => ({
+                id: t.manifest.id,
+                name: t.manifest.name,
+                description: t.manifest.description
+              }))}
+              activeTheme={snapshot.layout.activeTheme}
+              colorMode={snapshot.layout.colorMode}
+              onSaveProfile={handleSaveProfile}
+              onChangeTheme={handleChangeTheme}
+              onResetSpace={handleResetSpace}
+              onOpenConnectors={handleOpenConnectors}
             />
           )}
 
@@ -567,6 +575,7 @@ export const App: React.FC = () => {
           kbDocCount={kbDocCount}
           packs={snapshot.packs.filter(pack=>snapshot.layout.enabledPacks.includes(pack.manifest.id))}
           onOpenKnowledge={() => { setChatOpen(false); navigate('knowledge'); }}
+          onOpenConnectors={handleOpenConnectors}
           onClose={() => setChatOpen(false)}
           attachedSnippets={attachedSnippets}
           onRemoveSnippet={handleRemoveSnippet}
