@@ -19,7 +19,8 @@ export default defineConfig({
             'tests/scheduler.test.ts',
             'tests/setup-doctor.test.ts',
             'tests/v2-integration.test.ts',
-            'tests/card-crud-and-reset.test.ts'
+            'tests/card-crud-and-reset.test.ts',
+            'tests/packs-domain-empty.test.ts'
           ]
         }
       },
