@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { Columns2, Columns3, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Columns2, Columns3, Pencil, Plus, Timer, Trash2 } from 'lucide-react';
 import type { GalleryShelfPayload } from '../schema/molds.js';
+import { getGalleryShelfProfile } from './domain-profiles.js';
 import {
   generateSafeId,
   handleEditorKeyDown,
   isSafeHttpUrl,
   parseTagList,
   stopCardEvent,
+  type MoldActionContext,
   type MoldMutationHandler
 } from './types.js';
 
@@ -16,6 +18,7 @@ export interface GalleryShelfMoldProps {
   data: GalleryShelfPayload;
   compact?: boolean;
   onMutateCard?: MoldMutationHandler;
+  actionContext?: MoldActionContext;
 }
 
 type GalleryItem = GalleryShelfPayload['items'][number];
@@ -32,18 +35,6 @@ interface GalleryDraft {
   tags: string;
 }
 
-const EMPTY_DRAFT: GalleryDraft = {
-  id: null,
-  title: '',
-  subtitle: '',
-  status: '收藏',
-  rating: '',
-  coverEmoji: '✨',
-  coverUrl: '',
-  comment: '',
-  tags: ''
-};
-
 const FALLBACK_COVERS = [
   'linear-gradient(135deg, color-mix(in srgb, var(--cz-pack-indigo) 26%, var(--cz-bg-surface-muted)), color-mix(in srgb, var(--cz-pack-teal) 18%, var(--cz-bg-surface)))',
   'linear-gradient(135deg, color-mix(in srgb, var(--cz-pack-coral) 24%, var(--cz-bg-surface-muted)), color-mix(in srgb, var(--cz-pack-amber) 18%, var(--cz-bg-surface)))',
@@ -56,14 +47,18 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
   cardId = '',
   data,
   compact = false,
-  onMutateCard
+  onMutateCard,
+  actionContext
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
+  const profile = getGalleryShelfProfile(packId, cardId);
   const allItems = data.items ?? [];
   const items = compact ? allItems.slice(0, 4) : allItems;
 
   const [draft, setDraft] = useState<GalleryDraft | null>(null);
   const [saving, setSaving] = useState(false);
+  const [splitBusyId, setSplitBusyId] = useState<string | null>(null);
+  const [splitDoneId, setSplitDoneId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const commit = async (nextData: GalleryShelfPayload): Promise<boolean> => {
@@ -83,7 +78,17 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
 
   const openCreateForm = () => {
     setErrorMsg(null);
-    setDraft({ ...EMPTY_DRAFT });
+    setDraft({
+      id: null,
+      title: '',
+      subtitle: '',
+      status: profile.defaultStatus,
+      rating: '',
+      coverEmoji: profile.defaultEmoji,
+      coverUrl: '',
+      comment: '',
+      tags: ''
+    });
   };
 
   const openEditForm = (item: GalleryItem) => {
@@ -107,7 +112,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
     if (!draft || saving) return;
 
     const title = draft.title.trim().slice(0, 80);
-    const status = draft.status.trim().slice(0, 24) || '收藏';
+    const status = draft.status.trim().slice(0, 24) || profile.defaultStatus;
     if (!title) {
       setErrorMsg('请填写名称');
       return;
@@ -152,6 +157,33 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
     if (ok) setDraft(null);
   };
 
+  const handleCycleStatus = async (item: GalleryItem) => {
+    if (!canEdit || saving || profile.statusOptions.length === 0) return;
+    const currentIdx = profile.statusOptions.indexOf(item.status);
+    const nextStatus = profile.statusOptions[(currentIdx + 1) % profile.statusOptions.length];
+    const nextItems = allItems.map((it) =>
+      it.id === item.id ? { ...it, status: nextStatus } : it
+    );
+    await commit({ ...data, items: nextItems });
+  };
+
+  const handleSplitToFocus = async (item: GalleryItem) => {
+    if (!actionContext?.onSplitToFocus || splitBusyId) return;
+    setSplitBusyId(item.id);
+    setErrorMsg(null);
+    try {
+      await actionContext.onSplitToFocus({
+        title: item.title,
+        ...(item.subtitle ? { subtitle: item.subtitle } : {})
+      });
+      setSplitDoneId(item.id);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '拆解到今日待办失败，请重试');
+    } finally {
+      setSplitBusyId(null);
+    }
+  };
+
   const handleDeleteItem = async (id: string) => {
     if (saving) return;
     if (draft?.id === id) setDraft(null);
@@ -183,7 +215,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
             onClick={() => (draft && !draft.id ? setDraft(null) : openCreateForm())}
           >
             <Plus size={13} />
-            <span>添加收藏</span>
+            <span>{profile.addToolbarLabel}</span>
           </button>
           <button
             type="button"
@@ -220,7 +252,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
                 id={`gal-title-${cardId}`}
                 type="text"
                 className="cz-mold-input"
-                placeholder="书名、影片、豆单或目的地"
+                placeholder={profile.titlePlaceholder}
                 maxLength={80}
                 value={draft.title}
                 autoFocus
@@ -231,13 +263,13 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
 
             <div className="cz-mold-field">
               <label className="cz-mold-field-label" htmlFor={`gal-sub-${cardId}`}>
-                副标题 / 作者
+                {profile.subtitleLabel}
               </label>
               <input
                 id={`gal-sub-${cardId}`}
                 type="text"
                 className="cz-mold-input"
-                placeholder="可选，如作者或产地"
+                placeholder={profile.subtitlePlaceholder}
                 maxLength={80}
                 value={draft.subtitle}
                 onChange={(e) => setDraft({ ...draft, subtitle: e.target.value })}
@@ -245,7 +277,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
               />
             </div>
 
-            <div className="cz-mold-field">
+            <div className="cz-mold-field is-full">
               <label className="cz-mold-field-label" htmlFor={`gal-status-${cardId}`}>
                 状态
               </label>
@@ -253,12 +285,24 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
                 id={`gal-status-${cardId}`}
                 type="text"
                 className="cz-mold-input"
-                placeholder="如 在读 / 想看 / 已打卡"
+                placeholder={`如 ${profile.statusOptions.slice(0, 3).join(' / ')}`}
                 maxLength={24}
                 value={draft.status}
                 onChange={(e) => setDraft({ ...draft, status: e.target.value })}
                 onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
               />
+              <div className="cz-mold-chip-row" role="group" aria-label="快捷状态选择">
+                {profile.statusOptions.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`cz-mold-chip${draft.status === st ? ' is-active' : ''}`}
+                    onClick={() => setDraft({ ...draft, status: st })}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="cz-mold-field">
@@ -287,7 +331,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
                 id={`gal-emoji-${cardId}`}
                 type="text"
                 className="cz-mold-input"
-                placeholder="如 📘 ☕ 🎬"
+                placeholder={`默认 ${profile.defaultEmoji}`}
                 maxLength={16}
                 value={draft.coverEmoji}
                 onChange={(e) => setDraft({ ...draft, coverEmoji: e.target.value })}
@@ -295,7 +339,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
               />
             </div>
 
-            <div className="cz-mold-field">
+            <div className="cz-mold-field is-full">
               <label className="cz-mold-field-label" htmlFor={`gal-url-${cardId}`}>
                 封面图片 URL
               </label>
@@ -362,9 +406,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
 
       {items.length === 0 ? (
         <div className="cz-mold-empty" onClick={stopCardEvent}>
-          <p className="cz-mold-empty-text">
-            橱窗还是空的，放进第一件你想收藏的书影、好物或灵感吧。
-          </p>
+          <p className="cz-mold-empty-text">{profile.emptyText}</p>
           {canEdit && !draft && (
             <div className="cz-mold-empty-actions">
               <button
@@ -373,7 +415,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
                 onClick={openCreateForm}
               >
                 <Plus size={13} />
-                <span>+ 添加第一条</span>
+                <span>添加第一条</span>
               </button>
             </div>
           )}
@@ -407,11 +449,27 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
                       />
                     ) : (
                       <span className="cz-gallery-emoji" aria-hidden="true">
-                        {item.coverEmoji || '✨'}
+                        {item.coverEmoji || profile.defaultEmoji}
                       </span>
                     )}
                   </div>
-                  <span className="cz-gallery-status">{item.status}</span>
+                  {canEdit ? (
+                    <button
+                      type="button"
+                      className="cz-gallery-status is-clickable"
+                      aria-label={`切换 ${item.title} 状态（当前：${item.status}）`}
+                      title="点按切换状态"
+                      disabled={saving}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleCycleStatus(item);
+                      }}
+                    >
+                      {item.status}
+                    </button>
+                  ) : (
+                    <span className="cz-gallery-status">{item.status}</span>
+                  )}
                 </div>
 
                 <div className="cz-gallery-body">
@@ -423,7 +481,10 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
                       </span>
                     )}
                     {canEdit && (
-                      <span className="cz-mold-row-actions cz-gallery-item-actions" onClick={stopCardEvent}>
+                      <span
+                        className="cz-mold-row-actions cz-gallery-item-actions"
+                        onClick={stopCardEvent}
+                      >
                         <button
                           type="button"
                           className="cz-mold-icon-btn"
@@ -455,6 +516,26 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
                           #{tag}
                         </span>
                       ))}
+                    </div>
+                  )}
+                  {profile.enableSplitToFocus && actionContext?.onSplitToFocus && (
+                    <div className="cz-gallery-footer-actions" onClick={stopCardEvent}>
+                      <button
+                        type="button"
+                        className="cz-mold-pill-btn is-ghost cz-gallery-split-btn"
+                        title={`把「${item.title}」拆为 25 分钟专注任务`}
+                        disabled={splitBusyId === item.id}
+                        onClick={() => void handleSplitToFocus(item)}
+                      >
+                        <Timer size={12} />
+                        <span>
+                          {splitBusyId === item.id
+                            ? '拆解中…'
+                            : splitDoneId === item.id
+                              ? '已加入今日待办'
+                              : '拆 25m 到待办'}
+                        </span>
+                      </button>
                     </div>
                   )}
                 </div>

@@ -100,6 +100,7 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
           data={card.data as RecipeStepsPayload}
           compact={compact}
           onMutateCard={onMutateCard}
+          actionContext={actionContext}
         />
       );
     case 'metric-trend':
@@ -122,6 +123,7 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
           data={card.data as GalleryShelfPayload}
           compact={compact}
           onMutateCard={onMutateCard}
+          actionContext={actionContext}
         />
       );
     case 'countdown-alert':

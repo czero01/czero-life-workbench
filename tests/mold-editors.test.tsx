@@ -6,6 +6,8 @@ import {
   MoldRenderer,
   addDaysToIsoDate,
   generateSafeId,
+  getHeatmapCheckInStep,
+  getSmartProgressStep,
   getTodayIsoDate,
   type MoldActionContext,
   type MoldMutationHandler
@@ -488,7 +490,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       expect(screen.getByText(/还没有添加食材和步骤/)).toBeTruthy();
 
       // Add step directly from empty state
-      fireEvent.click(screen.getByRole('button', { name: '+ 添加步骤' }));
+      fireEvent.click(screen.getByRole('button', { name: '添加步骤' }));
       fireEvent.change(screen.getByLabelText('步骤标题'), { target: { value: '腌制' } });
       fireEvent.change(screen.getByLabelText('步骤说明'), { target: { value: '鸡胸肉切片加黑胡椒' } });
       fireEvent.change(screen.getByLabelText('步骤耗时'), { target: { value: '10' } });
@@ -643,7 +645,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       );
 
       expect(screen.queryByText(/跟 AI 说/)).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: '+ 添加第一条' }));
+      fireEvent.click(screen.getByRole('button', { name: '添加第一条' }));
 
       // Rejects non-http URL
       fireEvent.change(screen.getByLabelText('名称 *'), { target: { value: '芯片战争' } });
@@ -718,7 +720,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       );
 
       expect(screen.getByText(/还没有倒计时提醒/)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: '+ 添加倒计时' }));
+      fireEvent.click(screen.getByRole('button', { name: '添加倒计时' }));
 
       const futureDate = addDaysToIsoDate(getTodayIsoDate(), 5);
       fireEvent.change(screen.getByLabelText('事项名称 *'), { target: { value: '体内外驱虫' } });
@@ -797,5 +799,571 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
     await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
     expect(onMutateCard.mock.calls[0][0]).toBe('pack-learning');
     expect(onMutateCard.mock.calls[0][1]).toBe('read-goal');
+  });
+
+  describe('Wave 1 Domain-Aware Molds, Smart Steppers & Cross-Pack Synergy Hooks', () => {
+    it('RecipeStepsMold adapts workout & pour-over terminology, hides empty 0m, applies split-plan skeleton, and pushes missing chef ingredients to grocery', async () => {
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+
+      // 1) Workout split-plan: hides 0m HUD when empty, uses workout terminology, applies clean 3-split skeleton
+      const emptyWorkout: RecipeStepsPayload = {
+        prepTimeMinutes: 0,
+        tags: ['力量训练'],
+        ingredients: [],
+        steps: []
+      };
+      const { rerender } = render(
+        <MoldRenderer
+          packId="pack-fitness"
+          card={makeCard({
+            id: 'split-plan',
+            title: '三分化训练计划',
+            mold: 'recipe-steps',
+            data: emptyWorkout
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      expect(screen.queryByText('0m')).toBeNull();
+      expect(screen.getByRole('button', { name: '添加装备或补给' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: '添加训练动作' })).toBeTruthy();
+      expect(screen.queryByText(/添加食材/)).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: '套用三分化空框架' }));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
+      const starterPayload = RecipeStepsPayloadSchema.parse(onMutateCard.mock.calls[0][3]);
+      expect(starterPayload.steps.map((s) => s.title)).toEqual([
+        '热身激活',
+        '主项复合动作',
+        '收尾拉伸'
+      ]);
+
+      // 2) Pour-over brew-guide: brew terminology and hides calories field
+      const brewData: RecipeStepsPayload = {
+        prepTimeMinutes: 3,
+        calories: 5,
+        servings: 1,
+        tags: ['V60'],
+        ingredients: [{ name: '浅烘埃塞豆', amount: '15g', inStock: true }],
+        steps: [{ stepNumber: 1, title: '闷蒸', instruction: '注水 35g 闷蒸 35 秒', durationMinutes: 1 }]
+      };
+      rerender(
+        <MoldRenderer
+          packId="hobby-pourover"
+          card={makeCard({
+            id: 'brew-guide',
+            title: 'V60 萃取参数卡',
+            mold: 'recipe-steps',
+            data: brewData
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      expect(screen.getByText('总萃取时长')).toBeTruthy();
+      expect(screen.getByText('出品杯数')).toBeTruthy();
+      expect(screen.getByText('1 杯')).toBeTruthy();
+      expect(screen.getByText(/器具与用料/)).toBeTruthy();
+      expect(screen.getByText('注水步骤')).toBeTruthy();
+      expect(screen.queryByText('估算热量')).toBeNull();
+      expect(screen.queryByText('5 kcal')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: '编辑信息' }));
+      expect(screen.queryByLabelText(/热量/)).toBeNull();
+
+      // 3) Chef tonight-recipe: nutrition constraints pill + push missing ingredients to grocery
+      const onAddMissingIngredientsToGrocery = vi.fn().mockResolvedValue(2);
+      const chefData: RecipeStepsPayload = {
+        prepTimeMinutes: 15,
+        calories: 460,
+        servings: 1,
+        tags: ['高蛋白'],
+        ingredients: [
+          { name: '鸡胸肉', amount: '180g', inStock: true },
+          { name: '西兰花', amount: '150g', inStock: false },
+          { name: '小番茄', amount: '6 颗', inStock: false }
+        ],
+        steps: [{ stepNumber: 1, title: '快煎', instruction: '少油两面煎熟', durationMinutes: 8 }]
+      };
+      rerender(
+        <MoldRenderer
+          packId="pack-chef"
+          card={makeCard({
+            id: 'tonight-recipe',
+            title: '今晚主菜',
+            mold: 'recipe-steps',
+            data: chefData
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+          actionContext={{
+            onAddMissingIngredientsToGrocery,
+            profileConstraints: {
+              dailyCaloriesTarget: 1800,
+              dailyProteinGramsTarget: 120,
+              dietaryRestrictions: ['少油', '不吃香菜']
+            }
+          }}
+        />
+      );
+
+      expect(screen.getByText('日热量 1800 kcal')).toBeTruthy();
+      expect(screen.getByText('蛋白 120g')).toBeTruthy();
+      expect(screen.getByText('忌口：少油 / 不吃香菜')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: '把 2 项缺料加入买菜清单' }));
+      await waitFor(() => expect(onAddMissingIngredientsToGrocery).toHaveBeenCalledTimes(1));
+      expect(onAddMissingIngredientsToGrocery).toHaveBeenCalledWith([
+        { name: '西兰花', amount: '150g' },
+        { name: '小番茄', amount: '6 颗' }
+      ]);
+      expect((await screen.findByRole('status')).textContent).toContain(
+        '已将 2 项缺料加入买菜清单'
+      );
+    });
+
+    it('ProgressRingMold uses unit-aware smart steps and supports inline quick delta input', async () => {
+      expect(getSmartProgressStep('元', 3000)).toBe(100);
+      expect(getSmartProgressStep('¥', 5000)).toBe(500);
+      expect(getSmartProgressStep('RMB', 200)).toBe(10);
+      expect(getSmartProgressStep('kcal', 1800)).toBe(100);
+      expect(getSmartProgressStep('ml', 2000)).toBe(250);
+      expect(getSmartProgressStep('g', 120)).toBe(10);
+      expect(getSmartProgressStep('kg', 4)).toBe(0.5);
+      expect(getSmartProgressStep('小时', 20)).toBe(0.5);
+      expect(getSmartProgressStep('%', 100)).toBe(5);
+      expect(getSmartProgressStep('分钟', 60)).toBe(15);
+      expect(getSmartProgressStep('页', 100)).toBe(1);
+
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+
+      // Finance savings: target 3000 元 -> step 100 + inline "+ 存入"
+      const { rerender } = render(
+        <MoldRenderer
+          packId="pack-finance"
+          card={makeCard({
+            id: 'wishlist-saving',
+            title: '心愿基金',
+            mold: 'progress-ring',
+            data: {
+              label: '我的心愿基金',
+              current: 500,
+              target: 3000,
+              unit: '元',
+              variant: 'bar',
+              milestones: []
+            }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      fireEvent.click(screen.getByLabelText('进度加 100'));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
+      expect(ProgressRingPayloadSchema.parse(onMutateCard.mock.calls[0][3]).current).toBe(600);
+
+      fireEvent.change(screen.getByLabelText('快速存入数值'), { target: { value: '350' } });
+      fireEvent.click(screen.getByRole('button', { name: '+ 存入' }));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(2));
+      expect(ProgressRingPayloadSchema.parse(onMutateCard.mock.calls[1][3]).current).toBe(850);
+
+      // Fitness kg: 0.5 + 0.5 = 1 (clean float rounding)
+      rerender(
+        <MoldRenderer
+          packId="pack-fitness"
+          card={makeCard({
+            id: 'fat-loss-goal',
+            title: '减重目标',
+            mold: 'progress-ring',
+            data: {
+              label: '本周期减重目标',
+              current: 0.5,
+              target: 4,
+              unit: 'kg',
+              variant: 'ring',
+              milestones: []
+            }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      fireEvent.click(screen.getByLabelText('进度加 0.5'));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(3));
+      expect(ProgressRingPayloadSchema.parse(onMutateCard.mock.calls[2][3]).current).toBe(1);
+
+      // Guitar song mastery %: step 5 + "+ 累加"
+      rerender(
+        <MoldRenderer
+          packId="hobby-guitar"
+          card={makeCard({
+            id: 'song-mastery',
+            title: '曲目掌握',
+            mold: 'progress-ring',
+            data: {
+              label: '指弹曲目',
+              current: 20,
+              target: 100,
+              unit: '%',
+              variant: 'bar',
+              milestones: []
+            }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      fireEvent.click(screen.getByLabelText('进度加 5'));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(4));
+      expect(ProgressRingPayloadSchema.parse(onMutateCard.mock.calls[3][3]).current).toBe(25);
+
+      fireEvent.change(screen.getByLabelText('快速累加数值'), { target: { value: '15' } });
+      fireEvent.click(screen.getByRole('button', { name: '+ 累加' }));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(5));
+      expect(ProgressRingPayloadSchema.parse(onMutateCard.mock.calls[4][3]).current).toBe(35);
+    });
+
+    it('GalleryShelfMold renders domain labels & status chips, cycles status on click, and splits learning items to focus', async () => {
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+      const onSplitToFocus = vi.fn().mockResolvedValue(undefined);
+
+      const { rerender } = render(
+        <MoldRenderer
+          packId="pack-learning"
+          card={makeCard({
+            id: 'media-shelf',
+            title: '书影架',
+            mold: 'gallery-shelf',
+            data: {
+              columns: 2,
+              items: [
+                {
+                  id: 'book-1',
+                  title: '置身事内',
+                  subtitle: '兰小欢',
+                  status: '在读',
+                  tags: ['经济']
+                }
+              ]
+            }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+          actionContext={{ onSplitToFocus }}
+        />
+      );
+
+      // One-tap status cycle: 在读 -> 已读完
+      fireEvent.click(screen.getByLabelText('切换 置身事内 状态（当前：在读）'));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
+      expect(GalleryShelfPayloadSchema.parse(onMutateCard.mock.calls[0][3]).items[0].status).toBe(
+        '已读完'
+      );
+
+      // Split 25m to focus action
+      fireEvent.click(screen.getByRole('button', { name: '拆 25m 到待办' }));
+      await waitFor(() => expect(onSplitToFocus).toHaveBeenCalledTimes(1));
+      expect(onSplitToFocus).toHaveBeenCalledWith({ title: '置身事内', subtitle: '兰小欢' });
+      expect(await screen.findByRole('button', { name: '已加入今日待办' })).toBeTruthy();
+
+      // Travel weekend-spots: domain subtitle label & status quick-chips in form
+      rerender(
+        <MoldRenderer
+          packId="pack-travel"
+          card={makeCard({
+            id: 'weekend-spots',
+            title: '周末好去处',
+            mold: 'gallery-shelf',
+            data: { columns: 2, items: [] }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '添加第一条' }));
+      expect(screen.getByLabelText('车程 / 路线简介')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '本周拟去' }));
+      fireEvent.change(screen.getByLabelText('名称 *'), { target: { value: '莫干山竹林步道' } });
+      fireEvent.click(screen.getByRole('button', { name: '添加到橱窗' }));
+
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(2));
+      const addedTravel = GalleryShelfPayloadSchema.parse(onMutateCard.mock.calls[1][3]);
+      expect(addedTravel.items[0]).toMatchObject({
+        title: '莫干山竹林步道',
+        status: '本周拟去',
+        coverEmoji: '⛰️'
+      });
+    });
+
+    it('CountdownAlertMold provides 1-click pet & plant recurring presets and travel category chips', async () => {
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+      const todayIso = getTodayIsoDate();
+
+      // 1) Pet recurring presets
+      const { rerender } = render(
+        <MoldRenderer
+          packId="pack-pet"
+          card={makeCard({
+            id: 'pet-countdowns',
+            title: '养护倒计时',
+            mold: 'countdown-alert',
+            data: { events: [] }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '体外驱虫 · 30天' }));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
+      const petAdded = CountdownAlertPayloadSchema.parse(onMutateCard.mock.calls[0][3]);
+      expect(petAdded.events[0]).toMatchObject({
+        label: '体外驱虫',
+        cycleDays: 30,
+        targetDate: addDaysToIsoDate(todayIso, 30),
+        category: '健康'
+      });
+
+      // 2) Plant care presets
+      rerender(
+        <MoldRenderer
+          packId="hobby-plants"
+          card={makeCard({
+            id: 'plant-care-timer',
+            title: '绿植浇水提醒',
+            mold: 'countdown-alert',
+            data: { events: [] }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '观叶浇水 · 7天' }));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(2));
+      const plantAdded = CountdownAlertPayloadSchema.parse(onMutateCard.mock.calls[1][3]);
+      expect(plantAdded.events[0]).toMatchObject({
+        label: '观叶浇水',
+        cycleDays: 7,
+        targetDate: addDaysToIsoDate(todayIso, 7),
+        category: '浇水'
+      });
+
+      // 3) Travel quick category chips & travel-native placeholder
+      rerender(
+        <MoldRenderer
+          packId="pack-travel"
+          card={makeCard({
+            id: 'trip-countdown',
+            title: '出发倒计时',
+            mold: 'countdown-alert',
+            data: { events: [] }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '添加倒计时' }));
+      expect(screen.getByPlaceholderText('如：杭州周末踏青')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '短途高铁' }));
+      expect((screen.getByLabelText('分类') as HTMLInputElement).value).toBe('短途高铁');
+    });
+
+    it('HeatmapStreakMold uses smart step when targetPerDay >= 10 (e.g. guitar 20 min -> +10 分钟)', async () => {
+      expect(getHeatmapCheckInStep(1)).toBe(1);
+      expect(getHeatmapCheckInStep(2)).toBe(1);
+      expect(getHeatmapCheckInStep(20)).toBe(10);
+      expect(getHeatmapCheckInStep(10)).toBe(5);
+
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+      render(
+        <MoldRenderer
+          packId="hobby-guitar"
+          card={makeCard({
+            id: 'guitar-streak',
+            title: '每日练琴打卡',
+            mold: 'heatmap-streak',
+            data: {
+              unitLabel: '分钟',
+              currentStreak: 0,
+              bestStreak: 0,
+              targetPerDay: 20,
+              entries: []
+            }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '+10 分钟 今日打卡' }));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
+      const updated = HeatmapStreakPayloadSchema.parse(onMutateCard.mock.calls[0][3]);
+      expect(updated.entries[0]).toMatchObject({
+        date: getTodayIsoDate(),
+        count: 10,
+        level: 2
+      });
+    });
+
+    it('ChecklistCardMold renders domain-native placeholders for grocery, packing, pet care, and camera kit', () => {
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+      const emptyChecklist: ChecklistPayload = {
+        showProgress: true,
+        groups: [{ id: 'g1', label: '分组', items: [] }]
+      };
+
+      const cases = [
+        ['pack-chef', 'grocery-list', '+ 添加食材或日用品，回车保存…'],
+        ['pack-travel', 'packing-checklist', '+ 添加要带的行李物品，回车保存…'],
+        ['pack-pet', 'pet-care-checklist', '+ 添加护理或补货事项，回车保存…'],
+        ['hobby-photo', 'camera-kit', '+ 添加随身器材或检查项，回车保存…']
+      ] as const;
+
+      for (const [packId, cardId, expectedPlaceholder] of cases) {
+        const { unmount } = render(
+          <MoldRenderer
+            packId={packId}
+            card={makeCard({
+              id: cardId,
+              title: cardId,
+              mold: 'checklist-card',
+              data: emptyChecklist
+            })}
+            compact={false}
+            onMutateCard={onMutateCard}
+          />
+        );
+        expect(screen.getByPlaceholderText(expectedPlaceholder)).toBeTruthy();
+        unmount();
+      }
+    });
+
+    it('MetricTrendMold renders 导入账单数据源 shortcut to calendar-bills on pack-finance/monthly-budget', () => {
+      const onNavigateTab = vi.fn();
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+
+      const { rerender } = render(
+        <MoldRenderer
+          packId="pack-finance"
+          card={makeCard({
+            id: 'monthly-budget',
+            title: '月度预算',
+            mold: 'metric-trend',
+            data: {
+              metricName: '每周可变消费支出',
+              unit: '元',
+              chartType: 'bar',
+              points: []
+            }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+          actionContext={{ onNavigateTab }}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '导入账单数据源' }));
+      expect(onNavigateTab).toHaveBeenCalledWith('connectors', { connectorId: 'calendar-bills' });
+
+      // Also shown in footer when points are present
+      rerender(
+        <MoldRenderer
+          packId="pack-finance"
+          card={makeCard({
+            id: 'monthly-budget',
+            title: '月度预算',
+            mold: 'metric-trend',
+            data: {
+              metricName: '每周可变消费支出',
+              unit: '元',
+              chartType: 'bar',
+              points: [{ date: '12-28', value: 420 }]
+            }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+          actionContext={{ onNavigateTab }}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '导入账单数据源' }));
+      expect(onNavigateTab).toHaveBeenCalledTimes(2);
+      expect(onNavigateTab).toHaveBeenLastCalledWith('connectors', {
+        connectorId: 'calendar-bills'
+      });
+    });
+
+    it('MarkdownNoteMold applies fridge partition template and triggers weekly review draft (respecting suppressReviewBar)', async () => {
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+      const onTriggerWeeklyReview = vi.fn().mockResolvedValue(undefined);
+
+      // 1) Fridge inventory 1-click template
+      const { rerender } = render(
+        <MoldRenderer
+          packId="pack-chef"
+          card={makeCard({
+            id: 'fridge-inventory',
+            title: '冰箱库存',
+            mold: 'markdown-note',
+            data: { content: '', tags: [] }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '套用冷藏 / 冷冻分区模板' }));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
+      const fridgeSaved = onMutateCard.mock.calls[0][3] as MarkdownNotePayload;
+      expect(fridgeSaved.content).toContain('### 冷藏室');
+      expect(fridgeSaved.content).toContain('### 冷冻室');
+      expect(fridgeSaved.content).toContain('### 干货与调味');
+      expect(fridgeSaved.tags).toEqual(['清库存']);
+
+      // 2) Weekly review trigger in empty state
+      rerender(
+        <MoldRenderer
+          packId="core-review"
+          card={makeCard({
+            id: 'weekly-review',
+            title: '每周复盘',
+            mold: 'markdown-note',
+            data: { content: '', tags: ['周复盘'] }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+          actionContext={{ onTriggerWeeklyReview }}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '汇总本周复盘草稿' }));
+      await waitFor(() => expect(onTriggerWeeklyReview).toHaveBeenCalledTimes(1));
+
+      // 3) Suppressed when suppressReviewBar is true
+      rerender(
+        <MoldRenderer
+          packId="core-review"
+          card={makeCard({
+            id: 'weekly-review',
+            title: '每周复盘',
+            mold: 'markdown-note',
+            data: { content: '', tags: ['周复盘'] }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+          actionContext={{ onTriggerWeeklyReview, suppressReviewBar: true }}
+        />
+      );
+      expect(screen.queryByRole('button', { name: '汇总本周复盘草稿' })).toBeNull();
+    });
   });
 });

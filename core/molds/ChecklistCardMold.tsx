@@ -10,6 +10,7 @@ import {
   X
 } from 'lucide-react';
 import type { ChecklistPayload } from '../schema/molds.js';
+import { getChecklistCardProfile } from './domain-profiles.js';
 import {
   generateSafeId,
   handleEditorKeyDown,
@@ -53,6 +54,7 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
   actionContext
 }) => {
   const canEdit = Boolean(onMutateCard);
+  const profile = getChecklistCardProfile(packId, cardId);
   const groups = data.groups ?? [];
   const allItems = groups.flatMap((g) => g.items);
   const totalCount = allItems.length;
@@ -145,7 +147,13 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
         ? groups.map((g) =>
             g.id === effectiveGroupId ? { ...g, items: [...g.items, newItem] } : g
           )
-        : [{ id: generateSafeId('group'), label: '待办', items: [newItem] }];
+        : [
+            {
+              id: generateSafeId('group'),
+              label: profile.defaultGroupLabel,
+              items: [newItem]
+            }
+          ];
 
     const ok = await commit({ ...data, groups: nextGroups });
     if (ok) {
@@ -311,11 +319,7 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
 
       {totalCount === 0 ? (
         <div className="cz-mold-empty" onClick={stopCardEvent}>
-          <p className="cz-mold-empty-text">
-            {cardId === 'cross-source-actions'
-              ? '还没有跨源待办。接入数据源后会自动沉淀跟进事项，也可以直接记下今天要处理的事务。'
-              : '清单还是空的，写下今天最想推进的一件小事吧。'}
-          </p>
+          <p className="cz-mold-empty-text">{profile.emptyText}</p>
           {cardId === 'cross-source-actions' && actionContext?.onNavigateTab && (
             <div className="cz-mold-empty-actions">
               <button
@@ -618,7 +622,7 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
             <input
               type="text"
               className="cz-mold-quickinput"
-              placeholder="+ 添加待办，回车保存…"
+              placeholder={profile.quickAddPlaceholder}
               aria-label="添加待办"
               value={newText}
               maxLength={200}

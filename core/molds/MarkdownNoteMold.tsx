@@ -8,6 +8,7 @@ import {
   Trash2
 } from 'lucide-react';
 import type { MarkdownNotePayload } from '../schema/molds.js';
+import { getMarkdownNoteProfile } from './domain-profiles.js';
 import {
   handleEditorKeyDown,
   parseTagList,
@@ -157,6 +158,7 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
   const isJarvisBriefing = packId === 'core-jarvis' && cardId === 'daily-briefing';
+  const profile = getMarkdownNoteProfile(packId, cardId);
 
   const rawContent = data.content ?? '';
   const trimmed = rawContent.trim();
@@ -175,10 +177,18 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
   const [draftQuote, setDraftQuote] = useState('');
   const [saving, setSaving] = useState(false);
   const [briefingLocalBusy, setBriefingLocalBusy] = useState(false);
+  const [reviewLocalBusy, setReviewLocalBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const briefingBusy =
     briefingLocalBusy || Boolean(actionContext?.connectorSummary?.briefingBusy);
+  const reviewBusy = reviewLocalBusy || Boolean(actionContext?.reviewBusy);
+  const suppressReviewBar = Boolean(actionContext?.suppressReviewBar);
+  const showWeeklyReviewAction = Boolean(
+    profile.enableWeeklyReviewAction &&
+      actionContext?.onTriggerWeeklyReview &&
+      !suppressReviewBar
+  );
 
   const commit = async (nextData: MarkdownNotePayload): Promise<boolean> => {
     if (!onMutateCard || !packId || !cardId) return false;
@@ -268,6 +278,35 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
     }
   };
 
+  const handleTriggerWeeklyReview = async () => {
+    if (!actionContext?.onTriggerWeeklyReview || reviewBusy) return;
+    setReviewLocalBusy(true);
+    setErrorMsg(null);
+    try {
+      await actionContext.onTriggerWeeklyReview();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '汇总周复盘草稿失败，请稍后重试');
+    } finally {
+      setReviewLocalBusy(false);
+    }
+  };
+
+  const handleApplyStarterTemplate = async () => {
+    if (!profile.starterTemplate || saving) return;
+    const nextTags =
+      data.tags && data.tags.length > 0
+        ? data.tags
+        : (profile.starterTemplate.defaultTags ?? []);
+    await commit({
+      ...(data.title ? { title: data.title } : {}),
+      content: profile.starterTemplate.content,
+      tags: nextTags,
+      ...(data.mood ? { mood: data.mood } : {}),
+      ...(data.pinnedQuote ? { pinnedQuote: data.pinnedQuote } : {}),
+      updatedAt: new Date().toISOString()
+    });
+  };
+
   const connectorSummary = actionContext?.connectorSummary;
   const suppressBriefingBar = Boolean(actionContext?.suppressBriefingBar);
   const showBriefingBar =
@@ -330,6 +369,34 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
                 {!compact && <span>编辑</span>}
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {showWeeklyReviewAction && !isEmpty && !isEditing && (
+        <div
+          className="cz-md-briefing-bar"
+          onClick={stopCardEvent}
+          onPointerDown={stopCardEvent}
+        >
+          <span className="cz-md-status-chip cz-mono-num">
+            <span className="cz-md-status-dot" aria-hidden="true" />
+            本地跨板块汇总 · 0 Token
+          </span>
+          <div className="cz-mold-toolbar-group">
+            <button
+              type="button"
+              className="cz-mold-pill-btn is-primary"
+              disabled={reviewBusy}
+              onClick={() => void handleTriggerWeeklyReview()}
+            >
+              {reviewBusy ? (
+                <Loader2 size={13} className="cz-spin" />
+              ) : (
+                <Sparkles size={13} />
+              )}
+              <span>{reviewBusy ? '汇总中…' : '汇总本周复盘草稿'}</span>
+            </button>
           </div>
         </div>
       )}
@@ -516,11 +583,39 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
                   )}
                 </>
               ) : (
-                <p className="cz-mold-empty-text">
-                  {cardId === 'quick-inbox'
-                    ? '灵感收件箱还是空的，随时在下面记下一条想法、书单或链接。'
-                    : '还没有笔记内容，直接记一行或点编辑展开 Markdown。'}
-                </p>
+                <>
+                  <p className="cz-mold-empty-text">{profile.emptyText}</p>
+                  {(showWeeklyReviewAction || (canEdit && profile.starterTemplate)) && (
+                    <div className="cz-mold-empty-actions">
+                      {showWeeklyReviewAction && (
+                        <button
+                          type="button"
+                          className="cz-mold-pill-btn is-primary"
+                          disabled={reviewBusy}
+                          onClick={() => void handleTriggerWeeklyReview()}
+                        >
+                          {reviewBusy ? (
+                            <Loader2 size={13} className="cz-spin" />
+                          ) : (
+                            <Sparkles size={13} />
+                          )}
+                          <span>{reviewBusy ? '汇总中…' : '汇总本周复盘草稿'}</span>
+                        </button>
+                      )}
+                      {canEdit && profile.starterTemplate && (
+                        <button
+                          type="button"
+                          className="cz-mold-pill-btn is-primary"
+                          disabled={saving}
+                          onClick={() => void handleApplyStarterTemplate()}
+                        >
+                          <Sparkles size={13} />
+                          <span>{profile.starterTemplate.buttonLabel}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           ) : (
@@ -558,12 +653,8 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
                 <input
                   type="text"
                   className="cz-mold-quickinput"
-                  placeholder={
-                    cardId === 'quick-inbox'
-                      ? '+ 记一条灵感，回车保存…'
-                      : '+ 快速补充一行，回车保存…'
-                  }
-                  aria-label={cardId === 'quick-inbox' ? '记一条灵感' : '快速补充笔记'}
+                  placeholder={profile.quickPlaceholder}
+                  aria-label={profile.quickAriaLabel}
                   value={quickLine}
                   disabled={saving}
                   onChange={(e) => setQuickLine(e.target.value)}

@@ -508,10 +508,159 @@
   gap: 8px;
 }
 
+.cz-progress-stepper-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .cz-progress-stepper {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.cz-progress-delta-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cz-progress-delta-input {
+  width: 82px;
+  height: 28px;
+  padding: 2px 8px;
+  font-size: 0.78rem;
+  border-radius: 999px;
+}
+
+.cz-progress-delta-btn {
+  padding: 4px 9px;
+}
+
+/* Shared Quick Status / Preset Chips */
+.cz-mold-preset-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.cz-mold-preset-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--cz-text-muted);
+}
+
+.cz-mold-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.cz-mold-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: border-color var(--cz-transition), background-color var(--cz-transition), color var(--cz-transition);
+}
+
+.cz-mold-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 48%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 8%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+}
+
+.cz-mold-chip.is-active {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 65%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 14%, var(--cz-bg-surface));
+  color: var(--cz-card-accent, var(--cz-accent-primary));
+  font-weight: 600;
+}
+
+.cz-mold-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Recipe Steps Nutrition Constraints & Toast */
+.cz-recipe-constraints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-recipe-constraint-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 550;
+  color: var(--cz-text-secondary);
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 9%, var(--cz-bg-surface-muted));
+  border: 1px solid color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 20%, var(--cz-border-subtle));
+}
+
+.cz-recipe-toast {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 550;
+  color: var(--cz-pack-sage, var(--cz-card-accent));
+  background: color-mix(in srgb, var(--cz-pack-sage, var(--cz-card-accent)) 11%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-pack-sage, var(--cz-card-accent)) 28%, transparent);
+}
+
+/* Gallery Shelf Interactive Status & Split Action */
+button.cz-gallery-status.is-clickable {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 90%, transparent);
+  background: color-mix(in srgb, var(--cz-bg-surface) 88%, transparent);
+  color: var(--cz-text-secondary);
+  font-family: inherit;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: transform var(--cz-transition), border-color var(--cz-transition), background-color var(--cz-transition), color var(--cz-transition);
+}
+
+button.cz-gallery-status.is-clickable:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 55%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 12%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+  transform: translateY(-1px);
+}
+
+.cz-gallery-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cz-gallery-split-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 0.74rem;
 }
 
 .cz-milestone-chip-wrap {

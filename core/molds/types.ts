@@ -15,12 +15,33 @@ export interface MoldActionContext {
     opts?: { connectorId?: string }
   ) => void;
   onTriggerBriefing?: (mode?: 'auto' | 'local') => Promise<void>;
+  suppressBriefingBar?: boolean;
   connectorSummary?: {
     configuredCount: number;
     totalDocs: number;
     briefingBusy?: boolean;
   };
-  suppressBriefingBar?: boolean;
+  // Cross-pack domain synergy hooks:
+  onTriggerWeeklyReview?: (opts?: {
+    syncActivityToday?: boolean;
+    syncOnly?: boolean;
+  }) => Promise<string | void>;
+  suppressReviewBar?: boolean;
+  reviewBusy?: boolean;
+  onSplitToFocus?: (item: { title: string; subtitle?: string }) => Promise<void>;
+  onAddMissingIngredientsToGrocery?: (
+    items: Array<{ name: string; amount?: string }>
+  ) => Promise<number>;
+  profileConstraints?: {
+    dailyCaloriesTarget?: number | null;
+    dailyProteinGramsTarget?: number | null;
+    weeklyGroceryBudget?: number | null;
+    monthlyLivingBudget?: number | null;
+    dietaryRestrictions?: string[];
+    hasPets?: boolean;
+    petNames?: string[];
+  };
+  enabledPackIds?: string[];
 }
 
 /**

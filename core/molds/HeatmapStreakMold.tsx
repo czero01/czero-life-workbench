@@ -3,6 +3,10 @@ import { Minus, Plus, Settings2, X } from 'lucide-react';
 import type { CardSize } from '../schema/layout.js';
 import type { HeatmapStreakPayload } from '../schema/molds.js';
 import {
+  getHeatmapCheckInStep,
+  getHeatmapStreakProfile
+} from './domain-profiles.js';
+import {
   addDaysToIsoDate,
   getTodayIsoDate,
   handleEditorKeyDown,
@@ -108,6 +112,10 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
   onMutateCard
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
+  const profile = getHeatmapStreakProfile(packId, cardId);
+  const checkInStep = getHeatmapCheckInStep(data.targetPerDay);
+  const checkInButtonLabel =
+    checkInStep > 1 ? `+${checkInStep} ${data.unitLabel} 今日打卡` : '+1 今日打卡';
   const [hoveredEntry, setHoveredEntry] = useState<{
     date: string;
     count: number;
@@ -192,7 +200,7 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
 
   const handleCheckInToday = async () => {
     if (saving) return;
-    const nextCount = (todayEntry?.count ?? 0) + 1;
+    const nextCount = (todayEntry?.count ?? 0) + checkInStep;
     await applyDateUpdate(todayIso, nextCount, todayEntry?.note);
   };
 
@@ -334,7 +342,7 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
             type="text"
             className="cz-mold-input"
             aria-label="当日打卡备注"
-            placeholder="备注（可选，如 夜跑 5km）"
+            placeholder={profile.notePlaceholder}
             value={editingCell.note}
             maxLength={160}
             style={{ flex: '1 1 130px' }}
@@ -445,7 +453,7 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
               </>
             ) : (
               <div className="cz-mold-empty" onClick={stopCardEvent}>
-                <p className="cz-mold-empty-text">还没有打卡记录，点一下开始今天的第一笔。</p>
+                <p className="cz-mold-empty-text">{profile.emptyCompactText}</p>
               </div>
             )}
           </div>
@@ -467,7 +475,7 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
               disabled={saving}
               onClick={() => void handleCheckInToday()}
             >
-              <span>+1 今日打卡</span>
+              <span>{checkInButtonLabel}</span>
             </button>
             {todayEntry && todayEntry.count > 0 && (
               <span className="cz-muted-text cz-mono-num" style={{ fontSize: '0.76rem' }}>
@@ -531,7 +539,7 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
               disabled={saving}
               onClick={() => void handleCheckInToday()}
             >
-              <span>+1 今日打卡</span>
+              <span>{checkInButtonLabel}</span>
             </button>
             <button
               type="button"
@@ -539,7 +547,7 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
               onClick={() =>
                 setEditingCell({
                   date: todayIso,
-                  count: String(todayEntry?.count ?? 1),
+                  count: String(todayEntry?.count ?? checkInStep),
                   note: todayEntry?.note ?? ''
                 })
               }
@@ -622,9 +630,7 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
 
       {visibleEntries.length === 0 ? (
         <div className="cz-mold-empty" onClick={stopCardEvent}>
-          <p className="cz-mold-empty-text">
-            还没有打卡记录。点击上方「+1 今日打卡」开启连续记录，后续点击任意日期格即可补录或写备注。
-          </p>
+          <p className="cz-mold-empty-text">{profile.emptyFullText}</p>
         </div>
       ) : (
         <div className="cz-heatmap-matrix-wrap">

@@ -2,6 +2,7 @@ import React, { useId, useState } from 'react';
 import { Plug, Plus, Settings2, Trash2, X } from 'lucide-react';
 import type { CardSize } from '../schema/layout.js';
 import type { MetricTrendPayload } from '../schema/molds.js';
+import { getMetricTrendProfile } from './domain-profiles.js';
 import {
   getTodayShortDate,
   handleEditorKeyDown,
@@ -54,7 +55,8 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
 }) => {
   const areaGradId = useId();
   const canEdit = Boolean(onMutateCard && packId && cardId);
-  const isKbPulse = cardId === 'kb-pulse';
+  const profile = getMetricTrendProfile(packId, cardId, data.unit);
+  const connectorShortcut = profile.connectorShortcut;
 
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
@@ -303,7 +305,7 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
             type="number"
             className="cz-mold-input cz-mono-num"
             aria-label="数据数值"
-            placeholder={`数值 (${data.unit})`}
+            placeholder={profile.valuePlaceholder}
             step="any"
             value={newValue}
             autoFocus
@@ -315,7 +317,7 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
             type="text"
             className="cz-mold-input"
             aria-label="数据备注"
-            placeholder="备注（可选）"
+            placeholder={profile.notePlaceholder}
             maxLength={120}
             value={newNote}
             style={{ flex: '2 1 130px' }}
@@ -394,26 +396,30 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
         {renderAddPointForm()}
 
         <div className="cz-mold-empty" onClick={stopCardEvent}>
-          <p className="cz-mold-empty-text">
-            {isKbPulse
-              ? '暂无入库记录，接入数据源后将自动统计近 7 日入库趋势。'
-              : '还没有数据记录，记下第一个数据点即可生成趋势图。'}
-          </p>
+          <p className="cz-mold-empty-text">{profile.emptyText}</p>
           <div className="cz-mold-empty-actions">
-            {isKbPulse && actionContext?.onNavigateTab && (
+            {connectorShortcut && actionContext?.onNavigateTab && (
               <button
                 type="button"
-                className="cz-mold-pill-btn is-primary"
-                onClick={() => actionContext.onNavigateTab?.('connectors')}
+                className={`cz-mold-pill-btn${connectorShortcut.primaryInEmpty ? ' is-primary' : ''}`}
+                onClick={() => {
+                  if (connectorShortcut.connectorId) {
+                    actionContext.onNavigateTab?.('connectors', {
+                      connectorId: connectorShortcut.connectorId
+                    });
+                  } else {
+                    actionContext.onNavigateTab?.('connectors');
+                  }
+                }}
               >
                 <Plug size={13} />
-                <span>配置数据源</span>
+                <span>{connectorShortcut.label}</span>
               </button>
             )}
             {canEdit && (
               <button
                 type="button"
-                className={`cz-mold-pill-btn${isKbPulse ? '' : ' is-primary'}`}
+                className={`cz-mold-pill-btn${connectorShortcut?.primaryInEmpty ? '' : ' is-primary'}`}
                 onClick={() => {
                   setNewDate(getTodayShortDate());
                   setAddingPoint(true);
@@ -784,20 +790,36 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
               ? `注：${latest.note}`
               : `最新记录：${latest.date}`}
         </span>
-        {canEdit && (
+        {(canEdit || Boolean(connectorShortcut?.connectorId && actionContext?.onNavigateTab)) && (
           <div className="cz-metric-header-actions">
-            <button
-              type="button"
-              className="cz-mold-pill-btn is-ghost"
-              onClick={() => {
-                setNewDate(getTodayShortDate());
-                setAddingPoint((v) => !v);
-              }}
-            >
-              <Plus size={13} />
-              <span>记录数据点</span>
-            </button>
-            {!compact && (
+            {connectorShortcut?.connectorId && actionContext?.onNavigateTab && (
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-ghost"
+                onClick={() =>
+                  actionContext.onNavigateTab?.('connectors', {
+                    connectorId: connectorShortcut.connectorId
+                  })
+                }
+              >
+                <Plug size={13} />
+                <span>{connectorShortcut.label}</span>
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-ghost"
+                onClick={() => {
+                  setNewDate(getTodayShortDate());
+                  setAddingPoint((v) => !v);
+                }}
+              >
+                <Plus size={13} />
+                <span>记录数据点</span>
+              </button>
+            )}
+            {canEdit && !compact && (
               <button
                 type="button"
                 className={`cz-mold-pill-btn is-ghost${editingSettings ? ' is-active' : ''}`}

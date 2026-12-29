@@ -2,6 +2,10 @@ import React, { useState } from 'react';
 import { CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CountdownAlertPayload } from '../schema/molds.js';
 import {
+  getCountdownAlertProfile,
+  type CountdownRecurringPreset
+} from './domain-profiles.js';
+import {
   addDaysToIsoDate,
   generateSafeId,
   getTodayIsoDate,
@@ -79,6 +83,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
   onMutateCard
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
+  const profile = getCountdownAlertProfile(packId, cardId);
   const allEvents = data.events ?? [];
   const events = compact ? allEvents.slice(0, 3) : allEvents;
 
@@ -179,6 +184,21 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
     });
   };
 
+  const handleAddPreset = async (preset: CountdownRecurringPreset) => {
+    if (!canEdit || saving) return;
+    const newEvent: CountdownEvent = {
+      id: generateSafeId('evt'),
+      label: preset.label,
+      targetDate: addDaysToIsoDate(getTodayIsoDate(), preset.cycleDays),
+      cycleDays: preset.cycleDays,
+      severity: preset.severity,
+      category: preset.category,
+      ...(preset.note ? { note: preset.note } : {})
+    };
+    const ok = await commit({ ...data, events: [...allEvents, newEvent] });
+    if (ok) setDraft(null);
+  };
+
   const handleCompleteCycle = async (evt: CountdownEvent) => {
     if (saving || typeof evt.cycleDays !== 'number' || evt.cycleDays <= 0) return;
     const days = computeDaysRemaining(evt.targetDate);
@@ -224,6 +244,27 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
           onClick={stopCardEvent}
           onPointerDown={stopCardEvent}
         >
+          {!draft.id &&
+            profile.recurringPresets &&
+            profile.recurringPresets.length > 0 && (
+              <div className="cz-mold-preset-block">
+                <span className="cz-mold-preset-label">常用周期模板（点按直接添加）</span>
+                <div className="cz-mold-chip-row">
+                  {profile.recurringPresets.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className="cz-mold-chip"
+                      disabled={saving}
+                      onClick={() => void handleAddPreset(preset)}
+                    >
+                      {preset.label} · {preset.cycleDays}天
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
           <div className="cz-mold-form-grid">
             <div className="cz-mold-field is-full">
               <label className="cz-mold-field-label" htmlFor={`cd-label-${cardId}`}>
@@ -233,7 +274,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
                 id={`cd-label-${cardId}`}
                 type="text"
                 className="cz-mold-input"
-                placeholder="如 信用卡还款 / 猫咪驱虫 / 出行出发"
+                placeholder={profile.labelPlaceholder}
                 maxLength={80}
                 value={draft.label}
                 autoFocus
@@ -298,12 +339,26 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
                 id={`cd-cat-${cardId}`}
                 type="text"
                 className="cz-mold-input"
-                placeholder="可选，如 账单 / 养护"
+                placeholder={profile.categoryPlaceholder}
                 maxLength={30}
                 value={draft.category}
                 onChange={(e) => setDraft({ ...draft, category: e.target.value })}
                 onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
               />
+              {profile.categoryPresets && profile.categoryPresets.length > 0 && (
+                <div className="cz-mold-chip-row" role="group" aria-label="快捷分类选择">
+                  {profile.categoryPresets.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`cz-mold-chip${draft.category === cat ? ' is-active' : ''}`}
+                      onClick={() => setDraft({ ...draft, category: cat })}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="cz-mold-field is-full">
@@ -314,7 +369,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
                 id={`cd-note-${cardId}`}
                 type="text"
                 className="cz-mold-input"
-                placeholder="补充注意事项（可选）"
+                placeholder={profile.notePlaceholder}
                 maxLength={160}
                 value={draft.note}
                 onChange={(e) => setDraft({ ...draft, note: e.target.value })}
@@ -344,9 +399,27 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
 
       {events.length === 0 ? (
         <div className="cz-mold-empty" onClick={stopCardEvent}>
-          <p className="cz-mold-empty-text">
-            还没有倒计时提醒，记下重要日程、账单或周期养护节点吧。
-          </p>
+          <p className="cz-mold-empty-text">{profile.emptyText}</p>
+          {canEdit &&
+            !draft &&
+            profile.recurringPresets &&
+            profile.recurringPresets.length > 0 && (
+              <div className="cz-mold-preset-block">
+                <div className="cz-mold-chip-row" role="group" aria-label="一键添加常用养护周期">
+                  {profile.recurringPresets.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className="cz-mold-chip"
+                      disabled={saving}
+                      onClick={() => void handleAddPreset(preset)}
+                    >
+                      {preset.label} · {preset.cycleDays}天
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           {canEdit && !draft && (
             <div className="cz-mold-empty-actions">
               <button
@@ -355,7 +428,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
                 onClick={openCreateForm}
               >
                 <Plus size={13} />
-                <span>+ 添加倒计时</span>
+                <span>添加倒计时</span>
               </button>
             </div>
           )}

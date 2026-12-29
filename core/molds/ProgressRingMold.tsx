@@ -3,6 +3,10 @@ import { Pencil, Plus, X } from 'lucide-react';
 import type { CardSize } from '../schema/layout.js';
 import type { ProgressRingPayload } from '../schema/molds.js';
 import {
+  getProgressRingProfile,
+  getSmartProgressStep
+} from './domain-profiles.js';
+import {
   handleEditorKeyDown,
   stopCardEvent,
   type MoldMutationHandler
@@ -19,6 +23,10 @@ export interface ProgressRingMoldProps {
 
 function formatNumber(val: number): string {
   return Number.isInteger(val) ? val.toLocaleString('zh-CN') : String(val);
+}
+
+function roundProgressValue(val: number): number {
+  return Math.round(val * 100) / 100;
 }
 
 const RULER_TICKS = Array.from({ length: 21 }, (_, idx) => idx);
@@ -44,13 +52,20 @@ export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
   const [addingMilestone, setAddingMilestone] = useState(false);
   const [msLabel, setMsLabel] = useState('');
   const [msValue, setMsValue] = useState('');
+  const [deltaInput, setDeltaInput] = useState('');
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const step = getSmartProgressStep(data.unit, data.target);
+  const profile = getProgressRingProfile(packId, cardId, data.unit);
+  const parsedDelta = Number.parseFloat(deltaInput);
+  const hasValidDelta =
+    deltaInput.trim() !== '' && Number.isFinite(parsedDelta) && parsedDelta > 0;
+
   const ratio = data.target > 0 ? Math.min(1, Math.max(0, data.current / data.target)) : 0;
   const pct = Math.round(ratio * 100);
-  const remaining = Math.max(0, Number((data.target - data.current).toFixed(2)));
+  const remaining = Math.max(0, roundProgressValue(data.target - data.current));
   const milestones = data.milestones ?? [];
 
   const radius = 38;
@@ -74,11 +89,28 @@ export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
 
   const handleStep = async (delta: number) => {
     if (saving) return;
-    const nextCurrent = Math.max(0, Number((data.current + delta).toFixed(2)));
+    const nextCurrent = Math.max(0, roundProgressValue(data.current + delta));
     await commit({
       ...data,
       current: nextCurrent
     });
+  };
+
+  const handleQuickDelta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (saving) return;
+    const parsed = Number.parseFloat(deltaInput);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setErrorMsg('请输入大于 0 的累加数值');
+      return;
+    }
+    const nextCurrent = Math.max(0, roundProgressValue(data.current + parsed));
+    const ok = await commit({
+      ...data,
+      current: nextCurrent
+    });
+    if (ok) setDeltaInput('');
   };
 
   const openEditor = () => {
@@ -327,26 +359,53 @@ export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
       )}
 
       {canEdit && (
-        <div className="cz-progress-controls" onClick={stopCardEvent}>
-          <div className="cz-progress-stepper">
-            <button
-              type="button"
-              className="cz-mold-pill-btn cz-mono-num"
-              aria-label="进度减 1"
-              disabled={saving || data.current <= 0}
-              onClick={() => void handleStep(-1)}
-            >
-              <span>-1</span>
-            </button>
-            <button
-              type="button"
-              className="cz-mold-pill-btn is-primary cz-mono-num"
-              aria-label="进度加 1"
-              disabled={saving}
-              onClick={() => void handleStep(1)}
-            >
-              <span>+1</span>
-            </button>
+        <div
+          className="cz-progress-controls"
+          onClick={stopCardEvent}
+          onPointerDown={stopCardEvent}
+        >
+          <div className="cz-progress-stepper-row">
+            <div className="cz-progress-stepper">
+              <button
+                type="button"
+                className="cz-mold-pill-btn cz-mono-num"
+                aria-label={`进度减 ${step}`}
+                disabled={saving || data.current <= 0}
+                onClick={() => void handleStep(-step)}
+              >
+                <span>-{step}</span>
+              </button>
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-primary cz-mono-num"
+                aria-label={`进度加 ${step}`}
+                disabled={saving}
+                onClick={() => void handleStep(step)}
+              >
+                <span>+{step}</span>
+              </button>
+            </div>
+            <form className="cz-progress-delta-form" onSubmit={handleQuickDelta}>
+              <input
+                type="number"
+                className="cz-mold-input cz-progress-delta-input cz-mono-num"
+                aria-label={profile.deltaAriaLabel}
+                placeholder={profile.deltaPlaceholder}
+                min={0.01}
+                step="any"
+                value={deltaInput}
+                disabled={saving}
+                onChange={(e) => setDeltaInput(e.target.value)}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setDeltaInput(''))}
+              />
+              <button
+                type="submit"
+                className="cz-mold-pill-btn is-ghost cz-progress-delta-btn"
+                disabled={saving || !hasValidDelta}
+              >
+                <span>+ {profile.deltaActionLabel}</span>
+              </button>
+            </form>
           </div>
           <div className="cz-mold-toolbar-group">
             {!compact && (

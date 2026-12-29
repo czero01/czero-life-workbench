@@ -27,3 +27,24 @@ export {
   type MoldMutationHandler,
   type MoldActionContext
 } from './types.js';
+export {
+  getChecklistCardProfile,
+  getCountdownAlertProfile,
+  getGalleryShelfProfile,
+  getHeatmapCheckInStep,
+  getHeatmapStreakProfile,
+  getMarkdownNoteProfile,
+  getMetricTrendProfile,
+  getProgressRingProfile,
+  getRecipeStepsProfile,
+  getSmartProgressStep,
+  type ChecklistCardDomainProfile,
+  type CountdownAlertDomainProfile,
+  type CountdownRecurringPreset,
+  type GalleryShelfDomainProfile,
+  type HeatmapStreakDomainProfile,
+  type MarkdownNoteDomainProfile,
+  type MetricTrendDomainProfile,
+  type ProgressRingDomainProfile,
+  type RecipeStepsDomainProfile
+} from './domain-profiles.js';

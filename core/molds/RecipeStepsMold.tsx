@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Pencil, Plus, ShoppingBasket, Sparkles, Trash2, X } from 'lucide-react';
 import type { RecipeStepsPayload } from '../schema/molds.js';
+import { getRecipeStepsProfile } from './domain-profiles.js';
 import {
   handleEditorKeyDown,
   parseTagList,
   stopCardEvent,
+  type MoldActionContext,
   type MoldMutationHandler
 } from './types.js';
 
@@ -14,6 +16,7 @@ export interface RecipeStepsMoldProps {
   data: RecipeStepsPayload;
   compact?: boolean;
   onMutateCard?: MoldMutationHandler;
+  actionContext?: MoldActionContext;
 }
 
 export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
@@ -21,12 +24,14 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
   cardId = '',
   data,
   compact = false,
-  onMutateCard
+  onMutateCard,
+  actionContext
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
+  const profile = getRecipeStepsProfile(packId, cardId);
   const [expandedStep, setExpandedStep] = useState<number | null>(compact ? null : 1);
 
-  // Ingredient add state
+  // Ingredient / gear add state
   const [addingIng, setAddingIng] = useState(false);
   const [ingName, setIngName] = useState('');
   const [ingAmount, setIngAmount] = useState('');
@@ -56,12 +61,37 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
   const [draftTips, setDraftTips] = useState(data.tips ?? '');
 
   const [saving, setSaving] = useState(false);
+  const [pushingGrocery, setPushingGrocery] = useState(false);
+  const [groceryToast, setGroceryToast] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const ingredients = data.ingredients ?? [];
   const sortedSteps = [...(data.steps ?? [])].sort((a, b) => a.stepNumber - b.stepNumber);
   const stepsToRender = compact ? sortedSteps.slice(0, 4) : sortedSteps;
   const isCompletelyEmpty = ingredients.length === 0 && sortedSteps.length === 0;
+  const missingIngredients = ingredients.filter((ing) => ing.inStock === false);
+
+  const showPrepCell = (data.prepTimeMinutes ?? 0) > 0 || !isCompletelyEmpty;
+  const showCalCell = profile.showCalories && typeof data.calories === 'number';
+  const showServingsCell = typeof data.servings === 'number';
+  const showHud = showPrepCell || showCalCell || showServingsCell;
+
+  const constraints = actionContext?.profileConstraints;
+  const constraintPills: string[] = [];
+  if (profile.showNutritionConstraints && constraints) {
+    if (typeof constraints.dailyCaloriesTarget === 'number' && constraints.dailyCaloriesTarget > 0) {
+      constraintPills.push(`日热量 ${constraints.dailyCaloriesTarget} kcal`);
+    }
+    if (
+      typeof constraints.dailyProteinGramsTarget === 'number' &&
+      constraints.dailyProteinGramsTarget > 0
+    ) {
+      constraintPills.push(`蛋白 ${constraints.dailyProteinGramsTarget}g`);
+    }
+    if (constraints.dietaryRestrictions && constraints.dietaryRestrictions.length > 0) {
+      constraintPills.push(`忌口：${constraints.dietaryRestrictions.join(' / ')}`);
+    }
+  }
 
   const commit = async (nextData: RecipeStepsPayload): Promise<boolean> => {
     if (!onMutateCard || !packId || !cardId) return false;
@@ -83,6 +113,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
     const nextIngredients = ingredients.map((ing, i) =>
       i === idx ? { ...ing, inStock: ing.inStock !== true } : ing
     );
+    setGroceryToast(null);
     await commit({ ...data, ingredients: nextIngredients });
   };
 
@@ -97,7 +128,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
     e.stopPropagation();
     const name = ingName.trim().slice(0, 60);
     if (!name || saving) return;
-    const amount = ingAmount.trim().slice(0, 40) || '适量';
+    const amount = ingAmount.trim().slice(0, 40) || profile.defaultIngredientAmount;
     const nextIngredients = [...ingredients, { name, amount, inStock: ingInStock }];
     const ok = await commit({ ...data, ingredients: nextIngredients });
     if (ok) {
@@ -106,6 +137,39 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
       setIngInStock(true);
       setAddingIng(false);
     }
+  };
+
+  const handlePushMissingToGrocery = async () => {
+    if (
+      !actionContext?.onAddMissingIngredientsToGrocery ||
+      missingIngredients.length === 0 ||
+      pushingGrocery
+    ) {
+      return;
+    }
+    setPushingGrocery(true);
+    setErrorMsg(null);
+    setGroceryToast(null);
+    try {
+      const addedCount = await actionContext.onAddMissingIngredientsToGrocery(
+        missingIngredients.map((item) => ({ name: item.name, amount: item.amount }))
+      );
+      setGroceryToast(
+        addedCount > 0 ? `已将 ${addedCount} 项缺料加入买菜清单` : '买菜清单里已有这些缺料'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '加入买菜清单失败，请重试');
+    } finally {
+      setPushingGrocery(false);
+    }
+  };
+
+  const handleApplyStarterTemplate = async () => {
+    if (!profile.starterTemplate || saving) return;
+    await commit({
+      ...profile.starterTemplate.payload,
+      ...(data.title ? { title: data.title } : {})
+    });
   };
 
   const renumberSteps = (steps: RecipeStepsPayload['steps']): RecipeStepsPayload['steps'] =>
@@ -191,7 +255,9 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
     const nextPayload: RecipeStepsPayload = {
       ...(data.title ? { title: data.title } : {}),
       prepTimeMinutes: prep,
-      ...(draftCal.trim() && Number.isFinite(cal) && cal >= 0 ? { calories: cal } : {}),
+      ...(profile.showCalories && draftCal.trim() && Number.isFinite(cal) && cal >= 0
+        ? { calories: cal }
+        : {}),
       ...(draftServings.trim() && Number.isFinite(servings) && servings > 0
         ? { servings }
         : {}),
@@ -205,28 +271,48 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
   };
 
   return (
-    <div className="cz-mold cz-recipe-mold" data-mold="recipe-steps">
-      {/* Recessed Culinary Telemetry Strip */}
-      <div className="cz-recipe-hud">
-        <div className="cz-recipe-hud-cell">
-          <span className="cz-recipe-hud-label">预计耗时</span>
-          <strong className="cz-recipe-hud-val cz-mono-num">{data.prepTimeMinutes}m</strong>
+    <div
+      className="cz-mold cz-recipe-mold"
+      data-mold="recipe-steps"
+      data-domain-mode={profile.mode}
+    >
+      {/* Recessed Telemetry Strip — hidden when empty with 0m */}
+      {showHud && (
+        <div className="cz-recipe-hud">
+          {showPrepCell && (
+            <div className="cz-recipe-hud-cell">
+              <span className="cz-recipe-hud-label">{profile.prepTimeLabel}</span>
+              <strong className="cz-recipe-hud-val cz-mono-num">{data.prepTimeMinutes}m</strong>
+            </div>
+          )}
+          {showCalCell && (
+            <div className="cz-recipe-hud-cell">
+              <span className="cz-recipe-hud-label">{profile.caloriesLabel}</span>
+              <strong className="cz-recipe-hud-val cz-mono-num">{data.calories} kcal</strong>
+            </div>
+          )}
+          {showServingsCell && (
+            <div className="cz-recipe-hud-cell">
+              <span className="cz-recipe-hud-label">{profile.servingsLabel}</span>
+              <strong className="cz-recipe-hud-val cz-mono-num">
+                {data.servings} {profile.servingsUnit}
+              </strong>
+            </div>
+          )}
         </div>
-        {typeof data.calories === 'number' && (
-          <div className="cz-recipe-hud-cell">
-            <span className="cz-recipe-hud-label">估算热量</span>
-            <strong className="cz-recipe-hud-val cz-mono-num">{data.calories} kcal</strong>
-          </div>
-        )}
-        {typeof data.servings === 'number' && (
-          <div className="cz-recipe-hud-cell">
-            <span className="cz-recipe-hud-label">出品分量</span>
-            <strong className="cz-recipe-hud-val cz-mono-num">{data.servings} 份</strong>
-          </div>
-        )}
-      </div>
+      )}
 
-      {canEdit && (
+      {constraintPills.length > 0 && (
+        <div className="cz-recipe-constraints" aria-label="营养与饮食偏好约束">
+          {constraintPills.map((pill) => (
+            <span key={pill} className="cz-recipe-constraint-pill cz-mono-num">
+              {pill}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {canEdit && (!isCompletelyEmpty || addingIng || addingStep || editingMeta) && (
         <div className="cz-mold-toolbar" onClick={stopCardEvent}>
           <div className="cz-mold-toolbar-group">
             <button
@@ -235,7 +321,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
               onClick={() => setAddingIng((v) => !v)}
             >
               <Plus size={13} />
-              <span>添加食材</span>
+              <span>{profile.addIngredientLabel}</span>
             </button>
             <button
               type="button"
@@ -243,7 +329,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
               onClick={() => setAddingStep((v) => !v)}
             >
               <Plus size={13} />
-              <span>添加步骤</span>
+              <span>{profile.addStepLabel}</span>
             </button>
           </div>
           {!compact && (
@@ -270,7 +356,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
           <div className="cz-mold-form-grid">
             <div className="cz-mold-field">
               <label className="cz-mold-field-label" htmlFor={`rc-prep-${cardId}`}>
-                预计耗时（分钟）
+                {profile.prepTimeLabel}（分钟）
               </label>
               <input
                 id={`rc-prep-${cardId}`}
@@ -282,24 +368,26 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
                 onKeyDown={(e) => handleEditorKeyDown(e, () => setEditingMeta(false))}
               />
             </div>
-            <div className="cz-mold-field">
-              <label className="cz-mold-field-label" htmlFor={`rc-cal-${cardId}`}>
-                估算热量（kcal）
-              </label>
-              <input
-                id={`rc-cal-${cardId}`}
-                type="number"
-                className="cz-mold-input cz-mono-num"
-                min={0}
-                placeholder="可选"
-                value={draftCal}
-                onChange={(e) => setDraftCal(e.target.value)}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setEditingMeta(false))}
-              />
-            </div>
+            {profile.showCalories && (
+              <div className="cz-mold-field">
+                <label className="cz-mold-field-label" htmlFor={`rc-cal-${cardId}`}>
+                  {profile.caloriesLabel}（kcal）
+                </label>
+                <input
+                  id={`rc-cal-${cardId}`}
+                  type="number"
+                  className="cz-mold-input cz-mono-num"
+                  min={0}
+                  placeholder="可选"
+                  value={draftCal}
+                  onChange={(e) => setDraftCal(e.target.value)}
+                  onKeyDown={(e) => handleEditorKeyDown(e, () => setEditingMeta(false))}
+                />
+              </div>
+            )}
             <div className="cz-mold-field">
               <label className="cz-mold-field-label" htmlFor={`rc-serv-${cardId}`}>
-                份数
+                {profile.servingsLabel}（{profile.servingsUnit}）
               </label>
               <input
                 id={`rc-serv-${cardId}`}
@@ -321,7 +409,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
                 id={`rc-tags-${cardId}`}
                 type="text"
                 className="cz-mold-input"
-                placeholder="如 高蛋白 快手"
+                placeholder={profile.tagsPlaceholder}
                 value={draftTags}
                 onChange={(e) => setDraftTags(e.target.value)}
                 onKeyDown={(e) => handleEditorKeyDown(e, () => setEditingMeta(false))}
@@ -335,7 +423,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
                 id={`rc-tips-${cardId}`}
                 type="text"
                 className="cz-mold-input"
-                placeholder="可选，如 火候或替换建议"
+                placeholder={profile.tipsPlaceholder}
                 maxLength={300}
                 value={draftTips}
                 onChange={(e) => setDraftTips(e.target.value)}
@@ -374,8 +462,8 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
             <input
               type="text"
               className="cz-mold-input"
-              aria-label="食材或装备名称"
-              placeholder="食材/装备名称（如 鸡胸肉）"
+              aria-label={profile.ingredientNameLabel}
+              placeholder={profile.ingredientNamePlaceholder}
               maxLength={60}
               value={ingName}
               autoFocus
@@ -386,8 +474,8 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
             <input
               type="text"
               className="cz-mold-input"
-              aria-label="用量"
-              placeholder="用量（默认 适量）"
+              aria-label={profile.ingredientAmountLabel}
+              placeholder={profile.ingredientAmountPlaceholder}
               maxLength={40}
               value={ingAmount}
               style={{ flex: '1 1 90px' }}
@@ -409,7 +497,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
                 checked={ingInStock}
                 onChange={(e) => setIngInStock(e.target.checked)}
               />
-              <span>已有库存</span>
+              <span>{profile.ingredientStockLabel}</span>
             </label>
           </div>
           <div className="cz-mold-form-actions">
@@ -425,7 +513,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
               className="cz-mold-pill-btn is-primary"
               disabled={saving || !ingName.trim()}
             >
-              添加食材
+              {profile.addIngredientLabel}
             </button>
           </div>
         </form>
@@ -443,7 +531,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
               type="text"
               className="cz-mold-input"
               aria-label="步骤标题"
-              placeholder="步骤标题（可选，如 备菜）"
+              placeholder={profile.stepTitlePlaceholder}
               maxLength={60}
               value={stepTitle}
               autoFocus
@@ -466,7 +554,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
           <textarea
             className="cz-mold-textarea"
             aria-label="步骤说明"
-            placeholder="填写具体操作说明…"
+            placeholder={profile.stepInstructionPlaceholder}
             rows={2}
             maxLength={400}
             value={stepInstruction}
@@ -487,7 +575,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
               className="cz-mold-pill-btn is-primary"
               disabled={saving || !stepInstruction.trim()}
             >
-              添加步骤
+              {profile.addStepLabel}
             </button>
           </div>
         </form>
@@ -495,10 +583,8 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
 
       {isCompletelyEmpty ? (
         <div className="cz-mold-empty">
-          <p className="cz-mold-empty-text">
-            还没有添加食材和步骤，从第一味食材或第一步开始记录吧。
-          </p>
-          {canEdit && (
+          <p className="cz-mold-empty-text">{profile.emptyText}</p>
+          {canEdit && !addingIng && !addingStep && (
             <div className="cz-mold-empty-actions" onClick={stopCardEvent}>
               <button
                 type="button"
@@ -506,7 +592,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
                 onClick={() => setAddingIng(true)}
               >
                 <Plus size={13} />
-                <span>+ 添加食材</span>
+                <span>{profile.addIngredientLabel}</span>
               </button>
               <button
                 type="button"
@@ -514,8 +600,19 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
                 onClick={() => setAddingStep(true)}
               >
                 <Plus size={13} />
-                <span>+ 添加步骤</span>
+                <span>{profile.addStepLabel}</span>
               </button>
+              {profile.starterTemplate && (
+                <button
+                  type="button"
+                  className="cz-mold-pill-btn is-ghost"
+                  disabled={saving}
+                  onClick={() => void handleApplyStarterTemplate()}
+                >
+                  <Sparkles size={13} />
+                  <span>{profile.starterTemplate.buttonLabel}</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -523,9 +620,34 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
         <>
           {ingredients.length > 0 && (
             <div className="cz-recipe-ingredients">
-              <div className="cz-section-mini-label">
-                食材 / 装备清单{canEdit ? '（点按切换库存状态）' : ''}
+              <div className="cz-section-header-row" onClick={stopCardEvent}>
+                <div className="cz-section-mini-label">
+                  {profile.ingredientsHeading}
+                  {canEdit ? `（${profile.ingredientsToggleHint}）` : ''}
+                </div>
+                {profile.enableMissingToGrocery &&
+                  missingIngredients.length > 0 &&
+                  actionContext?.onAddMissingIngredientsToGrocery && (
+                    <button
+                      type="button"
+                      className="cz-mold-pill-btn is-primary"
+                      disabled={pushingGrocery}
+                      onClick={() => void handlePushMissingToGrocery()}
+                    >
+                      <ShoppingBasket size={13} />
+                      <span>
+                        {pushingGrocery
+                          ? '加入中…'
+                          : `把 ${missingIngredients.length} 项缺料加入买菜清单`}
+                      </span>
+                    </button>
+                  )}
               </div>
+              {groceryToast && (
+                <p className="cz-recipe-toast" role="status">
+                  {groceryToast}
+                </p>
+              )}
               <div className="cz-ingredient-chips" onClick={stopCardEvent}>
                 {ingredients.map((ing, idx) => {
                   const statusClass =
@@ -574,7 +696,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
                       <button
                         type="button"
                         className="cz-ingredient-del-btn"
-                        aria-label={`删除食材 ${ing.name}`}
+                        aria-label={`删除 ${ing.name}`}
                         disabled={saving}
                         onClick={() => void handleDeleteIngredient(idx)}
                       >
@@ -588,12 +710,12 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
           )}
 
           <div className="cz-ticket-perforation" aria-hidden="true">
-            <span className="cz-ticket-perf-label cz-mono-num">操作步骤</span>
+            <span className="cz-ticket-perf-label cz-mono-num">{profile.stepsHeading}</span>
           </div>
 
           {stepsToRender.length === 0 ? (
             <div className="cz-mold-empty" onClick={stopCardEvent}>
-              <p className="cz-mold-empty-text">还没有步骤记录。</p>
+              <p className="cz-mold-empty-text">{profile.emptyStepsText}</p>
               {canEdit && (
                 <button
                   type="button"
@@ -601,7 +723,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
                   onClick={() => setAddingStep(true)}
                 >
                   <Plus size={13} />
-                  <span>+ 添加步骤</span>
+                  <span>{profile.addStepLabel}</span>
                 </button>
               )}
             </div>
