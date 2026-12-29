@@ -1,9 +1,34 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CountdownAlertPayload } from '../schema/molds.js';
+import {
+  addDaysToIsoDate,
+  generateSafeId,
+  getTodayIsoDate,
+  handleEditorKeyDown,
+  stopCardEvent,
+  type MoldMutationHandler
+} from './types.js';
 
 export interface CountdownAlertMoldProps {
+  packId?: string;
+  cardId?: string;
   data: CountdownAlertPayload;
   compact?: boolean;
+  onMutateCard?: MoldMutationHandler;
+}
+
+type CountdownEvent = CountdownAlertPayload['events'][number];
+type SeverityLevel = 'info' | 'warning' | 'urgent';
+
+interface CountdownDraft {
+  id: string | null;
+  label: string;
+  targetDate: string;
+  cycleDays: string;
+  severity: SeverityLevel;
+  category: string;
+  note: string;
 }
 
 function computeDaysRemaining(targetDateStr: string): number {
@@ -40,76 +65,388 @@ function formatCountdownParts(
   };
 }
 
-const SEVERITY_TEXT: Record<'info' | 'warning' | 'urgent', string> = {
+const SEVERITY_TEXT: Record<SeverityLevel, string> = {
   info: '提醒',
   warning: '临近',
   urgent: '紧急'
 };
 
 export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
+  packId = '',
+  cardId = '',
   data,
-  compact = false
+  compact = false,
+  onMutateCard
 }) => {
-  const events = compact ? data.events.slice(0, 3) : data.events;
+  const canEdit = Boolean(onMutateCard && packId && cardId);
+  const allEvents = data.events ?? [];
+  const events = compact ? allEvents.slice(0, 3) : allEvents;
+
+  const [draft, setDraft] = useState<CountdownDraft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const commit = async (nextData: CountdownAlertPayload): Promise<boolean> => {
+    if (!onMutateCard || !packId || !cardId) return false;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      await onMutateCard(packId, cardId, 'replace', nextData);
+      return true;
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '保存失败，请重试');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openCreateForm = () => {
+    setErrorMsg(null);
+    setDraft({
+      id: null,
+      label: '',
+      targetDate: addDaysToIsoDate(getTodayIsoDate(), 7),
+      cycleDays: '',
+      severity: 'info',
+      category: '',
+      note: ''
+    });
+  };
+
+  const openEditForm = (evt: CountdownEvent) => {
+    setErrorMsg(null);
+    setDraft({
+      id: evt.id,
+      label: evt.label,
+      targetDate: evt.targetDate,
+      cycleDays: typeof evt.cycleDays === 'number' ? String(evt.cycleDays) : '',
+      severity: evt.severity ?? 'info',
+      category: evt.category ?? '',
+      note: evt.note ?? ''
+    });
+  };
+
+  const handleSaveDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!draft || saving) return;
+
+    const label = draft.label.trim().slice(0, 80);
+    if (!label) {
+      setErrorMsg('请填写提醒名称');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.targetDate)) {
+      setErrorMsg('请选择有效的目标日期');
+      return;
+    }
+
+    let cycleDays: number | undefined;
+    if (draft.cycleDays.trim() !== '') {
+      const parsed = Number.parseInt(draft.cycleDays, 10);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        setErrorMsg('重复周期须为正整数天数');
+        return;
+      }
+      cycleDays = parsed;
+    }
+
+    const nextEvent: CountdownEvent = {
+      id: draft.id ?? generateSafeId('evt'),
+      label,
+      targetDate: draft.targetDate,
+      ...(typeof cycleDays === 'number' ? { cycleDays } : {}),
+      severity: draft.severity,
+      ...(draft.category.trim() ? { category: draft.category.trim().slice(0, 30) } : {}),
+      ...(draft.note.trim() ? { note: draft.note.trim().slice(0, 160) } : {})
+    };
+
+    const nextEvents = draft.id
+      ? allEvents.map((ev) => (ev.id === draft.id ? nextEvent : ev))
+      : [...allEvents, nextEvent];
+
+    const ok = await commit({ ...data, events: nextEvents });
+    if (ok) setDraft(null);
+  };
+
+  const handleDeleteEvent = async (id: string) => {
+    if (saving) return;
+    if (draft?.id === id) setDraft(null);
+    await commit({
+      ...data,
+      events: allEvents.filter((ev) => ev.id !== id)
+    });
+  };
+
+  const handleCompleteCycle = async (evt: CountdownEvent) => {
+    if (saving || typeof evt.cycleDays !== 'number' || evt.cycleDays <= 0) return;
+    const days = computeDaysRemaining(evt.targetDate);
+    const baseDate = days <= 0 ? getTodayIsoDate() : evt.targetDate;
+    const nextDate = addDaysToIsoDate(baseDate, evt.cycleDays);
+
+    const nextEvents = allEvents.map((ev) => {
+      if (ev.id !== evt.id) return ev;
+      const { remainingLabel: _removed, ...rest } = ev;
+      return {
+        ...rest,
+        targetDate: nextDate
+      };
+    });
+    await commit({ ...data, events: nextEvents });
+  };
 
   return (
     <div className="cz-mold cz-countdown-mold" data-mold="countdown-alert">
-      <ul className="cz-countdown-list">
-        {events.map((evt) => {
-          const days = computeDaysRemaining(evt.targetDate);
-          const parts = formatCountdownParts(days, evt.remainingLabel);
-          const severity = evt.severity ?? 'info';
-          return (
-            <li
-              key={evt.id}
-              className={`cz-countdown-item is-${severity}`}
-              data-severity={severity}
-            >
-              {/* Solari Split-Flap Mechanical Flip Tile */}
-              <div
-                className={`cz-splitflap-tile is-${severity}`}
-                title={parts.full}
-                aria-label={parts.full}
-              >
-                <div className="cz-splitflap-face">
-                  <span className="cz-splitflap-digits cz-mono-num">
-                    {parts.digits}
-                  </span>
-                </div>
-                {parts.unit && (
-                  <span className="cz-splitflap-unit cz-mono-num">
-                    {parts.unit}
-                  </span>
-                )}
-              </div>
+      {canEdit && (allEvents.length > 0 || draft) && (
+        <div className="cz-mold-toolbar" onClick={stopCardEvent}>
+          <button
+            type="button"
+            className="cz-mold-pill-btn is-ghost"
+            onClick={() => (draft && !draft.id ? setDraft(null) : openCreateForm())}
+          >
+            <Plus size={13} />
+            <span>添加倒计时</span>
+          </button>
+        </div>
+      )}
 
-              <div className="cz-countdown-main">
-                <div className="cz-countdown-top-row">
-                  <span className={`cz-severity-chip is-${severity}`}>
-                    <span className="cz-severity-dot" aria-hidden="true" />
-                    {SEVERITY_TEXT[severity]}
-                  </span>
-                  {evt.category && (
-                    <span className="cz-countdown-category">{evt.category}</span>
+      {errorMsg && (
+        <p className="cz-mold-error" role="alert">
+          {errorMsg}
+        </p>
+      )}
+
+      {draft && canEdit && (
+        <form
+          className="cz-mold-form"
+          onSubmit={handleSaveDraft}
+          onClick={stopCardEvent}
+          onPointerDown={stopCardEvent}
+        >
+          <div className="cz-mold-form-grid">
+            <div className="cz-mold-field is-full">
+              <label className="cz-mold-field-label" htmlFor={`cd-label-${cardId}`}>
+                事项名称 *
+              </label>
+              <input
+                id={`cd-label-${cardId}`}
+                type="text"
+                className="cz-mold-input"
+                placeholder="如 信用卡还款 / 猫咪驱虫 / 出行出发"
+                maxLength={80}
+                value={draft.label}
+                autoFocus
+                onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
+              />
+            </div>
+
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`cd-date-${cardId}`}>
+                目标日期 *
+              </label>
+              <input
+                id={`cd-date-${cardId}`}
+                type="date"
+                className="cz-mold-input cz-mono-num"
+                value={draft.targetDate}
+                onChange={(e) => setDraft({ ...draft, targetDate: e.target.value })}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
+              />
+            </div>
+
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`cd-cycle-${cardId}`}>
+                循环周期（天）
+              </label>
+              <input
+                id={`cd-cycle-${cardId}`}
+                type="number"
+                className="cz-mold-input cz-mono-num"
+                min={1}
+                placeholder="可选，如 30"
+                value={draft.cycleDays}
+                onChange={(e) => setDraft({ ...draft, cycleDays: e.target.value })}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
+              />
+            </div>
+
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`cd-sev-${cardId}`}>
+                重要级别
+              </label>
+              <select
+                id={`cd-sev-${cardId}`}
+                className="cz-mold-select"
+                value={draft.severity}
+                onChange={(e) =>
+                  setDraft({ ...draft, severity: e.target.value as SeverityLevel })
+                }
+              >
+                <option value="info">提醒</option>
+                <option value="warning">临近</option>
+                <option value="urgent">紧急</option>
+              </select>
+            </div>
+
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`cd-cat-${cardId}`}>
+                分类
+              </label>
+              <input
+                id={`cd-cat-${cardId}`}
+                type="text"
+                className="cz-mold-input"
+                placeholder="可选，如 账单 / 养护"
+                maxLength={30}
+                value={draft.category}
+                onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
+              />
+            </div>
+
+            <div className="cz-mold-field is-full">
+              <label className="cz-mold-field-label" htmlFor={`cd-note-${cardId}`}>
+                备注
+              </label>
+              <input
+                id={`cd-note-${cardId}`}
+                type="text"
+                className="cz-mold-input"
+                placeholder="补充注意事项（可选）"
+                maxLength={160}
+                value={draft.note}
+                onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
+              />
+            </div>
+          </div>
+
+          <div className="cz-mold-form-actions">
+            <button
+              type="button"
+              className="cz-mold-pill-btn"
+              onClick={() => setDraft(null)}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="cz-mold-pill-btn is-primary"
+              disabled={saving || !draft.label.trim()}
+            >
+              {draft.id ? '保存修改' : '添加倒计时'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {events.length === 0 ? (
+        <div className="cz-mold-empty" onClick={stopCardEvent}>
+          <p className="cz-mold-empty-text">
+            还没有倒计时提醒，记下重要日程、账单或周期养护节点吧。
+          </p>
+          {canEdit && !draft && (
+            <div className="cz-mold-empty-actions">
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-primary"
+                onClick={openCreateForm}
+              >
+                <Plus size={13} />
+                <span>+ 添加倒计时</span>
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <ul className="cz-countdown-list">
+          {events.map((evt) => {
+            const days = computeDaysRemaining(evt.targetDate);
+            const parts = formatCountdownParts(days, evt.remainingLabel);
+            const severity: SeverityLevel = evt.severity ?? 'info';
+            const isRecurring = typeof evt.cycleDays === 'number' && evt.cycleDays > 0;
+            return (
+              <li
+                key={evt.id}
+                className={`cz-countdown-item is-${severity}`}
+                data-severity={severity}
+              >
+                {/* Solari Split-Flap Mechanical Flip Tile */}
+                <div
+                  className={`cz-splitflap-tile is-${severity}`}
+                  title={parts.full}
+                  aria-label={parts.full}
+                >
+                  <div className="cz-splitflap-face">
+                    <span className="cz-splitflap-digits cz-mono-num">{parts.digits}</span>
+                  </div>
+                  {parts.unit && (
+                    <span className="cz-splitflap-unit cz-mono-num">{parts.unit}</span>
                   )}
-                  {typeof evt.cycleDays === 'number' && (
-                    <span className="cz-countdown-cycle cz-mono-num">
-                      每 {evt.cycleDays} 天
-                    </span>
-                  )}
-                  <span className="cz-countdown-date cz-mono-num">
-                    {evt.targetDate}
-                  </span>
                 </div>
-                <div className="cz-countdown-label">{evt.label}</div>
-                {evt.note && (
-                  <div className="cz-muted-text cz-countdown-note">{evt.note}</div>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+
+                <div className="cz-countdown-main">
+                  <div className="cz-countdown-top-row">
+                    <span className={`cz-severity-chip is-${severity}`}>
+                      <span className="cz-severity-dot" aria-hidden="true" />
+                      {SEVERITY_TEXT[severity]}
+                    </span>
+                    {evt.category && (
+                      <span className="cz-countdown-category">{evt.category}</span>
+                    )}
+                    {isRecurring && (
+                      <span className="cz-countdown-cycle cz-mono-num">
+                        每 {evt.cycleDays} 天
+                      </span>
+                    )}
+                    <span className="cz-countdown-date cz-mono-num">{evt.targetDate}</span>
+                    {canEdit && (
+                      <span className="cz-mold-row-actions" onClick={stopCardEvent}>
+                        <button
+                          type="button"
+                          className="cz-mold-icon-btn"
+                          aria-label={`编辑 ${evt.label}`}
+                          onClick={() => openEditForm(evt)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="cz-mold-icon-btn is-danger"
+                          aria-label={`删除 ${evt.label}`}
+                          disabled={saving}
+                          onClick={() => void handleDeleteEvent(evt.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  <div className="cz-countdown-label">{evt.label}</div>
+                  {evt.note && (
+                    <div className="cz-muted-text cz-countdown-note">{evt.note}</div>
+                  )}
+                  {canEdit && isRecurring && (
+                    <div className="cz-countdown-actions-row" onClick={stopCardEvent}>
+                      <button
+                        type="button"
+                        className="cz-mold-pill-btn is-ghost"
+                        disabled={saving}
+                        onClick={() => void handleCompleteCycle(evt)}
+                      >
+                        <CheckCircle2 size={13} />
+                        <span>完成本周期</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 };

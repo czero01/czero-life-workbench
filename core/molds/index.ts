@@ -3,7 +3,12 @@ export {
   type ChecklistCardMoldProps,
   type MoldToggleHandler
 } from './ChecklistCardMold.js';
-export { HeatmapStreakMold, type HeatmapStreakMoldProps } from './HeatmapStreakMold.js';
+export {
+  HeatmapStreakMold,
+  computeHeatmapLevel,
+  recomputeHeatmapStreaks,
+  type HeatmapStreakMoldProps
+} from './HeatmapStreakMold.js';
 export { ProgressRingMold, type ProgressRingMoldProps } from './ProgressRingMold.js';
 export { RecipeStepsMold, type RecipeStepsMoldProps } from './RecipeStepsMold.js';
 export { MetricTrendMold, type MetricTrendMoldProps } from './MetricTrendMold.js';
@@ -11,3 +16,14 @@ export { GalleryShelfMold, type GalleryShelfMoldProps } from './GalleryShelfMold
 export { CountdownAlertMold, type CountdownAlertMoldProps } from './CountdownAlertMold.js';
 export { MarkdownNoteMold, type MarkdownNoteMoldProps } from './MarkdownNoteMold.js';
 export { MoldRenderer, type MoldRendererProps } from './MoldRenderer.js';
+export {
+  generateSafeId,
+  getTodayIsoDate,
+  getTodayShortDate,
+  addDaysToIsoDate,
+  parseTagList,
+  isSafeHttpUrl,
+  type MoldOperation,
+  type MoldMutationHandler,
+  type MoldActionContext
+} from './types.js';

@@ -1,0 +1,683 @@
+/* =========================================================
+   Direct In-Place Mold Editors & Clean Empty States
+   Inherits --cz-* tokens across light/dark & all themes
+   ========================================================= */
+
+/* Keep checklist direct children spanning full width inside DeepCabinDrawer's display:contents layout */
+.cz-cabin-card .cz-checklist-mold > :not(.cz-checklist-dial) {
+  grid-column: 1 / -1;
+}
+
+/* Shared Empty State */
+.cz-mold-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: clamp(10px, var(--cz-radius-sm, 12px), 14px);
+  border: 1px dashed color-mix(in srgb, var(--cz-border-strong) 22%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 52%, transparent);
+  color: var(--cz-text-secondary);
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.cz-mold-empty-text {
+  margin: 0;
+  color: var(--cz-text-muted);
+}
+
+.cz-mold-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Inline Feedback / Error */
+.cz-mold-error {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  color: var(--cz-accent-primary);
+  background: color-mix(in srgb, var(--cz-accent-primary) 9%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-accent-primary) 26%, transparent);
+}
+
+/* Shared Quick Capture / Quick Add Bar */
+.cz-mold-quickbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 5px 4px 11px;
+  border-radius: clamp(9px, var(--cz-radius-xs, 10px), 12px);
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 90%, transparent);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 55%, var(--cz-bg-surface));
+  transition: border-color var(--cz-transition), background-color var(--cz-transition), box-shadow var(--cz-transition);
+}
+
+.cz-mold-quickbar:focus-within {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 55%, var(--cz-border-subtle));
+  background: var(--cz-bg-surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 12%, transparent);
+}
+
+.cz-mold-quickinput {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--cz-text-primary);
+  font-size: 0.86rem;
+  line-height: 1.4;
+  padding: 0;
+}
+
+.cz-mold-quickinput::placeholder {
+  color: var(--cz-text-muted);
+}
+
+.cz-mold-quickinput:focus {
+  outline: none;
+}
+
+.cz-mold-quicksubmit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 14%, transparent);
+  color: var(--cz-card-accent, var(--cz-accent-primary));
+  cursor: pointer;
+  transition: background-color var(--cz-transition), color var(--cz-transition), transform var(--cz-transition);
+}
+
+.cz-mold-quicksubmit:hover:not(:disabled) {
+  background: var(--cz-card-accent, var(--cz-accent-primary));
+  color: var(--cz-accent-contrast);
+}
+
+.cz-mold-quicksubmit:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+/* Ghost Pills & Action Buttons */
+.cz-mold-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cz-mold-toolbar-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-mold-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 550;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--cz-transition), border-color var(--cz-transition), color var(--cz-transition), transform var(--cz-transition);
+}
+
+.cz-mold-pill-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 45%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 8%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+}
+
+.cz-mold-pill-btn.is-primary {
+  background: var(--cz-card-accent, var(--cz-accent-primary));
+  border-color: var(--cz-card-accent, var(--cz-accent-primary));
+  color: var(--cz-accent-contrast);
+  font-weight: 600;
+}
+
+.cz-mold-pill-btn.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 88%, #000000);
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 88%, #000000);
+  color: var(--cz-accent-contrast);
+}
+
+.cz-mold-pill-btn.is-ghost {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 65%, transparent);
+}
+
+.cz-mold-pill-btn.is-active {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 55%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 12%, var(--cz-bg-surface));
+  color: var(--cz-card-accent, var(--cz-accent-primary));
+}
+
+.cz-mold-pill-btn.is-danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 50%, transparent);
+  background: color-mix(in srgb, var(--cz-accent-primary) 10%, var(--cz-bg-surface));
+  color: var(--cz-accent-primary);
+}
+
+.cz-mold-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Subtle Icon Action Buttons */
+.cz-mold-icon-btn,
+.cz-cabin-card .cz-checklist-item .cz-mold-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cz-text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--cz-transition), color var(--cz-transition), opacity var(--cz-transition);
+}
+
+.cz-mold-icon-btn:hover:not(:disabled),
+.cz-cabin-card .cz-checklist-item .cz-mold-icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 88%, transparent);
+  color: var(--cz-text-primary);
+}
+
+.cz-mold-icon-btn.is-danger:hover:not(:disabled),
+.cz-cabin-card .cz-checklist-item .cz-mold-icon-btn.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cz-accent-primary) 12%, transparent);
+  color: var(--cz-accent-primary);
+}
+
+.cz-mold-icon-btn.is-active {
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 12%, transparent);
+  color: var(--cz-card-accent, var(--cz-accent-primary));
+}
+
+.cz-mold-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Reveal-on-hover row action groups */
+.cz-mold-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity var(--cz-transition);
+}
+
+.cz-checklist-item:hover .cz-mold-row-actions,
+.cz-checklist-item:focus-within .cz-mold-row-actions,
+.cz-checklist-group-header:hover .cz-mold-row-actions,
+.cz-checklist-group-header:focus-within .cz-mold-row-actions,
+.cz-recipe-step:hover .cz-mold-row-actions,
+.cz-recipe-step:focus-within .cz-mold-row-actions,
+.cz-gallery-item:hover .cz-mold-row-actions,
+.cz-gallery-item:focus-within .cz-mold-row-actions,
+.cz-countdown-item:hover .cz-mold-row-actions,
+.cz-countdown-item:focus-within .cz-mold-row-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .cz-mold-row-actions {
+    opacity: 0.78;
+  }
+}
+
+/* Shared Inline Editor Panel */
+.cz-mold-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border-radius: clamp(10px, var(--cz-radius-xs, 10px), 13px);
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 92%, transparent);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 48%, var(--cz-bg-surface));
+}
+
+.cz-mold-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cz-mold-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cz-mold-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cz-mold-field.is-full {
+  grid-column: 1 / -1;
+}
+
+.cz-mold-field-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--cz-text-muted);
+}
+
+.cz-mold-input,
+.cz-mold-select,
+.cz-mold-textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  font-size: 0.85rem;
+  font-family: inherit;
+  line-height: 1.45;
+  transition: border-color var(--cz-transition), box-shadow var(--cz-transition);
+}
+
+.cz-mold-input,
+.cz-mold-select {
+  height: 32px;
+}
+
+.cz-mold-textarea {
+  resize: vertical;
+  min-height: 92px;
+}
+
+.cz-mold-input:focus,
+.cz-mold-select:focus,
+.cz-mold-textarea:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 65%, var(--cz-border-subtle));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 13%, transparent);
+}
+
+.cz-mold-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cz-mold-form-actions .is-push-left {
+  margin-right: auto;
+}
+
+/* Checklist Editor Specifics */
+.cz-checklist-item-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.cz-checklist-item-row > .cz-checklist-toggle {
+  flex: 1;
+  min-width: 0;
+}
+
+.cz-checklist-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-checklist-group-header .cz-mold-row-actions {
+  margin-left: auto;
+}
+
+.cz-checklist-quick-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.cz-checklist-quick-options .cz-mold-input,
+.cz-checklist-quick-options .cz-mold-select {
+  height: 29px;
+  font-size: 0.78rem;
+  padding: 3px 8px;
+  flex: 1 1 92px;
+}
+
+.cz-checklist-inline-edit {
+  padding: 8px 0;
+}
+
+.cz-checklist-group-rename {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.cz-checklist-group-rename .cz-mold-input {
+  height: 28px;
+  font-size: 0.8rem;
+}
+
+/* Markdown & Jarvis Briefing Specifics */
+.cz-md-briefing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 7%, var(--cz-bg-surface-muted));
+  border: 1px solid color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 18%, var(--cz-border-subtle));
+}
+
+.cz-md-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 550;
+  color: var(--cz-text-secondary);
+}
+
+.cz-md-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--cz-card-accent, var(--cz-accent-primary));
+  flex-shrink: 0;
+}
+
+.cz-md-status-dot.is-idle {
+  background: var(--cz-text-muted);
+  opacity: 0.55;
+}
+
+.cz-md-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cz-md-quickbar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-md-quickbar-wrap > .cz-mold-quickbar {
+  flex: 1;
+  min-width: 0;
+}
+
+.cz-spin {
+  animation: cz-mold-spin 1s linear infinite;
+}
+
+@keyframes cz-mold-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Heatmap Streak Editor Specifics */
+.cz-heatmap-compact-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.cz-heatmap-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cz-heatmap-cell-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 32%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 56%, var(--cz-bg-surface));
+}
+
+.cz-heatmap-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cz-heatmap-stepper .cz-mold-input {
+  width: 62px;
+  text-align: center;
+}
+
+/* Progress Ring Editor Specifics */
+.cz-progress-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cz-progress-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cz-milestone-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cz-milestone-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--cz-text-muted);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 75%, transparent);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: border-color var(--cz-transition), background-color var(--cz-transition), color var(--cz-transition);
+}
+
+.cz-milestone-pill-btn:hover {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 40%, var(--cz-border-subtle));
+}
+
+.cz-milestone-pill-btn.is-reached {
+  color: var(--cz-card-accent, var(--cz-accent-primary));
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 12%, transparent);
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 28%, transparent);
+  font-weight: 600;
+}
+
+.cz-milestone-del-btn {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cz-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cz-milestone-del-btn:hover {
+  background: color-mix(in srgb, var(--cz-accent-primary) 12%, transparent);
+  color: var(--cz-accent-primary);
+}
+
+/* Recipe Steps Editor Specifics */
+.cz-ingredient-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  border-radius: clamp(7px, var(--cz-radius-xs, 8px), 10px);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 72%, transparent);
+  transition: background-color var(--cz-transition);
+}
+
+.cz-ingredient-chip-wrap.is-in-stock {
+  background: color-mix(in srgb, var(--cz-pack-sage) 11%, var(--cz-bg-surface-muted));
+}
+
+.cz-ingredient-chip-wrap.is-missing {
+  background: color-mix(in srgb, var(--cz-accent-primary) 10%, var(--cz-bg-surface-muted));
+  color: var(--cz-accent-primary);
+}
+
+.cz-ingredient-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.cz-ingredient-del-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cz-text-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.cz-ingredient-del-btn:hover {
+  background: color-mix(in srgb, var(--cz-accent-primary) 14%, transparent);
+  color: var(--cz-accent-primary);
+}
+
+.cz-recipe-step-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-recipe-step-top > .cz-recipe-step-header {
+  flex: 1;
+  min-width: 0;
+}
+
+.cz-section-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+/* Gallery Shelf Editor Specifics */
+.cz-gallery-item {
+  position: relative;
+}
+
+.cz-gallery-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+/* Countdown Editor Specifics */
+.cz-countdown-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* Metric Trend Editor Specifics */
+.cz-metric-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+@container (max-width: 440px) {
+  .cz-mold-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .cz-mold-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cz-spin {
+    animation: none;
+  }
+}

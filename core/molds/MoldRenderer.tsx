@@ -19,13 +19,17 @@ import { MarkdownNoteMold } from './MarkdownNoteMold.js';
 import { MetricTrendMold } from './MetricTrendMold.js';
 import { ProgressRingMold } from './ProgressRingMold.js';
 import { RecipeStepsMold } from './RecipeStepsMold.js';
+import type { MoldActionContext, MoldMutationHandler } from './types.js';
+import '../web/src/styles/mold-editors.css';
 
 export interface MoldRendererProps {
-  packId: string;
+  packId?: string;
   card: ResolvedCard;
   compact?: boolean;
   cardSize?: CardSize;
   onToggleItem?: MoldToggleHandler;
+  onMutateCard?: MoldMutationHandler;
+  actionContext?: MoldActionContext;
 }
 
 export const MoldRenderer: React.FC<MoldRendererProps> = ({
@@ -33,7 +37,9 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
   card,
   compact = false,
   cardSize,
-  onToggleItem
+  onToggleItem,
+  onMutateCard,
+  actionContext
 }) => {
   if (card.error) {
     return (
@@ -48,67 +54,96 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
     return <div className="cz-empty-state">暂无卡片数据</div>;
   }
 
+  const effectivePackId =
+    packId ?? (card as ResolvedCard & { packId?: string }).packId ?? '';
+
   switch (card.mold) {
     case 'checklist-card':
       return (
         <ChecklistCardMold
-          packId={packId}
+          packId={effectivePackId}
           cardId={card.id}
           data={card.data as ChecklistPayload}
           compact={compact}
           onToggleItem={onToggleItem}
+          onMutateCard={onMutateCard}
+          actionContext={actionContext}
         />
       );
     case 'heatmap-streak':
       return (
         <HeatmapStreakMold
+          packId={effectivePackId}
+          cardId={card.id}
           data={card.data as HeatmapStreakPayload}
           compact={compact}
           cardSize={cardSize}
+          onMutateCard={onMutateCard}
         />
       );
     case 'progress-ring':
       return (
         <ProgressRingMold
+          packId={effectivePackId}
+          cardId={card.id}
           data={card.data as ProgressRingPayload}
           compact={compact}
           cardSize={cardSize}
+          onMutateCard={onMutateCard}
         />
       );
     case 'recipe-steps':
       return (
         <RecipeStepsMold
+          packId={effectivePackId}
+          cardId={card.id}
           data={card.data as RecipeStepsPayload}
           compact={compact}
+          onMutateCard={onMutateCard}
         />
       );
     case 'metric-trend':
       return (
         <MetricTrendMold
+          packId={effectivePackId}
+          cardId={card.id}
           data={card.data as MetricTrendPayload}
           compact={compact}
           cardSize={cardSize}
+          onMutateCard={onMutateCard}
+          actionContext={actionContext}
         />
       );
     case 'gallery-shelf':
       return (
         <GalleryShelfMold
+          packId={effectivePackId}
+          cardId={card.id}
           data={card.data as GalleryShelfPayload}
           compact={compact}
+          onMutateCard={onMutateCard}
         />
       );
     case 'countdown-alert':
       return (
         <CountdownAlertMold
+          packId={effectivePackId}
+          cardId={card.id}
           data={card.data as CountdownAlertPayload}
           compact={compact}
+          onMutateCard={onMutateCard}
         />
       );
     case 'markdown-note':
       return (
         <MarkdownNoteMold
+          packId={effectivePackId}
+          cardId={card.id}
+          cardTitle={card.title}
           data={card.data as MarkdownNotePayload}
           compact={compact}
+          onMutateCard={onMutateCard}
+          actionContext={actionContext}
         />
       );
     default:

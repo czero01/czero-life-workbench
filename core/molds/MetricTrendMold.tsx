@@ -1,11 +1,23 @@
 import React, { useId, useState } from 'react';
+import { Plug, Plus, Settings2, Trash2, X } from 'lucide-react';
 import type { CardSize } from '../schema/layout.js';
 import type { MetricTrendPayload } from '../schema/molds.js';
+import {
+  getTodayShortDate,
+  handleEditorKeyDown,
+  stopCardEvent,
+  type MoldActionContext,
+  type MoldMutationHandler
+} from './types.js';
 
 export interface MetricTrendMoldProps {
+  packId?: string;
+  cardId?: string;
   data: MetricTrendPayload;
   compact?: boolean;
   cardSize?: CardSize;
+  onMutateCard?: MoldMutationHandler;
+  actionContext?: MoldActionContext;
 }
 
 function buildSmoothPath(coords: Array<{ x: number; y: number }>): string {
@@ -32,13 +44,393 @@ function buildSmoothPath(coords: Array<{ x: number; y: number }>): string {
   return d;
 }
 
-export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({ data }) => {
+export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
+  packId = '',
+  cardId = '',
+  data,
+  compact = false,
+  onMutateCard,
+  actionContext
+}) => {
   const areaGradId = useId();
-  const [activeIdx, setActiveIdx] = useState<number | null>(null);
+  const canEdit = Boolean(onMutateCard && packId && cardId);
+  const isKbPulse = cardId === 'kb-pulse';
 
-  const points = data.points;
-  const values = points.map((p) => p.value);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [editDate, setEditDate] = useState('');
+  const [editValue, setEditValue] = useState('');
+  const [editNote, setEditNote] = useState('');
+
+  const [addingPoint, setAddingPoint] = useState(false);
+  const [newDate, setNewDate] = useState(getTodayShortDate);
+  const [newValue, setNewValue] = useState('');
+  const [newNote, setNewNote] = useState('');
+
+  const [editingSettings, setEditingSettings] = useState(false);
+  const [draftName, setDraftName] = useState(data.metricName);
+  const [draftUnit, setDraftUnit] = useState(data.unit);
+  const [draftTarget, setDraftTarget] = useState(
+    typeof data.targetValue === 'number' ? String(data.targetValue) : ''
+  );
+  const [draftChartType, setDraftChartType] = useState<'line' | 'bar'>(
+    data.chartType ?? 'line'
+  );
+
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const points = data.points ?? [];
   const targetVal = data.targetValue;
+
+  const commit = async (nextData: MetricTrendPayload): Promise<boolean> => {
+    if (!onMutateCard || !packId || !cardId) return false;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      await onMutateCard(packId, cardId, 'replace', nextData);
+      return true;
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '保存失败，请重试');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddPoint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (saving) return;
+    const parsedVal = Number.parseFloat(newValue);
+    const trimmedDate = newDate.trim().slice(0, 20) || getTodayShortDate();
+    if (!Number.isFinite(parsedVal)) {
+      setErrorMsg('请输入有效数值');
+      return;
+    }
+    const nextPoint = {
+      date: trimmedDate,
+      value: parsedVal,
+      ...(newNote.trim() ? { note: newNote.trim().slice(0, 120) } : {})
+    };
+    const ok = await commit({
+      ...data,
+      points: [...points, nextPoint]
+    });
+    if (ok) {
+      setNewDate(getTodayShortDate());
+      setNewValue('');
+      setNewNote('');
+      setAddingPoint(false);
+    }
+  };
+
+  const openPointEditor = (idx: number) => {
+    const pt = points[idx];
+    if (!pt) return;
+    setHoveredIdx(idx);
+    if (!canEdit) return;
+    setSelectedIdx(idx);
+    setEditDate(pt.date);
+    setEditValue(String(pt.value));
+    setEditNote(pt.note ?? '');
+  };
+
+  const handleSavePointEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (selectedIdx === null || saving) return;
+    const parsedVal = Number.parseFloat(editValue);
+    const trimmedDate = editDate.trim().slice(0, 20);
+    if (!trimmedDate || !Number.isFinite(parsedVal)) {
+      setErrorMsg('请填写有效日期和数值');
+      return;
+    }
+    const nextPoints = points.map((pt, idx) =>
+      idx === selectedIdx
+        ? {
+            date: trimmedDate,
+            value: parsedVal,
+            ...(editNote.trim() ? { note: editNote.trim().slice(0, 120) } : {})
+          }
+        : pt
+    );
+    const ok = await commit({ ...data, points: nextPoints });
+    if (ok) setSelectedIdx(null);
+  };
+
+  const handleDeletePoint = async (idx: number) => {
+    if (saving) return;
+    const nextPoints = points.filter((_, i) => i !== idx);
+    const ok = await commit({ ...data, points: nextPoints });
+    if (ok) {
+      setSelectedIdx(null);
+      setHoveredIdx(null);
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (saving) return;
+    const metricName = draftName.trim().slice(0, 60);
+    const unit = draftUnit.trim().slice(0, 20);
+    if (!metricName || !unit) {
+      setErrorMsg('指标名称和单位不能为空');
+      return;
+    }
+    const parsedTarget = Number.parseFloat(draftTarget);
+    const nextPayload: MetricTrendPayload = {
+      ...(data.title ? { title: data.title } : {}),
+      metricName,
+      unit,
+      chartType: draftChartType,
+      ...(draftTarget.trim() && Number.isFinite(parsedTarget)
+        ? { targetValue: parsedTarget }
+        : {}),
+      points
+    };
+    const ok = await commit(nextPayload);
+    if (ok) setEditingSettings(false);
+  };
+
+  const renderSettingsForm = () => {
+    if (!editingSettings || !canEdit) return null;
+    return (
+      <form
+        className="cz-mold-form"
+        onSubmit={handleSaveSettings}
+        onClick={stopCardEvent}
+        onPointerDown={stopCardEvent}
+      >
+        <div className="cz-mold-form-grid">
+          <div className="cz-mold-field">
+            <label className="cz-mold-field-label" htmlFor={`mt-name-${cardId}`}>
+              指标名称
+            </label>
+            <input
+              id={`mt-name-${cardId}`}
+              type="text"
+              className="cz-mold-input"
+              maxLength={60}
+              value={draftName}
+              onChange={(e) => setDraftName(e.target.value)}
+              onKeyDown={(e) => handleEditorKeyDown(e, () => setEditingSettings(false))}
+            />
+          </div>
+          <div className="cz-mold-field">
+            <label className="cz-mold-field-label" htmlFor={`mt-unit-${cardId}`}>
+              单位
+            </label>
+            <input
+              id={`mt-unit-${cardId}`}
+              type="text"
+              className="cz-mold-input"
+              maxLength={20}
+              value={draftUnit}
+              onChange={(e) => setDraftUnit(e.target.value)}
+              onKeyDown={(e) => handleEditorKeyDown(e, () => setEditingSettings(false))}
+            />
+          </div>
+          <div className="cz-mold-field">
+            <label className="cz-mold-field-label" htmlFor={`mt-target-${cardId}`}>
+              目标参考线（可选）
+            </label>
+            <input
+              id={`mt-target-${cardId}`}
+              type="number"
+              className="cz-mold-input cz-mono-num"
+              step="any"
+              placeholder="留空则不显示"
+              value={draftTarget}
+              onChange={(e) => setDraftTarget(e.target.value)}
+              onKeyDown={(e) => handleEditorKeyDown(e, () => setEditingSettings(false))}
+            />
+          </div>
+          <div className="cz-mold-field">
+            <label className="cz-mold-field-label" htmlFor={`mt-type-${cardId}`}>
+              图表类型
+            </label>
+            <select
+              id={`mt-type-${cardId}`}
+              className="cz-mold-select"
+              value={draftChartType}
+              onChange={(e) => setDraftChartType(e.target.value as 'line' | 'bar')}
+            >
+              <option value="line">折线趋势</option>
+              <option value="bar">柱状对比</option>
+            </select>
+          </div>
+        </div>
+        <div className="cz-mold-form-actions">
+          <button
+            type="button"
+            className="cz-mold-pill-btn"
+            onClick={() => setEditingSettings(false)}
+          >
+            取消
+          </button>
+          <button type="submit" className="cz-mold-pill-btn is-primary" disabled={saving}>
+            保存设置
+          </button>
+        </div>
+      </form>
+    );
+  };
+
+  const renderAddPointForm = () => {
+    if (!addingPoint || !canEdit) return null;
+    return (
+      <form
+        className="cz-mold-form"
+        onSubmit={handleAddPoint}
+        onClick={stopCardEvent}
+        onPointerDown={stopCardEvent}
+      >
+        <div className="cz-mold-form-row">
+          <input
+            type="text"
+            className="cz-mold-input cz-mono-num"
+            aria-label="数据日期"
+            placeholder="日期，如 12-29"
+            maxLength={20}
+            value={newDate}
+            style={{ flex: '1 1 90px' }}
+            onChange={(e) => setNewDate(e.target.value)}
+            onKeyDown={(e) => handleEditorKeyDown(e, () => setAddingPoint(false))}
+          />
+          <input
+            type="number"
+            className="cz-mold-input cz-mono-num"
+            aria-label="数据数值"
+            placeholder={`数值 (${data.unit})`}
+            step="any"
+            value={newValue}
+            autoFocus
+            style={{ flex: '1 1 95px' }}
+            onChange={(e) => setNewValue(e.target.value)}
+            onKeyDown={(e) => handleEditorKeyDown(e, () => setAddingPoint(false))}
+          />
+          <input
+            type="text"
+            className="cz-mold-input"
+            aria-label="数据备注"
+            placeholder="备注（可选）"
+            maxLength={120}
+            value={newNote}
+            style={{ flex: '2 1 130px' }}
+            onChange={(e) => setNewNote(e.target.value)}
+            onKeyDown={(e) => handleEditorKeyDown(e, () => setAddingPoint(false))}
+          />
+        </div>
+        <div className="cz-mold-form-actions">
+          <button
+            type="button"
+            className="cz-mold-pill-btn"
+            onClick={() => setAddingPoint(false)}
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            className="cz-mold-pill-btn is-primary"
+            disabled={saving || newValue.trim() === ''}
+          >
+            保存记录
+          </button>
+        </div>
+      </form>
+    );
+  };
+
+  // Safe Empty State (prevents empty-points crash!)
+  if (points.length === 0) {
+    return (
+      <div
+        className="cz-mold cz-metric-mold"
+        data-mold="metric-trend"
+        data-chart-type={data.chartType}
+      >
+        <div className="cz-metric-header">
+          <div className="cz-metric-kpi-block">
+            <div className="cz-metric-name">{data.metricName}</div>
+            <div className="cz-metric-latest cz-mono-num">
+              <strong className="cz-hero-number">—</strong>
+              <span className="cz-hero-unit">{data.unit}</span>
+            </div>
+          </div>
+          <div className="cz-metric-header-actions" onClick={stopCardEvent}>
+            {typeof targetVal === 'number' && (
+              <span className="cz-metric-target-pill cz-mono-num">
+                目标 {targetVal} {data.unit}
+              </span>
+            )}
+            {canEdit && !compact && (
+              <button
+                type="button"
+                className={`cz-mold-pill-btn is-ghost${editingSettings ? ' is-active' : ''}`}
+                onClick={() => {
+                  setDraftName(data.metricName);
+                  setDraftUnit(data.unit);
+                  setDraftTarget(typeof targetVal === 'number' ? String(targetVal) : '');
+                  setDraftChartType(data.chartType ?? 'line');
+                  setEditingSettings((v) => !v);
+                }}
+              >
+                <Settings2 size={13} />
+                <span>指标设置</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {errorMsg && (
+          <p className="cz-mold-error" role="alert">
+            {errorMsg}
+          </p>
+        )}
+
+        {renderSettingsForm()}
+        {renderAddPointForm()}
+
+        <div className="cz-mold-empty" onClick={stopCardEvent}>
+          <p className="cz-mold-empty-text">
+            {isKbPulse
+              ? '暂无入库记录，接入数据源后将自动统计近 7 日入库趋势。'
+              : '还没有数据记录，记下第一个数据点即可生成趋势图。'}
+          </p>
+          <div className="cz-mold-empty-actions">
+            {isKbPulse && actionContext?.onNavigateTab && (
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-primary"
+                onClick={() => actionContext.onNavigateTab?.('connectors')}
+              >
+                <Plug size={13} />
+                <span>配置数据源</span>
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                className={`cz-mold-pill-btn${isKbPulse ? '' : ' is-primary'}`}
+                onClick={() => {
+                  setNewDate(getTodayShortDate());
+                  setAddingPoint(true);
+                }}
+              >
+                <Plus size={13} />
+                <span>+ 记录数据点</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Non-empty chart calculations (safe for 1 or more points)
+  const values = points.map((p) => p.value);
   const allVals = typeof targetVal === 'number' ? [...values, targetVal] : values;
   const rawMin = Math.min(...allVals);
   const rawMax = Math.max(...allVals);
@@ -70,7 +462,9 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({ data }) => {
   }));
 
   const latest = points[points.length - 1];
-  const inspected = activeIdx !== null && points[activeIdx] ? points[activeIdx] : latest;
+  const focusIdx = hoveredIdx ?? selectedIdx;
+  const inspected =
+    focusIdx !== null && points[focusIdx] ? points[focusIdx] : latest;
   const prev = points.length >= 2 ? points[points.length - 2] : points[0];
   const delta = Number((latest.value - prev.value).toFixed(2));
   const deltaArrow = delta > 0 ? '↗' : delta < 0 ? '↘' : '→';
@@ -84,7 +478,6 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({ data }) => {
 
   const targetY = typeof targetVal === 'number' ? getY(targetVal) : null;
   const barWidth = Math.max(14, Math.min(34, plotW / Math.max(points.length * 1.8, 2)));
-
   const guideYs = [padTop, padTop + plotH * 0.5, baseLineY];
 
   return (
@@ -103,7 +496,11 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({ data }) => {
         </div>
         <div className="cz-metric-badges">
           {points.length > 1 && (
-            <span className={`cz-metric-delta-pill cz-mono-num${delta < 0 ? ' is-down' : delta > 0 ? ' is-up' : ''}`}>
+            <span
+              className={`cz-metric-delta-pill cz-mono-num${
+                delta < 0 ? ' is-down' : delta > 0 ? ' is-up' : ''
+              }`}
+            >
               <span>{deltaArrow}</span>
               <span>
                 较上次 {deltaText} {data.unit}
@@ -118,13 +515,21 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({ data }) => {
         </div>
       </div>
 
+      {errorMsg && (
+        <p className="cz-mold-error" role="alert">
+          {errorMsg}
+        </p>
+      )}
+
+      {renderSettingsForm()}
+
       <div className="cz-metric-chart-stage">
         <svg
           className="cz-metric-svg"
           viewBox={`0 0 ${width} ${height}`}
           role="img"
           aria-label={`${data.metricName}趋势图`}
-          onMouseLeave={() => setActiveIdx(null)}
+          onMouseLeave={() => setHoveredIdx(null)}
         >
           <defs>
             <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
@@ -178,14 +583,15 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({ data }) => {
               const x = getX(idx) - barWidth / 2;
               const y = getY(pt.value);
               const barH = Math.max(4, baseLineY - y);
-              const isFocus = activeIdx === idx || (activeIdx === null && idx === points.length - 1);
+              const isFocus =
+                focusIdx === idx || (focusIdx === null && idx === points.length - 1);
               return (
                 <g
                   key={`${pt.date}-${idx}`}
-                  onMouseEnter={() => setActiveIdx(idx)}
+                  onMouseEnter={() => setHoveredIdx(idx)}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setActiveIdx(idx);
+                    openPointEditor(idx);
                   }}
                   style={{ cursor: 'pointer' }}
                 >
@@ -223,7 +629,11 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({ data }) => {
           ) : (
             <>
               {areaPath && (
-                <path d={areaPath} fill={`url(#${areaGradId})`} className="cz-metric-area" />
+                <path
+                  d={areaPath}
+                  fill={`url(#${areaGradId})`}
+                  className="cz-metric-area"
+                />
               )}
               {points.length > 1 && (
                 <path
@@ -237,14 +647,14 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({ data }) => {
               )}
               {points.map((pt, idx) => {
                 const isLatest = idx === points.length - 1;
-                const isActive = activeIdx === idx;
+                const isActive = focusIdx === idx;
                 return (
                   <g
                     key={`${pt.date}-${idx}`}
-                    onMouseEnter={() => setActiveIdx(idx)}
+                    onMouseEnter={() => setHoveredIdx(idx)}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setActiveIdx(idx);
+                      openPointEditor(idx);
                     }}
                     style={{ cursor: 'pointer' }}
                   >
@@ -286,9 +696,86 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({ data }) => {
         </svg>
       </div>
 
-      <div className="cz-metric-footer">
+      {selectedIdx !== null && points[selectedIdx] && canEdit && (
+        <form
+          className="cz-mold-form"
+          onSubmit={handleSavePointEdit}
+          onClick={stopCardEvent}
+          onPointerDown={stopCardEvent}
+        >
+          <div className="cz-mold-toolbar">
+            <span className="cz-mold-field-label">编辑数据点 #{selectedIdx + 1}</span>
+            <button
+              type="button"
+              className="cz-mold-icon-btn"
+              aria-label="关闭数据点编辑"
+              onClick={() => setSelectedIdx(null)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div className="cz-mold-form-row">
+            <input
+              type="text"
+              className="cz-mold-input cz-mono-num"
+              aria-label="编辑数据日期"
+              maxLength={20}
+              value={editDate}
+              style={{ flex: '1 1 84px' }}
+              onChange={(e) => setEditDate(e.target.value)}
+              onKeyDown={(e) => handleEditorKeyDown(e, () => setSelectedIdx(null))}
+            />
+            <input
+              type="number"
+              className="cz-mold-input cz-mono-num"
+              aria-label="编辑数据数值"
+              step="any"
+              value={editValue}
+              style={{ flex: '1 1 84px' }}
+              onChange={(e) => setEditValue(e.target.value)}
+              onKeyDown={(e) => handleEditorKeyDown(e, () => setSelectedIdx(null))}
+            />
+            <input
+              type="text"
+              className="cz-mold-input"
+              aria-label="编辑数据备注"
+              placeholder="备注"
+              maxLength={120}
+              value={editNote}
+              style={{ flex: '2 1 120px' }}
+              onChange={(e) => setEditNote(e.target.value)}
+              onKeyDown={(e) => handleEditorKeyDown(e, () => setSelectedIdx(null))}
+            />
+          </div>
+          <div className="cz-mold-form-actions">
+            <button
+              type="button"
+              className="cz-mold-pill-btn is-ghost is-danger is-push-left"
+              disabled={saving}
+              onClick={() => void handleDeletePoint(selectedIdx)}
+            >
+              <Trash2 size={13} />
+              <span>删除此点</span>
+            </button>
+            <button
+              type="button"
+              className="cz-mold-pill-btn"
+              onClick={() => setSelectedIdx(null)}
+            >
+              取消
+            </button>
+            <button type="submit" className="cz-mold-pill-btn is-primary" disabled={saving}>
+              更新
+            </button>
+          </div>
+        </form>
+      )}
+
+      {renderAddPointForm()}
+
+      <div className="cz-metric-footer" onClick={stopCardEvent}>
         <span className="cz-muted-text cz-metric-note">
-          {activeIdx !== null
+          {focusIdx !== null
             ? `${inspected.date} · ${inspected.value} ${data.unit}${
                 inspected.note ? `（${inspected.note}）` : ''
               }`
@@ -296,6 +783,37 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({ data }) => {
               ? `注：${latest.note}`
               : `最新记录：${latest.date}`}
         </span>
+        {canEdit && (
+          <div className="cz-metric-header-actions">
+            <button
+              type="button"
+              className="cz-mold-pill-btn is-ghost"
+              onClick={() => {
+                setNewDate(getTodayShortDate());
+                setAddingPoint((v) => !v);
+              }}
+            >
+              <Plus size={13} />
+              <span>记录数据点</span>
+            </button>
+            {!compact && (
+              <button
+                type="button"
+                className={`cz-mold-pill-btn is-ghost${editingSettings ? ' is-active' : ''}`}
+                onClick={() => {
+                  setDraftName(data.metricName);
+                  setDraftUnit(data.unit);
+                  setDraftTarget(typeof targetVal === 'number' ? String(targetVal) : '');
+                  setDraftChartType(data.chartType ?? 'line');
+                  setEditingSettings((v) => !v);
+                }}
+              >
+                <Settings2 size={13} />
+                <span>指标设置</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

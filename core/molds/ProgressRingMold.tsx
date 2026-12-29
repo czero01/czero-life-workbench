@@ -1,11 +1,20 @@
-import React, { useId } from 'react';
+import React, { useId, useState } from 'react';
+import { Minus, Pencil, Plus, X } from 'lucide-react';
 import type { CardSize } from '../schema/layout.js';
 import type { ProgressRingPayload } from '../schema/molds.js';
+import {
+  handleEditorKeyDown,
+  stopCardEvent,
+  type MoldMutationHandler
+} from './types.js';
 
 export interface ProgressRingMoldProps {
+  packId?: string;
+  cardId?: string;
   data: ProgressRingPayload;
   compact?: boolean;
   cardSize?: CardSize;
+  onMutateCard?: MoldMutationHandler;
 }
 
 function formatNumber(val: number): string {
@@ -15,17 +24,148 @@ function formatNumber(val: number): string {
 const RULER_TICKS = Array.from({ length: 21 }, (_, idx) => idx);
 
 export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
+  packId = '',
+  cardId = '',
   data,
-  compact = false
+  compact = false,
+  onMutateCard
 }) => {
   const gradId = useId();
+  const canEdit = Boolean(onMutateCard && packId && cardId);
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftCurrent, setDraftCurrent] = useState(String(data.current));
+  const [draftTarget, setDraftTarget] = useState(String(data.target));
+  const [draftLabel, setDraftLabel] = useState(data.label);
+  const [draftUnit, setDraftUnit] = useState(data.unit);
+  const [draftVariant, setDraftVariant] = useState<'ring' | 'bar'>(data.variant ?? 'ring');
+  const [draftCaption, setDraftCaption] = useState(data.caption ?? '');
+
+  const [addingMilestone, setAddingMilestone] = useState(false);
+  const [msLabel, setMsLabel] = useState('');
+  const [msValue, setMsValue] = useState('');
+
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
   const ratio = data.target > 0 ? Math.min(1, Math.max(0, data.current / data.target)) : 0;
   const pct = Math.round(ratio * 100);
   const remaining = Math.max(0, Number((data.target - data.current).toFixed(2)));
+  const milestones = data.milestones ?? [];
 
   const radius = 38;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - ratio);
+
+  const commit = async (nextData: ProgressRingPayload): Promise<boolean> => {
+    if (!onMutateCard || !packId || !cardId) return false;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      await onMutateCard(packId, cardId, 'replace', nextData);
+      return true;
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '保存失败，请重试');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleStep = async (delta: number) => {
+    if (saving) return;
+    const nextCurrent = Math.max(0, Number((data.current + delta).toFixed(2)));
+    await commit({
+      ...data,
+      current: nextCurrent
+    });
+  };
+
+  const openEditor = () => {
+    setDraftCurrent(String(data.current));
+    setDraftTarget(String(data.target));
+    setDraftLabel(data.label);
+    setDraftUnit(data.unit);
+    setDraftVariant(data.variant ?? 'ring');
+    setDraftCaption(data.caption ?? '');
+    setErrorMsg(null);
+    setIsEditing(true);
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (saving) return;
+    const nextCurrent = Number.parseFloat(draftCurrent);
+    const nextTarget = Number.parseFloat(draftTarget);
+    if (!Number.isFinite(nextCurrent) || nextCurrent < 0) {
+      setErrorMsg('当前进度须为大于等于 0 的数字');
+      return;
+    }
+    if (!Number.isFinite(nextTarget) || nextTarget <= 0) {
+      setErrorMsg('目标值须为大于 0 的数字');
+      return;
+    }
+    const nextLabel = draftLabel.trim().slice(0, 80);
+    const nextUnit = draftUnit.trim().slice(0, 20);
+    if (!nextLabel || !nextUnit) {
+      setErrorMsg('名称与单位不能为空');
+      return;
+    }
+
+    const { caption: _oldCaption, ...rest } = data;
+    const ok = await commit({
+      ...rest,
+      label: nextLabel,
+      current: nextCurrent,
+      target: nextTarget,
+      unit: nextUnit,
+      variant: draftVariant,
+      ...(draftCaption.trim() ? { caption: draftCaption.trim().slice(0, 160) } : {})
+    });
+    if (ok) setIsEditing(false);
+  };
+
+  const handleToggleMilestone = async (idx: number) => {
+    if (saving) return;
+    const nextMilestones = milestones.map((m, i) => {
+      if (i !== idx) return m;
+      const wasReached = m.reached ?? data.current >= m.value;
+      return { ...m, reached: !wasReached };
+    });
+    await commit({ ...data, milestones: nextMilestones });
+  };
+
+  const handleDeleteMilestone = async (idx: number) => {
+    if (saving) return;
+    const nextMilestones = milestones.filter((_, i) => i !== idx);
+    await commit({ ...data, milestones: nextMilestones });
+  };
+
+  const handleAddMilestone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (saving) return;
+    const label = msLabel.trim().slice(0, 60);
+    if (!label) return;
+    const parsedVal = Number.parseFloat(msValue);
+    const value =
+      Number.isFinite(parsedVal) && parsedVal >= 0
+        ? parsedVal
+        : Math.max(0, Math.round(data.target * 0.5));
+    const nextMilestones = [
+      ...milestones,
+      { label, value, reached: data.current >= value }
+    ];
+    const ok = await commit({ ...data, milestones: nextMilestones });
+    if (ok) {
+      setMsLabel('');
+      setMsValue('');
+      setAddingMilestone(false);
+    }
+  };
+
+  const visibleMilestones = compact ? milestones.slice(0, 3) : milestones;
 
   return (
     <div
@@ -52,7 +192,6 @@ export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
             </div>
           </div>
 
-          {/* Braun ET66 Calibrated Ruler Gauge */}
           <div className="cz-braun-gauge">
             <div className="cz-braun-track-wrap">
               <div
@@ -124,7 +263,6 @@ export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
                 />
               </linearGradient>
             </defs>
-            {/* Outer Precision Degree Ring */}
             <circle
               cx="50"
               cy="50"
@@ -182,19 +320,270 @@ export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
         </div>
       )}
 
-      {data.milestones && data.milestones.length > 0 && (
-        <div className="cz-milestone-row">
-          {(compact ? data.milestones.slice(0, 3) : data.milestones).map((m, idx) => {
-            const reached = m.reached ?? data.current >= m.value;
-            return (
-              <span
-                key={`${m.label}-${idx}`}
-                className={`cz-milestone-pill${reached ? ' is-reached' : ''}`}
+      {errorMsg && (
+        <p className="cz-mold-error" role="alert">
+          {errorMsg}
+        </p>
+      )}
+
+      {canEdit && (
+        <div className="cz-progress-controls" onClick={stopCardEvent}>
+          <div className="cz-progress-stepper">
+            <button
+              type="button"
+              className="cz-mold-pill-btn cz-mono-num"
+              aria-label="进度减 1"
+              disabled={saving || data.current <= 0}
+              onClick={() => void handleStep(-1)}
+            >
+              <Minus size={13} />
+              <span>-1</span>
+            </button>
+            <button
+              type="button"
+              className="cz-mold-pill-btn is-primary cz-mono-num"
+              aria-label="进度加 1"
+              disabled={saving}
+              onClick={() => void handleStep(1)}
+            >
+              <Plus size={13} />
+              <span>+1</span>
+            </button>
+          </div>
+          <div className="cz-mold-toolbar-group">
+            {!compact && (
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-ghost"
+                onClick={() => {
+                  setMsValue(String(Math.round(data.target * 0.5)));
+                  setAddingMilestone((v) => !v);
+                }}
               >
-                <span className="cz-milestone-dot" aria-hidden="true">
-                  {reached ? '✓' : '○'}
+                <Plus size={13} />
+                <span>添加里程碑</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={`cz-mold-pill-btn is-ghost${isEditing ? ' is-active' : ''}`}
+              aria-label="编辑进度目标"
+              onClick={() => (isEditing ? setIsEditing(false) : openEditor())}
+            >
+              <Pencil size={13} />
+              <span>编辑</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isEditing && canEdit && (
+        <form
+          className="cz-mold-form"
+          onSubmit={handleSaveSettings}
+          onClick={stopCardEvent}
+          onPointerDown={stopCardEvent}
+        >
+          <div className="cz-mold-form-grid">
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`pr-cur-${cardId}`}>
+                当前数值
+              </label>
+              <input
+                id={`pr-cur-${cardId}`}
+                type="number"
+                className="cz-mold-input cz-mono-num"
+                min={0}
+                step="any"
+                value={draftCurrent}
+                onChange={(e) => setDraftCurrent(e.target.value)}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setIsEditing(false))}
+              />
+            </div>
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`pr-tgt-${cardId}`}>
+                目标数值
+              </label>
+              <input
+                id={`pr-tgt-${cardId}`}
+                type="number"
+                className="cz-mold-input cz-mono-num"
+                min={0.01}
+                step="any"
+                value={draftTarget}
+                onChange={(e) => setDraftTarget(e.target.value)}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setIsEditing(false))}
+              />
+            </div>
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`pr-label-${cardId}`}>
+                目标名称
+              </label>
+              <input
+                id={`pr-label-${cardId}`}
+                type="text"
+                className="cz-mold-input"
+                maxLength={80}
+                value={draftLabel}
+                onChange={(e) => setDraftLabel(e.target.value)}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setIsEditing(false))}
+              />
+            </div>
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`pr-unit-${cardId}`}>
+                单位
+              </label>
+              <input
+                id={`pr-unit-${cardId}`}
+                type="text"
+                className="cz-mold-input"
+                maxLength={20}
+                value={draftUnit}
+                onChange={(e) => setDraftUnit(e.target.value)}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setIsEditing(false))}
+              />
+            </div>
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`pr-var-${cardId}`}>
+                展示样式
+              </label>
+              <select
+                id={`pr-var-${cardId}`}
+                className="cz-mold-select"
+                value={draftVariant}
+                onChange={(e) => setDraftVariant(e.target.value as 'ring' | 'bar')}
+              >
+                <option value="ring">环形仪表</option>
+                <option value="bar">刻度进度条</option>
+              </select>
+            </div>
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`pr-cap-${cardId}`}>
+                底部说明
+              </label>
+              <input
+                id={`pr-cap-${cardId}`}
+                type="text"
+                className="cz-mold-input"
+                placeholder="可选备注"
+                maxLength={160}
+                value={draftCaption}
+                onChange={(e) => setDraftCaption(e.target.value)}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setIsEditing(false))}
+              />
+            </div>
+          </div>
+          <div className="cz-mold-form-actions">
+            <button
+              type="button"
+              className="cz-mold-pill-btn"
+              onClick={() => setIsEditing(false)}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="cz-mold-pill-btn is-primary"
+              disabled={saving}
+            >
+              保存
+            </button>
+          </div>
+        </form>
+      )}
+
+      {addingMilestone && canEdit && (
+        <form
+          className="cz-mold-form"
+          onSubmit={handleAddMilestone}
+          onClick={stopCardEvent}
+          onPointerDown={stopCardEvent}
+        >
+          <div className="cz-mold-form-row">
+            <input
+              type="text"
+              className="cz-mold-input"
+              aria-label="里程碑名称"
+              placeholder="里程碑名称（如 过半 / 阶段达标）"
+              maxLength={60}
+              value={msLabel}
+              autoFocus
+              style={{ flex: '2 1 140px' }}
+              onChange={(e) => setMsLabel(e.target.value)}
+              onKeyDown={(e) => handleEditorKeyDown(e, () => setAddingMilestone(false))}
+            />
+            <input
+              type="number"
+              className="cz-mold-input cz-mono-num"
+              aria-label="里程碑节点值"
+              placeholder="节点值"
+              min={0}
+              step="any"
+              value={msValue}
+              style={{ flex: '1 1 80px' }}
+              onChange={(e) => setMsValue(e.target.value)}
+              onKeyDown={(e) => handleEditorKeyDown(e, () => setAddingMilestone(false))}
+            />
+          </div>
+          <div className="cz-mold-form-actions">
+            <button
+              type="button"
+              className="cz-mold-pill-btn"
+              onClick={() => setAddingMilestone(false)}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="cz-mold-pill-btn is-primary"
+              disabled={saving || !msLabel.trim()}
+            >
+              添加
+            </button>
+          </div>
+        </form>
+      )}
+
+      {visibleMilestones.length > 0 && (
+        <div className="cz-milestone-row" onClick={stopCardEvent}>
+          {visibleMilestones.map((m, idx) => {
+            const reached = m.reached ?? data.current >= m.value;
+            if (!canEdit) {
+              return (
+                <span
+                  key={`${m.label}-${idx}`}
+                  className={`cz-milestone-pill${reached ? ' is-reached' : ''}`}
+                >
+                  <span className="cz-milestone-dot" aria-hidden="true">
+                    {reached ? '✓' : '○'}
+                  </span>
+                  <span>{m.label}</span>
                 </span>
-                <span>{m.label}</span>
+              );
+            }
+            return (
+              <span key={`${m.label}-${idx}`} className="cz-milestone-chip-wrap">
+                <button
+                  type="button"
+                  className={`cz-milestone-pill-btn${reached ? ' is-reached' : ''}`}
+                  aria-pressed={reached}
+                  disabled={saving}
+                  onClick={() => void handleToggleMilestone(idx)}
+                >
+                  <span className="cz-milestone-dot" aria-hidden="true">
+                    {reached ? '✓' : '○'}
+                  </span>
+                  <span>{m.label}</span>
+                </button>
+                <button
+                  type="button"
+                  className="cz-milestone-del-btn"
+                  aria-label={`删除里程碑 ${m.label}`}
+                  disabled={saving}
+                  onClick={() => void handleDeleteMilestone(idx)}
+                >
+                  <X size={12} />
+                </button>
               </span>
             );
           })}

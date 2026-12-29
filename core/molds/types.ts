@@ -1,0 +1,117 @@
+import type React from 'react';
+
+export type MoldOperation = 'replace' | 'merge' | 'append' | 'toggle';
+
+export type MoldMutationHandler = (
+  packId: string,
+  cardId: string,
+  operation: MoldOperation,
+  payload: unknown
+) => Promise<void>;
+
+export interface MoldActionContext {
+  onNavigateTab?: (
+    tab: 'desk' | 'knowledge' | 'connectors' | 'autopilot',
+    opts?: { connectorId?: string }
+  ) => void;
+  onTriggerBriefing?: (mode?: 'auto' | 'local') => Promise<void>;
+  connectorSummary?: {
+    configuredCount: number;
+    totalDocs: number;
+    briefingBusy?: boolean;
+  };
+}
+
+/**
+ * Generate a schema-compliant safe ID matching `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`.
+ */
+export function generateSafeId(prefix = 'item'): string {
+  const cleanPrefix =
+    prefix
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 24) || 'item';
+  const ts = Date.now().toString(36);
+  const rand = (Math.random().toString(36).slice(2) + '0000').slice(0, 4);
+  const raw = `${cleanPrefix}-${ts}-${rand}`
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '')
+    .slice(0, 64)
+    .replace(/-+$/, '');
+  return raw.length > 0 ? raw : 'item-1';
+}
+
+export function getTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getTodayShortDate(): string {
+  const now = new Date();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${m}-${d}`;
+}
+
+export function addDaysToIsoDate(isoDate: string, days: number): string {
+  const parts = isoDate.split('-').map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    return getTodayIsoDate();
+  }
+  const utc = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+  const y = utc.getUTCFullYear();
+  const m = String(utc.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(utc.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function parseTagList(raw: string, maxLen = 30): string[] {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const part of raw.split(/[,，、\s]+/)) {
+    const cleaned = part.trim().replace(/^#+/, '').slice(0, maxLen).trim();
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      tags.push(cleaned);
+    }
+  }
+  return tags;
+}
+
+export function isSafeHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function stopCardEvent(e: React.SyntheticEvent): void {
+  e.stopPropagation();
+}
+
+/**
+ * Prevent DeepCabinDrawer global shortcuts (`/` focuses drawer search, `Escape` closes drawer)
+ * from hijacking active inline mold inputs.
+ */
+export function handleEditorKeyDown(
+  e: React.KeyboardEvent,
+  onCancel?: () => void
+): void {
+  if (e.key === '/') {
+    e.stopPropagation();
+    return;
+  }
+  if (e.key === 'Escape' && onCancel) {
+    e.preventDefault();
+    e.stopPropagation();
+    onCancel();
+  }
+}

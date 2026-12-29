@@ -1,9 +1,29 @@
-import React from 'react';
+import React, { useState } from 'react';
+import {
+  Loader2,
+  Pencil,
+  Plug,
+  Plus,
+  Sparkles,
+  Trash2
+} from 'lucide-react';
 import type { MarkdownNotePayload } from '../schema/molds.js';
+import {
+  handleEditorKeyDown,
+  parseTagList,
+  stopCardEvent,
+  type MoldActionContext,
+  type MoldMutationHandler
+} from './types.js';
 
 export interface MarkdownNoteMoldProps {
+  packId?: string;
+  cardId?: string;
+  cardTitle?: string;
   data: MarkdownNotePayload;
   compact?: boolean;
+  onMutateCard?: MoldMutationHandler;
+  actionContext?: MoldActionContext;
 }
 
 function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[] {
@@ -127,37 +147,413 @@ function renderMarkdownBlocks(content: string, compact: boolean): React.ReactNod
 }
 
 export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
+  packId = '',
+  cardId = '',
+  cardTitle,
   data,
-  compact = false
+  compact = false,
+  onMutateCard,
+  actionContext
 }) => {
+  const canEdit = Boolean(onMutateCard && packId && cardId);
+  const isJarvisBriefing = packId === 'core-jarvis' && cardId === 'daily-briefing';
+
+  const rawContent = data.content ?? '';
+  const trimmed = rawContent.trim();
+  const effectiveTitle = (cardTitle ?? data.title ?? '').trim();
+  const isTitleOnlyDuplicate =
+    Boolean(effectiveTitle) &&
+    (trimmed === effectiveTitle || trimmed === `# ${effectiveTitle}`);
+  const isEmpty = trimmed.length === 0 || isTitleOnlyDuplicate;
+  const displayContent = isEmpty ? '' : rawContent;
+
+  const [quickLine, setQuickLine] = useState('');
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftContent, setDraftContent] = useState('');
+  const [draftTags, setDraftTags] = useState('');
+  const [draftMood, setDraftMood] = useState('');
+  const [draftQuote, setDraftQuote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [briefingLocalBusy, setBriefingLocalBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const briefingBusy =
+    briefingLocalBusy || Boolean(actionContext?.connectorSummary?.briefingBusy);
+
+  const commit = async (nextData: MarkdownNotePayload): Promise<boolean> => {
+    if (!onMutateCard || !packId || !cardId) return false;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      await onMutateCard(packId, cardId, 'replace', nextData);
+      return true;
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '保存失败，请重试');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openEditor = () => {
+    setDraftContent(displayContent);
+    setDraftTags((data.tags ?? []).join(' '));
+    setDraftMood(data.mood ?? '');
+    setDraftQuote(data.pinnedQuote ?? '');
+    setErrorMsg(null);
+    setIsEditing(true);
+  };
+
+  const handleQuickCapture = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const text = quickLine.trim();
+    if (!text || saving) return;
+
+    const bullet = `- ${text}`;
+    const nextContent = displayContent ? `${displayContent.trimEnd()}\n${bullet}` : bullet;
+    const ok = await commit({
+      ...data,
+      content: nextContent.slice(0, 16000),
+      updatedAt: new Date().toISOString()
+    });
+    if (ok) setQuickLine('');
+  };
+
+  const handleSaveFullEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (saving) return;
+
+    const nextPayload: MarkdownNotePayload = {
+      ...(data.title ? { title: data.title } : {}),
+      content: draftContent.slice(0, 16000),
+      tags: parseTagList(draftTags, 30),
+      ...(draftMood.trim() ? { mood: draftMood.trim().slice(0, 40) } : {}),
+      ...(draftQuote.trim() ? { pinnedQuote: draftQuote.trim().slice(0, 240) } : {}),
+      updatedAt: new Date().toISOString()
+    };
+
+    const ok = await commit(nextPayload);
+    if (ok) setIsEditing(false);
+  };
+
+  const handleClearContent = async () => {
+    if (saving) return;
+    const nextPayload: MarkdownNotePayload = {
+      ...(data.title ? { title: data.title } : {}),
+      content: '',
+      tags: parseTagList(draftTags, 30),
+      ...(draftMood.trim() ? { mood: draftMood.trim().slice(0, 40) } : {}),
+      ...(draftQuote.trim() ? { pinnedQuote: draftQuote.trim().slice(0, 240) } : {}),
+      updatedAt: new Date().toISOString()
+    };
+    const ok = await commit(nextPayload);
+    if (ok) {
+      setDraftContent('');
+      setIsEditing(false);
+    }
+  };
+
+  const handleTriggerBriefing = async () => {
+    if (!actionContext?.onTriggerBriefing || briefingBusy) return;
+    setBriefingLocalBusy(true);
+    setErrorMsg(null);
+    try {
+      await actionContext.onTriggerBriefing('auto');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '生成晨报失败，请稍后重试');
+    } finally {
+      setBriefingLocalBusy(false);
+    }
+  };
+
+  const connectorSummary = actionContext?.connectorSummary;
+  const showBriefingBar =
+    isJarvisBriefing &&
+    (Boolean(actionContext?.onTriggerBriefing) ||
+      Boolean(actionContext?.onNavigateTab) ||
+      Boolean(connectorSummary) ||
+      canEdit);
+
   return (
     <div className="cz-mold cz-markdown-mold" data-mold="markdown-note">
-      {(data.mood || data.tags.length > 0) && (
-        <div className="cz-md-meta-row">
-          {data.mood && (
-            <span className="cz-md-mood">
-              <span className="cz-md-mood-dot" aria-hidden="true" />
-              心境 · {data.mood}
-            </span>
+      {showBriefingBar && !isEditing && (
+        <div className="cz-md-briefing-bar" onClick={stopCardEvent} onPointerDown={stopCardEvent}>
+          <span className="cz-md-status-chip cz-mono-num">
+            <span
+              className={`cz-md-status-dot${
+                connectorSummary && connectorSummary.configuredCount > 0 ? '' : ' is-idle'
+              }`}
+              aria-hidden="true"
+            />
+            {connectorSummary
+              ? `已接入 ${connectorSummary.configuredCount} 个数据源 · ${connectorSummary.totalDocs} 篇文档`
+              : '跨源晨报就绪'}
+          </span>
+          <div className="cz-mold-toolbar-group">
+            {!isEmpty && actionContext?.onTriggerBriefing && (
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-primary"
+                disabled={briefingBusy}
+                onClick={() => void handleTriggerBriefing()}
+              >
+                {briefingBusy ? (
+                  <Loader2 size={13} className="cz-spin" />
+                ) : (
+                  <Sparkles size={13} />
+                )}
+                <span>{briefingBusy ? '生成中…' : '立即生成晨报'}</span>
+              </button>
+            )}
+            {!isEmpty && actionContext?.onNavigateTab && (
+              <button
+                type="button"
+                className="cz-mold-pill-btn"
+                onClick={() => actionContext.onNavigateTab?.('connectors')}
+              >
+                <Plug size={13} />
+                <span>配置数据源</span>
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-ghost"
+                aria-label="编辑晨报内容"
+                onClick={openEditor}
+              >
+                <Pencil size={13} />
+                {!compact && <span>编辑</span>}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {errorMsg && (
+        <p className="cz-mold-error" role="alert">
+          {errorMsg}
+        </p>
+      )}
+
+      {isEditing ? (
+        <form
+          className="cz-mold-form"
+          onSubmit={handleSaveFullEdit}
+          onClick={stopCardEvent}
+          onPointerDown={stopCardEvent}
+        >
+          <div className="cz-mold-field">
+            <label className="cz-mold-field-label" htmlFor={`md-body-${cardId}`}>
+              Markdown 正文
+            </label>
+            <textarea
+              id={`md-body-${cardId}`}
+              className="cz-mold-textarea"
+              rows={compact ? 5 : 9}
+              placeholder="支持 # 标题、- 列表、**加粗**、`代码`…"
+              value={draftContent}
+              maxLength={16000}
+              autoFocus
+              onChange={(e) => setDraftContent(e.target.value)}
+              onKeyDown={(e) => handleEditorKeyDown(e, () => setIsEditing(false))}
+            />
+          </div>
+
+          <div className="cz-mold-form-grid">
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`md-tags-${cardId}`}>
+                标签
+              </label>
+              <input
+                id={`md-tags-${cardId}`}
+                type="text"
+                className="cz-mold-input"
+                placeholder="空格或逗号分隔，如 灵感 书单"
+                value={draftTags}
+                onChange={(e) => setDraftTags(e.target.value)}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setIsEditing(false))}
+              />
+            </div>
+
+            <div className="cz-mold-field">
+              <label className="cz-mold-field-label" htmlFor={`md-mood-${cardId}`}>
+                心境
+              </label>
+              <input
+                id={`md-mood-${cardId}`}
+                type="text"
+                className="cz-mold-input"
+                placeholder="如 平静、专注、好奇"
+                value={draftMood}
+                maxLength={40}
+                onChange={(e) => setDraftMood(e.target.value)}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setIsEditing(false))}
+              />
+            </div>
+
+            <div className="cz-mold-field is-full">
+              <label className="cz-mold-field-label" htmlFor={`md-quote-${cardId}`}>
+                置顶金句
+              </label>
+              <input
+                id={`md-quote-${cardId}`}
+                type="text"
+                className="cz-mold-input"
+                placeholder="放一句想反复看见的话（可选）"
+                value={draftQuote}
+                maxLength={240}
+                onChange={(e) => setDraftQuote(e.target.value)}
+                onKeyDown={(e) => handleEditorKeyDown(e, () => setIsEditing(false))}
+              />
+            </div>
+          </div>
+
+          <div className="cz-mold-form-actions">
+            {(displayContent.length > 0 || draftContent.length > 0) && (
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-ghost is-danger is-push-left"
+                disabled={saving}
+                onClick={() => void handleClearContent()}
+              >
+                <Trash2 size={13} />
+                <span>清空内容</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="cz-mold-pill-btn"
+              onClick={() => setIsEditing(false)}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="cz-mold-pill-btn is-primary"
+              disabled={saving}
+            >
+              保存
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          {(data.mood || (data.tags && data.tags.length > 0)) && (
+            <div className="cz-md-meta-row">
+              {data.mood && (
+                <span className="cz-md-mood">
+                  <span className="cz-md-mood-dot" aria-hidden="true" />
+                  心境 · {data.mood}
+                </span>
+              )}
+              {(data.tags ?? []).map((tag) => (
+                <span key={tag} className="cz-md-tag">
+                  #{tag}
+                </span>
+              ))}
+            </div>
           )}
-          {data.tags.map((tag) => (
-            <span key={tag} className="cz-md-tag">
-              #{tag}
-            </span>
-          ))}
-        </div>
-      )}
 
-      {data.pinnedQuote && (!compact || !data.content.trim()) && (
-        <div className="cz-md-pinned-quote">
-          <span className="cz-md-quote-mark" aria-hidden="true">“</span>
-          <span>“{data.pinnedQuote}”</span>
-        </div>
-      )}
+          {data.pinnedQuote && (!compact || isEmpty) && (
+            <div className="cz-md-pinned-quote">
+              <span className="cz-md-quote-mark" aria-hidden="true">
+                “
+              </span>
+              <span>“{data.pinnedQuote}”</span>
+            </div>
+          )}
 
-      <div className={`cz-md-content${compact ? ' is-compact' : ''}`}>
-        {renderMarkdownBlocks(data.content, compact)}
-      </div>
+          {isEmpty ? (
+            <div className="cz-mold-empty" onClick={stopCardEvent}>
+              {isJarvisBriefing ? (
+                <>
+                  <p className="cz-mold-empty-text">
+                    还没有生成今日跨源晨报。接入邮箱、文档等数据源后可自动汇总，也可以立刻基于现有待办与灵感生成一份本地晨报。
+                  </p>
+                  <div className="cz-mold-empty-actions">
+                    {actionContext?.onTriggerBriefing && (
+                      <button
+                        type="button"
+                        className="cz-mold-pill-btn is-primary"
+                        disabled={briefingBusy}
+                        onClick={() => void handleTriggerBriefing()}
+                      >
+                        <Sparkles size={13} />
+                        <span>{briefingBusy ? '生成中…' : '立即生成晨报'}</span>
+                      </button>
+                    )}
+                    {actionContext?.onNavigateTab && (
+                      <button
+                        type="button"
+                        className="cz-mold-pill-btn"
+                        onClick={() => actionContext.onNavigateTab?.('connectors')}
+                      >
+                        <Plug size={13} />
+                        <span>配置数据源</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="cz-mold-empty-text">
+                  {cardId === 'quick-inbox'
+                    ? '灵感收件箱还是空的，随时在下面记下一条想法、书单或链接。'
+                    : '还没有笔记内容，直接记一行或点编辑展开 Markdown。'}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className={`cz-md-content${compact ? ' is-compact' : ''}`}>
+              {renderMarkdownBlocks(displayContent, compact)}
+            </div>
+          )}
+
+          {canEdit && !isJarvisBriefing && (
+            <div
+              className="cz-md-quickbar-wrap"
+              onClick={stopCardEvent}
+              onPointerDown={stopCardEvent}
+            >
+              <form className="cz-mold-quickbar" onSubmit={handleQuickCapture}>
+                <input
+                  type="text"
+                  className="cz-mold-quickinput"
+                  placeholder={
+                    cardId === 'quick-inbox'
+                      ? '+ 记一条灵感，回车保存…'
+                      : '+ 快速补充一行，回车保存…'
+                  }
+                  aria-label={cardId === 'quick-inbox' ? '记一条灵感' : '快速补充笔记'}
+                  value={quickLine}
+                  disabled={saving}
+                  onChange={(e) => setQuickLine(e.target.value)}
+                  onKeyDown={(e) => handleEditorKeyDown(e)}
+                />
+                <button
+                  type="submit"
+                  className="cz-mold-quicksubmit"
+                  aria-label="保存速记"
+                  disabled={saving || !quickLine.trim()}
+                >
+                  <Plus size={15} />
+                </button>
+              </form>
+              <button
+                type="button"
+                className="cz-mold-pill-btn is-ghost"
+                aria-label="编辑笔记"
+                onClick={openEditor}
+              >
+                <Pencil size={13} />
+                <span>编辑</span>
+              </button>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 };
