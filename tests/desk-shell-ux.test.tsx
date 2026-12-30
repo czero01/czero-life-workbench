@@ -386,16 +386,17 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     // Connectors nav visibly displays "数据源" while keeping accessible compatibility
     expect(screen.getByText('数据源')).toBeTruthy();
 
-    // Quick-Start Strip visible with 0/3 progress
-    const quickStart = screen.getByRole('region', { name: '新手快速上手清单' });
-    expect(within(quickStart).getByText('0/3')).toBeTruthy();
+    // Quick-Start Strip is removed from the desk home
+    expect(screen.queryByRole('region', { name: '新手快速上手清单' })).toBeNull();
 
-    // Clicking Step 1 focuses quick-add input inside 今日三件要事 card
-    fireEvent.click(within(quickStart).getByRole('button', { name: /写下第一条今日待办/ }));
+    // Hero shows the Copy Agent Prompt button beside "问问贾维斯"
+    const copyPromptBtn = screen.getByRole('button', {
+      name: '复制在本地 Agent 中驱动本地知识库的提示词'
+    });
+    expect(copyPromptBtn).toBeTruthy();
+
+    // Inline quick-add inside 今日三件要事 card saves via POST /api/cards/upsert AND does NOT open DeepCabinDrawer
     const todoInput = screen.getByLabelText('添加待办') as HTMLInputElement;
-    expect(document.activeElement).toBe(todoInput);
-
-    // Typing and submitting inside card saves via POST /api/cards/upsert AND does NOT open DeepCabinDrawer
     fireEvent.click(todoInput);
     expect(screen.queryByRole('dialog', { name: /深度分舱/ })).toBeNull();
     fireEvent.change(todoInput, { target: { value: '整理本周计划' } });
@@ -408,19 +409,6 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
       expect((upsertCall?.body as { packId: string; cardId: string }).cardId).toBe('today-top3');
     });
     expect(screen.queryByRole('dialog', { name: /深度分舱/ })).toBeNull();
-    expect(await within(quickStart).findByText('1/3')).toBeTruthy();
-
-    // Dismissing Quick-Start Strip persists onboarding.dismissedAt via POST /api/layout
-    fireEvent.click(within(quickStart).getByRole('button', { name: '收起新手快速上手提示' }));
-    await waitFor(() => {
-      const layoutCall = net.calls.find(
-        (c) =>
-          c.url === '/api/layout' &&
-          Boolean((c.body as { profilePatch?: { onboarding?: { dismissedAt?: string } } })?.profilePatch?.onboarding?.dismissedAt)
-      );
-      expect(layoutCall).toBeTruthy();
-    });
-    expect(screen.queryByRole('region', { name: '新手快速上手清单' })).toBeNull();
   });
 
   it('opens Profile & Appearance modal and Clean-Start modal from Profile Menu without overwriting enabledPacks, and supports Escape close', async () => {

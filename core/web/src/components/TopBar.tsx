@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, LayoutGrid, Layers3,
+  BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, Copy, LayoutGrid, Layers3,
   LockKeyhole, Monitor, Moon, Palette, QrCode, RotateCcw, Settings, ShieldCheck, Smartphone,
   Sparkles, Sun, UserRoundPen, X
 } from 'lucide-react';
+import { buildLocalKbAgentPrompt } from '../../../prompts/jarvis-handoff-prompt.js';
 import type { ColorMode } from '../../../schema/layout.js';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { ResolvedPlugin } from '../../../schema/plugin.js';
 import type { Profile } from '../../../schema/profile.js';
 import type { ResolvedPack, ResolvedTheme } from '../../../schema/workbench.js';
+import { copyTextToClipboard } from '../hooks/useV2Api.js';
 import type { SpaceResetOptions, SpaceResetResponse } from '../hooks/useWorkbench.js';
 import type { CabinId } from '../types/v2.js';
 import { DeskScene } from './DeskScene.js';
@@ -45,6 +47,7 @@ export interface TopBarProps {
   onOpenPackManager: () => void;
   onOpenProfileAppearance?: () => void;
   onOpenCleanStart?: () => void;
+  onNotify?: (message: string) => void;
 }
 
 const tabs = [
@@ -61,14 +64,21 @@ export const TopBar: React.FC<TopBarProps> = ({
   feishuSyncSummary, onOpenFeishuSync,
   onChangeCabin, onSelectPack, onSelectPlugin, onOpenHobbyStudio, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
-  onOpenProfileAppearance, onOpenCleanStart
+  onOpenProfileAppearance, onOpenCleanStart, onNotify
 }) => {
   const [now, setNow] = useState(() => new Date());
   const [menu, setMenu] = useState(false);
+  const [promptCopied, setPromptCopied] = useState(false);
+  const promptCopyTimerRef = useRef<number | null>(null);
   const profileMenu = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 10000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      if (promptCopyTimerRef.current !== null) {
+        window.clearTimeout(promptCopyTimerRef.current);
+      }
+    };
   }, []);
   useEffect(() => {
     if (!menu) return;
@@ -163,6 +173,29 @@ export const TopBar: React.FC<TopBarProps> = ({
   const todo = enabledPacks.find(p => p.manifest.id === 'core-focus')?.cards.find(c => c.id === 'today-top3');
   const items = (todo?.data as ChecklistPayload | null)?.groups?.flatMap(g=>g.items) ?? [];
   const done = items.filter(item=>item.checked).length;
+
+  const handleCopyAgentPrompt = async () => {
+    const prompt = buildLocalKbAgentPrompt({
+      nickname: profile.nickname,
+      kbDocCount,
+      connectorsConfiguredCount,
+      enabledPackNames: enabledPacks.map((p) => p.customTitle || p.manifest.name)
+    });
+    const ok = await copyTextToClipboard(prompt);
+    if (!ok) {
+      onNotify?.('复制失败，请检查浏览器剪贴板权限');
+      return;
+    }
+    setPromptCopied(true);
+    onNotify?.('已复制本地 Agent 驱动知识库的提示词，可直接粘贴使用');
+    if (promptCopyTimerRef.current !== null) {
+      window.clearTimeout(promptCopyTimerRef.current);
+    }
+    promptCopyTimerRef.current = window.setTimeout(() => {
+      setPromptCopied(false);
+    }, 2200);
+  };
+
   const chat = (
     <button className="ask-button" data-tour="jarvis" data-hint="问问贾维斯" data-detail="⌘ / Ctrl + K" type="button" onClick={onOpenJarvisChat} aria-label="打开贾维斯对话舱 (Cmd/Ctrl+K)">
       <Sparkles size={17} fill="currentColor" strokeWidth={1.6} />
@@ -337,7 +370,25 @@ export const TopBar: React.FC<TopBarProps> = ({
           </svg>
         </h1>
         <p>{heroSubtitle}</p>
-        {!mobile && chat}
+        {!mobile && (
+          <div className="hero-actions">
+            {chat}
+            <button
+              type="button"
+              className={`hero-copy-prompt-btn${promptCopied ? ' is-copied' : ''}`}
+              onClick={() => void handleCopyAgentPrompt()}
+              title="复制在本地 Agent（Codex / Claude Code / Antigravity / Cursor 等）中驱动此本地知识库的提示词"
+              aria-label="复制在本地 Agent 中驱动本地知识库的提示词"
+            >
+              {promptCopied ? (
+                <Check size={15} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Copy size={15} strokeWidth={1.8} aria-hidden="true" />
+              )}
+              <span>{promptCopied ? '已复制提示词' : '复制 Agent 提示词'}</span>
+            </button>
+          </div>
+        )}
       </div>
       <DeskScene enabled={enabledPackIds} onSelect={(id, source) => onSelectPack?.(id, undefined, source)} completed={done} />
     </section>}

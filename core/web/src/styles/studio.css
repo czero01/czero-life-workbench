@@ -68,10 +68,26 @@ button svg { flex-shrink: 0; }
 }
 .rays { width:.68em; margin-left:.12em; vertical-align:.36em; color:var(--orange); transform-origin:bottom left; animation:rays .62s .21s var(--cz-ease, ease-out) backwards; }
 .hero-copy p { color:#70706b; font-size:16px; margin:0 0 24px; line-height:1.55; text-wrap:pretty; }
+.hero-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .ask-button {
   gap:10px; background:#232322; border-radius:13px; color:#fff; font-size:14px; font-weight:550;
   padding:0 13px 0 18px; height:43px; box-shadow:0 2px 2px #211b1515,0 5px 10px -4px #211b1524,inset 0 1px #ffffff30;
   transition: transform var(--spring),background .2s,box-shadow .2s; white-space:nowrap;
+}
+.hero-copy-prompt-btn {
+  display:inline-flex; align-items:center; gap:7px; height:43px; padding:0 15px; border-radius:13px;
+  background:#fff; border:1px solid #e6e2dc; color:#3b3833; font-size:13.5px; font-weight:550;
+  box-shadow:0 1px 2px #211b150a, 0 4px 10px -6px #211b1514;
+  transition: transform var(--spring), background .2s, border-color .2s, color .2s, box-shadow .2s;
+  white-space:nowrap; cursor:pointer;
+}
+.hero-copy-prompt-btn:hover {
+  transform:translateY(-1px); background:#faf7f3; border-color:#d8cfc4; color:#191918;
+  box-shadow:0 6px 14px -8px #211b1526;
+}
+.hero-copy-prompt-btn:active { transform: scale(.98); }
+.hero-copy-prompt-btn.is-copied {
+  background:#edf8f0; border-color:#9ed4ae; color:#1e6e39;
 }
 .ask-button > svg { color:#ff8653; transition: transform var(--spring); }
 .ask-button:hover { transform:translateY(-2px); background:#101010; box-shadow:0 8px 16px -6px #211b1540; }

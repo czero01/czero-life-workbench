@@ -847,7 +847,7 @@ afterEach(() => {
 });
 
 describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
-  it('auto-detects local agents inside DeskScene Quick-Start banner and opens the 3-step studio without hijacking initial render', async () => {
+  it('moves onboarding actions into Settings and opens the 3-step studio without hijacking initial render', async () => {
     const snap = await buildOnboardingSnapshot();
     const agentsStatus = createMockAgentsStatus();
     const net = installOnboardingMockNetwork(
@@ -860,20 +860,19 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
 
     render(<App />);
 
-    // Initial render does NOT hijack with a modal
+    // Initial render does NOT hijack with a modal or show the removed desk banner
     await screen.findByRole('heading', { name: /小林/ });
     expect(screen.queryByRole('dialog', { name: 'AI 零门槛开箱引导' })).toBeNull();
+    expect(screen.queryByRole('region', { name: '新手快速上手清单' })).toBeNull();
+    expect(document.querySelector('[aria-label="本地 AI 智能体一键开箱引导"]')).toBeNull();
 
-    // Auto-detected local agents surface directly inside the DeskScene banner
-    const agentStrip = await screen.findByRole('generic', { name: '本地 AI 智能体一键开箱引导' }).catch(() =>
-      document.querySelector('[aria-label="本地 AI 智能体一键开箱引导"]') as HTMLElement
-    );
-    expect(agentStrip).toBeTruthy();
-    expect(await within(agentStrip).findByText('Codex')).toBeTruthy();
-    expect(within(agentStrip).getByText('Antigravity')).toBeTruthy();
+    // Navigate to Settings cabin where the onboarding actions now live
+    fireEvent.click(screen.getByRole('tab', { name: '设置' }));
+    expect(await screen.findByRole('button', { name: /AI 对话接入知识库/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /现场定制爱好模块/ })).toBeTruthy();
 
-    // Clicking the CTA launches ZeroBarrierOnboardingModal
-    fireEvent.click(within(agentStrip).getByRole('button', { name: /一键关联并开启 AI 零门槛编排/ }));
+    // Clicking "管理 Agent 关联" launches ZeroBarrierOnboardingModal
+    fireEvent.click(screen.getByRole('button', { name: /管理 Agent 关联/ }));
     const modal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
 
     // Selecting a different assistant switches the single, optional model picker without linking.
@@ -1255,8 +1254,16 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
       />
     );
 
-    const openGuideBtn = await screen.findByRole('button', { name: /打开 AI 零门槛开箱引导/ });
-    fireEvent.click(openGuideBtn);
+    const kbGuideBtn = await screen.findByRole('button', { name: /AI 对话接入知识库/ });
+    fireEvent.click(kbGuideBtn);
+    expect(onOpenOnboarding).toHaveBeenCalledWith(2);
+
+    const hobbyGuideBtn = screen.getByRole('button', { name: /现场定制爱好模块/ });
+    fireEvent.click(hobbyGuideBtn);
+    expect(onOpenOnboarding).toHaveBeenCalledWith(3);
+
+    const manageAgentBtn = screen.getByRole('button', { name: /管理 Agent 关联/ });
+    fireEvent.click(manageAgentBtn);
     expect(onOpenOnboarding).toHaveBeenCalledWith(1);
 
     const agentPanel = screen.getByRole('region', { name: '本机 AI 引擎' });

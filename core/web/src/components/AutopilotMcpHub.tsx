@@ -6,7 +6,7 @@ import {
 import { PackMark } from './PackMark.js';
 import { FeishuSyncPanel } from './FeishuSyncPanel.js';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
-import { Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, User } from 'lucide-react';
+import { ArrowRight, Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, User } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   copyTextToClipboard,
@@ -518,14 +518,31 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
 
         <div className="cz-cabin-head-actions">
           {onOpenZeroBarrierOnboarding && (
-            <button
-              type="button"
-              className="cz-btn is-primary"
-              onClick={() => onOpenZeroBarrierOnboarding(1)}
-            >
-              <Sparkles size={15} aria-hidden="true" />
-              <span>打开 AI 零门槛开箱引导</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className="cz-btn is-primary"
+                onClick={() => onOpenZeroBarrierOnboarding(2)}
+              >
+                <Sparkles size={15} aria-hidden="true" />
+                <span>AI 对话接入知识库</span>
+                <ArrowRight size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="cz-btn"
+                onClick={() => onOpenZeroBarrierOnboarding(3)}
+              >
+                <span>现场定制爱好模块</span>
+              </button>
+              <button
+                type="button"
+                className="cz-btn"
+                onClick={() => onOpenZeroBarrierOnboarding(1)}
+              >
+                <span>管理 Agent 关联</span>
+              </button>
+            </>
           )}
           <button
             type="button"

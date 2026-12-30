@@ -9,7 +9,6 @@ import { BentoGrid } from './components/BentoGrid.js';
 import { cabinOrigin, transitionCabin, type CabinOrigin } from './components/cabinMotion.js';
 import { ConnectorsHub } from './components/ConnectorsHub.js';
 import { DeepCabinDrawer } from './components/DeepCabinDrawer.js';
-import { BeginnerQuickStartStrip } from './components/DeskScene.js';
 import { FirstRunTourModal } from './components/FirstRunTourModal.js';
 import { HobbyOnboardingModal } from './components/HobbyOnboardingModal.js';
 import { JarvisChatDrawer } from './components/JarvisChatDrawer.js';
@@ -485,43 +484,6 @@ export const App: React.FC = () => {
     [briefingBusy, refresh, showShellToast]
   );
 
-  const handleFocusCardInput = useCallback(
-    (packId: string, cardId: string) => {
-      if (snapshot && !snapshot.layout.enabledPacks.includes(packId)) {
-        setPackManager({ targetId: packId });
-        showShellToast('该板块当前未开启，可在「板块管理」中重新开启');
-        return;
-      }
-      const selector = `[data-card-key="${packId}:${cardId}"] .cz-mold-quickinput`;
-      const input = document.querySelector<HTMLInputElement>(selector);
-      if (input) {
-        input.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        input.focus();
-        return;
-      }
-      openCabin(packId, cardId);
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedCabin, snapshot, showShellToast]
-  );
-
-  const handleDismissQuickStart = useCallback(
-    async (payload: { completed: boolean; completedSteps: string[] }) => {
-      const currentOnboarding = snapshot?.profile.onboarding;
-      await updateLayout({
-        profilePatch: {
-          onboarding: {
-            ...(currentOnboarding ?? {}),
-            completed: payload.completed,
-            completedSteps: payload.completedSteps,
-            dismissedAt: new Date().toISOString()
-          }
-        }
-      });
-    },
-    [snapshot?.profile.onboarding, updateLayout]
-  );
-
   const handleTriggerWeeklyReview = useCallback(
     async (opts?: { syncActivityToday?: boolean; syncOnly?: boolean }): Promise<string> => {
       if (reviewBusy) return '正在汇总复盘，请稍候…';
@@ -852,6 +814,7 @@ export const App: React.FC = () => {
           onOpenPackManager={() => setPackManager({})}
           onOpenProfileAppearance={() => setProfileModalOpen(true)}
           onOpenCleanStart={() => setResetModalOpen(true)}
+          onNotify={showShellToast}
         />
 
         <div className="cz-desk-canvas">
@@ -863,33 +826,22 @@ export const App: React.FC = () => {
 
           {/* Cabin 1: Bento Desk */}
           {activeCabin === 'desk' && (
-            <>
-              <BeginnerQuickStartStrip
-                profile={snapshot.profile}
-                packs={snapshot.packs}
-                configuredConnectorsCount={connectorsConfiguredCount ?? 0}
-                onFocusCardInput={handleFocusCardInput}
-                onOpenConnectors={() => handleOpenConnectors()}
-                onOpenZeroBarrierOnboarding={openZeroBarrierOnboarding}
-                onDismiss={handleDismissQuickStart}
-              />
-              <BentoGrid
-                onAskJarvis={mobile ? () => setChatOpen(true) : undefined}
-                attachedCount={attachedSnippets.length}
-                layout={snapshot.layout}
-                packs={snapshot.packs}
-                synergyHints={snapshot.crossPackSynergyHints}
-                onSelectPack={openCabin}
-                onToggleItem={(packId, cardId, itemId, nextChecked) =>
-                  toggleChecklistItem(packId, cardId, itemId, nextChecked)
-                }
-                onMutateCard={upsertCardData}
-                actionContext={moldActionContext}
-                onUpdateLayout={updateLayout}
-                onOpenPackManager={() => setPackManager({})}
-                onOpenHobbyStudio={() => setHobbyModalOpen(true)}
-              />
-            </>
+            <BentoGrid
+              onAskJarvis={mobile ? () => setChatOpen(true) : undefined}
+              attachedCount={attachedSnippets.length}
+              layout={snapshot.layout}
+              packs={snapshot.packs}
+              synergyHints={snapshot.crossPackSynergyHints}
+              onSelectPack={openCabin}
+              onToggleItem={(packId, cardId, itemId, nextChecked) =>
+                toggleChecklistItem(packId, cardId, itemId, nextChecked)
+              }
+              onMutateCard={upsertCardData}
+              actionContext={moldActionContext}
+              onUpdateLayout={updateLayout}
+              onOpenPackManager={() => setPackManager({})}
+              onOpenHobbyStudio={() => setHobbyModalOpen(true)}
+            />
           )}
 
           {/* Cabin 2: Connectors Hub */}
