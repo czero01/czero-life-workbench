@@ -74,6 +74,25 @@ function FeishuExample({ src, alt, title, hint, variant }: {
   );
 }
 
+function OperationHelp({ question, title, image, alt, hint }: {
+  question: string;
+  title: string;
+  image: string;
+  alt: string;
+  hint: string;
+}) {
+  return (
+    <details className="fs-help fs-operation-help">
+      <summary>
+        <CircleHelp size={15} aria-hidden />
+        {question}
+        <ChevronDown size={14} aria-hidden />
+      </summary>
+      <FeishuExample variant="operation" title={title} src={`/feishu-guide/${image}.jpg`} alt={alt} hint={hint} />
+    </details>
+  );
+}
+
 const publishExamples = [
   {
     image: 'version',
@@ -115,13 +134,19 @@ const publishExamples = [
   },
   {
     image: 'status',
-    title: '确认发布结果',
-    hint: '图中仍是「待上线」。请核对应用名和版本，等「开发者小助手」通知该应用已发布成功，或在开放平台确认已上线，再点下方「已发布，继续」。',
+    title: '等待上线',
+    hint: '图中仍是「待上线」。请等「开发者小助手」发来发布成功的消息，再到飞书开放平台核对应用状态。',
     alt: '审核详情的版本号旁仍显示待上线，尚未确认发布成功'
+  },
+  {
+    image: 'published',
+    title: '确认发布成功',
+    hint: '核对应用名称。看到顶部绿色的「已启用」和「当前修改均已发布」后，确认下方列表里有本机的回调地址，再回到工作台点「已发布，继续」。',
+    alt: '飞书安全设置顶部显示已启用和当前修改均已发布，重定向 URL 列表中已有一条地址'
   }
 ];
 
-function PublishGuide() {
+function PublishGuide({ securityUrl }: { securityUrl: string }) {
   const [index, setIndex] = useState(0);
   const current = publishExamples[index];
   return (
@@ -141,6 +166,7 @@ function PublishGuide() {
             ))}
           </select>
           <span>{index + 1} / {publishExamples.length}</span>
+          {current.image === 'published' && <Link href={securityUrl}>去核对</Link>}
           <button type="button" aria-label="上一张" disabled={!index} onClick={() => setIndex(index - 1)}>
             <ArrowLeft size={16} aria-hidden />
           </button>
@@ -429,12 +455,18 @@ export function FeishuSetup({
                 1. 添加重定向 URL <Link href={`${appUrl}/safe`}>安全设置</Link>
               </h5>
               <p>
-                在「开发配置 → 安全设置」找到「重定向
-                URL」，添加并保存下面的完整地址。飞书授权后会通过它回到这台电脑。
+                复制下方回调地址，打开「安全设置」，粘贴到「重定向 URL」输入框，点击「添加」。飞书授权后会通过这个地址回到工作台。
               </p>
               <div className="fs-samples">
                 <CopyRow label="回调地址" value={callbackForBrowser(status.redirectUri)} />
               </div>
+              <OperationHelp
+                question="回调地址填在哪里？"
+                title="添加重定向 URL"
+                image="published"
+                alt="安全设置的重定向 URL 输入框右侧有蓝色添加按钮，下方是已添加的地址列表"
+                hint="看图中「添加」左边的输入框。添加后，在下方列表核对完整地址，已有相同地址就不用重复添加。图中应用已发布，首次配置时还看不到顶部的绿色提示。"
+              />
             </section>
             <section>
               <h5>
@@ -444,20 +476,13 @@ export function FeishuSetup({
                 点击「开通权限」，选择<strong>「用户身份权限」</strong>，逐个复制下面的权限名到飞书搜索框。
                 云空间读写权限可管理你有权访问的所有云文件。
               </p>
-              <details className="fs-help fs-permission-entry">
-                <summary>
-                  <CircleHelp size={15} aria-hidden />
-                  在哪里点「开通权限」？
-                  <ChevronDown size={14} aria-hidden />
-                </summary>
-                <FeishuExample
-                  variant="operation"
-                  title="开通权限入口"
-                  src="/feishu-guide/permissions.jpg"
-                  alt="左侧选择权限管理，点击批量处理左侧的蓝色开通权限按钮"
-                  hint="在左侧「开发配置」下点「权限管理」。找到权限列表上方的「批量处理」，它左边的蓝色按钮就是「开通权限」。"
-                />
-              </details>
+              <OperationHelp
+                question="在哪里点「开通权限」？"
+                title="开通权限入口"
+                image="permissions"
+                alt="左侧选择权限管理，点击批量处理左侧的蓝色开通权限按钮"
+                hint="在左侧「开发配置」下点「权限管理」。找到权限列表上方的「批量处理」，它左边的蓝色按钮就是「开通权限」。"
+              />
               <div className="fs-search-grid">
                 {status.requiredScopes.map((scope) => {
                   const example = searchExamples[scope];
@@ -487,7 +512,7 @@ export function FeishuSetup({
                 </span>
               </h5>
               <p>提交申请后，普通成员只需等待发布通知。第 5、6 张图供管理员审核时参考。</p>
-              <PublishGuide />
+              <PublishGuide securityUrl={`${appUrl}/safe`} />
             </section>
             <div className="fs-footer">
               {back}

@@ -800,7 +800,7 @@
   .fs-example-caption { padding-inline: 10px; font-size: 12px; }
 }
 
-.fs-permission-entry .fs-example { max-width: 640px; margin-top: 8px; }
+.fs-operation-help .fs-example { max-width: 640px; margin-top: 8px; }
 .fs-operation-example { background: var(--cz-bg-surface); }
 .fs-operation-example img { aspect-ratio: 2.45; object-fit: contain; background: white; border-radius: 0; }
 .fs-operation-example .fs-example-scroll img { min-width: min(620px, 160vw); }
@@ -856,6 +856,7 @@
 }
 .fs-publish-view { display: flex; flex-direction: column-reverse; justify-content: start; gap: 8px; min-width: 0; }
 .fs-publish-controls { display: flex; align-items: center; gap: 6px; }
+.fs-publish-controls .fs-link { flex: none; font-size: 13px; margin-inline: 3px; }
 .fs-publish-controls span {
   margin-right: auto;
   font-size: 13px;
@@ -867,10 +868,16 @@
 .fs-publish-controls select { display: none; }
 @container publish (max-width: 575px) {
   .fs-publish-list, .fs-publish-controls span { display: none; }
-  .fs-publish-view { grid-column: 1 / -1; flex-direction: column; }
+  .fs-publish-view {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .fs-publish-controls { display: contents; }
+  .fs-publish-controls .fs-link { grid-column: 1 / -1; order: 1; justify-self: end; padding: 6px; }
+  .fs-publish-view > [aria-live] { grid-column: 1 / -1; min-width: 0; }
   .fs-publish-controls select {
     display: block;
-    flex: 1;
     min-width: 0;
     height: 38px;
     padding: 0 6px;

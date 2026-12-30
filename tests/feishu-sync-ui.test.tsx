@@ -193,6 +193,10 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '复制回调地址' }));
     expect(copy).toHaveBeenLastCalledWith(`${location.origin}/api/sync/feishu/oauth/callback`);
+    fireEvent.click(screen.getByText('回调地址填在哪里？'));
+    expect(screen.getByRole('img', { name: /重定向 URL 输入框右侧/ })).toHaveAttribute(
+      'src', '/feishu-guide/published.jpg'
+    );
     fireEvent.click(screen.getByRole('button', { name: '复制自动续期' }));
     expect(copy).toHaveBeenLastCalledWith('offline_access');
     expect(screen.getByText('drive:drive')).toBeInTheDocument();
@@ -216,8 +220,16 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
       expect(guide.querySelector('button img')).toHaveAttribute('src', `/feishu-guide/${image}.jpg`);
       if (image !== 'status') fireEvent.click(next);
     }
-    expect(next).toBeDisabled();
     expect(guide.querySelector('figcaption')).toHaveTextContent('仍是「待上线」');
+    fireEvent.click(next);
+    expect(next).toBeDisabled();
+    expect(guide.querySelector('button img')).toHaveAttribute('src', '/feishu-guide/published.jpg');
+    expect(guide.querySelector('figcaption')).toHaveTextContent('「已启用」和「当前修改均已发布」');
+    expect(screen.getByRole('link', { name: '去核对' })).toHaveAttribute(
+      'href', 'https://open.feishu.cn/app/cli_demo_app_001/safe'
+    );
+    fireEvent.click(previous);
+    expect(screen.queryByRole('link', { name: '去核对' })).toBeNull();
     fireEvent.click(previous);
     expect(guide.querySelector('figcaption')).toHaveTextContent('请管理员核对');
     fireEvent.click(screen.getByRole('button', { name: /查看审批消息/ }));
