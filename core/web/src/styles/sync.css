@@ -433,11 +433,10 @@
 
 /* Desktop Sidebar Integration */
 .work-rail .cz-topbar-sync-badge {
-  grid-column: 1 / -1;
-  width: 100%;
-  justify-content: flex-start;
-  padding: 0 12px;
-  height: 36px;
+  grid-column: 2;
+  gap: 5px;
+  padding: 0 7px;
+  font-size: 11px;
 }
 
 .work-rail[data-collapsed='true'] .cz-topbar-sync-badge {

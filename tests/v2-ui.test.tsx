@@ -1035,6 +1035,31 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(screen.queryByText(ethernet)).toBeNull();
   });
 
+  it('keeps width and appearance shortcuts available without checklists and remembers the desktop width', async () => {
+    const snapshot = await buildMockSnapshot();
+    snapshot.packs[0].cards = [];
+    const state = createDefaultMockState(snapshot, await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    const view = render(<App />);
+    const shortcuts = within(await screen.findByRole('group', { name: '快捷操作' }));
+    expect(screen.queryByRole('meter')).toBeNull();
+    expect(shortcuts.getByRole('button', { name: '标准', pressed: true })).toBeTruthy();
+    fireEvent.click(shortcuts.getByRole('button', { name: '宽屏' }));
+    expect(shortcuts.getByRole('button', { name: '宽屏', pressed: true })).toBeTruthy();
+    fireEvent.click(shortcuts.getByRole('button', { name: '主题外观' }));
+    expect(screen.getByRole('dialog', { name: '个人资料与主题外观' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '关闭个人资料与主题外观' }));
+    expect(shortcuts.getByRole('button', { name: '手机扫码看' })).toBeTruthy();
+    view.unmount();
+    render(<App />);
+    expect(await screen.findByRole('button', { name: '宽屏', pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '收起侧边栏' }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到标准宽度' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开侧边栏' }));
+    expect(screen.getByRole('button', { name: '标准', pressed: true })).toBeTruthy();
+    expect(state.calls.every(call => call.method === 'GET')).toBe(true);
+  });
+
   it('keeps desktop shortcuts usable when folded and opens a specific checklist over the current cabin', async () => {
     const snapshot = await buildMockSnapshot();
     const cards = snapshot.packs[0].cards;
@@ -1188,6 +1213,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     try {
       render(<App />);
       const toggle = await screen.findByRole('button', { name: '展开侧边栏' });
+      expect(screen.queryByRole('group', { name: '页面宽度' })).toBeNull();
       fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
       fireEvent.keyDown(toggle, { key: 'Escape' });

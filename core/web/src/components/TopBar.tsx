@@ -25,6 +25,7 @@ import { WorkbenchSidebar } from './WorkbenchSidebar.js';
 export interface TopBarProps {
   profile: Profile;
   mobile?: boolean;
+  defaultWide?: boolean;
   isDemoFallback: boolean;
   liveConnected: boolean;
   packs?: ResolvedPack[];
@@ -60,7 +61,7 @@ const tabs = [
 ] as const;
 
 export const TopBar: React.FC<TopBarProps> = ({
-  profile, mobile = false, isDemoFallback, liveConnected, packs = [], plugins = [], enabledPackIds = [],
+  profile, mobile = false, defaultWide, isDemoFallback, liveConnected, packs = [], plugins = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
   feishuSyncSummary, onOpenFeishuSync,
   onChangeCabin, onSelectPack, onSelectPlugin, onOpenHobbyStudio, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
@@ -268,13 +269,17 @@ export const TopBar: React.FC<TopBarProps> = ({
     </nav>
   );
   const status = liveConnected ? '本地在线' : '重新连接中';
+  const phone = (
+    <button type="button" className="tool-icon" aria-label="手机扫码看" title="手机扫码看"
+      data-hint="手机扫码看" onClick={onOpenLanQr}>
+      {mobile ? <QrCode size={19} /> : <Smartphone size={18} strokeWidth={1.8} />}
+    </button>
+  );
   const tools = (
     <div className="bar-tools">
       {mobile && activeCabin === 'desk' && <span className="local-status" data-online={liveConnected}>{status}</span>}
       {activeCabin !== 'desk' && chat}
-      <button type="button" className="tool-icon" aria-label="手机扫码看" data-hint="手机扫码看" onClick={onOpenLanQr}>
-        {mobile ? <QrCode size={19} /> : <Smartphone size={19} strokeWidth={1.8} />}
-      </button>
+      {mobile && phone}
       {onOpenFeishuSync && (
         <FeishuSyncMiniBadge
           summary={feishuSyncSummary ?? null}
@@ -336,6 +341,16 @@ export const TopBar: React.FC<TopBarProps> = ({
       </header>
     ) : (
       <WorkbenchSidebar brand={brand} tools={tools} packs={enabledPacks}
+        defaultWide={defaultWide}
+        shortcuts={<>
+          {onOpenProfileAppearance && (
+            <button type="button" className="tool-icon" aria-label="主题外观" title="主题外观"
+              data-hint="主题外观" onClick={onOpenProfileAppearance}>
+              <Palette size={18} strokeWidth={1.8} />
+            </button>
+          )}
+          {phone}
+        </>}
         extraPackPlugins={extraPackPlugins}
         onSelectPack={onSelectPack}
         onSelectPlugin={onSelectPlugin}

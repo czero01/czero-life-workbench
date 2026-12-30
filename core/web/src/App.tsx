@@ -753,6 +753,7 @@ export const App: React.FC = () => {
           ? { '--cabin-gutter': selectedCabin.origin.gutter + 'px' } as React.CSSProperties
           : undefined}>
         <TopBar
+          defaultWide={Boolean(pluginToolsId || (selectedPackPlugin?.workspaceSrc && selectedPackPlugin.effectiveWorkspace?.kind !== 'molds'))}
           profile={snapshot.profile}
           isDemoFallback={snapshot.isDemoFallback}
           liveConnected={liveConnected}

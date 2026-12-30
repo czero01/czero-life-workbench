@@ -848,7 +848,7 @@ html:has(.cabin-overlay) { overflow: hidden; }
     -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--rail-gap));
   }
   .cz-backdrop.cabin-overlay > .cz-drawer.cz-cabin-drawer {
-    width: min(100%, 1224px);
+    width: var(--page-width);
     animation: cabin-expand 380ms cubic-bezier(.2,.8,.22,1);
   }
   .cabin-content { scrollbar-gutter: stable; }

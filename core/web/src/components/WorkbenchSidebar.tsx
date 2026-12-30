@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check, ChevronDown, Layers3, PanelLeftClose, PanelLeftOpen, Puzzle, SlidersHorizontal, Waves
+  Check, ChevronDown, FoldHorizontal, Layers3, PanelLeftClose, PanelLeftOpen, Puzzle, SlidersHorizontal, UnfoldHorizontal
 } from 'lucide-react';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { ResolvedPlugin } from '../../../schema/plugin.js';
@@ -12,6 +12,8 @@ interface SidebarProps {
   brand: React.ReactNode;
   children: React.ReactNode;
   tools: React.ReactNode;
+  shortcuts?: React.ReactNode;
+  defaultWide?: boolean;
   packs: ResolvedPack[];
   extraPackPlugins?: ResolvedPlugin[];
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
@@ -21,6 +23,7 @@ interface SidebarProps {
 
 const maxPins = 3;
 const pinsKey = 'czero.sidebar.checklists';
+const widthKey = 'czero.sidebar.wide';
 const collapsedKey = 'czero.sidebar.collapsed';
 
 // Store only display preferences. Checklist content and counts always come from the live snapshot.
@@ -92,18 +95,30 @@ function CompletionRing({
   );
 }
 
-function CompletionTide({ done, total }: { done: number; total: number }) {
-  const percent = Math.round(done / total * 100);
+function PageWidth({ collapsed, defaultWide }: { collapsed: boolean; defaultWide: boolean }) {
+  const [preference, setPreference] = useState(() => readPreference(widthKey));
+  const wide = typeof preference === 'boolean' ? preference : defaultWide;
+
+  function select(next: boolean) {
+    setPreference(next);
+    savePreference(widthKey, next);
+  }
+
+  const label = wide ? '切换到标准宽度' : '切换到宽屏';
   return (
-    <div className="rail-tide" role="meter" tabIndex={0} aria-label="侧栏清单完成率"
-      aria-valuenow={percent} aria-valuetext={`已完成 ${done} 项，共 ${total} 项`}
-      data-hint="清单完成率" data-detail={`${done}/${total} · ${percent}%`}>
-      <div className="rail-water" aria-hidden="true" style={{ '--level': percent / 100 } as React.CSSProperties}>
-        <svg width="600" height="16" viewBox="0 0 600 16" preserveAspectRatio="none">
-          <path d="M0 8 Q75 -2 150 8 T300 8 T450 8 T600 8 V16 H0Z" />
-        </svg>
-      </div>
-      <Waves size={17} /><span>清单完成率</span><strong key={percent}>{percent}%</strong>
+    <div className="rail-width" role="group" aria-label="页面宽度" data-wide={wide}>
+      {collapsed ? (
+        <button type="button" aria-label={label} data-hint={label} onClick={() => select(!wide)}>
+          {wide ? <FoldHorizontal size={18} /> : <UnfoldHorizontal size={18} />}
+        </button>
+      ) : <>
+        <button type="button" aria-pressed={!wide} title="标准宽度，保留两侧留白" onClick={() => select(false)}>
+          <FoldHorizontal size={15} />标准
+        </button>
+        <button type="button" aria-pressed={wide} title="宽屏，利用两侧空间" onClick={() => select(true)}>
+          <UnfoldHorizontal size={15} />宽屏
+        </button>
+      </>}
     </div>
   );
 }
@@ -112,6 +127,8 @@ export function WorkbenchSidebar({
   brand,
   children,
   tools,
+  shortcuts,
+  defaultWide = false,
   packs,
   extraPackPlugins = [],
   onSelectPack,
@@ -138,6 +155,7 @@ export function WorkbenchSidebar({
   const visible = chosen.length ? chosen : lists.slice(0, maxPins);
   const done = visible.reduce((sum, list) => sum + list.done, 0);
   const total = visible.reduce((sum, list) => sum + list.total, 0);
+  const percent = total ? Math.round(done / total * 100) : 0;
 
   useEffect(() => {
     setOverlay(false);
@@ -215,7 +233,10 @@ export function WorkbenchSidebar({
         {lists.length > 0 && (
           <section className="rail-progress" aria-label="清单进度">
             <div className="rail-label" inert={collapsed} aria-hidden={collapsed}>
-              {choosing ? `选择清单 · ${visible.length}/${maxPins}` : '清单进度'}
+              {choosing ? `选择清单 · ${visible.length}/${maxPins}` : (
+                <span>清单进度<span className="rail-percent" role="meter" aria-label="侧栏清单完成率"
+                  aria-valuenow={percent} aria-valuetext={`已完成 ${done} 项，共 ${total} 项`}>{percent}%</span></span>
+              )}
               {lists.length > 1 && <button type="button" ref={picker}
                 className={`rail-filter-btn${choosing ? ' is-active' : ''}`}
                 aria-expanded={choosing}
@@ -306,7 +327,10 @@ export function WorkbenchSidebar({
         </div>}
       </div>
       {tools}
-      {total > 0 && <CompletionTide done={done} total={total} />}
+      <div className="rail-shortcuts" role="group" aria-label="快捷操作">
+        {!narrow && <PageWidth collapsed={collapsed} defaultWide={defaultWide} />}
+        {shortcuts}
+      </div>
       {collapsed && hint && <div className="rail-hint" role="tooltip" style={{ top: hint.y }}>
         <span>{hint.label}</span>{hint.detail && <small>{hint.detail}</small>}
       </div>}
