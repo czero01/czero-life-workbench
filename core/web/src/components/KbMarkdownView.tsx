@@ -495,8 +495,8 @@ function renderInlineMarkdown(
       const tagName = match[19];
       const hashPos = full.indexOf('#');
       const leading = full.slice(0, hashPos);
-      // Avoid coloring pure hex color literals like #ff5c29 or #ffffff
-      if (/^[0-9a-fA-F]{3,8}$/.test(tagName)) {
+      // Avoid turning hex colors (#ff5c29) or pure numbers/references (#23, #1) into tag pills
+      if (/^[0-9a-fA-F]{3,8}$/.test(tagName) || !/[A-Za-z\u4e00-\u9fff]/.test(tagName)) {
         nodes.push(full);
       } else {
         if (leading) nodes.push(leading);
@@ -937,14 +937,14 @@ export const AgentDialogueView: React.FC<AgentDialogueViewProps> = ({
   return (
     <div className="cz-kb-dialogue-root" aria-label="AI 会话问答记录">
       {(dialogue.preamble || dialogue.omittedNoiseCount > 0) && (
-        <div className="cz-kb-dialogue-meta-banner">
+        <div className="cz-kb-dialogue-caption">
           {dialogue.preamble && (
             <div className="cz-kb-dialogue-preamble">
               <KbMarkdownView content={dialogue.preamble} compact onClickWikiLink={onClickWikiLink} />
             </div>
           )}
           {dialogue.omittedNoiseCount > 0 && (
-            <span className="cz-kb-dialogue-noise-pill">
+            <span className="cz-kb-dialogue-noise-note">
               已自动过滤 {dialogue.omittedNoiseCount} 段系统协议噪声
             </span>
           )}
@@ -965,10 +965,9 @@ export const AgentDialogueView: React.FC<AgentDialogueViewProps> = ({
             >
               <header className="cz-kb-turn-head">
                 <span className={`cz-kb-turn-avatar is-${turn.role}`} aria-hidden="true">
-                  {isUser ? <User size={14} /> : <Bot size={14} />}
+                  {isUser ? <User size={13} /> : <Bot size={13} />}
                 </span>
                 <strong className="cz-kb-turn-label">{turn.label}</strong>
-                <span className="cz-kb-turn-index cz-mono-num">#{idx + 1}</span>
               </header>
 
               <div className="cz-kb-turn-body">

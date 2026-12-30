@@ -1493,7 +1493,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
 
     const searchInput = await screen.findByLabelText('搜索本地知识库');
     fireEvent.change(searchInput, { target: { value: '报价单' } });
-    fireEvent.click(screen.getByRole('button', { name: '检索片段' }));
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
 
     await waitFor(() => {
       expect(screen.getByText('华南区客户 Q1 项目报价单确认邮件')).toBeTruthy();
@@ -1507,16 +1507,16 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(container.querySelectorAll('img[onerror]')).toHaveLength(0);
     expect((window as unknown as { __xssTriggered?: boolean }).__xssTriggered).toBeUndefined();
 
-    // Open slide-over Document Detail Reader
-    fireEvent.click(screen.getByRole('button', { name: '阅读原文' }));
+    // Open slide-over Document Detail Reader by clicking the document title directly
+    fireEvent.click(screen.getByRole('button', { name: '华南区客户 Q1 项目报价单确认邮件' }));
     const reader = await screen.findByRole('dialog', { name: '知识库原文溯源阅读器' });
     await waitFor(() => {
       expect(within(reader).getByText(/总价 12\.8 万元，交付周期 4 周/)).toBeTruthy();
     });
     fireEvent.click(within(reader).getByRole('button', { name: '关闭' }));
 
-    // Click "带入对话深问" -> opens Jarvis Chat Drawer with removable context chip!
-    fireEvent.click(screen.getByRole('button', { name: /带入对话深问/ }));
+    // Click "带入对话" -> opens Jarvis Chat Drawer with removable context chip!
+    fireEvent.click(screen.getByRole('button', { name: '带入对话' }));
     const chatDialog = await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' });
     const chipsBar = within(chatDialog).getByLabelText('已附加的知识库上下文片段');
     expect(within(chipsBar).getByText('华南区客户 Q1 项目报价单确认邮件')).toBeTruthy();

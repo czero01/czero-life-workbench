@@ -1,4 +1,9 @@
-import { BookOpen, Bot, Layers3 } from 'lucide-react';
+import {
+  MoreHorizontal,
+  RefreshCw,
+  SlidersHorizontal,
+  Plug
+} from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchKbStats,
@@ -41,24 +46,18 @@ export interface KnowledgeExplorerProps {
 type DatePreset = 'all' | '7d' | '30d' | '90d';
 type KbScope = 'core' | 'agent-logs' | 'all';
 
+const DATE_PRESET_LABELS: Record<DatePreset, string> = {
+  all: '全部时间',
+  '7d': '最近 7 天',
+  '30d': '最近 30 天',
+  '90d': '最近 90 天'
+};
+
 function computeDateFrom(preset: DatePreset): string | undefined {
   if (preset === 'all') return undefined;
   const days = preset === '7d' ? 7 : preset === '30d' ? 30 : 90;
   const d = new Date(Date.now() - days * 86_400_000);
   return d.toISOString().slice(0, 10);
-}
-
-function getSourceFormatLabel(connectorId: string, sourceType: string): string {
-  if (connectorId === 'agent-logs') return 'AI 会话';
-  const lower = sourceType.toLowerCase();
-  if (lower === 'markdown' || lower === 'md' || lower === 'obsidian') return 'Markdown / Obsidian';
-  if (lower === 'email') return '邮件';
-  if (lower === 'rss' || lower === 'feed') return '资讯 RSS';
-  if (lower === 'pdf') return 'PDF 文档';
-  if (lower === 'docx' || lower === 'doc') return 'Word 文档';
-  if (lower === 'chat') return '对话记录';
-  if (lower === 'bill' || lower === 'calendar') return '账单日程';
-  return sourceType;
 }
 
 export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
@@ -82,11 +81,12 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
   const [scopeOverride, setScopeOverride] = useState<KbScope | null>(null);
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
   const [authorFilter, setAuthorFilter] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
 
   const [hits, setHits] = useState<KbSearchHit[]>([]);
   const [recentDocs, setRecentDocs] = useState<StoredDocument[]>([]);
   const [totalMatches, setTotalMatches] = useState(0);
-  const [tookMs, setTookMs] = useState<number | null>(null);
   const [searching, setSearching] = useState(false);
   const [reindexing, setReindexing] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -94,6 +94,25 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const prevExternalConnectorRef = useRef<string | null | undefined>(externalConnectorId);
+  const toolsWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (!toolsWrapRef.current?.contains(e.target as Node)) {
+        setToolsOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setToolsOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [toolsOpen]);
 
   useEffect(() => {
     if (externalConnectorId === prevExternalConnectorRef.current) return;
@@ -138,6 +157,29 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
     }
     return Array.from(ids);
   }, [stats]);
+
+  // Only show connectors that actually contain documents (or are explicitly selected)
+  const visibleConnectorOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ id: string; label: string; count: number }> = [];
+    for (const [id, meta] of Object.entries(CONNECTOR_LABELS)) {
+      const count = countByConnector.get(id) ?? 0;
+      if (count > 0 || id === selectedConnector) {
+        seen.add(id);
+        list.push({ id, label: meta.label, count });
+      }
+    }
+    for (const entry of stats?.byConnector ?? []) {
+      if (!seen.has(entry.connectorId) && entry.documentCount > 0) {
+        list.push({
+          id: entry.connectorId,
+          label: getConnectorLabel(entry.connectorId).label,
+          count: entry.documentCount
+        });
+      }
+    }
+    return list;
+  }, [countByConnector, selectedConnector, stats]);
 
   const handleOpenConnectors = useCallback(
     (connectorId?: string) => {
@@ -232,7 +274,6 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
                 : res.hits;
           setHits(filteredHits);
           setTotalMatches(filteredHits.length < res.hits.length ? filteredHits.length : res.total);
-          setTookMs(res.tookMs);
         } else {
           const recent = await fetchRecentKbDocs({ connectorIds, limit: 24 });
           const filteredDocs =
@@ -246,7 +287,6 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
           setTotalMatches(
             filteredDocs.length < recent.documents.length ? filteredDocs.length : recent.total
           );
-          setTookMs(null);
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -298,14 +338,13 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
 
   const handleReindex = async () => {
     setReindexing(true);
+    setToolsOpen(false);
     setStatusBanner(null);
     setError(null);
     try {
       const res = await reindexKb();
       if (res.stats) setStats(res.stats);
-      setStatusBanner(
-        `已完成 FTS5 全量索引重建：扫描 ${res.scannedFiles} 份文档，索引 ${res.indexedDocuments} 篇 / ${res.indexedChunks} 个切片（耗时 ${res.tookMs} ms）。`
-      );
+      setStatusBanner(`已完成索引重建：更新 ${res.indexedDocuments} 篇文档。`);
       await executeQuery(
         activeQuery,
         selectedConnector,
@@ -328,7 +367,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
     setError(null);
     try {
       const res = await seedDemoSandbox({ enableJarvisPack: true });
-      setStatusBanner(`已载入 ${res.seededCount} 条演示知识库文档，试试搜索「报价单」或「小红书」！`);
+      setStatusBanner(`已载入 ${res.seededCount} 条演示知识库文档。`);
       await loadStats();
       await executeQuery(
         activeQuery,
@@ -367,7 +406,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
     onAskInChat({
       docId: doc.id,
       title: cleanTitle,
-      snippet: `文档《${cleanTitle}》（来源：${connMeta.label}${doc.author ? `，作者：${doc.author}` : ''}，标签：${doc.tags.join('、') || '无'}）`,
+      snippet: `文档《${cleanTitle}》（来源：${connMeta.label}${doc.author ? `，作者：${doc.author}` : ''}）`,
       sourceLabel: `${connMeta.label} · ${doc.sourceType}`,
       connectorId: doc.connectorId,
       occurredAt: doc.occurredAt,
@@ -378,74 +417,94 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
   const isSearchMode = Boolean(
     activeQuery.trim() || authorFilter.trim() || datePreset !== 'all'
   );
-  const connectorFilterEntries = Object.entries(CONNECTOR_LABELS);
-
-  // Derive quick search terms ONLY from tags actually present in the user's KB (never show demo terms on 0 docs)
-  const dynamicQuickTerms = useMemo(() => {
-    if (!stats || stats.totalDocuments === 0) return [];
-    const freq = new Map<string, number>();
-    for (const doc of recentDocs) {
-      for (const rawTag of doc.tags ?? []) {
-        const tag = rawTag.trim();
-        if (!tag) continue;
-        freq.set(tag, (freq.get(tag) ?? 0) + 1);
-      }
-    }
-    for (const hit of hits) {
-      for (const rawTag of hit.tags ?? []) {
-        const tag = rawTag.trim();
-        if (!tag) continue;
-        freq.set(tag, (freq.get(tag) ?? 0) + 1);
-      }
-    }
-    return Array.from(freq.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([tag]) => tag);
-  }, [stats, recentDocs, hits]);
+  const showConnectorFilterPill =
+    selectedConnector !== 'all' &&
+    !(selectedConnector === 'agent-logs' && externalConnectorId !== 'agent-logs');
+  const activeFilterCount =
+    (datePreset !== 'all' ? 1 : 0) +
+    (authorFilter.trim() ? 1 : 0) +
+    (showConnectorFilterPill ? 1 : 0);
 
   return (
     <main className="cz-main cz-v2-cabin" aria-label="本地知识库检索中心">
       <div className="cz-cabin-page-head">
         <div>
-          <h2 className="cz-cabin-page-title">本地知识库片段检索</h2>
-          <p className="cz-cabin-page-desc">搜索邮件、笔记和对话。选中一段内容，就能带给贾维斯继续提问。</p>
+          <h2 className="cz-cabin-page-title">本地知识库</h2>
+          <p className="cz-cabin-page-desc">
+            {totalDocCount > 0
+              ? `共 ${totalDocCount} 篇本地文档 · 更新于 ${formatRelativeTime(stats?.lastSyncedAt)}`
+              : '搜索邮件、笔记和对话，点开阅读或带入对话深问。'}
+          </p>
         </div>
 
         <div className="cz-cabin-head-actions">
-          <button
-            type="button"
-            className="cz-btn"
-            disabled={reindexing}
-            onClick={() => void handleReindex()}
-          >
-            {reindexing ? '重建索引中...' : '↻ 重建 FTS5 索引'}
-          </button>
+          <div ref={toolsWrapRef} className="cz-kb-popover-wrap">
+            <button
+              type="button"
+              className={`cz-kb-icon-btn${toolsOpen ? ' is-open' : ''}`}
+              aria-label="知识库工具与统计"
+              aria-expanded={toolsOpen}
+              aria-haspopup="menu"
+              title="知识库工具与统计"
+              onClick={() => setToolsOpen((prev) => !prev)}
+            >
+              <MoreHorizontal size={16} aria-hidden="true" />
+            </button>
+
+            {toolsOpen && (
+              <div className="cz-kb-popover-panel" role="menu" aria-label="知识库更多工具">
+                <div className="cz-kb-popover-actions">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cz-kb-popover-item"
+                    disabled={reindexing}
+                    onClick={() => void handleReindex()}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />
+                    <span>{reindexing ? '重建索引中...' : '重建本地索引'}</span>
+                  </button>
+                  {(onOpenConnectors || onGoToConnectors) && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="cz-kb-popover-item"
+                      onClick={() => {
+                        setToolsOpen(false);
+                        handleOpenConnectors();
+                      }}
+                    >
+                      <Plug size={14} aria-hidden="true" />
+                      <span>管理数据源</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="cz-kb-popover-divider" />
+
+                <dl className="cz-kb-popover-meta" aria-label="知识库统计指标">
+                  <div className="cz-kb-popover-meta-row">
+                    <dt>文档</dt>
+                    <dd className="cz-mono-num">{stats?.totalDocuments ?? 0} 篇</dd>
+                  </div>
+                  <div className="cz-kb-popover-meta-row">
+                    <dt>片段</dt>
+                    <dd className="cz-mono-num">{stats?.totalChunks ?? 0} 段</dd>
+                  </div>
+                  <div className="cz-kb-popover-meta-row">
+                    <dt>索引体积</dt>
+                    <dd className="cz-mono-num">{formatBytes(stats?.indexSizeBytes ?? 0)}</dd>
+                  </div>
+                  <div className="cz-kb-popover-meta-row">
+                    <dt>最近更新</dt>
+                    <dd>{formatRelativeTime(stats?.lastSyncedAt)}</dd>
+                  </div>
+                </dl>
+              </div>
+            )}
+          </div>
         </div>
       </div>
-
-      {/* KB Stats Bar */}
-      <section className="cz-health-bar" aria-label="知识库统计指标">
-        <div className="cz-health-stat">
-          <span className="cz-health-num cz-mono-num">{stats?.totalDocuments ?? 0}</span>
-          <span className="cz-health-label">文档</span>
-        </div>
-        <div className="cz-health-stat">
-          <span className="cz-health-num cz-mono-num">{stats?.totalChunks ?? 0}</span>
-          <span className="cz-health-label">片段</span>
-        </div>
-        <div className="cz-health-stat">
-          <span className="cz-health-num cz-mono-num">
-            {formatBytes(stats?.indexSizeBytes ?? 0)}
-          </span>
-          <span className="cz-health-label">索引大小</span>
-        </div>
-        <div className="cz-health-stat is-meta">
-          <span className="cz-health-time">
-            最近更新：{formatRelativeTime(stats?.lastSyncedAt)}
-          </span>
-        </div>
-      </section>
 
       {statusBanner && (
         <div className="cz-inline-toast is-ok" role="status">
@@ -467,8 +526,8 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
         </div>
       )}
 
-      {/* Live FTS5 Search Form */}
-      <form className="cz-kb-search-panel" onSubmit={handleSubmitSearch}>
+      {/* Minimal Search Bar + On-Demand Filters */}
+      <form className="cz-kb-search-panel is-minimal" onSubmit={handleSubmitSearch}>
         <div className="cz-kb-search-row">
           <div className="cz-search-wrap cz-kb-search-grow">
             <svg
@@ -491,7 +550,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
               type="search"
               className="cz-search-input"
               aria-label="搜索本地知识库"
-              placeholder="搜索关键词、客户或项目…"
+              placeholder="搜索关键词、笔记或对话…"
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
             />
@@ -509,104 +568,125 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            className={`cz-btn cz-kb-filter-toggle${filtersOpen || activeFilterCount > 0 ? ' is-filtered' : ''}`}
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((prev) => !prev)}
+          >
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>筛选</span>
+            {activeFilterCount > 0 && (
+              <span className="cz-kb-filter-dot cz-mono-num">{activeFilterCount}</span>
+            )}
+          </button>
+
           <button type="submit" className="cz-btn is-primary">
-            检索片段
+            搜索
           </button>
         </div>
 
-        {/* Dynamic Quick Terms (hidden on empty KB) + Author & Date Filters */}
-        <div className="cz-kb-subfilters">
-          {dynamicQuickTerms.length > 0 ? (
-            <div className="cz-kb-quick-terms">
-              <span className="cz-muted-text">常见标签</span>
-              {dynamicQuickTerms.map((term) => (
-                <button
-                  key={term}
-                  type="button"
-                  className="cz-quick-term-chip"
-                  onClick={() => {
-                    setQueryInput(term);
-                    setActiveQuery(term);
-                  }}
-                >
-                  {term}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="cz-kb-quick-terms-spacer" />
-          )}
-
-          <div className="cz-kb-extra-filters">
-            <input
-              type="text"
-              className="cz-input cz-input-compact"
-              aria-label="按作者筛选"
-              placeholder="按作者/发件人筛选..."
-              value={authorFilter}
-              onChange={(e) => setAuthorFilter(e.target.value)}
-            />
-            <select
-              aria-label="按时间范围筛选"
-              className="cz-select cz-select-compact"
-              value={datePreset}
-              onChange={(e) => setDatePreset(e.target.value as DatePreset)}
-            >
-              <option value="all">全部时间</option>
-              <option value="7d">最近 7 天</option>
-              <option value="30d">最近 30 天</option>
-              <option value="90d">最近 90 天</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Active Connector Filter Pill (especially clear on cross-cabin filtered jump) */}
-        {selectedConnector !== 'all' && (
+        {/* Active filter indicators (only shown when actually filtering) */}
+        {(showConnectorFilterPill || datePreset !== 'all' || authorFilter.trim()) && (
           <div className="cz-kb-active-filter-row" role="status" aria-live="polite">
-            <span className="cz-kb-active-filter-pill">
-              <SourceIcon id={selectedConnector} small />
-              <span>仅看：{getConnectorLabel(selectedConnector).label}</span>
-              <button
-                type="button"
-                className="cz-kb-active-filter-clear"
-                aria-label="清除来源筛选"
-                onClick={() => handleSelectConnector('all')}
-              >
-                ×
-              </button>
-            </span>
+            {showConnectorFilterPill && (
+              <span className="cz-kb-active-filter-pill">
+                <SourceIcon id={selectedConnector} small />
+                <span>仅看：{getConnectorLabel(selectedConnector).label}</span>
+                <button
+                  type="button"
+                  className="cz-kb-active-filter-clear"
+                  aria-label="清除来源筛选"
+                  onClick={() => handleSelectConnector('all')}
+                >
+                  ×
+                </button>
+              </span>
+            )}
+            {datePreset !== 'all' && (
+              <span className="cz-kb-active-filter-pill">
+                <span>{DATE_PRESET_LABELS[datePreset]}</span>
+                <button
+                  type="button"
+                  className="cz-kb-active-filter-clear"
+                  aria-label="清除时间筛选"
+                  onClick={() => setDatePreset('all')}
+                >
+                  ×
+                </button>
+              </span>
+            )}
+            {authorFilter.trim() && (
+              <span className="cz-kb-active-filter-pill">
+                <span>作者：{authorFilter.trim()}</span>
+                <button
+                  type="button"
+                  className="cz-kb-active-filter-clear"
+                  aria-label="清除作者筛选"
+                  onClick={() => setAuthorFilter('')}
+                >
+                  ×
+                </button>
+              </span>
+            )}
           </div>
         )}
 
-        {/* Connector Filter Pills */}
-        <div className="cz-filter-pill-row" role="tablist" aria-label="按来源连接器筛选">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedConnector === 'all'}
-            className={`cz-filter-pill${selectedConnector === 'all' ? ' is-active' : ''}`}
-            onClick={() => handleSelectConnector('all')}
-          >
-            全部来源 ({stats?.totalDocuments ?? 0})
-          </button>
-          {connectorFilterEntries.map(([id, meta]) => {
-            const count = countByConnector.get(id) ?? 0;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={selectedConnector === id}
-                className={`cz-filter-pill${selectedConnector === id ? ' is-active' : ''}`}
-                onClick={() => handleSelectConnector(id)}
+        {/* Collapsible Advanced Filters (hidden by default) */}
+        {filtersOpen && (
+          <div className="cz-kb-advanced-filters">
+            <div className="cz-kb-extra-filters">
+              <input
+                type="text"
+                className="cz-input cz-input-compact"
+                aria-label="按作者筛选"
+                placeholder="按作者/发件人筛选..."
+                value={authorFilter}
+                onChange={(e) => setAuthorFilter(e.target.value)}
+              />
+              <select
+                aria-label="按时间范围筛选"
+                className="cz-select cz-select-compact"
+                value={datePreset}
+                onChange={(e) => setDatePreset(e.target.value as DatePreset)}
               >
-                <SourceIcon id={id} small />
-                <span>{meta.label}</span>
-                {count > 0 && <span className="cz-mono-num">({count})</span>}
-              </button>
-            );
-          })}
-        </div>
+                <option value="all">全部时间</option>
+                <option value="7d">最近 7 天</option>
+                <option value="30d">最近 30 天</option>
+                <option value="90d">最近 90 天</option>
+              </select>
+            </div>
+
+            {visibleConnectorOptions.length > 1 && (
+              <div className="cz-filter-pill-row" role="tablist" aria-label="按来源连接器筛选">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedConnector === 'all'}
+                  className={`cz-filter-pill${selectedConnector === 'all' ? ' is-active' : ''}`}
+                  onClick={() => handleSelectConnector('all')}
+                >
+                  全部来源
+                </button>
+                {visibleConnectorOptions.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedConnector === item.id}
+                    className={`cz-filter-pill${selectedConnector === item.id ? ' is-active' : ''}`}
+                    onClick={() => handleSelectConnector(item.id)}
+                  >
+                    <SourceIcon id={item.id} small />
+                    <span>{item.label}</span>
+                    {item.count > 0 && <span className="cz-mono-num">({item.count})</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </form>
 
       {/* Empty KB Onboarding State */}
@@ -643,148 +723,137 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
         </section>
       ) : (
         <section className="cz-kb-results-section" aria-label="检索结果列表">
-          {/* Anti-Noise Scope Tabs: Core Knowledge vs AI Session Memory vs All */}
+          {/* Lightweight Editorial Scope Tabs */}
           <div className="cz-kb-scope-bar">
-            <div className="cz-kb-scope-tabs" role="tablist" aria-label="知识视图分栏">
+            <div className="cz-editorial-tabs" role="tablist" aria-label="知识视图分栏">
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeScope === 'core'}
-                className={`cz-kb-scope-tab${activeScope === 'core' ? ' is-active' : ''}`}
+                className={`cz-editorial-tab${activeScope === 'core' ? ' is-active' : ''}`}
                 onClick={() => handleSelectScope('core')}
               >
-                <BookOpen size={14} aria-hidden="true" />
                 <span>核心知识</span>
-                <span className="cz-kb-scope-count cz-mono-num">{coreDocCount}</span>
+                <span className="cz-editorial-tab-count cz-mono-num">{coreDocCount}</span>
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeScope === 'agent-logs'}
-                className={`cz-kb-scope-tab${activeScope === 'agent-logs' ? ' is-active' : ''}`}
+                className={`cz-editorial-tab${activeScope === 'agent-logs' ? ' is-active' : ''}`}
                 onClick={() => handleSelectScope('agent-logs')}
               >
-                <Bot size={14} aria-hidden="true" />
                 <span>AI 会话记忆</span>
-                <span className="cz-kb-scope-count cz-mono-num">{agentLogsDocCount}</span>
+                <span className="cz-editorial-tab-count cz-mono-num">{agentLogsDocCount}</span>
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeScope === 'all'}
-                className={`cz-kb-scope-tab${activeScope === 'all' ? ' is-active' : ''}`}
+                className={`cz-editorial-tab${activeScope === 'all' ? ' is-active' : ''}`}
                 onClick={() => handleSelectScope('all')}
               >
-                <Layers3 size={14} aria-hidden="true" />
                 <span>全部来源</span>
-                <span className="cz-kb-scope-count cz-mono-num">{totalDocCount}</span>
+                <span className="cz-editorial-tab-count cz-mono-num">{totalDocCount}</span>
               </button>
             </div>
 
             <div className="cz-kb-results-bar">
               {searching ? (
-                <span className="cz-muted-text">正在检索本地 FTS5 索引...</span>
+                <span className="cz-muted-text">搜索中...</span>
               ) : isSearchMode ? (
                 <span className="cz-muted-text">
-                  共命中 <strong className="cz-mono-num">{totalMatches}</strong> 条片段
-                  {tookMs !== null ? ` · 耗时 ${tookMs} ms` : ''}
+                  命中 <strong className="cz-mono-num">{totalMatches}</strong> 条
                 </span>
               ) : (
                 <span className="cz-muted-text">
-                  最近入库文档（共 <strong className="cz-mono-num">{recentDocs.length}</strong> 条）
+                  最近 <strong className="cz-mono-num">{recentDocs.length}</strong> 篇
                 </span>
               )}
             </div>
           </div>
 
-          {activeScope === 'agent-logs' && (
-            <div className="cz-kb-agent-tip" role="note">
-              <span>
-                AI 会话记忆已与个人笔记独立分栏展示，阅读器会自动过滤协议噪声并按问答卡片排版；若想对历史旧日志重新精炼去噪，可在「数据源 → AI 对话记录」中触发全量重同步。
-              </span>
-              {agentLogsDocCount > 0 && (
-                <button
-                  type="button"
-                  className="cz-btn cz-btn-compact"
-                  onClick={() => handleOpenConnectors('agent-logs')}
-                >
-                  前往重同步
-                </button>
-              )}
+          {activeScope === 'agent-logs' && agentLogsDocCount > 0 && (
+            <div className="cz-kb-subtle-hint" role="note">
+              <span>已自动过滤协议噪声并按对话排版</span>
+              <button
+                type="button"
+                className="cz-kb-text-btn"
+                onClick={() => handleOpenConnectors('agent-logs')}
+              >
+                重新同步历史日志
+              </button>
             </div>
           )}
 
           {isSearchMode ? (
             hits.length === 0 && !searching ? (
               <div className="cz-empty-state">
-                没有匹配「{activeQuery || authorFilter}」的知识库片段，可尝试更换关键词或切换知识视图分栏。
+                没有匹配「{activeQuery || authorFilter}」的内容，可尝试更换关键词或切换分栏。
               </div>
             ) : (
               <div className="cz-kb-hits-list">
                 {hits.map((hit) => {
                   const connMeta = getConnectorLabel(hit.connectorId);
-                  const formatLabel = getSourceFormatLabel(hit.connectorId, hit.sourceType);
                   const cleanedSnippet = cleanSnippetForPreview(
                     hit.snippet || hit.rawText,
                     true
                   );
+                  const showAuthor = Boolean(
+                    hit.author && hit.author.trim() && hit.author.trim() !== connMeta.label
+                  );
                   return (
-                    <article key={hit.chunkId} className="cz-kb-hit-card">
-                      <div className="cz-kb-hit-head">
-                        <div className="cz-kb-hit-badges">
-                          <span className="cz-badge">
-                            <SourceIcon id={hit.connectorId} small /> {connMeta.label}
+                    <article
+                      key={hit.chunkId}
+                      className="cz-kb-hit-card is-minimal"
+                      onClick={() => onOpenDoc(hit.docId)}
+                    >
+                      <div className="cz-kb-card-main">
+                        <h3 className="cz-kb-hit-title">
+                          <button
+                            type="button"
+                            className="cz-kb-title-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenDoc(hit.docId);
+                            }}
+                          >
+                            {cleanDocTitle(hit.title)}
+                          </button>
+                        </h3>
+
+                        {/* XSS-safe cleaned & highlighted snippet (zero dangerouslySetInnerHTML) */}
+                        <p className="cz-kb-hit-snippet">
+                          {renderSafeHighlightedSnippet(cleanedSnippet)}
+                        </p>
+
+                        <div className="cz-kb-doc-meta-line is-compact">
+                          <span className="cz-kb-meta-source">
+                            <SourceIcon id={hit.connectorId} small />
+                            <span>{connMeta.label}</span>
                           </span>
-                          <span className="cz-badge cz-kb-format-badge">{formatLabel}</span>
-                          {hit.author && <span className="cz-muted-text">· {hit.author}</span>}
-                          <span className="cz-muted-text">
-                            · {formatRelativeTime(hit.occurredAt)}
-                          </span>
+                          {showAuthor && (
+                            <>
+                              <span className="cz-kb-meta-dot" aria-hidden="true">·</span>
+                              <span>{hit.author}</span>
+                            </>
+                          )}
+                          <span className="cz-kb-meta-dot" aria-hidden="true">·</span>
+                          <span>{formatRelativeTime(hit.occurredAt)}</span>
                         </div>
-                        <span className="cz-kb-score cz-mono-num" title="BM25 相关度分">
-                          匹配分 {hit.score.toFixed(2)}
-                        </span>
                       </div>
 
-                      <h3 className="cz-kb-hit-title">
+                      <div className="cz-kb-card-side">
                         <button
                           type="button"
-                          className="cz-kb-title-btn"
-                          onClick={() => onOpenDoc(hit.docId)}
+                          className="cz-kb-subtle-action"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAttachHit(hit);
+                          }}
                         >
-                          {cleanDocTitle(hit.title)}
+                          带入对话
                         </button>
-                      </h3>
-
-                      {/* XSS-safe cleaned & highlighted snippet (zero dangerouslySetInnerHTML) */}
-                      <p className="cz-kb-hit-snippet">
-                        {renderSafeHighlightedSnippet(cleanedSnippet)}
-                      </p>
-
-                      <div className="cz-kb-hit-foot">
-                        <div className="cz-kb-hit-tags">
-                          {hit.tags.slice(0, 5).map((tag) => (
-                            <span key={tag} className="cz-hero-tag">
-                              #{tag}
-                            </span>
-                          ))}
-                        </div>
-                        <div className="cz-kb-hit-actions">
-                          <button
-                            type="button"
-                            className="cz-btn cz-btn-compact"
-                            onClick={() => onOpenDoc(hit.docId)}
-                          >
-                            阅读原文
-                          </button>
-                          <button
-                            type="button"
-                            className="cz-btn cz-btn-compact is-primary"
-                            onClick={() => handleAttachHit(hit)}
-                          >
-                            ✦ 带入对话深问
-                          </button>
-                        </div>
                       </div>
                     </article>
                   );
@@ -794,7 +863,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
           ) : recentDocs.length === 0 && !searching && selectedConnector !== 'all' ? (
             <div className="cz-empty-state cz-kb-filtered-empty">
               <p>
-                「{getConnectorLabel(selectedConnector).label}」暂未同步到文档，可清除筛选查看全部或前往数据源同步。
+                「{getConnectorLabel(selectedConnector).label}」暂未同步到文档，可清除筛选或前往数据源同步。
               </p>
               <div className="cz-empty-kb-actions">
                 <button
@@ -817,59 +886,56 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
             <div className="cz-kb-hits-list">
               {recentDocs.map((doc) => {
                 const connMeta = getConnectorLabel(doc.connectorId);
-                const formatLabel = getSourceFormatLabel(doc.connectorId, doc.sourceType);
+                const showAuthor = Boolean(
+                  doc.author && doc.author.trim() && doc.author.trim() !== connMeta.label
+                );
                 return (
-                  <article key={doc.id} className="cz-kb-hit-card">
-                    <div className="cz-kb-hit-head">
-                      <div className="cz-kb-hit-badges">
-                        <span className="cz-badge">
-                          <SourceIcon id={doc.connectorId} small /> {connMeta.label}
+                  <article
+                    key={doc.id}
+                    className="cz-kb-hit-card is-minimal"
+                    onClick={() => onOpenDoc(doc.id)}
+                  >
+                    <div className="cz-kb-card-main">
+                      <h3 className="cz-kb-hit-title">
+                        <button
+                          type="button"
+                          className="cz-kb-title-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenDoc(doc.id);
+                          }}
+                        >
+                          {cleanDocTitle(doc.title)}
+                        </button>
+                      </h3>
+
+                      <div className="cz-kb-doc-meta-line is-compact">
+                        <span className="cz-kb-meta-source">
+                          <SourceIcon id={doc.connectorId} small />
+                          <span>{connMeta.label}</span>
                         </span>
-                        <span className="cz-badge cz-kb-format-badge">{formatLabel}</span>
-                        {doc.author && <span className="cz-muted-text">· {doc.author}</span>}
-                        <span className="cz-muted-text">
-                          · {formatRelativeTime(doc.occurredAt)}
-                        </span>
+                        {showAuthor && (
+                          <>
+                            <span className="cz-kb-meta-dot" aria-hidden="true">·</span>
+                            <span>{doc.author}</span>
+                          </>
+                        )}
+                        <span className="cz-kb-meta-dot" aria-hidden="true">·</span>
+                        <span>{formatRelativeTime(doc.occurredAt)}</span>
                       </div>
-                      <span className="cz-muted-text cz-mono-num">
-                        {doc.chunkCount ?? 1} 切片
-                      </span>
                     </div>
 
-                    <h3 className="cz-kb-hit-title">
+                    <div className="cz-kb-card-side">
                       <button
                         type="button"
-                        className="cz-kb-title-btn"
-                        onClick={() => onOpenDoc(doc.id)}
+                        className="cz-kb-subtle-action"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleAttachRecentDoc(doc);
+                        }}
                       >
-                        {cleanDocTitle(doc.title)}
+                        带入对话
                       </button>
-                    </h3>
-
-                    <div className="cz-kb-hit-foot">
-                      <div className="cz-kb-hit-tags">
-                        {doc.tags.slice(0, 6).map((tag) => (
-                          <span key={tag} className="cz-hero-tag">
-                            #{tag}
-                          </span>
-                        ))}
-                      </div>
-                      <div className="cz-kb-hit-actions">
-                        <button
-                          type="button"
-                          className="cz-btn cz-btn-compact"
-                          onClick={() => onOpenDoc(doc.id)}
-                        >
-                          阅读原文
-                        </button>
-                        <button
-                          type="button"
-                          className="cz-btn cz-btn-compact is-primary"
-                          onClick={() => handleAttachRecentDoc(doc)}
-                        >
-                          ✦ 带入对话深问
-                        </button>
-                      </div>
                     </div>
                   </article>
                 );

@@ -37,7 +37,7 @@ describe('Knowledge Base Editorial Markdown & Obsidian Renderer (KbMarkdownView)
       '---',
       '# 个人知识架构',
       '',
-      '这里有 **加粗**、*斜体*、~~删除线~~、`inline_code`，关联 [[Architecture|架构设计]] 与 [[DailyNote]]，标签 #知识管理，颜色 #ff5c29 不应误判。',
+      '这里有 **加粗**、*斜体*、~~删除线~~、`inline_code`，关联 [[Architecture|架构设计]] 与 [[DailyNote]]，标签 #知识管理，颜色 #ff5c29 和编号 #23 不应误判。',
       '',
       '安全链接 [官方文档](https://example.com/docs) 与恶意链接 [别点我](javascript:alert(1)) 以及 [数据链接](data:text/html,evil)。',
       '',
@@ -81,7 +81,7 @@ describe('Knowledge Base Editorial Markdown & Obsidian Renderer (KbMarkdownView)
     expect(container.querySelector('code.cz-kb-inline-code')?.textContent).toBe('inline_code');
     expect(container.querySelector('hr.cz-kb-md-hr')).toBeTruthy();
 
-    // 3. Obsidian WikiLinks & inline #tags (hex color #ff5c29 not turned into tag pill)
+    // 3. Obsidian WikiLinks & inline #tags (hex color #ff5c29 & numeric #23 not turned into tag pills)
     const wikiLinks = container.querySelectorAll('.cz-kb-wikilink');
     expect(wikiLinks).toHaveLength(2);
     expect(wikiLinks[0].getAttribute('data-wikilink-target')).toBe('Architecture');
@@ -89,6 +89,7 @@ describe('Knowledge Base Editorial Markdown & Obsidian Renderer (KbMarkdownView)
     expect(wikiLinks[1].getAttribute('data-wikilink-target')).toBe('DailyNote');
     const inlineTags = Array.from(container.querySelectorAll('.cz-kb-inline-tag')).map((el) => el.textContent);
     expect(inlineTags).toEqual(['#知识管理']);
+    expect(container.querySelector('.cz-kb-doc-article')?.textContent).toContain('#23');
 
     // 4. Safe https link allowed; javascript: & data: links blocked (zero dangerous anchors)
     const anchors = Array.from(container.querySelectorAll('a'));
@@ -208,13 +209,16 @@ describe('KbDocReaderDrawer View Modes & Agent-Logs Dialogue Rendering', () => {
 
     const dialog = await screen.findByRole('dialog', { name: '知识库原文溯源阅读器' });
 
-    // Default tab is 美观排版
+    // Title cleaned of <USER_REQUEST>
     await waitFor(() => {
-      expect(within(dialog).getByRole('tab', { name: /美观排版/, selected: true })).toBeTruthy();
+      expect(within(dialog).getByRole('heading', { name: '帮我优化工作台图标系统' })).toBeTruthy();
     });
 
-    // Title cleaned of <USER_REQUEST>
-    expect(within(dialog).getByRole('heading', { name: '帮我优化工作台图标系统' })).toBeTruthy();
+    // Technical badges, tags, mode switcher tabs & local path are hidden by default
+    expect(within(dialog).queryByText('doc-agent-1')).toBeNull();
+    expect(within(dialog).queryByText('#agent-logs')).toBeNull();
+    expect(within(dialog).queryByText(/kb\/sources\/agent-logs/)).toBeNull();
+    expect(within(dialog).queryByRole('tablist', { name: '文档查看方式' })).toBeNull();
 
     // Agent dialogue cards rendered with XML noise stripped and noise-only turn omitted
     const userCards = container.querySelectorAll('.cz-kb-turn-card[data-turn-role="user"]');
@@ -229,15 +233,25 @@ describe('KbDocReaderDrawer View Modes & Agent-Logs Dialogue Rendering', () => {
     // Long assistant turn has collapsible details
     expect(assistantCards[0].querySelector('details.cz-kb-turn-expand')).toBeTruthy();
 
-    // Switch to 语义分块 (noise cleaned in chunks too!)
-    fireEvent.click(within(dialog).getByRole('tab', { name: /语义分块/ }));
+    // Open More menu -> reveals technical metadata & view switches on demand
+    fireEvent.click(within(dialog).getByRole('button', { name: '更多选项与文档信息' }));
+    expect(within(dialog).getByText('doc-agent-1')).toBeTruthy();
+    expect(within(dialog).getByText('kb/sources/agent-logs/2026-05/doc-agent-1.md')).toBeTruthy();
+
+    // Switch to 检索分块 (noise cleaned in chunks too!)
+    fireEvent.click(within(dialog).getByRole('menuitem', { name: /查看检索分块/ }));
     expect(container.querySelector('.cz-kb-chunk-card')?.textContent).toContain('请把模块图标统一');
     expect(container.querySelector('.cz-kb-chunk-card')?.textContent).not.toContain('SYSTEM_MESSAGE');
 
-    // Switch to 原始文本
-    fireEvent.click(within(dialog).getByRole('tab', { name: /原始文本/ }));
+    // Switch to 原始文本 via More menu
+    fireEvent.click(within(dialog).getByRole('button', { name: '更多选项与文档信息' }));
+    fireEvent.click(within(dialog).getByRole('menuitem', { name: /查看原始文本/ }));
     expect(container.querySelector('pre.cz-kb-raw-pre')?.textContent).toContain('<SYSTEM_MESSAGE>');
-    expect(within(dialog).getByRole('button', { name: /复制原文/ })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: '复制原文' })).toBeTruthy();
+
+    // Return to clean rendered view
+    fireEvent.click(within(dialog).getByRole('button', { name: '返回阅读' }));
+    expect(container.querySelectorAll('.cz-kb-turn-card[data-turn-role="user"]')).toHaveLength(1);
   });
 });
 
@@ -332,16 +346,16 @@ describe('KnowledgeExplorer Anti-Noise Scope Tabs & Clean Snippet Previews', () 
       expect(screen.getByText('手冲咖啡风味笔记')).toBeTruthy();
     });
 
-    // Agent logs are excluded from default 核心知识 view
+    // Agent logs are excluded from default 核心知识 view; redundant badges/tags/filters hidden by default
     expect(screen.queryByText('调试 TypeScript 类型报错')).toBeNull();
-    // Format badge rendered cleanly
-    expect(screen.getByText('Markdown / Obsidian')).toBeTruthy();
+    expect(screen.queryByText('#Obsidian')).toBeNull();
+    expect(screen.queryByRole('tablist', { name: '按来源连接器筛选' })).toBeNull();
 
-    // Switch to AI 会话记忆 tab -> shows agent-logs + re-sync tip
+    // Switch to AI 会话记忆 tab -> shows agent-logs + quiet re-sync link
     fireEvent.click(within(scopeList).getByRole('tab', { name: /AI 会话记忆/ }));
     await waitFor(() => {
       expect(screen.getByText('调试 TypeScript 类型报错')).toBeTruthy();
-      expect(screen.getByText(/触发全量重同步/)).toBeTruthy();
+      expect(screen.getByRole('button', { name: '重新同步历史日志' })).toBeTruthy();
     });
     expect(calls.some((u) => u.includes('/api/kb/recent') && u.includes('connectorIds=agent-logs'))).toBe(true);
 
@@ -349,7 +363,7 @@ describe('KnowledgeExplorer Anti-Noise Scope Tabs & Clean Snippet Previews', () 
     fireEvent.click(within(scopeList).getByRole('tab', { name: /核心知识/ }));
     const searchInput = screen.getByLabelText('搜索本地知识库');
     fireEvent.change(searchInput, { target: { value: '咖啡' } });
-    fireEvent.click(screen.getByRole('button', { name: '检索片段' }));
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
 
     await waitFor(() => {
       const snippetEl = container.querySelector('.cz-kb-hit-snippet');
