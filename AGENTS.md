@@ -29,6 +29,12 @@ Every time an AI session modifies repository code, scripts, tests, or tracked do
 3. **Commit Message (Chinese, Clear & Specific)**: Write the commit message in **Chinese**, clearly describing what was modified and why (e.g., `修复顶栏折叠状态下主题切换按钮错位问题` or `补充 AI 会话代码改动后自动提交中文 commit 规范`).
 4. **No Empty Commits / No Auto-Push**: Skip committing if the session made no changes to tracked project files. **NEVER** run `git push` unless explicitly instructed by the user.
 
+### Official Release & Knowledge-Base Distribution Sync (Mandatory When Publishing)
+
+Whenever the repository owner explicitly asks to **publish a new version to the open-source repository** or **publish/update an official plugin or board**, you **MUST** read and execute [`.codex/skills/publish-workbench-release/SKILL.md`](.codex/skills/publish-workbench-release/SKILL.md) (mirrored at [`.agents/skills/publish-workbench-release/SKILL.md`](.agents/skills/publish-workbench-release/SKILL.md)):
+- **Dual-Channel Lockstep**: NEVER push to GitHub/Gitee alone while forgetting the knowledge-base distribution center! Every release (core workbench OR official plugin) MUST simultaneously update **both** open-source Git remotes (`github` + `gitee` with SemVer tag) **and** the knowledge-base backend distribution (`npm run release:publish` / `npm run release:plugin` -> Ed25519 local signature -> Tencent Cloud COS + `https://admin.c-zero.site`), followed by live verification against `https://api.c-zero.site/workbench/v1/check`.
+- **Compatibility & Signing Guardrails**: Enforce `core-*` / `official-*` prefixes for official plugins, preserve existing `card.id` / `dataFile` / `mold` contracts and `.passthrough()` `2.x` schema compatibility, keep `~/.czero/release-signing-key.pem` matched with `core/updater/crypto.ts` (never overwrite with `--force`), and never bundle `my-space/`, `.secrets/`, or `*/installed/`.
+
 ---
 
 ## 2. Converged 11-Tool MCP Server & 4 Native Prompts (Primary Integration Mode)
@@ -113,6 +119,7 @@ Always inspect `crossPackConstraints`, enabled packs, and KB freshness (via `wor
 - **New niche hobby pack**: `.codex/skills/create-hobby-pack/SKILL.md`
 - **Install external theme or pack**: `.codex/skills/install-theme-or-pack/SKILL.md`
 - **Upgrade workbench safely**: `.codex/skills/upgrade-workbench/SKILL.md`
+- **Publish open-source release & sync KB backend distribution (Maintainer)**: `.codex/skills/publish-workbench-release/SKILL.md` (mirrored at `.agents/skills/publish-workbench-release/SKILL.md`)
 - **Connect & sync data sources**: `.codex/skills/connect-data-source/SKILL.md`
 - **Cross-source KB deep research**: `.codex/skills/kb-research/SKILL.md`
 

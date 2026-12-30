@@ -37,6 +37,7 @@ After **every** Claude Code session that modifies repository code, tests, script
 - Never stage `my-space/`, `.secrets/`, `packs/installed/`, `themes/installed/`, `connectors/installed/`, or unrelated pre-existing changes.
 - Write the commit message in **Chinese**, clearly describing the current changes (what changed and why).
 - Skip committing when no tracked files were modified; **never** run `git push` unless explicitly instructed.
+- **When explicitly asked to publish a new version or official plugin to the open-source repo**: You **MUST** read and execute `.codex/skills/publish-workbench-release/SKILL.md` so both `github` + `gitee` remotes AND the `admin.c-zero.site` / COS signed update distribution (`npm run release:publish` / `npm run release:plugin`) are updated and verified together.
 
 ---
 
@@ -88,5 +89,6 @@ If MCP is unavailable, Claude Code may edit files inside `my-space/` directly (`
 - `create-hobby-pack/SKILL.md` — Zero-code, aesthetically unified custom hobby module creation following `moduleDesignSpec`.
 - `install-theme-or-pack/SKILL.md` — Validating and installing external theme/pack directories.
 - `upgrade-workbench/SKILL.md` — 4-step lossless upgrade (`snapshot` -> `update` -> `npm run migrate && npm run build` -> `verify`).
+- `publish-workbench-release/SKILL.md` — Maintainer dual-channel release workflow (open-source `github` + `gitee` push + Ed25519-signed COS bundle sync to `admin.c-zero.site` / `api.c-zero.site` for both core workbench and official plugins).
 - `connect-data-source/SKILL.md` — Auto-discovery, non-secret MCP configuration, secure wizard guidance, and initial sync across all 8 official read-only connectors.
 - `kb-research/SKILL.md` — Multi-query cross-source research & source-cited synthesis via `kb_search` + `kb_get_doc`.

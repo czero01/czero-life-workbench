@@ -799,7 +799,8 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
       'onboarding-interview',
       'create-hobby-pack',
       'install-theme-or-pack',
-      'upgrade-workbench'
+      'upgrade-workbench',
+      'publish-workbench-release'
     ];
     for (const skill of expectedSkills) {
       const skillPath = path.join(repoRoot, '.codex', 'skills', skill, 'SKILL.md');
