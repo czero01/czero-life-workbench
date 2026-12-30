@@ -13,15 +13,24 @@ const characters = [
   { id: 'core-inbox', label: '灵感速记收件箱', x: 76, y: 64 }
 ];
 
-export function DeskScene({ onSelect, enabled, completed }: {
+export function DeskScene({ onSelect, enabled, completed, packs }: {
   onSelect?: (id: string, source: HTMLElement) => void;
   enabled: string[];
   completed: number;
+  packs?: ResolvedPack[];
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<Studio | null>(null);
   const [ready, setReady] = useState(false);
   const previous = useRef(completed);
+  const packNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of packs ?? []) {
+      const name = (p.customTitle || p.manifest.name || '').trim();
+      if (name) map.set(p.manifest.id, name);
+    }
+    return map;
+  }, [packs]);
   useEffect(() => {
     if (completed > previous.current) scene.current?.celebrate();
     previous.current = completed;
@@ -55,16 +64,19 @@ export function DeskScene({ onSelect, enabled, completed }: {
   return <div className="desk-scene" role="group" aria-label="板块快捷入口">
     {!ready && <img src="/studio.webp" alt="" />}
     <canvas ref={canvas} aria-hidden="true" />
-    {characters.map(({ id, label, x, y }, i) =>
-      <button key={id} type="button" className="scene-hit"
-        style={{ left: x + '%', top: y + '%' }}
-        aria-label={enabled.includes(id) ? '打开' + label : '和小伙伴打招呼'}
-        onPointerEnter={() => scene.current?.focus(i)} onPointerLeave={() => scene.current?.focus(-1)}
-        onFocus={() => scene.current?.focus(i)} onBlur={() => scene.current?.focus(-1)}
-        onClick={event => enabled.includes(id) ? onSelect?.(id, event.currentTarget) : scene.current?.celebrate()}>
-        <span>{enabled.includes(id) ? label : '打个招呼'}</span>
-      </button>
-    )}
+    {characters.map(({ id, label, x, y }, i) => {
+      const displayLabel = packNameById.get(id) ?? label;
+      return (
+        <button key={id} type="button" className="scene-hit"
+          style={{ left: x + '%', top: y + '%' }}
+          aria-label={enabled.includes(id) ? '打开' + displayLabel : '和小伙伴打招呼'}
+          onPointerEnter={() => scene.current?.focus(i)} onPointerLeave={() => scene.current?.focus(-1)}
+          onFocus={() => scene.current?.focus(i)} onBlur={() => scene.current?.focus(-1)}
+          onClick={event => enabled.includes(id) ? onSelect?.(id, event.currentTarget) : scene.current?.celebrate()}>
+          <span>{enabled.includes(id) ? displayLabel : '打个招呼'}</span>
+        </button>
+      );
+    })}
   </div>;
 }
 

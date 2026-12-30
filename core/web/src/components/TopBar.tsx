@@ -390,7 +390,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         )}
       </div>
-      <DeskScene enabled={enabledPackIds} onSelect={(id, source) => onSelectPack?.(id, undefined, source)} completed={done} />
+      <DeskScene enabled={enabledPackIds} packs={packs} onSelect={(id, source) => onSelectPack?.(id, undefined, source)} completed={done} />
     </section>}
   </>;
 };
