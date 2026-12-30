@@ -352,41 +352,6 @@
 }
 
 /* Unified pack manager */
-.cz-pack-creation {
-  margin-top: 12px;
-}
-
-.cz-pack-creation-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.cz-pack-creation p {
-  margin: 7px 0 0;
-  color: var(--cz-text-muted);
-  font-size: 12px;
-  line-height: 1.55;
-}
-
-.cz-pack-creation textarea {
-  display: block;
-  width: 100%;
-  margin-top: 8px;
-  padding: 8px;
-  border-radius: 8px;
-  border: 1px solid var(--cz-border-subtle);
-  background: var(--cz-bg-surface-muted);
-  color: var(--cz-text-primary);
-  font: inherit;
-  font-size: 12px;
-  resize: none;
-}
-
-.cz-pack-manager-item .bento-card-pack-tag {
-  flex-wrap: wrap;
-}
-
 .cz-plugin-form {
   display: flex;
   flex-direction: column;
@@ -580,13 +545,6 @@
   white-space: pre;
 }
 
-.cz-plugin-meta-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
-}
-
 .cz-plugin-slot-select {
   display: flex;
   flex-wrap: wrap;
@@ -605,12 +563,6 @@
 }
 
 @media (max-width: 640px) {
-  .cz-pack-creation-actions .cz-btn {
-    padding-inline: 8px;
-    font-size: 13px;
-    gap: 4px;
-  }
-
   .cz-plugin-form-grid {
     grid-template-columns: 1fr;
   }

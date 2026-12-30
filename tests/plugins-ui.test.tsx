@@ -451,10 +451,63 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     const row = within(screen.getByText(remote.manifest.name).closest('section')!);
     expect(row.getByRole('switch', { name: remote.manifest.name, checked: true })).toBeEnabled();
     expect(row.getByRole('button', { name: '数据推送与 Token' })).toBeInTheDocument();
-    fireEvent.change(row.getByLabelText('本周发布排期卡片尺寸'), { target: { value: '2x2' } });
+    expect(row.getByRole('radio', { name: '宽幅 2 × 1' })).toBeChecked();
+    fireEvent.click(row.getByRole('radio', { name: '大号 2 × 2' }));
     expect(update).toHaveBeenCalledWith({
       bentoCards: [{ packId: remote.id, cardId: 'publish-queue', size: '2x2', hidden: false, order: 0 }]
     });
+  });
+
+  it('edits one default card without hiding its siblings or disabling the plugin', async () => {
+    const focus = SAMPLE_PACK.cards[0];
+    const pack: ResolvedPack = {
+      ...SAMPLE_PACK,
+      cards: [focus, { ...focus, id: 'later', title: '稍后处理' }]
+    };
+    const update = vi.fn().mockResolvedValue(undefined);
+    const props = { open: true, packs: [pack], onClose: vi.fn(), onUpdateLayout: update };
+    const view = render(<PackManagerDrawer {...props} layout={SAMPLE_LAYOUT} />);
+    const group = () => within(screen.getByRole('group', { name: focus.title }));
+    fireEvent.click(group().getByRole('radio', { name: '不显示' }));
+    const bentoCards = [
+      { packId: 'core-focus', cardId: focus.id, size: '2x1' as const, order: 0, hidden: true },
+      { packId: 'core-focus', cardId: 'later', size: '2x1' as const, order: 1, hidden: false }
+    ];
+    expect(update).toHaveBeenCalledWith({ bentoCards });
+    await waitFor(() => expect(screen.getByText('自动保存')).toBeVisible());
+    view.rerender(<PackManagerDrawer {...props} layout={{ ...SAMPLE_LAYOUT, bentoCards }} />);
+    expect(group().getByRole('radio', { name: '不显示' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: '今日主焦' })).toBeChecked();
+    fireEvent.click(group().getByRole('radio', { name: '标准 1 × 1' }));
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith({
+      bentoCards: [{ ...bentoCards[0], size: '1x1', hidden: false }, bentoCards[1]]
+    }));
+  });
+
+  it('keeps the selection and reports a failed layout save, then allows a retry', async () => {
+    const update = vi.fn().mockRejectedValueOnce(new Error('布局未保存')).mockResolvedValue(undefined);
+    render(<PackManagerDrawer open layout={SAMPLE_LAYOUT} packs={[SAMPLE_PACK]}
+      onClose={vi.fn()} onUpdateLayout={update} />);
+    const hide = screen.getByRole('radio', { name: '不显示' });
+    fireEvent.click(hide);
+    expect(await screen.findByRole('alert')).toHaveTextContent('布局未保存');
+    expect(screen.getByRole('radio', { name: '宽幅 2 × 1' })).toBeChecked();
+    fireEvent.click(hide);
+    await waitFor(() => expect(screen.getByText('自动保存')).toBeVisible());
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('warns when both entry points are hidden and keeps the settings accessible', () => {
+    const plugin = makeRemotePlugin({ effectiveNav: 'hidden' });
+    render(<PackManagerDrawer open targetId={plugin.id} layout={SAMPLE_LAYOUT}
+      packs={[SAMPLE_PACK]} plugins={[plugin]} onClose={vi.fn()} onUpdateLayout={vi.fn()} />);
+    expect(screen.getByRole('status')).toHaveTextContent('首页和导航都已隐藏');
+    expect(screen.getByRole('button', { name: '隐藏入口', pressed: true })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '今日主焦设置' }));
+    expect(screen.getByRole('button', { name: '自媒体运营台设置', expanded: false })).toBeVisible();
+    expect(screen.queryByText(/首页和导航都已隐藏/)).toBeNull();
+    expect(screen.getByRole('radio', { name: '宽幅 2 × 1' })).toBeChecked();
   });
 
   it('requires confirmation to delete a disabled installed service and refreshes the list', async () => {
@@ -467,6 +520,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
       <PackManagerDrawer open layout={SAMPLE_LAYOUT} packs={[SAMPLE_PACK]} plugins={[plugin]}
         onClose={vi.fn()} onUpdateLayout={vi.fn()} onRefreshWorkbench={refresh} />
     );
+    fireEvent.click(screen.getByRole('button', { name: '自媒体运营台设置' }));
     const remove = screen.getByRole('button', { name: '删除插件 自媒体运营台' });
     fireEvent.click(remove);
     expect(screen.getByText(/插件文件将归档/)).toHaveTextContent('卡片数据会保留');
@@ -618,6 +672,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
 
     const customRow = within(screen.getByText('播客制作间').closest('section')!);
     expect(customRow.getByText('自建插件')).toBeInTheDocument();
+    fireEvent.click(customRow.getByRole('button', { name: '播客制作间设置' }));
     expect(customRow.getByRole('button', { name: '删除插件 播客制作间' })).toBeInTheDocument();
 
     // Editing the draft invalidates the previous copy and includes the idea on the next click.

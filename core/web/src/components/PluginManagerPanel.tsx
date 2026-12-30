@@ -100,9 +100,9 @@ function buildPresetCards(kind: PresetSummaryKind): PluginCardRegistrationInput[
 }
 
 export function navSlotLabel(slot: PluginNavSlot): string {
-  if (slot === 'primary') return '一级导航工作舱';
-  if (slot === 'pack') return '我的板块分舱';
-  return '仅首页卡片';
+  if (slot === 'primary') return '主导航';
+  if (slot === 'pack') return '我的板块';
+  return '隐藏入口';
 }
 
 // Start the clipboard write in the opening click, while the browser grants user activation.

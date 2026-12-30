@@ -263,7 +263,7 @@
   .bento-card .cz-progress-track { background: #f0ede7; }
   .bento-card .cz-checklist-mold { gap: 9px; }
   .cz-panel-header, .cz-panel-body { padding: 18px; }
-  .cz-pack-manager-row, .cz-pack-card-config-row, .cz-drawer .cz-control-group { flex-wrap: wrap; }
+  .cz-drawer .cz-control-group { flex-wrap: wrap; }
   .cz-hobby-modal-foot { padding-block: 12px; }
   .cz-main.cz-v2-cabin { padding-top: 14px; }
   .cz-cabin-page-title { font-size: 26px; }
@@ -397,16 +397,9 @@
   .cz-cabin-drawer .cz-panel-body {
     animation: mobile-pack-in 340ms cubic-bezier(.18,.82,.23,1);
   }
-  .cz-drawer .cz-pack-manager-item {
-    padding: 16px;
-    border-radius: 20px;
-    gap: 13px;
-  }
   .cz-kb-reader-drawer .cz-panel-header { flex-direction: column; gap: 12px; }
   .cz-kb-hit-card.is-minimal { flex-direction: column; gap: 10px; }
   .cz-kb-card-side { align-self: flex-end; padding-top: 0; }
-  .cz-pack-card-config-row .cz-control-group { gap: 6px; }
-  .cz-pack-manager-info .cz-muted-text { font-size: 13px; }
 
   @media (max-height: 520px) {
     .cz-guide .cz-guide-inner { padding-block: 9px; }

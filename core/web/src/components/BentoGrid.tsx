@@ -20,6 +20,7 @@ import {
   resolvePackAesthetic
 } from '../../../schema/pack.js';
 import { ArrowUpRight, Check, GripVertical, LayoutDashboard, Layers, Lightbulb, Puzzle, Sparkles } from 'lucide-react';
+import { defaultHomeCards } from './homePlacements.js';
 import { PackMark } from './PackMark.js';
 import type {
   CrossPackSynergyHint,
@@ -214,13 +215,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
       if (!pack) continue;
       const alreadyHasCard = list.some((i) => i.pack.manifest.id === packId);
       if (alreadyHasCard || layout.bentoCards.some(c => c.packId === packId)) continue;
-      const fallbackCards = pack.cards.filter((c) => c.homeFeatured);
-      const chosen =
-        fallbackCards.length > 0
-          ? fallbackCards
-          : pack.manifest.category === 'core'
-            ? []
-            : pack.cards.slice(0, 1);
+      const chosen = defaultHomeCards(pack);
       for (const card of chosen) {
         const key = `${packId}:${card.id}`;
         list.push({
