@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { LocalDiscoveryOptions } from '../connectors/index.js';
+import { MCP_VERSION_FALLBACK } from './contract.js';
 import { registerWorkbenchPrompts, WORKBENCH_PROMPT_NAMES } from './prompts.js';
 import { createMcpStoreContext, type McpStoreContext } from './store.js';
 import { registerWorkbenchTools, WORKBENCH_TOOL_NAMES } from './tools.js';
@@ -10,6 +11,8 @@ export interface CreateWorkbenchMcpServerOptions {
   discoveryOptions?: LocalDiscoveryOptions;
   name?: string;
   version?: string;
+  startedKernelVersion?: string;
+  startedSchemaVersion?: string;
 }
 
 export interface WorkbenchMcpServerInstance {
@@ -17,6 +20,7 @@ export interface WorkbenchMcpServerInstance {
   context: McpStoreContext;
   spaceDir: string;
   repoRoot: string;
+  serverVersion: string;
   close: () => Promise<void>;
 }
 
@@ -26,12 +30,17 @@ export function createWorkbenchMcpServer(
   const context = createMcpStoreContext({
     spaceDir: options.spaceDir,
     repoRoot: options.repoRoot,
-    discoveryOptions: options.discoveryOptions
+    discoveryOptions: options.discoveryOptions,
+    startedKernelVersion: options.startedKernelVersion ?? options.version,
+    startedSchemaVersion: options.startedSchemaVersion
   });
+
+  const serverVersion =
+    options.version ?? context.startedKernelVersion ?? MCP_VERSION_FALLBACK;
 
   const server = new McpServer({
     name: options.name ?? 'czero-life-workbench',
-    version: options.version ?? '2.0.0'
+    version: serverVersion
   });
 
   registerWorkbenchTools(server, context);
@@ -64,6 +73,7 @@ export function createWorkbenchMcpServer(
     context,
     spaceDir: context.spaceDir,
     repoRoot: context.repoRoot,
+    serverVersion,
     close: () => server.close()
   };
 }
@@ -74,4 +84,5 @@ export {
   registerWorkbenchPrompts,
   WORKBENCH_PROMPT_NAMES
 };
+export * from './contract.js';
 export * from './store.js';

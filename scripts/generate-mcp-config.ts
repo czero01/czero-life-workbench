@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MCP_STABLE_ENTRYPOINT_SEGMENTS } from '../core/mcp-server/contract.js';
 import { resolveRepoRoot } from '../core/schema/index.js';
 
 export type McpClient =
@@ -165,14 +166,7 @@ export function buildMcpConfigs(options?: {
   const repoRoot = options?.repoRoot
     ? path.resolve(options.repoRoot)
     : resolveRepoRoot(import.meta.url);
-  const entrypoint = path.resolve(
-    repoRoot,
-    'dist',
-    'server',
-    'core',
-    'mcp-server',
-    'index.js'
-  );
+  const entrypoint = path.resolve(repoRoot, ...MCP_STABLE_ENTRYPOINT_SEGMENTS);
   const spaceDir = options?.spaceDir
     ? path.resolve(options.spaceDir)
     : path.resolve(repoRoot, 'my-space');

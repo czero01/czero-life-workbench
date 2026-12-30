@@ -11,6 +11,7 @@ export default defineConfig({
             'tests/schema.test.ts',
             'tests/migrator.test.ts',
             'tests/mcp-server.test.ts',
+            'tests/mcp-upgrade-resilience.test.ts',
             'tests/server.test.ts',
             'tests/concurrency-regression.test.ts',
             'tests/kb.test.ts',

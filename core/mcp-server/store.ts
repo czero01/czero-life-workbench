@@ -1,3 +1,8 @@
+import {
+  type McpRuntimeInfo,
+  createRuntimeVersionTracker,
+  normalizePackPluginAliases
+} from './contract.js';
 import { studioLayout } from '../schema/appearance.js';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
@@ -134,6 +139,9 @@ export interface McpStoreContext {
   repoRoot: string;
   spaceDir: string;
   discoveryOptions?: LocalDiscoveryOptions;
+  startedKernelVersion?: string;
+  startedSchemaVersion?: string;
+  getRuntimeInfo?: () => McpRuntimeInfo;
   getKnowledgeBase?: () => KnowledgeBase;
   getConnectorManager?: () => ConnectorManager;
   close?: () => void;
@@ -143,11 +151,20 @@ export function createMcpStoreContext(options?: {
   spaceDir?: string;
   repoRoot?: string;
   discoveryOptions?: LocalDiscoveryOptions;
+  startedKernelVersion?: string;
+  startedSchemaVersion?: string;
 }): McpStoreContext {
   const repoRoot = options?.repoRoot
     ? path.resolve(options.repoRoot)
     : resolveRepoRoot(import.meta.url);
   const spaceDir = resolveSpaceDir(options?.spaceDir, repoRoot);
+
+  const runtimeTracker = createRuntimeVersionTracker({
+    repoRoot,
+    spaceDir,
+    startedKernelVersion: options?.startedKernelVersion,
+    startedSchemaVersion: options?.startedSchemaVersion
+  });
 
   let kbInstance: KnowledgeBase | null = null;
   let connectorManagerInstance: ConnectorManager | null = null;
@@ -155,7 +172,12 @@ export function createMcpStoreContext(options?: {
   return {
     repoRoot,
     spaceDir,
+    startedKernelVersion: runtimeTracker.startedKernelVersion,
+    startedSchemaVersion: runtimeTracker.startedSchemaVersion,
     ...(options?.discoveryOptions ? { discoveryOptions: options.discoveryOptions } : {}),
+    getRuntimeInfo() {
+      return runtimeTracker.getRuntimeInfo();
+    },
     getKnowledgeBase() {
       if (!kbInstance) {
         kbInstance = createKnowledgeBase(spaceDir);
@@ -178,6 +200,18 @@ export function createMcpStoreContext(options?: {
       }
     }
   };
+}
+
+export function getContextRuntimeInfo(ctx: McpStoreContext): McpRuntimeInfo {
+  if (ctx.getRuntimeInfo) {
+    return ctx.getRuntimeInfo();
+  }
+  return createRuntimeVersionTracker({
+    repoRoot: ctx.repoRoot,
+    spaceDir: ctx.spaceDir,
+    startedKernelVersion: ctx.startedKernelVersion,
+    startedSchemaVersion: ctx.startedSchemaVersion
+  }).getRuntimeInfo();
 }
 
 export function emptyKbStats(): KbStats {
@@ -327,7 +361,10 @@ export async function getWorkbenchContext(
   ctx: McpStoreContext,
   rawInput: unknown
 ): Promise<Record<string, unknown>> {
-  const parsedInput = GetContextInputSchema.safeParse(rawInput ?? {});
+  const normalizedInput = normalizePackPluginAliases(rawInput ?? {}, [
+    { alias: 'pluginIds', canonical: 'packIds' }
+  ]);
+  const parsedInput = GetContextInputSchema.safeParse(normalizedInput);
   if (!parsedInput.success) {
     throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
       issues: parsedInput.error.issues,
@@ -336,6 +373,7 @@ export async function getWorkbenchContext(
   }
   const input = parsedInput.data;
 
+  const runtimeInfo = getContextRuntimeInfo(ctx);
   const connectorManager = getContextConnectorManager(ctx);
   const [kbStats, connectorHealthSummary] = await Promise.all([
     withContextKb(ctx, (kb) => readKbStatsZeroPollution(kb)),
@@ -354,6 +392,8 @@ export async function getWorkbenchContext(
       crossPackSynergyHints: [],
       kbStats,
       connectorHealthSummary,
+      mcpRuntime: runtimeInfo,
+      ...(runtimeInfo.versionDrift ? { warnings: [runtimeInfo.versionDrift.message] } : {}),
       hint: 'Space is not initialized yet. Call workbench_manage_layout or workbench_create_custom_pack to initialize automatically, or run "npm run init:space".'
     };
   }
@@ -527,6 +567,10 @@ export async function getWorkbenchContext(
     resolvedPacksForSynergy
   );
 
+  if (runtimeInfo.versionDrift) {
+    warnings.push(runtimeInfo.versionDrift.message);
+  }
+
   return {
     initialized: true,
     spaceDir: ctx.spaceDir,
@@ -543,6 +587,7 @@ export async function getWorkbenchContext(
     crossPackSynergyHints,
     kbStats,
     connectorHealthSummary,
+    mcpRuntime: runtimeInfo,
     warnings
   };
 }
@@ -673,7 +718,10 @@ export async function upsertCardData(
   rawInput: unknown,
   options?: UpsertCardDataOptions
 ): Promise<UpsertCardDataResult> {
-  const parsedInput = UpsertDataInputSchema.safeParse(rawInput);
+  const normalizedInput = normalizePackPluginAliases(rawInput, [
+    { alias: 'pluginId', canonical: 'packId' }
+  ]);
+  const parsedInput = UpsertDataInputSchema.safeParse(normalizedInput);
   if (!parsedInput.success) {
     throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
       issues: parsedInput.error.issues,
@@ -1046,8 +1094,48 @@ export async function manageLayout(
         'Provide layout update fields such as activeTheme, colorMode, enablePacks, disablePacks, bentoCards, updateCard, or profilePatch.'
     });
   }
+  const normalizedObj: Record<string, unknown> = {
+    ...(normalizePackPluginAliases(rawInput, [
+      { alias: 'enabledPlugins', canonical: 'enabledPacks' },
+      { alias: 'enablePlugins', canonical: 'enablePacks' },
+      { alias: 'disablePlugins', canonical: 'disablePacks' },
+      { alias: 'pluginOverrides', canonical: 'packOverrides' }
+    ]) as Record<string, unknown>)
+  };
+  delete normalizedObj.enabledPlugins;
+  delete normalizedObj.enablePlugins;
+  delete normalizedObj.disablePlugins;
+  delete normalizedObj.pluginOverrides;
+
+  if (Array.isArray(normalizedObj.bentoCards)) {
+    normalizedObj.bentoCards = normalizedObj.bentoCards.map((card) => {
+      if (!card || typeof card !== 'object' || Array.isArray(card)) return card;
+      const mapped = {
+        ...(normalizePackPluginAliases(card, [
+          { alias: 'pluginId', canonical: 'packId' }
+        ]) as Record<string, unknown>)
+      };
+      delete mapped.pluginId;
+      return mapped;
+    });
+  }
+
+  if (
+    normalizedObj.updateCard &&
+    typeof normalizedObj.updateCard === 'object' &&
+    !Array.isArray(normalizedObj.updateCard)
+  ) {
+    const mapped = {
+      ...(normalizePackPluginAliases(normalizedObj.updateCard, [
+        { alias: 'pluginId', canonical: 'packId' }
+      ]) as Record<string, unknown>)
+    };
+    delete mapped.pluginId;
+    normalizedObj.updateCard = mapped;
+  }
+
   const result = await withSpaceLock(ctx.spaceDir, async () =>
-    applyLayoutUpdate(ctx.repoRoot, ctx.spaceDir, rawInput as never)
+    applyLayoutUpdate(ctx.repoRoot, ctx.spaceDir, normalizedObj as never)
   );
   return {
     ok: true,
