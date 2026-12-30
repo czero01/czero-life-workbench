@@ -213,6 +213,12 @@ export const App: React.FC = () => {
   const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3>(1);
   const zeroBarrierAutoLaunchedRef = useRef(false);
   const [chatOpen, setChatOpen] = useState(() => window.location.hash === '#jarvis');
+  const [pendingChatPrompt, setPendingChatPrompt] = useState<{
+    id: number;
+    prompt: string;
+    label?: string;
+  } | null>(null);
+  const quickPromptSeqRef = useRef(0);
   const [preferredChatAdapter, setPreferredChatAdapter] = useState<CliAdapterId | null>(null);
   const [attachedSnippets, setAttachedSnippets] = useState<AttachedKbSnippet[]>([]);
   const [activeKbDocId, setActiveKbDocId] = useState<string | null>(null);
@@ -710,6 +716,25 @@ export const App: React.FC = () => {
     setAttachedSnippets([]);
   }, []);
 
+  const handleTriggerQuickPrompt = useCallback(
+    (item: {
+      packId: string;
+      packName: string;
+      promptId: string;
+      label: string;
+      prompt: string;
+    }) => {
+      setSelectedCabin(null);
+      setPendingChatPrompt({
+        id: ++quickPromptSeqRef.current,
+        label: `${item.packName} · ${item.label}`,
+        prompt: item.prompt
+      });
+      setChatOpen(true);
+    },
+    []
+  );
+
   const enabledPacks = useMemo(() => {
     const ids = new Set(snapshot?.layout.enabledPacks);
     return snapshot?.packs.filter((pack) => ids.has(pack.manifest.id)) ?? [];
@@ -1052,6 +1077,8 @@ export const App: React.FC = () => {
             setVaultInitialSection('bills');
             navigate('vault');
           }}
+          pendingPrompt={pendingChatPrompt}
+          onConsumePendingPrompt={() => setPendingChatPrompt(null)}
         />
 
         {/* Shared KB Document Detail Reader Slide-Over */}
@@ -1082,6 +1109,7 @@ export const App: React.FC = () => {
           actionContext={moldActionContext}
           onTriggerWeeklyReview={handleTriggerWeeklyReview}
           onSaveConstraints={handleSaveConstraints}
+          onTriggerQuickPrompt={handleTriggerQuickPrompt}
         />
 
         <LanQrModal

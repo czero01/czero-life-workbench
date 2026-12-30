@@ -1,0 +1,58 @@
+{
+  "title": "人情往来与礼物备忘",
+  "subtitle": "记下每一次善意与细小喜好",
+  "showProgress": true,
+  "groups": [
+    {
+      "id": "pending-thanks",
+      "label": "待致谢与回礼",
+      "items": [
+        {
+          "id": "favor-xu-book",
+          "text": "1 月 4 日见面归还许静安借出的排版参考书，并带一罐浅烘单品豆",
+          "checked": false,
+          "meta": "许静安",
+          "priority": "high",
+          "due": "2027-01-04"
+        },
+        {
+          "id": "favor-chen-review",
+          "text": "协议落定后请陈思源吃顿简餐，感谢近期多次细致审阅条款",
+          "checked": false,
+          "meta": "陈思源",
+          "priority": "normal",
+          "due": "2027-01-12"
+        },
+        {
+          "id": "favor-lin-intro",
+          "text": "已发消息感谢林远航引荐合作设计师周明曦",
+          "checked": true,
+          "meta": "林远航 · 已致谢",
+          "priority": "normal",
+          "due": "2026-12-22"
+        }
+      ]
+    },
+    {
+      "id": "gift-ideas",
+      "label": "礼物与喜好备忘",
+      "items": [
+        {
+          "id": "gift-zhou-mag",
+          "text": "周明曦偏好纸质独立设计刊物，不喝甜饮，生日可选设计书或清茶",
+          "checked": false,
+          "meta": "1 月 14 日生日",
+          "priority": "normal",
+          "due": "2027-01-10"
+        },
+        {
+          "id": "gift-lin-coffee",
+          "text": "林远航喜欢埃塞俄比亚水洗风味手冲豆，年末伴手礼可优先考虑",
+          "checked": false,
+          "meta": "日常备忘",
+          "priority": "low"
+        }
+      ]
+    }
+  ]
+}

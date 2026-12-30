@@ -185,15 +185,17 @@ function formatPacksSnapshot(context: PromptPlaybookContext): string {
   if (context.enabledPackIds && context.enabledPackIds.length > 0) {
     lines.push(`- 当前已启用模块：${context.enabledPackIds.join('、')}`);
   }
-  lines.push(
-    '- 可直接开启的官方生活模块：' +
-      official
-        .map((p) => {
-          const mark = enabledSet.has(p.id) ? '[已启用]' : '';
-          return `${p.name}(\`${p.id}\`)${mark}`;
-        })
-        .join('、')
-  );
+  if (official.length > 0) {
+    lines.push(
+      '- 可直接开启的官方插件模块：' +
+        official
+          .map((p) => {
+            const mark = enabledSet.has(p.id) ? '[已启用]' : '';
+            return `${p.name}(\`${p.id}\`)${mark}`;
+          })
+          .join('、')
+    );
+  }
   return lines.join('\n');
 }
 

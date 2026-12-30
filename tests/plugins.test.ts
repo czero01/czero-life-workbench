@@ -464,7 +464,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     expect(offlineHealth.online).toBe(false);
     expect(offlineHealth.message).toContain('离线');
 
-    // 13. Unregister plugin cleans up user plugin dir, state entry, and secret token file while preserving the 3 official core plugins
+    // 13. Unregister plugin cleans up user plugin dir, state entry, and secret token file while preserving official built-in plugins
     const delRes = await fetch(`${baseUrl}/api/plugins/creator-studio`, {
       method: 'DELETE'
     });
@@ -473,10 +473,13 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     const afterDel = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
       plugins: Array<{ id: string; source: string; category: string; editable: boolean }>;
     };
-    expect(afterDel.plugins.filter((p) => p.source !== 'installed').map((p) => p.id)).toEqual([
+    const officialAfterDel = afterDel.plugins.filter((p) => p.source === 'official');
+    expect(officialAfterDel.filter((p) => p.category === 'core').map((p) => p.id)).toEqual([
       'core-focus',
       'core-inbox'
     ]);
+    expect(officialAfterDel.length).toBeGreaterThanOrEqual(11);
+    expect(afterDel.plugins.some((p) => p.id === 'creator-studio')).toBe(false);
     expect(afterDel.plugins.every((p) => p.source !== 'registered' && !p.editable)).toBe(true);
     await expect(
       fs.access(path.join(spaceDir, 'plugins', 'creator-studio', 'plugin.json'))
@@ -500,14 +503,17 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     const port = await server.start();
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // 1. Official built-in core boards appear in /api/plugins as official non-removable plugins
+    // 1. Official built-in core + official boards appear in /api/plugins as official non-removable plugins
     const initialPlugins = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
       plugins: Array<{ id: string; source: string; category: string; enabled: boolean; editable: boolean }>;
     };
-    expect(initialPlugins.plugins.filter((p) => p.source !== 'installed').map((p) => p.id)).toEqual([
+    const officialInitial = initialPlugins.plugins.filter((p) => p.source === 'official');
+    expect(officialInitial.filter((p) => p.category === 'core').map((p) => p.id)).toEqual([
       'core-focus',
       'core-inbox'
     ]);
+    expect(officialInitial.filter((p) => p.category === 'official').every((p) => !p.enabled)).toBe(true);
+    expect(officialInitial.length).toBeGreaterThanOrEqual(11);
     const nonRemovable = await fetch(`${baseUrl}/api/plugins/core-focus`, {
       method: 'DELETE'
     });

@@ -1,0 +1,46 @@
+{
+  "title": "分领域偏好卡片",
+  "columns": 2,
+  "items": [
+    {
+      "id": "pref-dev-tools",
+      "title": "开发与工具栈",
+      "subtitle": "macOS · TypeScript · 本地优先",
+      "status": "生效中",
+      "rating": 5,
+      "coverEmoji": "💻",
+      "comment": "偏好轻量、可离线备份的本地工具；代码修改注重小步验证、先跑类型检查与测试再收尾。",
+      "tags": ["开发工具", "TypeScript"]
+    },
+    {
+      "id": "pref-writing",
+      "title": "写作与文档风格",
+      "subtitle": "平实克制 · 结构分明",
+      "status": "生效中",
+      "rating": 5,
+      "coverEmoji": "✍️",
+      "comment": "偏好短句与明确的小标题，避免空泛口号；技术文档和周报一律用事实与量化结果说话。",
+      "tags": ["写作风格", "文档规范"]
+    },
+    {
+      "id": "pref-diet",
+      "title": "饮食偏好与禁忌",
+      "subtitle": "工作日快手高蛋白 · 晚间少咖啡因",
+      "status": "生效中",
+      "rating": 4.5,
+      "coverEmoji": "🥗",
+      "comment": "工作日晚餐倾向 20 分钟内可完成的少油高蛋白搭配；下午 4 点后不喝含咖啡因饮品，忌过甜与生冷。",
+      "tags": ["饮食禁忌", "作息"]
+    },
+    {
+      "id": "pref-spending",
+      "title": "消费与采购原则",
+      "subtitle": "耐用优先 · 大件冷静 48 小时",
+      "status": "生效中",
+      "rating": 4.5,
+      "coverEmoji": "🧭",
+      "comment": "高频使用的工具与设备优先选稳定耐用款；非刚需软件订阅先试用再决定，单笔超过 1000 元冷静两天再下单。",
+      "tags": ["消费原则", "理性决策"]
+    }
+  ]
+}

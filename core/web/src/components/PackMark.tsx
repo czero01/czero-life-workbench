@@ -2,8 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   Bike,
   Bookmark,
+  BookMarked,
   BookOpen,
+  BookUser,
   Bot,
+  Brain,
   CalendarDays,
   Camera,
   ChartLine,
@@ -12,10 +15,14 @@ import {
   Code2,
   Coffee,
   Compass,
+  Cpu,
+  CreditCard,
   Dumbbell,
   Feather,
+  FolderKanban,
   Gamepad2,
   GraduationCap,
+  Handshake,
   HeartPulse,
   Inbox,
   KeyRound,
@@ -24,6 +31,7 @@ import {
   Palette,
   Palmtree,
   PawPrint,
+  Scale,
   Shapes,
   Sprout,
   Target,
@@ -73,6 +81,15 @@ export const packIcons: Readonly<Record<string, LucideIcon>> = {
   'core-inbox': Inbox,
   'core-review': ChartLine,
   'core-jarvis': Bot,
+  'core-context-vault': Brain,
+  'core-commitments': Handshake,
+  'core-subscriptions': CreditCard,
+  'core-people-crm': BookUser,
+  'core-reading-digest': BookMarked,
+  'core-ai-ops': Cpu,
+  'core-decision-lab': Scale,
+  'core-energy-lab': HeartPulse,
+  'core-projects': FolderKanban,
   'pack-chef': ChefHat,
   'pack-fitness': Dumbbell,
   'pack-learning': BookOpen,
@@ -81,11 +98,35 @@ export const packIcons: Readonly<Record<string, LucideIcon>> = {
   'pack-finance': Wallet
 };
 
+export const BUDDY_PACK_IDS: ReadonlySet<string> = new Set([
+  'core-focus',
+  'core-review',
+  'core-inbox',
+  'core-context-vault',
+  'core-commitments',
+  'core-subscriptions',
+  'core-people-crm',
+  'core-reading-digest',
+  'core-ai-ops',
+  'core-decision-lab',
+  'core-energy-lab',
+  'core-projects'
+]);
+
 const OFFICIAL_CANONICAL_ICON_ID: Readonly<Record<string, PackIconId>> = {
   'core-focus': 'calendar',
   'core-inbox': 'collection',
   'core-review': 'analytics',
   'core-jarvis': 'coding',
+  'core-context-vault': 'vault',
+  'core-commitments': 'calendar',
+  'core-subscriptions': 'finance',
+  'core-people-crm': 'writing',
+  'core-reading-digest': 'reading',
+  'core-ai-ops': 'coding',
+  'core-decision-lab': 'analytics',
+  'core-energy-lab': 'wellness',
+  'core-projects': 'craft',
   'pack-chef': 'cooking',
   'pack-fitness': 'fitness',
   'pack-learning': 'reading',
@@ -190,8 +231,8 @@ export function PackMark({
     );
   }
 
-  // Signature 3D CSS mini-buddies for the 3 core cabins (unless explicitly using a custom asset)
-  if (id === 'core-focus' || id === 'core-review' || id === 'core-inbox') {
+  // Signature 3D CSS mini-buddies for core plugins (unless explicitly using a custom asset)
+  if (BUDDY_PACK_IDS.has(id)) {
     return (
       <span
         className={`buddy ${id}${sizeClass}${extraClass}`}

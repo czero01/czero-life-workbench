@@ -1,0 +1,71 @@
+{
+  "title": "卡点与下一步行动",
+  "subtitle": "每个项目保留 1-2 条 30 分钟内可启动的最小动作",
+  "showProgress": true,
+  "groups": [
+    {
+      "id": "workbench-v2",
+      "label": "个人工作台 v2.0",
+      "items": [
+        {
+          "id": "wb-verify-tests",
+          "text": "运行官方插件清单与默认种子数据全量校验测试",
+          "checked": false,
+          "meta": "30 分钟",
+          "priority": "high",
+          "due": "2026-12-31"
+        },
+        {
+          "id": "wb-dark-check",
+          "text": "在深色模式下复核卡片间距与图标对比度",
+          "checked": false,
+          "meta": "20 分钟",
+          "priority": "normal",
+          "due": "2027-01-02"
+        },
+        {
+          "id": "wb-spec-freeze",
+          "text": "完成统一插件规范 v2.0 字段确认",
+          "checked": true,
+          "meta": "已完成",
+          "priority": "high"
+        }
+      ]
+    },
+    {
+      "id": "client-brand-site",
+      "label": "木岸工作室官网",
+      "items": [
+        {
+          "id": "client-confirm-copy",
+          "text": "发送预览链接给对方确认首页三处最终文案",
+          "checked": false,
+          "meta": "等待反馈",
+          "priority": "high",
+          "due": "2027-01-02"
+        },
+        {
+          "id": "client-perf-audit",
+          "text": "压缩首屏大图并将加载耗时控制在 1.5 秒内",
+          "checked": true,
+          "meta": "已完成",
+          "priority": "normal"
+        }
+      ]
+    },
+    {
+      "id": "knowledge-cli-sync",
+      "label": "知识库同步工具",
+      "items": [
+        {
+          "id": "cli-retry-hint",
+          "text": "补充网络超时后的断点续传日志与重试提示",
+          "checked": false,
+          "meta": "25 分钟",
+          "priority": "low",
+          "due": "2027-01-05"
+        }
+      ]
+    }
+  ]
+}

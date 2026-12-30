@@ -1,0 +1,46 @@
+{
+  "title": "重要联系人档案",
+  "columns": 2,
+  "items": [
+    {
+      "id": "person-lin-yuanhang",
+      "title": "林远航",
+      "subtitle": "长期合作方 · 上次联系 2026-12-27",
+      "status": "近期活跃",
+      "rating": 5,
+      "coverEmoji": "🤝",
+      "comment": "负责技术咨询合作，做事干脆看重排期准确性；平时喜欢手冲浅烘豆和徒步。",
+      "tags": ["合作方", "产品工程"]
+    },
+    {
+      "id": "person-xu-jingan",
+      "title": "许静安",
+      "subtitle": "行业前辈 · 上次联系 2026-12-18",
+      "status": "已约会面",
+      "rating": 5,
+      "coverEmoji": "☕",
+      "comment": "独立出版与内容顾问，之前在知识产品定价上给过很中肯的建议；已约 1 月 4 日下午茶叙。",
+      "tags": ["行业前辈", "内容出版"]
+    },
+    {
+      "id": "person-zhou-mingxi",
+      "title": "周明曦",
+      "subtitle": "设计伙伴 · 上次联系 2026-12-28",
+      "status": "协作中",
+      "rating": 4.8,
+      "coverEmoji": "🎨",
+      "comment": "独立品牌与界面设计师，审美细腻；正在合作新版工作台视觉细节，习惯在协作文档内集中看批注。",
+      "tags": ["设计师", "视觉协作"]
+    },
+    {
+      "id": "person-chen-siyuan",
+      "title": "陈思源",
+      "subtitle": "法务顾问 · 上次联系 2026-12-26",
+      "status": "待跟进",
+      "rating": 4.6,
+      "coverEmoji": "📑",
+      "comment": "熟悉 SaaS 与独立开发者合同条款，回复严谨；近期正协助审核年度服务协议补充条款。",
+      "tags": ["法务", "顾问"]
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import {
   KeyRound,
   Loader2,
   PanelLeft,
+  Search,
   ShieldOff,
   Sparkles,
   Trash2,
@@ -148,6 +149,8 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [expandedId, setExpandedId] = useState<string | null>();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
 
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -182,6 +185,8 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     else dialog.open = true;
     setFormOpen(false);
     setExpandedId(targetId);
+    setSearchQuery('');
+    setStatusFilter('all');
     setExpandedIngestId(null);
     setRevealedToken(null);
     setUploadNotice(null);
@@ -261,12 +266,35 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     });
   }, [packs, plugins, enabledPackSet]);
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleEntries = useMemo(() => {
+    return unifiedEntries.filter((entry) => {
+      if (statusFilter === 'enabled' && !entry.isEnabled) return false;
+      if (statusFilter === 'disabled' && entry.isEnabled) return false;
+      if (!normalizedQuery) return true;
+      const title = (entry.pack?.customTitle || entry.plugin.manifest.name).toLowerCase();
+      const desc = entry.plugin.manifest.description.toLowerCase();
+      const id = entry.id.toLowerCase();
+      const badge = resolvePluginBadgeLabel(entry.plugin).toLowerCase();
+      const cardTitles = (entry.pack?.cards ?? []).map((c) => c.title.toLowerCase());
+      return (
+        title.includes(normalizedQuery) ||
+        desc.includes(normalizedQuery) ||
+        id.includes(normalizedQuery) ||
+        badge.includes(normalizedQuery) ||
+        cardTitles.some((t) => t.includes(normalizedQuery))
+      );
+    });
+  }, [unifiedEntries, statusFilter, normalizedQuery]);
+
   if (!open) return null;
 
   const currentId = expandedId === undefined
     ? targetId ?? unifiedEntries.find(entry => entry.isEnabled)?.id ?? unifiedEntries[0]?.id
     : expandedId;
   const enabledCount = unifiedEntries.filter((entry) => entry.isEnabled).length;
+  const disabledCount = unifiedEntries.length - enabledCount;
+  const showSearchToolbar = !formOpen && unifiedEntries.length > 4;
 
   const copyText = async (key: string, text: string) => {
     if (await copyTextToClipboard(text)) {
@@ -550,6 +578,48 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
         </header>
         {errorMsg && <div className="cz-pack-upload-note is-error" role="alert">{errorMsg}</div>}
         {noticeMsg && <div className="cz-pack-upload-note" role="status">{noticeMsg}</div>}
+        {showSearchToolbar && (
+          <div className="pm-toolbar" role="region" aria-label="筛选插件">
+            <label className="pm-search">
+              <Search size={15} aria-hidden="true" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索插件名称、用途或卡片…"
+                aria-label="搜索插件"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="pm-search-clear"
+                  aria-label="清空插件搜索"
+                  onClick={() => setSearchQuery('')}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              )}
+            </label>
+            <div className="pm-filter-pills" role="group" aria-label="按开启状态筛选">
+              {([
+                { id: 'all' as const, label: '全部', count: unifiedEntries.length },
+                { id: 'enabled' as const, label: '已开启', count: enabledCount },
+                { id: 'disabled' as const, label: '未开启', count: disabledCount }
+              ]).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`pm-filter-pill${statusFilter === item.id ? ' is-active' : ''}`}
+                  aria-pressed={statusFilter === item.id}
+                  onClick={() => setStatusFilter(item.id)}
+                >
+                  <span>{item.label}</span>
+                  <small>{item.count}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="pm-body" ref={bodyRef}>
           <PluginManagerPanel
             formOpen={formOpen}
@@ -561,7 +631,22 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
             {!formOpen && !unifiedEntries.length && (
               <p className="cz-empty-state">还没有插件。点击「AI创造插件」添加第一个板块。</p>
             )}
-            {!formOpen && unifiedEntries.map((entry) => {
+            {!formOpen && unifiedEntries.length > 0 && visibleEntries.length === 0 && (
+              <div className="pm-empty-filter" role="status">
+                <span>没有找到匹配的插件</span>
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setStatusFilter('all');
+                  }}
+                >
+                  显示全部插件
+                </button>
+              </div>
+            )}
+            {!formOpen && visibleEntries.map((entry) => {
               const { plugin, pack, isEnabled, backedByPluginApi } = entry;
               const isBusy = busyPluginId !== null;
               const expanded = currentId === plugin.id;

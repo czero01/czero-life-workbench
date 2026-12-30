@@ -45,6 +45,7 @@ import {
   MetricPointSchema,
   type MetricTrendPayload,
   type PackCardDef,
+  type PackQuickPrompt,
   type Profile,
   ProfileSchema,
   type ProgressRingPayload,
@@ -492,6 +493,8 @@ export async function getWorkbenchContext(
       accentToken: resolved.accentOverride ?? resolved.manifest.accentToken,
       description: resolved.manifest.description,
       crossPackLinks: resolved.manifest.crossPackLinks,
+      connectorRefs: resolved.manifest.connectorRefs ?? [],
+      quickPrompts: resolved.manifest.quickPrompts ?? [],
       cards: resolved.cards.map((card) => ({
         id: card.id,
         title: card.title,
@@ -541,6 +544,7 @@ export async function getWorkbenchContext(
         defaultTags: resolvedPlugin.manifest.slots.kb?.defaultTags ?? []
       },
       connectorRefs: resolvedPlugin.manifest.connectorRefs,
+      quickPrompts: resolvedPlugin.manifest.slots.quickPrompts,
       ...(resolvedPlugin.settings ? { settings: resolvedPlugin.settings } : {}),
       ...(resolvedPlugin.lastIngestAt ? { lastIngestAt: resolvedPlugin.lastIngestAt } : {}),
       ...(resolvedPlugin.lastIngestStats
@@ -1182,7 +1186,23 @@ export interface ConnectorCatalogItem {
   lastSyncAt: string | null;
 }
 
-export interface ExtendedCatalogResponse extends CatalogResponse {
+export type ExtendedPackCatalogItem = NonNullable<CatalogResponse['packs']>[number] & {
+  connectorRefs: string[];
+  quickPrompts: PackQuickPrompt[];
+};
+
+export type ExtendedPluginCatalogItem = Omit<
+  NonNullable<CatalogResponse['plugins']>[number],
+  'slots'
+> & {
+  slots: NonNullable<CatalogResponse['plugins']>[number]['slots'] & {
+    quickPrompts: PackQuickPrompt[];
+  };
+};
+
+export interface ExtendedCatalogResponse extends Omit<CatalogResponse, 'packs' | 'plugins'> {
+  packs?: ExtendedPackCatalogItem[];
+  plugins?: ExtendedPluginCatalogItem[];
   connectors?: ConnectorCatalogItem[];
   moduleDesignSpec?: ModuleDesignSpec;
 }
@@ -1201,10 +1221,42 @@ export async function getCatalogInfo(
   }
   const section = parsedInput.data.section;
 
-  const base: ExtendedCatalogResponse =
+  const rawBase: CatalogResponse =
     section === 'connectors' || section === 'design-spec'
       ? {}
       : await listCatalog(ctx.repoRoot, ctx.spaceDir, section);
+
+  const base: ExtendedCatalogResponse = {
+    ...(rawBase.molds ? { molds: rawBase.molds } : {}),
+    ...(rawBase.themes ? { themes: rawBase.themes } : {})
+  };
+
+  if (rawBase.packs || rawBase.plugins) {
+    const { plugins } = await listAvailablePluginsWithWarnings(ctx.repoRoot, ctx.spaceDir);
+    const manifestById = new Map(plugins.map((p) => [p.manifest.id, p.manifest]));
+    if (rawBase.packs) {
+      base.packs = rawBase.packs.map((pack) => {
+        const manifest = manifestById.get(pack.id);
+        return {
+          ...pack,
+          connectorRefs: manifest?.connectorRefs ?? [],
+          quickPrompts: manifest?.slots.quickPrompts ?? []
+        };
+      });
+    }
+    if (rawBase.plugins) {
+      base.plugins = rawBase.plugins.map((plugin) => {
+        const manifest = manifestById.get(plugin.id);
+        return {
+          ...plugin,
+          slots: {
+            ...plugin.slots,
+            quickPrompts: manifest?.slots.quickPrompts ?? []
+          }
+        };
+      });
+    }
+  }
 
   if (section === 'all' || section === 'molds' || section === 'design-spec') {
     base.moduleDesignSpec = MODULE_DESIGN_SPEC;

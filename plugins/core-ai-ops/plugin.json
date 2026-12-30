@@ -1,0 +1,143 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-ai-ops",
+  "name": "AI 用量与提示词",
+  "version": "1.0.0",
+  "category": "official",
+  "icon": "coding",
+  "accentToken": "slate",
+  "description": "集中管理各平台 AI 额度刷新与续费节点、本地工具会话趋势，并沉淀高复用提示词与每周协作复盘。",
+  "author": "C-Zero LifeOS",
+  "aesthetic": {
+    "style": "studio",
+    "badgeLabel": "AI 协作",
+    "headerSubtitle": "追踪平台额度周期与会话活跃度，把反复好用的提示词留下来",
+    "layoutPreset": "balanced"
+  },
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-context-vault",
+      "relation": "将高频复用的提示词规则与长期工作约束沉淀至个人记忆库"
+    },
+    {
+      "targetPackId": "core-subscriptions",
+      "relation": "联动核对各 AI 平台月度会员续费与固定支出预算"
+    },
+    {
+      "targetPackId": "core-projects",
+      "relation": "结合近期 AI 会话记录更新在研项目进展与卡点摘要"
+    }
+  ],
+  "connectorRefs": ["agent-logs"],
+  "slots": {
+    "nav": "pack",
+    "navOrder": 15,
+    "workspace": {
+      "kind": "molds"
+    },
+    "bentoCards": [
+      {
+        "id": "quota-reset",
+        "title": "额度与续费节点",
+        "eyebrow": "周期提醒",
+        "subtitle": "多平台 AI 会员续费与额度刷新倒计时",
+        "tone": "accent",
+        "mold": "countdown-alert",
+        "dataFile": "quota-reset.json",
+        "defaultSize": "1x1",
+        "homeFeatured": true,
+        "description": "记录主流 AI 订阅续费日、API 账单结算日与高频额度刷新周期，提前调整方案。"
+      },
+      {
+        "id": "agent-activity",
+        "title": "本地 AI 会话趋势",
+        "eyebrow": "活跃曲线",
+        "subtitle": "近 14 天本地开发与写作工具会话次数",
+        "tone": "elevated",
+        "mold": "metric-trend",
+        "dataFile": "agent-activity.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "统计近两周本地 AI 工具的日常会话活跃度，直观观察工作负载与协作节奏。"
+      },
+      {
+        "id": "prompt-library",
+        "title": "常用提示词架",
+        "eyebrow": "经验沉淀",
+        "subtitle": "高复用提示词模板与排错检查清单",
+        "tone": "subtle",
+        "mold": "gallery-shelf",
+        "dataFile": "prompt-library.json",
+        "defaultSize": "2x1",
+        "homeFeatured": false,
+        "description": "归档经实战验证的代码评审、文档重构与排错提示词，方便按场景直接取用。"
+      },
+      {
+        "id": "weekly-ai-review",
+        "title": "本周协作复盘",
+        "eyebrow": "工作流观察",
+        "subtitle": "高频重复任务盘点与流程沉淀建议",
+        "tone": "subtle",
+        "mold": "markdown-note",
+        "dataFile": "weekly-ai-review.md",
+        "defaultSize": "1x1",
+        "homeFeatured": false,
+        "description": "复盘本周与 AI 协作中耗时最多、重复出现的环节，整理出值得固化为模板的工作流。"
+      }
+    ],
+    "quickPrompts": [
+      {
+        "id": "extract-reusable-prompts",
+        "label": "从近期对话提炼提示词",
+        "description": "检索本地 AI 对话记录，整理可反复使用的提示词模板并写入提示词架",
+        "prompt": "请先调用 workbench_get_context 查看 core-ai-ops 现有的 prompt-library 条目，再调用 kb_search（connectorIds: [\"agent-logs\"]）检索我近 14 天的本地 AI 工具对话记录。挑出 2 到 3 个效果稳定、适合反复复用的提问结构或排错指令，提炼名称、适用场景与核心要点。去重后，调用 workbench_upsert_data（packId: \"core-ai-ops\", cardId: \"prompt-library\", operation: \"append\"）追加到常用提示词架，并简要列出每条的来源对话。"
+      },
+      {
+        "id": "review-weekly-ai-workflows",
+        "label": "复盘本周高频重复任务",
+        "description": "分析近 7 天 AI 协作记录，找出可沉淀为固定模板或脚本的重复环节",
+        "prompt": "请先调用 workbench_get_context 了解 core-ai-ops 与 core-projects 现状，再调用 kb_search（connectorIds: [\"agent-logs\"]）梳理我最近 7 天的本地 AI 会话主题。总结哪几类任务出现频率最高、哪些沟通经常需要多轮返工，并给出 2 到 3 条可落地的模板或工作流沉淀建议。整理完成后，调用 workbench_upsert_data（packId: \"core-ai-ops\", cardId: \"weekly-ai-review\", operation: \"replace\"）更新本周协作复盘笔记，如统计到最新每日会话数也可同步更新 core-ai-ops/agent-activity。"
+      },
+      {
+        "id": "update-quota-and-renewals",
+        "label": "更新额度与续费节点",
+        "description": "核对各 AI 平台扣款日与额度重置周期，刷新倒计时提醒",
+        "prompt": "请先调用 workbench_get_context 读取 core-ai-ops/quota-reset 以及 core-subscriptions 的相关记录，再按需调用 kb_search（connectorIds: [\"calendar-bills\", \"email-imap\"]）查找近期的 AI 平台账单和续费通知。帮我核对各平台会员续费日、API 账单结算日与周期额度刷新节点，标注 7 天内临近的项目；确认后调用 workbench_upsert_data（packId: \"core-ai-ops\", cardId: \"quota-reset\", operation: \"replace\"）刷新额度与续费倒计时。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "ai-ops-note",
+      "defaultTags": ["AI协作", "提示词", "工作流"]
+    },
+    "settingsSchema": [
+      {
+        "key": "dailySessionTarget",
+        "label": "每日参考会话基准",
+        "type": "number",
+        "defaultValue": 12,
+        "description": "用于在近 14 天本地会话趋势图中展示参考基准线"
+      },
+      {
+        "key": "renewalLeadDays",
+        "label": "续费提前提醒天数",
+        "type": "number",
+        "defaultValue": 5,
+        "description": "距离 AI 会员续费或账单结算多少天内提升提醒等级"
+      },
+      {
+        "key": "primaryWorkMode",
+        "label": "主要协作场景",
+        "type": "select",
+        "defaultValue": "engineering",
+        "description": "在复盘和提炼提示词时优先聚焦的工作方向",
+        "options": [
+          { "value": "engineering", "label": "代码开发与排错" },
+          { "value": "writing", "label": "内容写作与调研" },
+          { "value": "hybrid", "label": "开发与内容并行" }
+        ]
+      }
+    ]
+  },
+  "permissions": ["cards:write:self", "kb:write:self"]
+}

@@ -1,0 +1,37 @@
+{
+  "title": "关键截止倒计时",
+  "events": [
+    {
+      "id": "due-proposal-v2",
+      "label": "发送林远航合作方案修订版",
+      "targetDate": "2026-12-31",
+      "severity": "urgent",
+      "category": "我方交付",
+      "note": "需附带 Q1 里程碑时间表与报价拆解"
+    },
+    {
+      "id": "due-design-review",
+      "label": "反馈周明曦视觉稿修改建议",
+      "targetDate": "2027-01-02",
+      "severity": "warning",
+      "category": "我方交付",
+      "note": "重点确认首页卡片留白与暗色对比度"
+    },
+    {
+      "id": "due-contract-return",
+      "label": "回收年度协议盖章确认",
+      "targetDate": "2027-01-03",
+      "severity": "warning",
+      "category": "等待回复",
+      "note": "若 1 月 2 日中午未回，发一条礼貌跟进"
+    },
+    {
+      "id": "due-salon-venue",
+      "label": "确认 1 月沙龙场地档期",
+      "targetDate": "2027-01-05",
+      "severity": "info",
+      "category": "等待回复",
+      "note": "备选两处静安区共享会议空间"
+    }
+  ]
+}

@@ -141,6 +141,13 @@ export const CrossPackLinkSchema = z.object({
   relation: z.string().min(1).max(140)
 });
 
+export const PackQuickPromptSchema = z.object({
+  id: safeIdSchema,
+  label: z.string().trim().min(1).max(32),
+  description: z.string().trim().max(120).optional(),
+  prompt: z.string().trim().min(1).max(1200)
+});
+
 export const PackManifestSchema = z.object({
   schemaVersion: z.string().default(SUPPORTED_MOLD_SCHEMA),
   id: safeIdSchema,
@@ -152,12 +159,15 @@ export const PackManifestSchema = z.object({
   description: z.string().min(1).max(240),
   aesthetic: PackAestheticSchema.optional(),
   crossPackLinks: z.array(CrossPackLinkSchema).default([]),
+  connectorRefs: z.array(safeIdSchema).max(16).optional(),
+  quickPrompts: z.array(PackQuickPromptSchema).max(6).optional(),
   cards: z.array(PackCardDefSchema).min(1).max(12)
 });
 
 export type PackCardDef = z.infer<typeof PackCardDefSchema>;
 export type CardDefinition = PackCardDef;
 export type CrossPackLink = z.infer<typeof CrossPackLinkSchema>;
+export type PackQuickPrompt = z.infer<typeof PackQuickPromptSchema>;
 export type PackManifest = z.infer<typeof PackManifestSchema>;
 
 export interface ResolvedPackAesthetic {

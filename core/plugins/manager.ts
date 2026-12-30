@@ -26,6 +26,7 @@ import {
   PluginManifestSchema,
   PluginNavSlotSchema,
   PluginPermissionSchema,
+  PluginQuickPromptSchema,
   PluginSettingFieldSchema,
   PluginSettingValueSchema,
   type PluginStateOverride,
@@ -54,6 +55,7 @@ import {
   safeFileNameSchema,
   safeIdSchema,
   safePackIconAssetSchema,
+  seedPackDefaultsIfMissing,
   validateMoldPayload,
   withSpaceLock,
   writeCardDataFile,
@@ -89,7 +91,8 @@ const RawRegisterPluginSlotsSchema = z.object({
   workspace: PluginWorkspaceConfigSchema.optional(),
   bentoCards: z.array(PluginCardInputSchema).max(12).default([]),
   kb: PluginKbSlotConfigSchema.optional(),
-  settingsSchema: z.array(PluginSettingFieldSchema).max(24).default([])
+  settingsSchema: z.array(PluginSettingFieldSchema).max(24).default([]),
+  quickPrompts: z.array(PluginQuickPromptSchema).max(6).default([])
 });
 
 const RegisterPluginSlotsSchema = z.preprocess((raw) => {
@@ -177,6 +180,7 @@ export const UpdatePluginInputSchema = z.object({
   bentoCards: z.array(PluginCardInputSchema).max(12).optional(),
   cards: z.array(PluginCardInputSchema).max(12).optional(),
   kb: PluginKbSlotConfigSchema.optional(),
+  quickPrompts: z.array(PluginQuickPromptSchema).max(6).optional(),
   settings: z.record(z.string(), PluginSettingValueSchema).optional()
 });
 
@@ -415,7 +419,13 @@ export class PluginManager {
     autoPlaceOnBento = true,
     nextState?: PluginStateOverride
   ): Promise<boolean> {
+    const hasCards = manifest.slots.bentoCards.length > 0;
+    const seedMode = isCleanStartSpace(this.spaceDir) ? 'empty' : 'defaults';
+
     if (!hasSpaceLayout(this.spaceDir)) {
+      if (enabled && hasCards && source !== 'registered') {
+        await seedPackDefaultsIfMissing(this.repoRoot, this.spaceDir, manifest.id, seedMode);
+      }
       return false;
     }
 
@@ -437,16 +447,19 @@ export class PluginManager {
       ? currentLayoutRaw.bentoCards
       : [];
 
-    const hasCards = manifest.slots.bentoCards.length > 0;
-
     if (enabled && hasCards) {
-      await this.seedPluginCardData(manifest);
+      // Only pre-seed empty card files for user-registered plugins (which have no defaults/ dir).
+      // Official and installed plugins rely on applyLayoutUpdate -> seedPackDefaultsIfMissing
+      // so `plugins/<id>/defaults/*` seed files are copied into `my-space/data/<id>/` if missing.
+      if (source === 'registered') {
+        await this.seedPluginCardData(manifest);
+      }
       const projected = pluginToPackManifest(manifest, source);
       if (!projected) return false;
 
       const patch: Parameters<typeof applyLayoutUpdate>[2] = {
         enablePacks: [manifest.id],
-        seedMode: isCleanStartSpace(this.spaceDir) ? 'empty' : 'defaults'
+        seedMode
       };
       if (autoPlaceOnBento) {
         // Restore only this plugin's cards that still exist after an upgrade.
@@ -607,7 +620,8 @@ export class PluginManager {
           },
           bentoCards: normalizedCards,
           ...(input.slots.kb ? { kb: input.slots.kb } : {}),
-          settingsSchema: input.slots.settingsSchema
+          settingsSchema: input.slots.settingsSchema,
+          quickPrompts: input.slots.quickPrompts
         },
         permissions: input.permissions
       });
@@ -755,7 +769,8 @@ export class PluginManager {
               : {}),
           ...(nextWorkspace ? { workspace: nextWorkspace } : {}),
           bentoCards: nextCards,
-          ...(patch.kb !== undefined ? { kb: patch.kb } : {})
+          ...(patch.kb !== undefined ? { kb: patch.kb } : {}),
+          ...(patch.quickPrompts !== undefined ? { quickPrompts: patch.quickPrompts } : {})
         };
 
         updatedManifest = PluginManifestSchema.parse({

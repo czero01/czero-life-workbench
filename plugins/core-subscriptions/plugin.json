@@ -1,0 +1,141 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-subscriptions",
+  "name": "订阅管理",
+  "version": "1.0.0",
+  "category": "official",
+  "icon": "finance",
+  "accentToken": "teal",
+  "description": "统一追踪会员续费、域名保险、周期耗材与大件保修，清晰掌握每月固定支出与到期节点。",
+  "author": "C-Zero LifeOS",
+  "aesthetic": {
+    "style": "ledger",
+    "badgeLabel": "周期账务",
+    "headerSubtitle": "续费周期、月度预算与设备保修一目了然，理性管理每一笔固定开支",
+    "layoutPreset": "hero-first"
+  },
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-ai-ops",
+      "relation": "同步各类 AI 平台订阅续费日，对照使用频次评估保留价值"
+    },
+    {
+      "targetPackId": "core-focus",
+      "relation": "在自动扣费前将退订评估或续期确认事项加入待办"
+    }
+  ],
+  "connectorRefs": ["calendar-bills", "email-imap"],
+  "slots": {
+    "nav": "pack",
+    "navLabel": "订阅管理",
+    "navOrder": 12,
+    "workspace": {
+      "kind": "molds"
+    },
+    "bentoCards": [
+      {
+        "id": "renewal-calendar",
+        "title": "续费与到期提醒",
+        "eyebrow": "周期节点",
+        "subtitle": "会员续费 · 域名保险 · 证件与耗材周期",
+        "tone": "accent",
+        "mold": "countdown-alert",
+        "dataFile": "renewal-calendar.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "集中追踪按月或按年循环的续费与更换节点，提前留出取消或续期决策窗口。"
+      },
+      {
+        "id": "monthly-fixed-budget",
+        "title": "本月固定订阅支出",
+        "eyebrow": "预算控制",
+        "subtitle": "已发生固定支出 vs 月度预算上限",
+        "tone": "elevated",
+        "mold": "progress-ring",
+        "dataFile": "monthly-fixed-budget.json",
+        "defaultSize": "1x1",
+        "homeFeatured": true,
+        "description": "直观查看本月累计周期订阅开销占月度预算的比例，及时察觉超支倾向。"
+      },
+      {
+        "id": "fixed-spend-trend",
+        "title": "近 6 个月固定支出",
+        "eyebrow": "月度趋势",
+        "subtitle": "周期性账单支出变化与预算基准线",
+        "tone": "subtle",
+        "mold": "metric-trend",
+        "dataFile": "fixed-spend-trend.json",
+        "defaultSize": "1x1",
+        "homeFeatured": false,
+        "description": "记录近半年每月的固定订阅与服务费用走势，辅助优化长期开支结构。"
+      },
+      {
+        "id": "assets-warranty",
+        "title": "大件设备与保修记录",
+        "eyebrow": "资产台账",
+        "subtitle": "常用电子设备与家电保修期限",
+        "tone": "subtle",
+        "mold": "gallery-shelf",
+        "dataFile": "assets-warranty.json",
+        "defaultSize": "2x1",
+        "homeFeatured": false,
+        "description": "集中登记高价值设备的购入日期、延保到期时间及发票凭证位置。"
+      }
+    ],
+    "quickPrompts": [
+      {
+        "id": "check-upcoming-renewals",
+        "label": "检查近期续费与待取消项",
+        "description": "盘点未来 14 天内将续费的项目，标注低频使用或可降级项",
+        "prompt": "请调用 workbench_get_context 读取 core-subscriptions（renewal-calendar 与 monthly-fixed-budget），再使用 kb_search（connectorIds: [\"email-imap\", \"calendar-bills\"]）检索近期的续费通知邮件和周期扣款账单。列出未来 14 天内即将扣费的全部项目、费用和周期，重点标注长期低频使用或建议扣费前取消/降级的项目；确认后调用 workbench_upsert_data 更新 packId=\"core-subscriptions\"、cardId=\"renewal-calendar\"。"
+      },
+      {
+        "id": "audit-duplicate-bills",
+        "label": "核对账单识别重复扣费",
+        "description": "比对账单与邮件收据，排查重复订阅、隐性涨价与未登记扣费",
+        "prompt": "请使用 kb_search（connectorIds: [\"calendar-bills\", \"email-imap\"]）检索近两个月的订阅扣款与续费收据，并与 core-subscriptions 的 renewal-calendar、fixed-spend-trend 交叉比对。明确列出：1）疑似重复扣费或功能重叠的订阅；2）价格较上期上涨的项目；3）尚未登记进台账的自动续费项。核算最新本月固定支出后，调用 workbench_upsert_data 更新 packId=\"core-subscriptions\" 的 monthly-fixed-budget 与 fixed-spend-trend。"
+      },
+      {
+        "id": "review-30day-expiries",
+        "label": "盘点近 30 天到期事项",
+        "description": "汇总 30 天内到期的会员、域名、保险、居家耗材与设备保修",
+        "prompt": "请调用 workbench_get_context 读取 core-subscriptions 的 renewal-calendar 与 assets-warranty，同时通过 kb_search 搜索“续费”“到期”“保修”“年检”“滤芯”“域名”等相关邮件或账单线索。按时间先后梳理未来 30 天内所有需要处理的到期事项，通过 workbench_upsert_data 更新 packId=\"core-subscriptions\"、cardId=\"renewal-calendar\"，并询问我是否把 7 天内需操作的事项同步到 core-focus/today-top3。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "subscription-record",
+      "defaultTags": ["订阅管理", "固定支出"]
+    },
+    "settingsSchema": [
+      {
+        "key": "currency",
+        "label": "结算币种",
+        "type": "select",
+        "defaultValue": "CNY",
+        "description": "统计月度固定支出与预算上限时的默认展示币种",
+        "options": [
+          { "value": "CNY", "label": "人民币（元）" },
+          { "value": "USD", "label": "美元（USD）" },
+          { "value": "HKD", "label": "港币（HKD）" },
+          { "value": "EUR", "label": "欧元（EUR）" }
+        ]
+      },
+      {
+        "key": "monthlyBudgetLimit",
+        "label": "月度固定支出预算",
+        "type": "number",
+        "defaultValue": 800,
+        "description": "用于衡量本月订阅支出占比的月度预算参考上限"
+      },
+      {
+        "key": "renewalNoticeDays",
+        "label": "续费提前提醒天数",
+        "type": "number",
+        "defaultValue": 7,
+        "description": "在自动扣费或证件到期前多少天标为临近提醒"
+      }
+    ]
+  },
+  "permissions": ["cards:write:self", "kb:write:self"]
+}

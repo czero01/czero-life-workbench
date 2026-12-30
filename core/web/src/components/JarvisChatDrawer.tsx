@@ -124,6 +124,8 @@ export interface JarvisChatDrawerProps {
   vaultSessionToken?: string | null;
   billsAiSummary?: { billsCount: number; allowAiRead: boolean };
   onOpenVaultBills?: () => void;
+  pendingPrompt?: { id: number; prompt: string; label?: string } | null;
+  onConsumePendingPrompt?: () => void;
 }
 
 interface StarterPromptItem {
@@ -220,7 +222,9 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   onWorkbenchMutated,
   vaultSessionToken,
   billsAiSummary,
-  onOpenVaultBills
+  onOpenVaultBills,
+  pendingPrompt,
+  onConsumePendingPrompt
 }) => {
   const [cliReport, setCliReport] = useState<CliDetectionReport | null>(null);
   const [detectedAgents, setDetectedAgents] = useState<DetectedAgentInfo[]>([]);
@@ -262,6 +266,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   const dialogRef = useRef<HTMLDivElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
   const previousPrompt = useRef('');
+  const consumedPromptIdRef = useRef<number | null>(null);
   const sessionRevision = useRef(0);
   const [brief, setBrief] = useState<number | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -451,6 +456,24 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
     el.style.height = 'auto';
     el.style.height = el.scrollHeight + 'px';
   }, [inputText, open, inCall]);
+
+  useEffect(() => {
+    if (!open || !pendingPrompt) return;
+    if (consumedPromptIdRef.current === pendingPrompt.id) return;
+    consumedPromptIdRef.current = pendingPrompt.id;
+    const text = pendingPrompt.prompt.trim();
+    if (text) {
+      setInputText(text);
+      previousPrompt.current = text;
+      setBrief(null);
+      setErrorMsg(null);
+      setHistoryOpen(false);
+      requestAnimationFrame(() => {
+        inputRef.current?.focus({ preventScroll: true });
+      });
+    }
+    onConsumePendingPrompt?.();
+  }, [open, pendingPrompt, onConsumePendingPrompt]);
 
   useEffect(() => {
     if (!open) return;

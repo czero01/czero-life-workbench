@@ -1,0 +1,46 @@
+{
+  "title": "大件设备与保修记录",
+  "columns": 2,
+  "items": [
+    {
+      "id": "asset-macbook-pro",
+      "title": "MacBook Pro 14 英寸",
+      "subtitle": "AppleCare+ 至 2027-09-18",
+      "status": "保修中",
+      "rating": 5,
+      "coverEmoji": "💻",
+      "comment": "主力工作机，官方直营店购入，电子发票已归档至本地文档/财务凭证目录。",
+      "tags": ["主力设备", "官方延保"]
+    },
+    {
+      "id": "asset-monitor-4k",
+      "title": "27 英寸 4K 办公显示器",
+      "subtitle": "厂商三年质保至 2028-03-10",
+      "status": "保修中",
+      "rating": 4.8,
+      "coverEmoji": "🖥️",
+      "comment": "支持 90W Type-C 一线连，序列号贴纸已拍照备份。",
+      "tags": ["桌面外设", "三年质保"]
+    },
+    {
+      "id": "asset-air-purifier",
+      "title": "卧室静音空气净化器",
+      "subtitle": "整机保修至 2027-02-20",
+      "status": "临近过保",
+      "rating": 4.5,
+      "coverEmoji": "🌬️",
+      "comment": "过保前记得检查风机异响与滤网寿命，耗材型号为标准款 HEPA 滤芯。",
+      "tags": ["居家电器", "耗材关联"]
+    },
+    {
+      "id": "asset-headphones",
+      "title": "头戴式主动降噪耳机",
+      "subtitle": "保修至 2026-11-12",
+      "status": "已过保",
+      "rating": 4.6,
+      "coverEmoji": "🎧",
+      "comment": "日常专注与通勤主力，耳罩去年已更换过一次原装配件，续航表现良好。",
+      "tags": ["音频设备", "通勤"]
+    }
+  ]
+}

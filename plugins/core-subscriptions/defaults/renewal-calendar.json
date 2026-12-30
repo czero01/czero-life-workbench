@@ -1,0 +1,50 @@
+{
+  "title": "续费与到期提醒",
+  "events": [
+    {
+      "id": "sub-design-pro",
+      "label": "设计协作工具 Pro 会员扣费评估",
+      "targetDate": "2027-01-01",
+      "cycleDays": 30,
+      "severity": "urgent",
+      "category": "效率软件",
+      "note": "月付 88 元；近 30 天仅打开 1 次，扣费前确认是否先暂停"
+    },
+    {
+      "id": "sub-icloud-2tb",
+      "label": "iCloud+ 2TB 家庭存储续费",
+      "targetDate": "2027-01-04",
+      "cycleDays": 30,
+      "severity": "warning",
+      "category": "云服务",
+      "note": "月付 68 元，家庭相册与设备备份刚需，正常保留"
+    },
+    {
+      "id": "sub-personal-domain",
+      "label": "个人主域名（.dev）年度续费",
+      "targetDate": "2027-01-09",
+      "cycleDays": 365,
+      "severity": "warning",
+      "category": "域名与主机",
+      "note": "年付约 105 元，提前检查注册商续费账单与解析状态"
+    },
+    {
+      "id": "cycle-water-filter",
+      "label": "厨房净水器前置滤芯更换",
+      "targetDate": "2027-01-16",
+      "cycleDays": 180,
+      "severity": "info",
+      "category": "居家耗材",
+      "note": "每 180 天更换一次，备用滤芯存放在阳台储物柜下层"
+    },
+    {
+      "id": "sub-medical-insurance",
+      "label": "年度商业医疗险续保核对",
+      "targetDate": "2027-01-25",
+      "cycleDays": 365,
+      "severity": "info",
+      "category": "保险与证件",
+      "note": "核对保单责任范围、免赔额变化及银行卡扣款余额"
+    }
+  ]
+}

@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-energy-lab",
+  "name": "健康与精力",
+  "version": "1.0.0",
+  "category": "official",
+  "icon": "wellness",
+  "accentToken": "sage",
+  "description": "以低摩擦方式记录每日精力评分、作息微习惯与简短恢复流程，观察睡眠、饮食与状态波动之间的规律。",
+  "author": "C-Zero LifeOS",
+  "aesthetic": {
+    "style": "minimal",
+    "badgeLabel": "状态节律",
+    "headerSubtitle": "关注每天的精力水位与恢复节奏，让稳定状态可持续",
+    "layoutPreset": "balanced"
+  },
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-focus",
+      "relation": "根据当日精力水位合理安排深度工作块与轻量事务"
+    },
+    {
+      "targetPackId": "core-projects",
+      "relation": "在项目冲刺阶段留意连续疲劳信号，及时预留恢复缓冲"
+    }
+  ],
+  "connectorRefs": ["local-docs"],
+  "slots": {
+    "nav": "pack",
+    "navOrder": 17,
+    "workspace": {
+      "kind": "molds"
+    },
+    "bentoCards": [
+      {
+        "id": "energy-trend",
+        "title": "近 14 天精力曲线",
+        "eyebrow": "状态走势",
+        "subtitle": "每日体感精力评分（10 分制）与基准线",
+        "tone": "accent",
+        "mold": "metric-trend",
+        "dataFile": "energy-trend.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "记录近两周的主观精力得分与备注，对照基准参考线快速识别连续透支区间。"
+      },
+      {
+        "id": "habit-streak",
+        "title": "微习惯节律热力图",
+        "eyebrow": "日常打卡",
+        "subtitle": "睡眠、活动与放松三项低摩擦微习惯",
+        "tone": "elevated",
+        "mold": "heatmap-streak",
+        "dataFile": "habit-streak.json",
+        "defaultSize": "1x1",
+        "homeFeatured": true,
+        "description": "每日完成早睡、轻运动或晚间放松任意几项即可点亮，用温和节奏稳住身心基础。"
+      },
+      {
+        "id": "recovery-routines",
+        "title": "午后快速恢复流程",
+        "eyebrow": "标准方案",
+        "subtitle": "10 分钟补水、舒展与呼吸恢复指引",
+        "tone": "subtle",
+        "mold": "recipe-steps",
+        "dataFile": "recovery-routines.json",
+        "defaultSize": "1x1",
+        "homeFeatured": false,
+        "description": "存放午后提神、睡前放松或快手高蛋白补给等即拿即用的标准恢复步骤。"
+      },
+      {
+        "id": "pattern-notes",
+        "title": "精力规律观察",
+        "eyebrow": "状态笔记",
+        "subtitle": "睡眠、咖啡因与饮食对状态波动的影响记录",
+        "tone": "subtle",
+        "mold": "markdown-note",
+        "dataFile": "pattern-notes.md",
+        "defaultSize": "2x1",
+        "homeFeatured": false,
+        "description": "沉淀近两周精力高低起伏背后的作息与饮食规律，逐步摸清自己的高效时段。"
+      }
+    ],
+    "quickPrompts": [
+      {
+        "id": "log-today-energy",
+        "label": "一句话记今日睡眠精力",
+        "description": "快速记录今天的睡眠体感、精力评分（1-10）和微习惯完成情况",
+        "prompt": "请先调用 workbench_get_context 查看 core-energy-lab 的 energy-trend 和 habit-streak 最新记录。根据我接下来告诉你的今日睡眠时长、精力打分（1-10 分）及微习惯完成项（早睡、活动、放松），分别调用 workbench_upsert_data 追加或更新 core-energy-lab/energy-trend（operation: \"append\"）和 core-energy-lab/habit-streak（operation: \"append\"）。如果我还没提供今天的数字，先简短温和地问我今天睡得如何、精力打几分。"
+      },
+      {
+        "id": "analyze-energy-patterns",
+        "label": "分析近两周精力诱因",
+        "description": "结合 14 天精力曲线、微习惯热力图与本地日记，找出影响精力的关键因素",
+        "prompt": "请先调用 workbench_get_context 读取 core-energy-lab 的 energy-trend、habit-streak 与 pattern-notes，并调用 kb_search（connectorIds: [\"local-docs\"]）查找近两周与睡眠、运动、饮食或加班有关的记录。对比高能日与低谷日的共同特征，用克制平实的语气总结 2 到 3 条最清晰的波动诱因和 1 条明天就能落地的微调建议，随后调用 workbench_upsert_data（packId: \"core-energy-lab\", cardId: \"pattern-notes\", operation: \"replace\"）更新精力规律观察笔记。"
+      },
+      {
+        "id": "craft-10min-recovery",
+        "label": "定制 10 分钟恢复流程",
+        "description": "针对当前疲劳状态生成一套 10 分钟内可完成的补给、拉伸或放松步骤",
+        "prompt": "请先调用 workbench_get_context 读取 core-energy-lab 当前状态，并留意 core-context-vault 中是否有饮食忌口或身体注意事项。根据我描述的当前场景（如午后犯困、久坐肩颈发紧、睡前思绪停不下来或需要快手高蛋白加餐），设计一套 10 分钟内可立即执行的标准恢复流程，包含准备项、分步时长与贴士，并调用 workbench_upsert_data（packId: \"core-energy-lab\", cardId: \"recovery-routines\", operation: \"replace\"）更新卡片。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "energy-note",
+      "defaultTags": ["健康与精力", "作息", "状态观察"]
+    },
+    "settingsSchema": [
+      {
+        "key": "energyBaselineScore",
+        "label": "精力参考基准分",
+        "type": "number",
+        "defaultValue": 7.5,
+        "description": "10 分制下的日常理想状态基准线，用于精力曲线对照"
+      },
+      {
+        "key": "dailyHabitTarget",
+        "label": "每日微习惯达标项数",
+        "type": "number",
+        "defaultValue": 2,
+        "description": "每日完成早睡、活动、放松中的指定项数即视为达标，全部 3 项为饱满日"
+      },
+      {
+        "key": "caffeineCutoffTime",
+        "label": "咖啡因截止时间",
+        "type": "text",
+        "defaultValue": "14:30",
+        "description": "超过该时间尽量改喝温水或无因茶饮，保护夜间入睡节律"
+      }
+    ]
+  },
+  "permissions": ["cards:write:self", "kb:write:self"]
+}

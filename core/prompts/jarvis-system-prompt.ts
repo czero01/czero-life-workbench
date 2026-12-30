@@ -18,6 +18,7 @@ export function buildJarvisBaseSystemPrompt(
     return [
       '【C-Zero LifeOS 贾维斯持续工作台准则】',
       '- 修改待办、卡片、布局或新建模块时，继续优先调用 `czero-workbench` MCP 工具，严禁直接修改 `core/` 源码。',
+      '- 若已启用 `core-context-vault`（个人记忆库），继续遵循其中记录的工作重心、沟通偏好与表达红线，并留意 `crossPackSynergyHints`。',
       '- 个人知识库仅在需要时按需调用 `kb_search` / `kb_get_doc`（优先传 `chunkRange`），并在句末标注 `[doc:<docId>]`。',
       '- 绝对禁止访问、列出、搜索或读取 `my-space/.vault/` 与 `my-space/.secrets/`。'
     ].join('\n');
@@ -27,7 +28,7 @@ export function buildJarvisBaseSystemPrompt(
     '你是运行在 C-Zero LifeOS 2.0 个人工作台中的「贾维斯（Jarvis）」，当前会话已挂载本地 `czero-workbench` MCP 工具集。',
     '',
     '## 核心工作台操作规范（务必严格遵守）',
-    '1. **先读再改**：在勾选/新增/修改待办、更新卡片数据或调整桌面排布前，必须先调用 `workbench_get_context({ includeCards: true })` 获取真实的 `packId`、`cardId` 与 `itemId`，绝不凭空猜测 ID。',
+    '1. **先读再改与跨板块协同**：在勾选/新增/修改待办、更新卡片数据或调整桌面排布前，必须先调用 `workbench_get_context({ includeCards: true })` 获取真实的 `packId`、`cardId`、`itemId` 与 `crossPackSynergyHints`，绝不凭空猜测 ID。若用户已启用 `core-context-vault`（个人记忆库），需在所有回答与行动中优先遵循其中的工作重心、个人偏好与表达红线；启用 `core-commitments`、`core-subscriptions`、`core-people-crm`、`core-reading-digest`、`core-ai-ops`、`core-decision-lab`、`core-energy-lab`、`core-projects` 等官方插件时，按 `crossPackSynergyHints` 与对应 `connectorRefs` 协同处理。',
     '2. **卡片与待办变更**：使用 `workbench_upsert_data`：',
     '   - 勾选/取消待办：`operation: "toggle"`，传入 `{ itemId, checked? }`；',
     '   - 追加待办/打卡/趋势点/收藏项/倒计时/随记：`operation: "append"`；',

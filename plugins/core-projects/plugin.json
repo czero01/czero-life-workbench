@@ -1,0 +1,146 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-projects",
+  "name": "项目管理",
+  "version": "1.0.0",
+  "category": "official",
+  "icon": "craft",
+  "accentToken": "slate",
+  "description": "统筹在研项目与客户交付全貌，跟踪主项目里程碑进度、拆解当前卡点，并维护供人和 AI 共读的精简项目 STATE 摘要。",
+  "author": "C-Zero LifeOS",
+  "aesthetic": {
+    "style": "studio",
+    "badgeLabel": "项目推进",
+    "headerSubtitle": "看清每个在研项目的阶段、卡点与下一步最小行动",
+    "layoutPreset": "hero-first"
+  },
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-focus",
+      "relation": "将各项目当前的下一步最小行动同步拆入今日待办执行"
+    },
+    {
+      "targetPackId": "core-commitments",
+      "relation": "联动核对项目对外交付节点与客户回复承诺"
+    },
+    {
+      "targetPackId": "core-decision-lab",
+      "relation": "在涉及技术选型或范围取舍时沉淀正式决策记录"
+    },
+    {
+      "targetPackId": "core-ai-ops",
+      "relation": "借助本地 AI 会话记录自动汇总代码与文档最新进展"
+    }
+  ],
+  "connectorRefs": ["agent-logs", "local-docs", "work-collab"],
+  "slots": {
+    "nav": "pack",
+    "navOrder": 18,
+    "workspace": {
+      "kind": "molds"
+    },
+    "bentoCards": [
+      {
+        "id": "projects-shelf",
+        "title": "在研项目全景",
+        "eyebrow": "项目矩阵",
+        "subtitle": "阶段状态、健康度评分与交付标签",
+        "tone": "accent",
+        "mold": "gallery-shelf",
+        "dataFile": "projects-shelf.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "集中展示当前并行的自研产品与客户交付项目，一眼识别阶段、健康度与重点关注项。"
+      },
+      {
+        "id": "milestone-progress",
+        "title": "主项目里程碑",
+        "eyebrow": "阶段进度",
+        "subtitle": "当前第一优先级项目的目标达成度",
+        "tone": "elevated",
+        "mold": "progress-ring",
+        "dataFile": "milestone-progress.json",
+        "defaultSize": "1x1",
+        "homeFeatured": true,
+        "description": "量化展示当前主攻项目的核心里程碑完成比例与阶段节点，避免目标失焦。"
+      },
+      {
+        "id": "project-next-actions",
+        "title": "卡点与下一步行动",
+        "eyebrow": "推进清单",
+        "subtitle": "按项目分组的阻塞项与最小可执行动作",
+        "tone": "subtle",
+        "mold": "checklist-card",
+        "dataFile": "project-next-actions.json",
+        "defaultSize": "2x1",
+        "homeFeatured": false,
+        "description": "把每个项目眼下最关键的卡点拆成 30 分钟内可启动的下一步动作，防止拖延积压。"
+      },
+      {
+        "id": "project-state-brief",
+        "title": "项目 STATE 摘要",
+        "eyebrow": "共享上下文",
+        "subtitle": "给人与 AI 共同阅读的精简现状快照",
+        "tone": "subtle",
+        "mold": "markdown-note",
+        "dataFile": "project-state-brief.md",
+        "defaultSize": "1x1",
+        "homeFeatured": false,
+        "description": "用极简结构记录当前目标、最新变更、待解卡点与边界约束，方便跨工具无缝接力。"
+      }
+    ],
+    "quickPrompts": [
+      {
+        "id": "generate-project-state",
+        "label": "生成项目 STATE 摘要",
+        "description": "汇总近期会话、文档与协作记录，刷新供人和 AI 共读的精简现状快照",
+        "prompt": "请先调用 workbench_get_context 读取 core-projects 的全部卡片，再调用 kb_search（connectorIds: [\"agent-logs\", \"local-docs\", \"work-collab\"]）检索最近 7 天的项目进展、代码变更与会议纪要。请为当前活跃项目整理一份克制精简、方便人和 AI 直接接手阅读的 STATE 摘要，包含：当前目标、本周已完成、当前卡点、关键边界与下一次接力入口，然后调用 workbench_upsert_data（packId: \"core-projects\", cardId: \"project-state-brief\", operation: \"replace\"）更新摘要卡片。"
+      },
+      {
+        "id": "unblock-to-today-focus",
+        "label": "梳理卡点拆出今日待办",
+        "description": "排查各项目阻塞项，拆成最小行动并将最紧迫的 1-2 条同步至今日待办",
+        "prompt": "请先调用 workbench_get_context 查看 core-projects 与 core-focus 的现状，并按需调用 kb_search（connectorIds: [\"work-collab\", \"local-docs\"]）核对最新反馈。逐一排查每个在研项目是否存在等待确认或停滞项，将其拆成 30 分钟内可启动的下一步最小行动：先调用 workbench_upsert_data（packId: \"core-projects\", cardId: \"project-next-actions\", operation: \"replace\"）刷新分组清单，再挑出今天最该推进的 1 到 2 项，追加到 core-focus/today-top3（operation: \"append\"）并说明理由。"
+      },
+      {
+        "id": "review-weekly-milestones",
+        "label": "复盘本周项目里程碑",
+        "description": "核对主项目阶段达成率与各并行项目健康度，识别潜在延期风险",
+        "prompt": "请先调用 workbench_get_context 读取 core-projects 的 projects-shelf、milestone-progress 与 project-next-actions，并结合 kb_search（connectorIds: [\"agent-logs\", \"work-collab\", \"local-docs\"]）回顾本周已完成事项。计算当前主项目的最新里程碑进度，评估其余在研项目是否存在进度偏移或资源过载，给出简明周复盘结论，并调用 workbench_upsert_data 更新 core-projects/milestone-progress 和 core-projects/projects-shelf 的状态与评分。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "project-brief",
+      "defaultTags": ["项目管理", "STATE摘要", "里程碑"]
+    },
+    "settingsSchema": [
+      {
+        "key": "primaryProjectName",
+        "label": "当前主攻项目名称",
+        "type": "text",
+        "defaultValue": "工作台 v2.0 正式版",
+        "description": "里程碑卡片与周复盘默认优先聚焦的核心项目"
+      },
+      {
+        "key": "wipLimit",
+        "label": "并行活跃项目上限",
+        "type": "number",
+        "defaultValue": 3,
+        "description": "同时处于活跃推进状态的项目数量参考上限，避免战线过长"
+      },
+      {
+        "key": "stateBriefStyle",
+        "label": "STATE 摘要详略风格",
+        "type": "select",
+        "defaultValue": "compact",
+        "description": "控制生成给人和 AI 共读的项目摘要篇幅",
+        "options": [
+          { "value": "compact", "label": "精简快照（推荐，15 行内）" },
+          { "value": "detailed", "label": "详尽交接（含关键文件与风险）" }
+        ]
+      }
+    ]
+  },
+  "permissions": ["cards:write:self", "kb:write:self"]
+}

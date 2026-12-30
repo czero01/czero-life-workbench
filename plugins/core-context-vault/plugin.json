@@ -1,0 +1,140 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-context-vault",
+  "name": "个人记忆库",
+  "version": "1.0.0",
+  "category": "official",
+  "icon": "vault",
+  "accentToken": "indigo",
+  "description": "统一维护个人简介、工作重心、沟通偏好与表达边界，让每次 AI 协作都延续你的上下文与习惯。",
+  "author": "C-Zero LifeOS",
+  "aesthetic": {
+    "style": "editorial",
+    "badgeLabel": "上下文记忆",
+    "headerSubtitle": "个人背景、当前重心与协作偏好，一次写清、长期复用",
+    "layoutPreset": "hero-first"
+  },
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-focus",
+      "relation": "同步当前阶段工作重心，辅助每日待办排序与任务聚焦"
+    },
+    {
+      "targetPackId": "core-ai-ops",
+      "relation": "将稳定的个人表达规则沉淀到高频提示词模板中"
+    }
+  ],
+  "connectorRefs": ["agent-logs", "local-docs"],
+  "slots": {
+    "nav": "pack",
+    "navLabel": "个人记忆库",
+    "navOrder": 10,
+    "workspace": {
+      "kind": "molds"
+    },
+    "bentoCards": [
+      {
+        "id": "active-mode",
+        "title": "当前工作重心与模式",
+        "eyebrow": "当前上下文",
+        "subtitle": "阶段主线 · 协作模式开关",
+        "tone": "accent",
+        "mold": "checklist-card",
+        "dataFile": "active-mode.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "勾选当前生效的工作重点与输出模式，帮助 Jarvis 按当下优先级协作。"
+      },
+      {
+        "id": "persona-profile",
+        "title": "个人简介与沟通边界",
+        "eyebrow": "长期画像",
+        "subtitle": "角色背景 · 沟通偏好 · 表达红线",
+        "tone": "subtle",
+        "mold": "markdown-note",
+        "dataFile": "persona-profile.md",
+        "defaultSize": "1x1",
+        "homeFeatured": true,
+        "description": "沉淀稳定的职业背景、表达习惯与明确禁忌，避免每次对话重复说明。"
+      },
+      {
+        "id": "preference-cards",
+        "title": "分领域偏好卡片",
+        "eyebrow": "场景偏好",
+        "subtitle": "开发工具 · 写作风格 · 饮食禁忌 · 消费原则",
+        "tone": "subtle",
+        "mold": "gallery-shelf",
+        "dataFile": "preference-cards.json",
+        "defaultSize": "2x1",
+        "homeFeatured": false,
+        "description": "按日常领域归类个人习惯与原则，在编码、写作或生活决策时按需调用。"
+      },
+      {
+        "id": "pending-memories",
+        "title": "待确认记忆池",
+        "eyebrow": "候选沉淀",
+        "subtitle": "AI 近期从对话中学到的新偏好",
+        "tone": "subtle",
+        "mold": "markdown-note",
+        "dataFile": "pending-memories.md",
+        "defaultSize": "1x1",
+        "homeFeatured": false,
+        "description": "暂存近期提炼出的潜在习惯与约定，经你确认后再合并进长期画像。"
+      }
+    ],
+    "quickPrompts": [
+      {
+        "id": "extract-preferences",
+        "label": "从近期对话提炼偏好",
+        "description": "扫描本地对话日志中反复强调的习惯与要求，写入待确认记忆池",
+        "prompt": "请先调用 workbench_get_context 读取个人记忆库（core-context-vault）的现有画像与偏好卡片，再使用 kb_search（限定 connectorIds: [\"agent-logs\"]）检索我近期在各类本地 AI 对话中反复叮嘱的输出习惯、工具偏好或明确禁忌。过滤掉 persona-profile 里已有的规则，提炼 3～5 条高价值新偏好并附上来源线索，调用 workbench_upsert_data 追加写入 packId=\"core-context-vault\"、cardId=\"pending-memories\"（operation=\"append\"），等待我逐条确认。"
+      },
+      {
+        "id": "refresh-active-mode",
+        "label": "更新当前工作重心",
+        "description": "结合今日待办与近期文档，刷新当前生效的工作重心与模式",
+        "prompt": "请调用 workbench_get_context 同时查看 core-focus（today-top3）的近期重点事项与 core-context-vault（active-mode）的当前重心，并按需通过 kb_search（connectorIds: [\"local-docs\"]）核对本周主要工作主题。先用简洁列表向我说明建议保留、新增或关闭的模式开关，我确认后调用 workbench_upsert_data 更新 packId=\"core-context-vault\"、cardId=\"active-mode\"（operation=\"replace\"）。"
+      },
+      {
+        "id": "merge-pending-memories",
+        "label": "整理待确认记忆",
+        "description": "复核待确认记忆池，将已确认条目合并进个人长期画像",
+        "prompt": "请调用 workbench_get_context 读取 core-context-vault 的 pending-memories、persona-profile 与 preference-cards。逐条梳理待确认记忆池中的候选条目，分别建议哪些应合并进 persona-profile、哪些应归类到 preference-cards，以及哪些已过时可直接删除。待我确认后，调用 workbench_upsert_data 同步更新 persona-profile、preference-cards，并清理已处理项对应的 pending-memories。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "context-memory",
+      "defaultTags": ["个人记忆", "偏好设置"]
+    },
+    "settingsSchema": [
+      {
+        "key": "defaultReplyTone",
+        "label": "默认回答风格",
+        "type": "select",
+        "defaultValue": "concise",
+        "description": "未单独说明时，希望 AI 默认采用的回复详略程度",
+        "options": [
+          { "value": "concise", "label": "结论先行、简洁直接" },
+          { "value": "structured", "label": "分点清晰、兼顾背景" },
+          { "value": "detailed", "label": "展开说明、附带示例" }
+        ]
+      },
+      {
+        "key": "memoryReviewDays",
+        "label": "记忆整理周期（天）",
+        "type": "number",
+        "defaultValue": 7,
+        "description": "每隔多少天提醒复核一次待确认记忆池"
+      },
+      {
+        "key": "requireConfirmBeforeMerge",
+        "label": "合并长期画像前必须确认",
+        "type": "boolean",
+        "defaultValue": true,
+        "description": "开启后，AI 新提炼的偏好会先写入待确认记忆池，不会直接覆盖个人画像"
+      }
+    ]
+  },
+  "permissions": ["cards:write:self", "kb:write:self"]
+}

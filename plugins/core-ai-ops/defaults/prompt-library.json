@@ -1,0 +1,46 @@
+{
+  "title": "常用提示词架",
+  "columns": 2,
+  "items": [
+    {
+      "id": "pr-risk-review",
+      "title": "变更风险自查清单",
+      "subtitle": "代码评审 · 合并前必跑",
+      "status": "高频复用",
+      "rating": 4.9,
+      "coverEmoji": "🔍",
+      "comment": "先列边界条件、回滚路径与测试覆盖缺口，再给最小修改建议，不输出泛泛评价。",
+      "tags": ["代码评审", "排错"]
+    },
+    {
+      "id": "root-cause-debug",
+      "title": "最小复现定位框架",
+      "subtitle": "报错排查 · 避免盲目改代码",
+      "status": "高频复用",
+      "rating": 4.8,
+      "coverEmoji": "🛠️",
+      "comment": "要求先列出 3 个可能原因及对应验证命令，拿到实证前不要直接改动业务逻辑。",
+      "tags": ["排错", "工程"]
+    },
+    {
+      "id": "doc-distill-brief",
+      "title": "长文结构化提炼",
+      "subtitle": "资料调研 · 保留关键数据",
+      "status": "常用",
+      "rating": 4.6,
+      "coverEmoji": "📑",
+      "comment": "按核心结论、支撑论据与待核实项三段输出，严格保留原文时间与数字口径。",
+      "tags": ["摘要", "调研"]
+    },
+    {
+      "id": "contract-first-dev",
+      "title": "接口契约先行设计",
+      "subtitle": "新功能开发 · 降低返工率",
+      "status": "常用",
+      "rating": 4.7,
+      "coverEmoji": "📐",
+      "comment": "先对齐数据结构、异常返回与边界用例，确认无歧义后再进入具体实现。",
+      "tags": ["架构", "开发"]
+    }
+  ]
+}

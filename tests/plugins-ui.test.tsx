@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  PluginManifestSchema,
+  pluginToPackManifest,
+  resolveRepoRoot
+} from '../core/schema/index.js';
 import type { Layout } from '../core/schema/layout.js';
 import type { ResolvedPlugin } from '../core/schema/plugin.js';
 import type { Profile } from '../core/schema/profile.js';
 import type { ResolvedPack } from '../core/schema/workbench.js';
 import { DeepCabinDrawer } from '../core/web/src/components/DeepCabinDrawer.js';
+import { JarvisChatDrawer } from '../core/web/src/components/JarvisChatDrawer.js';
 import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.js';
 import { PluginWorkspaceHost } from '../core/web/src/components/PluginWorkspaceHost.js';
 import { TopBar } from '../core/web/src/components/TopBar.js';
@@ -53,7 +61,8 @@ function makeRemotePlugin(overrides?: Partial<ResolvedPlugin>): ResolvedPlugin {
             homeFeatured: true
           }
         ],
-        settingsSchema: []
+        settingsSchema: [],
+        quickPrompts: []
       },
       permissions: ['cards:write:self', 'kb:write:self']
     },
@@ -110,7 +119,8 @@ function makeLocalBundlePlugin(): ResolvedPlugin {
           allowDownloads: true
         },
         bentoCards: [],
-        settingsSchema: []
+        settingsSchema: [],
+        quickPrompts: []
       },
       permissions: ['cards:write:self', 'kb:write:self']
     },
@@ -745,7 +755,8 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
             allowDownloads: true
           },
           bentoCards: SAMPLE_PACK.manifest.cards,
-          settingsSchema: []
+          settingsSchema: [],
+          quickPrompts: []
         },
         permissions: ['cards:write:self', 'kb:write:self']
       },
@@ -822,5 +833,205 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     await waitFor(() => {
       expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('独立开发产品发布看板'));
     });
+  });
+
+  it('renders quickPrompts strip in DeepCabinDrawer and hands off exact prompt to JarvisChatDrawer without auto-sending', async () => {
+    const repoRoot = resolveRepoRoot();
+    const rawManifest = JSON.parse(
+      await fs.readFile(path.join(repoRoot, 'plugins', 'core-commitments', 'plugin.json'), 'utf-8')
+    );
+    const pluginManifest = PluginManifestSchema.parse(rawManifest);
+    const packManifest = pluginToPackManifest(pluginManifest, 'official')!;
+
+    const pack: ResolvedPack = {
+      manifest: packManifest,
+      source: 'official',
+      cards: packManifest.cards.map((c) => ({
+        ...c,
+        data: null
+      }))
+    };
+
+    const onTriggerQuickPrompt = vi.fn();
+    const { unmount } = render(
+      <DeepCabinDrawer
+        pack={pack}
+        allPacks={[pack]}
+        onClose={vi.fn()}
+        onSwitchPack={vi.fn()}
+        onToggleItem={vi.fn()}
+        onTriggerQuickPrompt={onTriggerQuickPrompt}
+      />
+    );
+
+    const strip = screen.getByRole('region', { name: '承诺与跟进 AI 快捷指令' });
+    const firstQuickPrompt = packManifest.quickPrompts![0];
+    const btn = within(strip).getByRole('button', {
+      name: new RegExp(firstQuickPrompt.label)
+    });
+    fireEvent.click(btn);
+
+    expect(onTriggerQuickPrompt).toHaveBeenCalledTimes(1);
+    expect(onTriggerQuickPrompt).toHaveBeenCalledWith({
+      packId: 'core-commitments',
+      packName: '承诺与跟进',
+      promptId: firstQuickPrompt.id,
+      label: firstQuickPrompt.label,
+      prompt: firstQuickPrompt.prompt
+    });
+    unmount();
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/api/chat/clis')) {
+        return new Response(
+          JSON.stringify({
+            clis: [{ id: 'codex', name: 'OpenAI Codex', available: true }],
+            availableCount: 1,
+            recommendedAdapter: 'codex',
+            fallbackAdvice: { supportedGuiClients: ['WorkBuddy'] }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/api/chat/sessions')) {
+        return new Response(JSON.stringify({ sessions: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (url.includes('/api/agents/status')) {
+        return new Response(
+          JSON.stringify({ agents: [], agentPreferences: { defaultModels: {}, linkedAgents: [] } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const onConsumePendingPrompt = vi.fn();
+    render(
+      <JarvisChatDrawer
+        open={true}
+        packs={[pack]}
+        onClose={vi.fn()}
+        attachedSnippets={[]}
+        onRemoveSnippet={vi.fn()}
+        onClearSnippets={vi.fn()}
+        onOpenKbDoc={vi.fn()}
+        onGoToMcpHub={vi.fn()}
+        pendingPrompt={{
+          id: 42,
+          label: `承诺与跟进 · ${firstQuickPrompt.label}`,
+          prompt: firstQuickPrompt.prompt
+        }}
+        onConsumePendingPrompt={onConsumePendingPrompt}
+      />
+    );
+
+    const composer = screen.getByRole('textbox', {
+      name: '输入给贾维斯的指令或问题'
+    }) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(composer.value).toBe(firstQuickPrompt.prompt);
+    });
+    expect(onConsumePendingPrompt).toHaveBeenCalledTimes(1);
+    expect(
+      fetchMock.mock.calls.some(([url]) => typeof url === 'string' && url.includes('/api/chat/stream'))
+    ).toBe(false);
+  });
+
+  it('renders all 11 official plugins cleanly in PackManagerDrawer with search & status filtering', async () => {
+    const repoRoot = resolveRepoRoot();
+    const officialIds = [
+      'core-focus',
+      'core-inbox',
+      'core-context-vault',
+      'core-commitments',
+      'core-subscriptions',
+      'core-people-crm',
+      'core-reading-digest',
+      'core-ai-ops',
+      'core-decision-lab',
+      'core-energy-lab',
+      'core-projects'
+    ] as const;
+
+    const plugins: ResolvedPlugin[] = [];
+    const packs: ResolvedPack[] = [];
+
+    for (const pluginId of officialIds) {
+      const raw = JSON.parse(
+        await fs.readFile(path.join(repoRoot, 'plugins', pluginId, 'plugin.json'), 'utf-8')
+      );
+      const manifest = PluginManifestSchema.parse(raw);
+      const packManifest = pluginToPackManifest(manifest, 'official')!;
+      const enabled = pluginId === 'core-focus' || pluginId === 'core-inbox';
+
+      plugins.push({
+        id: pluginId,
+        source: 'official',
+        category: manifest.category ?? 'official',
+        enabled,
+        manifest,
+        effectiveNav: 'pack',
+        effectiveNavLabel: manifest.slots.navLabel ?? manifest.name,
+        effectiveWorkspace: {
+          kind: 'molds',
+          useProxy: false,
+          allowPopups: true,
+          allowForms: true,
+          allowDownloads: true
+        },
+        workspaceSrc: null,
+        externalUrl: null,
+        ingestEndpoint: `/api/plugins/${pluginId}/ingest`,
+        healthEndpoint: `/api/plugins/${pluginId}/health`,
+        hasIngestToken: false,
+        cardCount: manifest.slots.bentoCards.length,
+        editable: false
+      });
+
+      packs.push({
+        manifest: packManifest,
+        source: manifest.category === 'core' ? 'core' : 'official',
+        cards: packManifest.cards.map((c) => ({ ...c, data: null }))
+      });
+    }
+
+    render(
+      <PackManagerDrawer
+        open={true}
+        layout={{ ...SAMPLE_LAYOUT, enabledPacks: ['core-focus', 'core-inbox'] }}
+        packs={packs}
+        plugins={plugins}
+        onClose={vi.fn()}
+        onUpdateLayout={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    expect(screen.getByText('已开启 2 / 11 个插件')).toBeInTheDocument();
+    const searchInput = screen.getByRole('searchbox', { name: '搜索插件' });
+    const filterGroup = screen.getByRole('group', { name: '按开启状态筛选' });
+
+    expect(screen.getAllByRole('switch')).toHaveLength(11);
+
+    fireEvent.click(within(filterGroup).getByRole('button', { name: /未开启/ }));
+    expect(screen.getAllByRole('switch')).toHaveLength(9);
+    expect(screen.getByRole('switch', { name: '个人记忆库' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('switch', { name: '项目管理' })).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(within(filterGroup).getByRole('button', { name: /已开启/ }));
+    expect(screen.getAllByRole('switch')).toHaveLength(2);
+
+    fireEvent.click(within(filterGroup).getByRole('button', { name: /全部/ }));
+    fireEvent.change(searchInput, { target: { value: '订阅' } });
+    expect(screen.getAllByRole('switch')).toHaveLength(1);
+    expect(screen.getByRole('switch', { name: '订阅管理' })).toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: '不存在的关键词xyz' } });
+    expect(screen.getByText('没有找到匹配的插件')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '显示全部插件' }));
+    expect(screen.getAllByRole('switch')).toHaveLength(11);
   });
 });

@@ -11,6 +11,8 @@ import {
   PackCardDefSchema,
   type PackManifest,
   PackManifestSchema,
+  type PackQuickPrompt,
+  PackQuickPromptSchema,
   inferCustomPackAccent,
   normalizeCustomPackManifest
 } from './pack.js';
@@ -41,6 +43,11 @@ export const RESERVED_PLUGIN_IDS = new Set<string>([
   'registry'
 ]);
 
+/**
+ * Reserved prefixes exclusively owned by official built-in (`core-*`) and official
+ * cloud catalog (`official-*`) plugins. User/Agent custom plugins cannot use these
+ * prefixes so future official boards never collide with existing user data in `my-space/`.
+ */
 export const RESERVED_OFFICIAL_PLUGIN_PREFIXES = ['core-', 'official-'] as const;
 
 export function isReservedOfficialPluginPrefix(id: string): boolean {
@@ -219,15 +226,21 @@ export const PluginKbSlotConfigSchema = z
 
 export type PluginKbSlotConfig = z.infer<typeof PluginKbSlotConfigSchema>;
 
-const RawPluginSlotsSchema = z.object({
-  nav: PluginNavSlotSchema.default('pack'),
-  navLabel: z.string().trim().min(1).max(24).optional(),
-  navOrder: z.number().int().min(0).max(999).default(100),
-  workspace: PluginWorkspaceConfigSchema.optional(),
-  bentoCards: z.array(PackCardDefSchema).max(12).default([]),
-  kb: PluginKbSlotConfigSchema.optional(),
-  settingsSchema: z.array(PluginSettingFieldSchema).max(24).default([])
-});
+export const PluginQuickPromptSchema = PackQuickPromptSchema;
+export type PluginQuickPrompt = PackQuickPrompt;
+
+const RawPluginSlotsSchema = z
+  .object({
+    nav: PluginNavSlotSchema.default('pack'),
+    navLabel: z.string().trim().min(1).max(24).optional(),
+    navOrder: z.number().int().min(0).max(999).default(100),
+    workspace: PluginWorkspaceConfigSchema.optional(),
+    bentoCards: z.array(PackCardDefSchema).max(12).default([]),
+    kb: PluginKbSlotConfigSchema.optional(),
+    settingsSchema: z.array(PluginSettingFieldSchema).max(24).default([]),
+    quickPrompts: z.array(PluginQuickPromptSchema).max(6).default([])
+  })
+  .passthrough();
 
 export const PluginSlotsSchema = z.preprocess((raw) => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -309,6 +322,19 @@ const RawPluginManifestSchema = z
       }
       seenSettingKeys.add(field.key);
     }
+
+    const seenQuickPromptIds = new Set<string>();
+    for (let i = 0; i < manifest.slots.quickPrompts.length; i += 1) {
+      const qp = manifest.slots.quickPrompts[i];
+      if (seenQuickPromptIds.has(qp.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['slots', 'quickPrompts', i, 'id'],
+          message: `Duplicate quickPrompt id "${qp.id}" in plugin "${manifest.id}".`
+        });
+      }
+      seenQuickPromptIds.add(qp.id);
+    }
   });
 
 export const PluginManifestSchema = z.preprocess((raw) => {
@@ -348,27 +374,29 @@ export const PluginIngestStatsSchema = z.object({
 
 export type PluginIngestStats = z.infer<typeof PluginIngestStatsSchema>;
 
-export const PluginStateOverrideSchema = z.object({
-  enabled: z.boolean().default(true),
-  savedBentoCards: z.array(BentoCardPlacementSchema).optional(),
-  navOverride: PluginNavSlotSchema.optional(),
-  navLabelOverride: z.string().trim().min(1).max(24).optional(),
-  urlOverride: z
-    .string()
-    .trim()
-    .refine((v) => isHttpOrHttpsUrl(v), 'urlOverride must be http:// or https://')
-    .optional(),
-  healthUrlOverride: z
-    .string()
-    .trim()
-    .refine((v) => isSafeHealthUrl(v), 'healthUrlOverride must be http(s) URL or /path')
-    .optional(),
-  useProxyOverride: z.boolean().optional(),
-  settings: z.record(z.string(), PluginSettingValueSchema).optional(),
-  lastIngestAt: z.string().optional(),
-  lastIngestStats: PluginIngestStatsSchema.optional(),
-  updatedAt: z.string().optional()
-}).passthrough();
+export const PluginStateOverrideSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    savedBentoCards: z.array(BentoCardPlacementSchema).optional(),
+    navOverride: PluginNavSlotSchema.optional(),
+    navLabelOverride: z.string().trim().min(1).max(24).optional(),
+    urlOverride: z
+      .string()
+      .trim()
+      .refine((v) => isHttpOrHttpsUrl(v), 'urlOverride must be http:// or https://')
+      .optional(),
+    healthUrlOverride: z
+      .string()
+      .trim()
+      .refine((v) => isSafeHealthUrl(v), 'healthUrlOverride must be http(s) URL or /path')
+      .optional(),
+    useProxyOverride: z.boolean().optional(),
+    settings: z.record(z.string(), PluginSettingValueSchema).optional(),
+    lastIngestAt: z.string().optional(),
+    lastIngestStats: PluginIngestStatsSchema.optional(),
+    updatedAt: z.string().optional()
+  })
+  .passthrough();
 
 export type PluginStateOverride = z.infer<typeof PluginStateOverrideSchema>;
 
@@ -547,6 +575,8 @@ export function pluginToPackManifest(
       description: manifest.description,
       ...(manifest.aesthetic ? { aesthetic: manifest.aesthetic } : {}),
       crossPackLinks: manifest.crossPackLinks,
+      connectorRefs: manifest.connectorRefs,
+      quickPrompts: manifest.slots.quickPrompts,
       cards: manifest.slots.bentoCards
     });
   }
@@ -590,6 +620,8 @@ export function pluginToPackManifest(
       badgeLabel: manifest.aesthetic?.badgeLabel?.trim() || defaultBadge
     },
     crossPackLinks: manifest.crossPackLinks,
+    connectorRefs: manifest.connectorRefs,
+    quickPrompts: manifest.slots.quickPrompts,
     cards: manifest.slots.bentoCards
   });
 
@@ -641,7 +673,7 @@ export function packManifestToPluginManifest(
     description: pack.description,
     ...(pack.aesthetic ? { aesthetic: pack.aesthetic } : {}),
     crossPackLinks: pack.crossPackLinks,
-    connectorRefs: options?.connectorRefs ?? [],
+    connectorRefs: options?.connectorRefs ?? pack.connectorRefs ?? [],
     slots: {
       nav: 'pack',
       navOrder: options?.navOrder ?? defaultOrder,
@@ -658,7 +690,8 @@ export function packManifestToPluginManifest(
         defaultSourceType: `${pack.id}-note`,
         defaultTags: [pack.name]
       },
-      settingsSchema: []
+      settingsSchema: [],
+      quickPrompts: pack.quickPrompts ?? []
     },
     permissions: ['cards:write:self', 'kb:write:self']
   });

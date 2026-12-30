@@ -31,6 +31,7 @@ export default defineConfig({
             'tests/privacy-isolation.test.ts',
             'tests/lan-sync.test.ts',
             'tests/plugins.test.ts',
+            'tests/official-core-plugins.test.ts',
             'tests/feishu-sync.test.ts',
             'tests/updater-and-compatibility.test.ts'
           ]

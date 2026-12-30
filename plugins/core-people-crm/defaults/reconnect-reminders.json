@@ -1,0 +1,40 @@
+{
+  "title": "联系与重要日期提醒",
+  "events": [
+    {
+      "id": "remind-xu-coffee",
+      "label": "与许静安下午茶叙（提前看简报）",
+      "targetDate": "2027-01-04",
+      "severity": "warning",
+      "category": "约见",
+      "note": "带上上次提到的书单，并当面致谢年度定价建议"
+    },
+    {
+      "id": "remind-teacher-wu",
+      "label": "问候老同事吴哲（已近两个月未联系）",
+      "targetDate": "2027-01-08",
+      "cycleDays": 60,
+      "severity": "info",
+      "category": "联系保鲜",
+      "note": "之前聊到他团队在招后端工程师，可顺便分享近期行业观察"
+    },
+    {
+      "id": "remind-zhou-birthday",
+      "label": "周明曦生日问候",
+      "targetDate": "2027-01-14",
+      "cycleDays": 365,
+      "severity": "warning",
+      "category": "重要日期",
+      "note": "提前准备一套设计类独立杂志或手冲挂耳礼盒"
+    },
+    {
+      "id": "remind-lin-q1-sync",
+      "label": "与林远航做 Q1 合作月度复盘",
+      "targetDate": "2027-01-22",
+      "cycleDays": 30,
+      "severity": "info",
+      "category": "合作回访",
+      "note": "提前整理 1 月前半段交付进展与下阶段需求"
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-decision-lab",
+  "name": "决策日志",
+  "version": "1.0.0",
+  "category": "official",
+  "icon": "analytics",
+  "accentToken": "plum",
+  "description": "记录重要决策的判断依据、信心评分与回访周期，在 30、90、180 天后回看结果，逐步校准判断偏差。",
+  "author": "C-Zero LifeOS",
+  "aesthetic": {
+    "style": "editorial",
+    "badgeLabel": "决策复盘",
+    "headerSubtitle": "写下当时的假设与顾虑，留给未来的自己做冷静验证",
+    "layoutPreset": "hero-first"
+  },
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-projects",
+      "relation": "将已拍板的技术选型与资源取舍同步到对应项目背景中"
+    },
+    {
+      "targetPackId": "core-context-vault",
+      "relation": "把复盘提炼出的长期原则与判断红线沉淀到个人记忆库"
+    },
+    {
+      "targetPackId": "core-commitments",
+      "relation": "将决策落地后产生的对外承诺与关键节点转入跟进清单"
+    }
+  ],
+  "connectorRefs": ["local-docs"],
+  "slots": {
+    "nav": "pack",
+    "navOrder": 16,
+    "workspace": {
+      "kind": "molds"
+    },
+    "bentoCards": [
+      {
+        "id": "decision-shelf",
+        "title": "重要决策档案",
+        "eyebrow": "判断记录",
+        "subtitle": "推演中 · 待验证 · 已复盘与信心评分",
+        "tone": "accent",
+        "mold": "gallery-shelf",
+        "dataFile": "decision-shelf.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "归档近期关键个人与工作决策，记录当时状态、信心评分（5 分制）及核心判断标签。"
+      },
+      {
+        "id": "review-reminders",
+        "title": "回访验证倒计时",
+        "eyebrow": "延迟检验",
+        "subtitle": "30 / 90 / 180 天历史决策回看节点",
+        "tone": "elevated",
+        "mold": "countdown-alert",
+        "dataFile": "review-reminders.json",
+        "defaultSize": "1x1",
+        "homeFeatured": true,
+        "description": "为每一项重要拍板设定事后验证日期，到期提醒对照当初假设复盘实际结果。"
+      },
+      {
+        "id": "decision-analysis",
+        "title": "推演与偏差笔记",
+        "eyebrow": "深度拆解",
+        "subtitle": "风险假设、机会成本与历史偏差总结",
+        "tone": "subtle",
+        "mold": "markdown-note",
+        "dataFile": "decision-analysis.md",
+        "defaultSize": "2x1",
+        "homeFeatured": false,
+        "description": "记录当前重点决策的正反论据、最坏情况兜底方案，以及过往复盘总结出的思维偏差。"
+      }
+    ],
+    "quickPrompts": [
+      {
+        "id": "stress-test-new-idea",
+        "label": "风险与反方质疑",
+        "description": "针对当前想推进的新想法，冷静拆解核心假设、反方理由与机会成本",
+        "prompt": "请先调用 workbench_get_context 读取我在 core-decision-lab 和 core-context-vault 的原则与现状，并按需调用 kb_search（connectorIds: [\"local-docs\"]）查找相关历史资料。请围绕我提出的新想法，从四个维度做务实推演：1) 成立所需的隐含前提；2) 最值得警惕的反方理由；3) 机会成本与可逆程度；4) 最小成本试错方案。整理清晰后，调用 workbench_upsert_data（packId: \"core-decision-lab\", cardId: \"decision-analysis\", operation: \"replace\"）更新推演与偏差笔记。"
+      },
+      {
+        "id": "log-decision-and-review",
+        "label": "记录拍板结论与回访",
+        "description": "将刚做出的决定录入档案，并同步设定 30/90/180 天回访倒计时",
+        "prompt": "请先调用 workbench_get_context 查看 core-decision-lab 的 decision-shelf 与 review-reminders 现有内容。结合我们的讨论，帮我把这项刚拍板的决策整理成完整条目：标题、日期与周期副标题、状态（推演中/待验证）、信心评分（0-5）、一句判断依据以及回访日期（默认 30 或 90 天后）。分别调用 workbench_upsert_data 写入 core-decision-lab/decision-shelf（operation: \"append\"）和 core-decision-lab/review-reminders（operation: \"append\"），并把核心假设补记到 decision-analysis。"
+      },
+      {
+        "id": "review-due-decisions",
+        "label": "复盘到期决策偏差",
+        "description": "回看已到期或临近回访的历史决策，对照实际结果提炼判断规律",
+        "prompt": "请先调用 workbench_get_context 读取 core-decision-lab 的全部卡片，再调用 kb_search（connectorIds: [\"local-docs\"]）检索与待验证决策相关的近期进展笔记。找出 review-reminders 中已到期或 14 天内临近回访的决策，逐项对照当初的假设、信心分与实际表现，总结哪些判断准确、存在何种偏差。确认后，调用 workbench_upsert_data 更新 decision-shelf 对应条目状态为「已复盘」，并把新提炼的校准规律写入 core-decision-lab/decision-analysis。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "decision-log",
+      "defaultTags": ["决策日志", "复盘", "判断校准"]
+    },
+    "settingsSchema": [
+      {
+        "key": "defaultReviewCycleDays",
+        "label": "默认回访验证周期",
+        "type": "select",
+        "defaultValue": "90",
+        "description": "记录新决策时优先建议的事后回看间隔天数",
+        "options": [
+          { "value": "30", "label": "30 天（短期试错）" },
+          { "value": "90", "label": "90 天（季度验证）" },
+          { "value": "180", "label": "180 天（中长期决策）" }
+        ]
+      },
+      {
+        "key": "requireCounterArgument",
+        "label": "拍板前保留反方推演",
+        "type": "boolean",
+        "defaultValue": true,
+        "description": "开启后在分析新想法时默认给出至少两条反方观点与退出条件"
+      },
+      {
+        "key": "confidenceScaleHint",
+        "label": "信心分校准基准",
+        "type": "text",
+        "defaultValue": "3.5 分以下优先小步验证",
+        "description": "在为决策打信心分（0-5）时参考的个人动作线"
+      }
+    ]
+  },
+  "permissions": ["cards:write:self", "kb:write:self"]
+}

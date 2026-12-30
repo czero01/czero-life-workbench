@@ -1,0 +1,140 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-people-crm",
+  "name": "人脉备忘",
+  "version": "1.0.0",
+  "category": "official",
+  "icon": "writing",
+  "accentToken": "coral",
+  "description": "沉淀重要联系人背景、沟通要点、久未联系提醒与人情往来备忘，让每一次重逢与会面都更从容。",
+  "author": "C-Zero LifeOS",
+  "aesthetic": {
+    "style": "atelier",
+    "badgeLabel": "关系档案",
+    "headerSubtitle": "记住对方在意的小事与上次聊到的话题，认真维护每一段重要关系",
+    "layoutPreset": "hero-first"
+  },
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-commitments",
+      "relation": "联动与联系人之间的未完成约定与交付节点"
+    },
+    {
+      "targetPackId": "core-focus",
+      "relation": "将会前准备与问候安排同步至近期行动日程"
+    }
+  ],
+  "connectorRefs": ["email-imap", "chat-stream"],
+  "slots": {
+    "nav": "pack",
+    "navLabel": "人脉备忘",
+    "navOrder": 13,
+    "workspace": {
+      "kind": "molds"
+    },
+    "bentoCards": [
+      {
+        "id": "contacts-shelf",
+        "title": "重要联系人档案",
+        "eyebrow": "关系档案",
+        "subtitle": "关系类型 · 关键备忘 · 上次联系时间",
+        "tone": "accent",
+        "mold": "gallery-shelf",
+        "dataFile": "contacts-shelf.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "记录长期合作者、行业朋友与挚友的背景线索、共同话题和最近互动日期。"
+      },
+      {
+        "id": "reconnect-reminders",
+        "title": "联系与重要日期提醒",
+        "eyebrow": "联系保鲜",
+        "subtitle": "定期问候周期 · 生日与重要日程",
+        "tone": "elevated",
+        "mold": "countdown-alert",
+        "dataFile": "reconnect-reminders.json",
+        "defaultSize": "1x1",
+        "homeFeatured": true,
+        "description": "提前提醒重要联系人的生日、合作纪念日及需要主动联络的周期窗口。"
+      },
+      {
+        "id": "meeting-prep",
+        "title": "会前背景摘要",
+        "eyebrow": "30 秒速览",
+        "subtitle": "过往交集 · 未结事项 · 建议话题",
+        "tone": "subtle",
+        "mold": "markdown-note",
+        "dataFile": "meeting-prep.md",
+        "defaultSize": "2x1",
+        "homeFeatured": false,
+        "description": "在重要约见或通话前快速回顾历史沟通结论与对方关注点，交流更有温度。"
+      },
+      {
+        "id": "favors-notes",
+        "title": "人情往来与礼物备忘",
+        "eyebrow": "礼尚往来",
+        "subtitle": "待致谢 · 回礼安排 · 伴手礼灵感",
+        "tone": "subtle",
+        "mold": "checklist-card",
+        "dataFile": "favors-notes.json",
+        "defaultSize": "1x1",
+        "homeFeatured": false,
+        "description": "记录曾受过的帮助、待回赠的心意以及对方随口提过的喜好线索。"
+      }
+    ],
+    "quickPrompts": [
+      {
+        "id": "prepare-meeting-brief",
+        "label": "生成会前背景简报",
+        "description": "结合邮件、聊天与联系人档案，生成 30 秒会前背景摘要",
+        "prompt": "请根据我指定的联系人姓名（若未指定请先询问），调用 workbench_get_context 读取 core-people-crm/contacts-shelf 与 core-commitments/promise-ledger，再使用 kb_search（connectorIds: [\"email-imap\", \"chat-stream\"]）检索与该联系人最近的往来记录。输出一份 30 秒可读完的会前简报（含：上次聊到的重点、未完结的承诺、对方近期关注点、1～2 个自然切入话题），并通过 workbench_upsert_data 写入 packId=\"core-people-crm\"、cardId=\"meeting-prep\"（operation=\"replace\"）。"
+      },
+      {
+        "id": "record-interaction-notes",
+        "label": "记录刚结束的交流要点",
+        "description": "把刚结束的会面或通话要点更新进档案、人情备忘与承诺台账",
+        "prompt": "请引导我口述刚刚结束的一次交流（联系人、核心收获、对方近况与后续约定）。整理完成后：1）调用 workbench_upsert_data 更新 packId=\"core-people-crm\"、cardId=\"contacts-shelf\" 中对应联系人的最近联系日期与关键备忘；2）若涉及致谢、回礼或对方提到的喜好，追加写入 cardId=\"favors-notes\"；3）如产生具体交付或回复约定，提醒并同步追加到 core-commitments/promise-ledger。"
+      },
+      {
+        "id": "review-overdue-reconnects",
+        "label": "梳理超期未联系的重要联系人",
+        "description": "找出超过保鲜周期未互动的联系人，给出自然的问候切入点",
+        "prompt": "请调用 workbench_get_context 读取 core-people-crm 的 contacts-shelf 与 reconnect-reminders，并结合 kb_search（connectorIds: [\"email-imap\", \"chat-stream\"]）核对最近一次真实往来时间。筛出超过设定周期尚未联络的 2～3 位重要联系人，结合他们的兴趣标签与近况给出自然不生硬的问候理由，调用 workbench_upsert_data 更新 packId=\"core-people-crm\"、cardId=\"reconnect-reminders\"。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "people-note",
+      "defaultTags": ["人脉备忘", "联系人"]
+    },
+    "settingsSchema": [
+      {
+        "key": "defaultReconnectDays",
+        "label": "默认联系保鲜周期（天）",
+        "type": "number",
+        "defaultValue": 45,
+        "description": "重要联系人超过多少天未互动时建议主动问候"
+      },
+      {
+        "key": "importantDateLeadDays",
+        "label": "生日与纪念日提前提醒（天）",
+        "type": "number",
+        "defaultValue": 5,
+        "description": "提前留出准备礼物或预约见面的时间"
+      },
+      {
+        "key": "greetingStyle",
+        "label": "问候消息语气",
+        "type": "select",
+        "defaultValue": "natural",
+        "description": "起草日常问候或会后感谢消息时的默认语气",
+        "options": [
+          { "value": "natural", "label": "自然亲切" },
+          { "value": "brief", "label": "简短得体" },
+          { "value": "formal", "label": "正式礼貌" }
+        ]
+      }
+    ]
+  },
+  "permissions": ["cards:write:self", "kb:write:self"]
+}

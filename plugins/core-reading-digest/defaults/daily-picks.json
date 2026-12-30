@@ -1,0 +1,51 @@
+{
+  "title": "今日精选 3 条",
+  "subtitle": "少而精，读完即记下 1 句收获",
+  "showProgress": true,
+  "groups": [
+    {
+      "id": "today-picks",
+      "label": "今日精选 3 条",
+      "items": [
+        {
+          "id": "pick-local-first",
+          "text": "《本地优先软件的演进》：核心论点是把文件主权与同步层解耦，确保离线可用",
+          "checked": true,
+          "meta": "约 8 分钟 · 已读完",
+          "priority": "high",
+          "due": "2026-12-30"
+        },
+        {
+          "id": "pick-calm-ui",
+          "text": "《信息密度与视觉克制》：对比 4 款桌面工具如何用留白和层级降低认知负荷",
+          "checked": false,
+          "meta": "约 10 分钟 · 产品设计",
+          "priority": "high",
+          "due": "2026-12-30"
+        },
+        {
+          "id": "pick-agent-memory",
+          "text": "《个人 Agent 的结构化记忆实践》：拆分长期画像与短期任务上下文更易维护",
+          "checked": false,
+          "meta": "约 7 分钟 · AI 工作流",
+          "priority": "normal",
+          "due": "2026-12-30"
+        }
+      ]
+    },
+    {
+      "id": "weekend-queue",
+      "label": "周末深度备选",
+      "items": [
+        {
+          "id": "pick-annual-review",
+          "text": "《如何做一次不流于形式的年度复盘》：聚焦能量来源、决策质量与时间分配",
+          "checked": false,
+          "meta": "约 15 分钟 · 长文",
+          "priority": "low",
+          "due": "2027-01-02"
+        }
+      ]
+    }
+  ]
+}

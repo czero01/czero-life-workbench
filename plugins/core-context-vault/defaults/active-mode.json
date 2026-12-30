@@ -1,0 +1,64 @@
+{
+  "title": "当前工作重心与模式",
+  "subtitle": "勾选表示当前生效，方便 AI 按当下状态配合",
+  "showProgress": true,
+  "groups": [
+    {
+      "id": "current-focus",
+      "label": "近期主线（勾选为当前重点）",
+      "items": [
+        {
+          "id": "focus-q1-plan",
+          "text": "完成 2027 Q1 产品路线与交付排期定稿",
+          "checked": true,
+          "meta": "主线项目",
+          "priority": "high",
+          "due": "2027-01-08"
+        },
+        {
+          "id": "focus-year-review",
+          "text": "整理 2026 年度复盘与个人知识库归档",
+          "checked": true,
+          "meta": "年度收尾",
+          "priority": "normal",
+          "due": "2027-01-03"
+        },
+        {
+          "id": "focus-deep-writing",
+          "text": "准备下周分享会的长文讲稿与演示结构",
+          "checked": false,
+          "meta": "待启动",
+          "priority": "normal",
+          "due": "2027-01-12"
+        }
+      ]
+    },
+    {
+      "id": "work-modes",
+      "label": "协作模式开关",
+      "items": [
+        {
+          "id": "mode-conclusion-first",
+          "text": "结论先行模式：回答控制在 5 行以内，需要细节时再展开",
+          "checked": true,
+          "meta": "高频默认",
+          "priority": "high"
+        },
+        {
+          "id": "mode-critical-review",
+          "text": "方案审视模式：优先指出风险与遗漏前提，不客套附和",
+          "checked": true,
+          "meta": "评审期",
+          "priority": "normal"
+        },
+        {
+          "id": "mode-low-noise",
+          "text": "休假低打扰模式：仅提醒 24 小时内截止的紧急事项",
+          "checked": false,
+          "meta": "按需开启",
+          "priority": "low"
+        }
+      ]
+    }
+  ]
+}

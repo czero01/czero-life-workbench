@@ -1,0 +1,31 @@
+{
+  "title": "回访验证倒计时",
+  "events": [
+    {
+      "id": "review-studio-trial",
+      "label": "共享工位两周试测结论",
+      "targetDate": "2027-01-12",
+      "severity": "warning",
+      "category": "短期试错",
+      "note": "对比居家与外出办公的实际深度工作时长和往返耗时，再决定是否签约"
+    },
+    {
+      "id": "review-q1-focus",
+      "label": "Q1 单产品线聚焦 90 天回访",
+      "targetDate": "2027-03-20",
+      "cycleDays": 90,
+      "severity": "info",
+      "category": "90 天回访",
+      "note": "检验集中资源后主版本的交付质量与用户留存是否优于多线并行"
+    },
+    {
+      "id": "review-local-first",
+      "label": "本地优先架构半年复盘",
+      "targetDate": "2027-05-11",
+      "cycleDays": 180,
+      "severity": "info",
+      "category": "180 天回访",
+      "note": "复核跨设备同步稳定性、全文检索体验与个人数据维护成本"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "title": "额度与续费节点",
+  "events": [
+    {
+      "id": "api-billing-close",
+      "label": "API 账户月度账单结算",
+      "targetDate": "2027-01-01",
+      "cycleDays": 30,
+      "severity": "urgent",
+      "category": "API 账单",
+      "note": "核对 12 月调用明细，确认各测试环境已设置用量上限"
+    },
+    {
+      "id": "claude-pro-renewal",
+      "label": "Claude 订阅月度续费",
+      "targetDate": "2027-01-04",
+      "cycleDays": 30,
+      "severity": "warning",
+      "category": "订阅续费",
+      "note": "扣款前评估本月长文档与代码协作实际使用频次"
+    },
+    {
+      "id": "codex-weekly-reset",
+      "label": "Codex 周期额度刷新",
+      "targetDate": "2027-01-06",
+      "cycleDays": 7,
+      "severity": "info",
+      "category": "额度刷新",
+      "note": "高算力窗口重置后，优先安排复杂重构与全量审查任务"
+    },
+    {
+      "id": "editor-fast-quota",
+      "label": "代码编辑器高速额度重置",
+      "targetDate": "2027-01-15",
+      "cycleDays": 30,
+      "severity": "info",
+      "category": "额度刷新",
+      "note": "常规问答与局部补全优先用轻量模型，保留高速额度给跨文件改动"
+    }
+  ]
+}
