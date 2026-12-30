@@ -7,6 +7,7 @@ import zlib from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isSensitiveAgentFilePath } from '../connectors/agent-logs/parser.js';
 import {
+  calendarBillsAdapter,
   parseBillFileBuffer,
   parseBillXlsxBuffer,
   parseCalendarOrBillFile,
@@ -422,6 +423,23 @@ describe('2. Shared-Master-Password Encrypted Bills Vault & AI Read Authorizatio
     expect(kbSourcesExists).toBe(false);
 
     // 4. Re-importing same WeChat .xlsx deduplicates cleanly
+    // A local scan exposes an opaque, single-use selection. Only the unlocked vault reads it.
+    const inbox = path.join(spaceDir, 'inbox', 'calendar-bills');
+    await fs.mkdir(inbox, { recursive: true });
+    await fs.writeFile(path.join(inbox, '微信支付账单.xlsx'), wechatXlsx);
+    const settings = { discoverExports: false };
+    const scan = await calendarBillsAdapter.testConnection(settings, {}, { spaceDir });
+    expect(scan.details).toMatchObject({ billCount: 1, totalMatched: 0 });
+    const body = { scanId: scan.details?.billScanId };
+    const localApi = '/api/vault/bills/import-local';
+    expect((await api(localApi, { method: 'POST', body })).status).toBe(401);
+    const localRes = await api(localApi, { method: 'POST', token, body });
+    expect(localRes.status).toBe(200);
+    expect(localRes.json.skippedDuplicateCount).toBe(3);
+    expect((await api(localApi, { method: 'POST', token, body })).status).toBe(409);
+    const sync = await calendarBillsAdapter.sync(settings, {}, {}, { spaceDir, mode: 'incremental' });
+    expect(sync.documents).toHaveLength(0);
+
     const dupRes = await api('/api/vault/bills/import', {
       method: 'POST',
       token,

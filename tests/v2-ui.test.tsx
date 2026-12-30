@@ -642,6 +642,16 @@ function installMockNetwork(state: MockServerState) {
       });
     }
 
+    if (urlStr === '/api/system/document-folders') {
+      return jsonRes({ folders: [
+        { name: 'Notes', path: '/demo/Documents/Notes', kind: 'notes' },
+        { name: 'Desktop', path: '/demo/Desktop', kind: 'desktop' }
+      ] });
+    }
+    if (urlStr.endsWith('/test') && urlStr.startsWith('/api/connectors/')) {
+      return jsonRes({ ok: true, details: { totalMatched: 12, pendingCount: 10 } });
+    }
+
     if (urlStr === '/api/system/common-dirs' && method === 'GET') {
       return jsonRes({
         ok: true,
@@ -1371,9 +1381,9 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.click(within(nav).getByRole('tab', { name: /连接器/ }));
 
     await waitFor(() => {
-      expect(screen.getByText('数据源连接器中心')).toBeTruthy();
-      expect(screen.getByText('邮箱收件箱 (IMAP)')).toBeTruthy();
-      expect(screen.getByText('本地个人对话流')).toBeTruthy();
+      expect(screen.getByRole('heading', { name: '数据源' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: '邮箱' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: '聊天记录' })).toBeTruthy();
     });
 
     // Click email-imap card -> opens fine-grained provider picker first (no next-step spoilers)
@@ -1384,14 +1394,14 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(within(wizard).queryByLabelText(/邮箱账号/)).toBeNull();
     expect(within(wizard).queryByText(/测试并开启同步/)).toBeNull();
 
-    // Pick 网易 163 邮箱 -> Step 1 shows ONLY 163 instructions and strictly ONE external link
+    // The credentials and collapsible help are on the same page
     fireEvent.click(within(wizard).getByRole('button', { name: /网易 163 邮箱/ }));
     expect(within(wizard).getByText('获取网易 163 授权码')).toBeTruthy();
+    fireEvent.click(within(wizard).getByText('获取网易 163 授权码'));
     const step1Links = within(wizard).getAllByRole('link');
     expect(step1Links).toHaveLength(1);
     expect(step1Links[0].textContent).toContain('打开网易 163 邮箱');
-    // Next step content is NOT exposed
-    expect(within(wizard).queryByLabelText(/163 邮箱账号/)).toBeNull();
+    expect(within(wizard).getByLabelText(/163 邮箱账号/)).toBeTruthy();
     expect(within(wizard).queryByText(/测试并开启同步/)).toBeNull();
 
     // Switch back to picker -> pick 自定义 IMAP -> reveals host/port/tls fields directly
@@ -1402,12 +1412,12 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     // Switch to QQ 邮箱 -> single jump button -> fill credentials -> verify advanced fields collapsed by default
     fireEvent.click(within(wizard).getByRole('button', { name: '切换' }));
     fireEvent.click(within(wizard).getByRole('button', { name: /QQ 邮箱/ }));
+    fireEvent.click(wizard.querySelector('summary')!);
     const qqLinks = within(wizard).getAllByRole('link');
     expect(qqLinks).toHaveLength(1);
     expect(qqLinks[0].textContent).toContain('打开 QQ 邮箱');
 
-    // Step 2: credentials only (advanced options collapsed by default)
-    fireEvent.click(within(wizard).getByRole('button', { name: /下一步/ }));
+    expect(within(wizard).queryByRole('button', { name: /下一步/ })).toBeNull();
     expect(within(wizard).queryByLabelText(/IMAP 服务器地址/)).toBeNull();
     expect(within(wizard).queryByLabelText(/首次同步回溯天数/)).toBeNull();
     fireEvent.change(within(wizard).getByLabelText(/QQ 邮箱账号/), {
@@ -1417,21 +1427,11 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       target: { value: 'SECRET_AUTH_1234' }
     });
 
-    // Step 3: Live Test Connection & Sync
-    fireEvent.click(within(wizard).getByRole('button', { name: /下一步/ }));
-    fireEvent.click(within(wizard).getByRole('button', { name: /测试连接/ }));
-    await waitFor(() => {
-      expect(
-        within(wizard).getByText(/连接成功，检测到 4 个文件夹，INBOX 最近 12 封邮件/)
-      ).toBeTruthy();
-    });
-
-    // Save & Immediate Sync
-    fireEvent.click(within(wizard).getByRole('button', { name: /保存并立即同步/ }));
-    await waitFor(() => {
-      expect(within(wizard).getByText(/配置已保存并完成首次同步/)).toBeTruthy();
-      expect(within(wizard).getByText(/已增量同步 8 封新邮件/)).toBeTruthy();
-    });
+    // One action checks credentials before saving and starting the sync.
+    fireEvent.click(within(wizard).getByRole('button', { name: '连接并同步' }));
+    expect(await within(wizard).findByText('同步完成，新增 8 条，更新 0 条')).toBeTruthy();
+    expect(state.calls.filter((c) => c.url.startsWith('/api/connectors/email-imap/')).map((c) => c.url))
+      .toEqual(['/api/connectors/email-imap/test', '/api/connectors/email-imap/config', '/api/connectors/email-imap/sync']);
     const saveCall = state.calls.find(
       (c) => c.method === 'POST' && c.url.includes('/api/connectors/email-imap/config')
     );
@@ -1442,16 +1442,19 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     // Close wizard, verify fine-grained sub-entry chip on work-collab jumps straight to Feishu with 1 link
     fireEvent.click(within(wizard).getByRole('button', { name: '关闭' }));
     const collabCard = screen.getByRole('button', { name: /配置连接器 办公协同/ });
+    fireEvent.click(within(collabCard).getByRole('button', { name: '更多' }));
     fireEvent.click(within(collabCard).getByRole('button', { name: '飞书' }));
     const feishuWizard = await screen.findByRole('dialog', {
       name: /办公协同.*飞书.*接入引导向导/
     });
+    fireEvent.click(within(feishuWizard).getByText('创建飞书只读应用'));
     expect(within(feishuWizard).getAllByRole('link')).toHaveLength(1);
     expect(within(feishuWizard).getByRole('link', { name: /打开飞书开放平台/ })).toBeTruthy();
     fireEvent.click(within(feishuWizard).getByRole('button', { name: '关闭' }));
 
     // Clicking fine-grained "粘贴聊天" chip directly opens Manual Chat Paste modal
     const chatCard = screen.getByRole('button', { name: /配置连接器 本地个人对话流/ });
+    fireEvent.click(within(chatCard).getByRole('button', { name: '更多' }));
     fireEvent.click(within(chatCard).getByRole('button', { name: '粘贴聊天' }));
     const pasteModal = await screen.findByRole('dialog', { name: '粘贴对话摘录入库' });
     fireEvent.change(within(pasteModal).getByPlaceholderText(/直接粘贴微信合并转发/), {
@@ -1795,6 +1798,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     const localDocsCard = await screen.findByRole('button', {
       name: /配置连接器 本地文档与笔记/
     });
+    fireEvent.click(within(localDocsCard).getByRole('button', { name: '更多' }));
     fireEvent.click(within(localDocsCard).getByRole('button', { name: '导入文件' }));
     const importDialog = await screen.findByRole('dialog', {
       name: /向 本地文档与笔记 导入文件/
@@ -1849,11 +1853,10 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(demoBtn.className).not.toContain('is-primary');
     expect(demoBtn.className).toContain('cz-btn-ghost');
 
-    // Zero-source beginner guide strip appears when configuredCount === 0
-    const guide = screen.getByRole('region', { name: '新手数据源接入建议' });
-    expect(within(guide).getByRole('button', { name: /① 导入本地文件/ })).toBeTruthy();
-    expect(within(guide).getByRole('button', { name: /② 连接邮箱收件箱/ })).toBeTruthy();
-    expect(within(guide).getByRole('button', { name: /③ 订阅行业 RSS 雷达/ })).toBeTruthy();
+    expect(screen.getByRole('region', { name: '本机资料' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: '在线服务' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '测试连接' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '断开' })).toBeNull();
 
     // Open Upload File dialog via header CTA and close with Escape
     fireEvent.click(importBtn);
@@ -1892,6 +1895,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     // Beginner zero-source banner disappears once at least 1 connector is configured
     expect(screen.queryByRole('region', { name: '新手数据源接入建议' })).toBeNull();
 
+    fireEvent.click(within(emailCard).getByRole('button', { name: '更多' }));
     fireEvent.click(within(emailCard).getByRole('button', { name: /查看已同步文档/ }));
     expect(onOpenKnowledge).toHaveBeenCalledWith('email-imap');
 
@@ -1914,6 +1918,26 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(await screen.findByText(/清理了 6 篇已入库知识库文档/)).toBeTruthy();
   });
 
+  it.each(['creator-accounts', 'chat-stream', 'calendar-bills'])(
+    'previews %s locally without saving, going online or showing configuration', async (id) => {
+      const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+      restoreNetwork = installMockNetwork(state).restore;
+      render(<ConnectorsHub sseTick={0} initialConnectorId={id} />);
+      const dialog = await screen.findByRole('dialog');
+      expect(await within(dialog).findByText('12')).toBeTruthy();
+      expect(within(dialog).queryByRole('textbox')).toBeNull();
+      expect(within(dialog).getByRole('button', { name: '一键导入' })).toBeTruthy();
+      const calls = state.calls.filter((c) => c.url.startsWith(`/api/connectors/${id}/`));
+      expect(calls.map((c) => c.url)).toEqual([`/api/connectors/${id}/test`]);
+      const { settings } = calls[0].body as { settings: Record<string, unknown> };
+      expect(settings.discoverExports).toBe(true);
+      if (id === 'calendar-bills') expect(settings.icsUrls).toBe('');
+      if (id === 'creator-accounts') expect(settings.useOpenCli).toBe(false);
+      fireEvent.click(within(dialog).getByRole('button', { name: '高级选项' }));
+      expect(within(dialog).getByLabelText('后台增量拉取频率')).toBeTruthy();
+    }
+  );
+
   it('8. validates local-docs folder step, loads common-dirs quick chips, live-checks path, and closes wizard on Escape', async () => {
     const state = createDefaultMockState(
       await buildMockSnapshot(),
@@ -1924,23 +1948,16 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     render(<ConnectorsHub sseTick={0} />);
 
     const localCard = await screen.findByRole('button', { name: /配置连接器 本地文档与笔记/ });
-    fireEvent.click(within(localCard).getByRole('button', { name: '本地文件夹' }));
-
-    const wizard = await screen.findByRole('dialog', {
-      name: /本地文档与笔记.*通用文档文件夹.*接入引导向导/
-    });
-
-    // Common-dirs quick-pick chips + direct upload shortcut appear
+    fireEvent.click(within(localCard).getByRole('button', { name: '自动检测' }));
+    const wizard = await screen.findByRole('dialog', { name: '同步文档与笔记' });
+    expect(await within(wizard).findByText('12')).toBeTruthy();
+    expect(within(wizard).queryByLabelText(/文档目录路径/)).toBeNull();
+    expect(within(wizard).getByRole('button', { name: /Notes/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(wizard).getByRole('button', { name: '桌面' }).getAttribute('aria-pressed')).toBe('false');
+    expect(within(wizard).getByRole('button', { name: '一键导入' })).toBeTruthy();
+    expect(within(wizard).queryByText('下一步')).toBeNull();
+    fireEvent.click(within(wizard).getByRole('button', { name: '高级选项' }));
     expect(await within(wizard).findByRole('button', { name: /文稿 \(Documents\)/ })).toBeTruthy();
-    expect(
-      within(wizard).getByRole('button', { name: /不想配置目录？直接上传单个文件 ->/ })
-    ).toBeTruthy();
-
-    // Clicking Next with 0 directories blocks advancing and shows crisp validation message
-    fireEvent.click(within(wizard).getByRole('button', { name: /下一步/ }));
-    expect(within(wizard).getByText('请先填写或选择一个本地目录路径')).toBeTruthy();
-    expect(within(wizard).queryByText('测试并开启同步')).toBeNull();
-
     // Live check shows amber hint for missing path and green hint for existing path
     const dirInput = within(wizard).getByLabelText(/文档目录路径/);
     fireEvent.change(dirInput, { target: { value: '~/NoSuchFolderXYZ' } });
@@ -1949,19 +1966,15 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.change(dirInput, { target: { value: '~/Documents/ValidDir' } });
     expect(await within(wizard).findByText('✓ 目录存在')).toBeTruthy();
 
-    // Clicking Next directly without clicking "添加" auto-commits typed path and advances
-    fireEvent.click(within(wizard).getByRole('button', { name: /下一步/ }));
-    expect(await within(wizard).findByText('测试并开启同步')).toBeTruthy();
-
-    // Go back and click a common-dirs chip to add ~/Desktop
-    fireEvent.click(within(wizard).getByRole('button', { name: /上一步/ }));
+    fireEvent.keyDown(dirInput, { key: 'Enter' });
+    expect(within(wizard).getByRole('button', { name: '移除 ~/Documents/ValidDir' })).toBeTruthy();
     fireEvent.click(await within(wizard).findByRole('button', { name: /桌面 \(Desktop\)/ }));
     expect(within(wizard).getByRole('button', { name: '移除 ~/Desktop' })).toBeTruthy();
 
     // Escape closes wizard cleanly
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: /接入引导向导/ })).toBeNull();
+      expect(screen.queryByRole('dialog', { name: /同步文档与笔记/ })).toBeNull();
     });
   });
 

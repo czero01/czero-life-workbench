@@ -36,6 +36,7 @@ interface FileCursorEntry {
 }
 
 export interface AgentLogTargetDir {
+  discovered?: boolean;
   dir: string;
   agentHint?: string;
 }
@@ -130,7 +131,7 @@ export async function resolveAgentLogTargets(
         }
         continue;
       }
-      const entry: AgentLogTargetDir = { dir: resolved, agentHint: src.agentId };
+      const entry: AgentLogTargetDir = { dir: resolved, agentHint: src.agentId, discovered: true };
       targetByPath.set(resolved, entry);
       targets.push(entry);
     }
@@ -214,6 +215,8 @@ async function scanAgentLogFiles(
         } else if (entry.isFile()) {
           const ext = path.extname(entry.name).toLowerCase();
           if (!SUPPORTED_LOG_EXTENSIONS.has(ext)) continue;
+          if (target.discovered && target.agentHint === 'cursor' && !fullPath.includes('transcripts')) continue;
+          if (target.discovered && target.agentHint === 'gemini-cli' && !fullPath.includes(`${path.sep}chats${path.sep}`)) continue;
           // For Antigravity brain dirs, prioritize compact transcript.jsonl & markdown notes,
           // skipping raw internal json metadata and verbose duplicate transcript_full.jsonl.
           if (

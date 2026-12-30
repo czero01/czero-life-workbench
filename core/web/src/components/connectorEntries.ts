@@ -83,7 +83,7 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
     connectorId: 'email-imap',
     cardSummary: '只读同步收件箱邮件，自动过滤验证码，不改未读状态。',
     pickerTitle: '选择你的邮箱',
-    pickerSubtitle: '选好服务商后，仅展示该邮箱对应的设置步骤。',
+    pickerSubtitle: '选择邮箱后，填写邮箱地址和授权码。',
     detectActiveEntryId: (settings) => {
       const provider = typeof settings.provider === 'string' ? settings.provider.trim().toLowerCase() : '';
       const valid = ['163', 'qq', '126', 'aliyun', 'exmail', 'gmail', 'outlook', 'custom'];
@@ -1046,7 +1046,7 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
     connectorId: 'work-collab',
     cardSummary: '通过官方开放平台只读接入云文档、日程与机器人消息。',
     pickerTitle: '选择协同办公平台',
-    pickerSubtitle: '选你使用的办公平台，只展示该平台的开放平台指引。',
+    pickerSubtitle: '选择办公平台，按提示填写授权信息。',
     detectActiveEntryId: (settings) => {
       const platform = typeof settings.platform === 'string' ? settings.platform.trim().toLowerCase() : '';
       if (platform === 'feishu') return 'feishu';

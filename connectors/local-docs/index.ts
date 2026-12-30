@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isPrivatePath, isReadableFolder, isPersonalBill } from '../../core/connectors/local-files.js';
 import { SecurityError } from '../../core/schema/paths.js';
 import type {
   ConnectorAdapter,
@@ -110,7 +111,7 @@ function resolveLocalDocsConfig(settings: Record<string, unknown>) {
     ? Number(settings.maxFileSizeMb)
     : 15;
   const maxFilesPerSync = Number.isFinite(Number(settings.maxFilesPerSync)) && Number(settings.maxFilesPerSync) > 0
-    ? Math.min(Math.floor(Number(settings.maxFilesPerSync)), 1000)
+    ? Math.max(1, Math.min(Math.floor(Number(settings.maxFilesPerSync)), 1000))
     : 200;
 
   return {
@@ -123,7 +124,7 @@ function resolveLocalDocsConfig(settings: Record<string, unknown>) {
 }
 
 function shouldExcludeName(name: string, excludePatterns: Set<string>): boolean {
-  if (isProtectedLocalDocsName(name)) return true;
+  if (isProtectedLocalDocsName(name) || isPrivatePath(name) || isPersonalBill(name)) return true;
   if (excludePatterns.has(name)) return true;
   return false;
 }
@@ -136,14 +137,14 @@ async function scanDirectoryRecursive(
   maxScan: number,
   spaceDir?: string
 ): Promise<Array<{ fullPath: string; relativePath: string; mtimeMs: number; size: number }>> {
-  if (isProtectedLocalDocsPath(rootDir, spaceDir)) {
+  if (isProtectedLocalDocsPath(rootDir, spaceDir) || !(await isReadableFolder(rootDir))) {
     return [];
   }
   const results: Array<{ fullPath: string; relativePath: string; mtimeMs: number; size: number }> = [];
 
   const walk = async (currentDir: string, depth: number): Promise<void> => {
     if (depth > 12 || results.length >= maxScan) return;
-    if (isProtectedLocalDocsPath(currentDir, spaceDir)) return;
+    if (isProtectedLocalDocsPath(currentDir, spaceDir) || (spaceDir && path.resolve(currentDir) === path.resolve(spaceDir))) return;
     let entries;
     try {
       entries = await fs.readdir(currentDir, { withFileTypes: true });
@@ -161,6 +162,7 @@ async function scanDirectoryRecursive(
       const fullPath = path.join(currentDir, entry.name);
       if (isProtectedLocalDocsPath(fullPath, spaceDir)) continue;
       if (entry.isDirectory()) {
+        if (/^(?:WeChat Files|xwechat_files)$/i.test(entry.name)) continue;
         await walk(fullPath, depth + 1);
       } else if (entry.isFile()) {
         const ext = path.extname(entry.name).toLowerCase();
@@ -191,7 +193,7 @@ export const localDocsAdapter: ConnectorAdapter = {
   async testConnection(
     settings: Record<string, unknown>,
     _secrets: Record<string, string>,
-    context: { spaceDir: string }
+    context: { spaceDir: string; cursor?: Record<string, unknown> }
   ): Promise<ConnectorTestResult> {
     const cfg = resolveLocalDocsConfig(settings);
     if (cfg.directories.length === 0) {
@@ -210,7 +212,11 @@ export const localDocsAdapter: ConnectorAdapter = {
 
     const missing: string[] = [];
     const scannedCounts: Record<string, number> = {};
-    let totalMatched = 0;
+    const seen = new Set<string>();
+    const previous = (context?.cursor?.files ?? {}) as Record<string, FileCursorEntry>;
+    let pendingCount = 0;
+    let scanLimitReached = false;
+    const limit = Math.max(cfg.maxFilesPerSync * 40, 10_000);
 
     for (const dir of cfg.directories) {
       try {
@@ -224,11 +230,18 @@ export const localDocsAdapter: ConnectorAdapter = {
           cfg.extensions,
           cfg.excludePatterns,
           cfg.maxBytes,
-          500,
+          limit,
           context?.spaceDir
         );
-        scannedCounts[dir] = files.length;
-        totalMatched += files.length;
+        scanLimitReached ||= files.length >= limit;
+        const start = seen.size;
+        for (const file of files) {
+          if (seen.has(file.fullPath)) continue;
+          seen.add(file.fullPath);
+          const prev = previous[file.fullPath];
+          if (!prev || prev.mtimeMs !== file.mtimeMs || prev.size !== file.size) pendingCount++;
+        }
+        scannedCounts[dir] = seen.size - start;
       } catch {
         missing.push(dir);
       }
@@ -242,6 +255,7 @@ export const localDocsAdapter: ConnectorAdapter = {
       };
     }
 
+    const totalMatched = seen.size;
     const partialWarn = missing.length > 0 ? `（注意：${missing.length} 个目录不存在已忽略）` : '';
     return {
       ok: true,
@@ -249,7 +263,7 @@ export const localDocsAdapter: ConnectorAdapter = {
       details: {
         directories: scannedCounts,
         missing,
-        totalMatched
+        totalMatched, pendingCount, scanLimitReached, batchSize: cfg.maxFilesPerSync
       }
     };
   },
@@ -279,6 +293,7 @@ export const localDocsAdapter: ConnectorAdapter = {
     const documents: IngestedDocument[] = [];
     let scannedCount = 0;
     let skippedUnchanged = 0;
+    const seen = new Set<string>();
 
     for (const rootDir of cfg.directories) {
       if (isProtectedLocalDocsPath(rootDir, context.spaceDir)) {
@@ -320,6 +335,8 @@ export const localDocsAdapter: ConnectorAdapter = {
 
       for (const item of files) {
         if (documents.length >= cfg.maxFilesPerSync) break;
+        if (seen.has(item.fullPath)) continue;
+        seen.add(item.fullPath);
         scannedCount += 1;
 
         const key = item.fullPath;

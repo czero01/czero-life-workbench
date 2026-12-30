@@ -1,3 +1,4 @@
+import { exportPreview, listExportFiles, type LocalExportFile } from '../../core/connectors/local-files.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -86,21 +87,54 @@ async function fetchRemoteIcs(
   }
 }
 
+// Keep the preview local. The browser can confirm this exact set, never submit file paths.
+const billScans = new Map<string, { spaceDir: string; expires: number; files: LocalExportFile[] }>();
+
+function previewBills(spaceDir: string, files: LocalExportFile[]) {
+  if (!files.length) return undefined;
+  const now = Date.now();
+  for (const [key, scan] of billScans) if (scan.expires <= now) billScans.delete(key);
+  if (billScans.size >= 32) billScans.delete(billScans.keys().next().value!);
+  const id = crypto.randomUUID();
+  billScans.set(id, { spaceDir, expires: now + 10 * 60_000, files });
+  return id;
+}
+
+export async function readScannedBills(spaceDir: string, id: string) {
+  const scan = billScans.get(id);
+  if (!scan || scan.spaceDir !== spaceDir || scan.expires <= Date.now()) return null;
+  billScans.delete(id);
+  if (scan.files.length > 20 || scan.files.reduce((sum, f) => sum + f.size, 0) > 20 * 1024 * 1024) {
+    throw new Error('账单超过 20 个文件或 20 MB，请用「选择文件」分批导入。');
+  }
+  const files = [];
+  for (const file of scan.files) {
+    if (await fs.realpath(file.fullPath) !== file.realPath) return null;
+    const handle = await fs.open(file.fullPath, 'r');
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size !== file.size || Math.floor(stat.mtimeMs) !== file.mtimeMs) return null;
+      files.push({ filename: file.name, content: await handle.readFile() });
+    } finally {
+      await handle.close();
+    }
+  }
+  return files;
+}
+
 export const calendarBillsAdapter: ConnectorAdapter = {
   id: 'calendar-bills',
 
   async testConnection(
     settings: Record<string, unknown>,
     secrets: Record<string, string>,
-    context: { spaceDir: string }
+    context: { spaceDir: string; cursor?: Record<string, unknown> }
   ): Promise<ConnectorTestResult> {
     const importDir = resolveImportDir(settings, context.spaceDir);
-    await fs.mkdir(importDir, { recursive: true });
-    const entries = await fs.readdir(importDir, { withFileTypes: true });
-    const localFiles = entries.filter(
-      (e) => e.isFile() && /\.(ics|ical|csv|xlsx)$/i.test(e.name) && !e.name.startsWith('.')
-    );
+    const localFiles = await listExportFiles('calendar-bills', importDir, settings.discoverExports === true);
 
+    const bills = localFiles.filter((file) => /\.(?:csv|xlsx)$/i.test(file.name));
+    const calendars = localFiles.filter((file) => /\.(?:ics|ical)$/i.test(file.name));
     const icsUrls = parseUrls(settings.icsUrls);
     const caldavUrl =
       typeof settings.caldavUrl === 'string' && /^https?:\/\//i.test(settings.caldavUrl.trim())
@@ -146,6 +180,9 @@ export const calendarBillsAdapter: ConnectorAdapter = {
       ok: true,
       summary: `日历与账单通道就绪！本地目录 (${importDir}) 检测到 ${localFiles.length} 个文件${icsUrls.length > 0 ? `，远程日历预览 ${remoteEvents} 条日程` : ''}。`,
       details: {
+        ...exportPreview(calendars, context.cursor),
+        billCount: bills.length,
+        billScanId: previewBills(context.spaceDir, bills),
         importDir,
         localFileCount: localFiles.length,
         remoteUrlCount: icsUrls.length,
@@ -174,15 +211,11 @@ export const calendarBillsAdapter: ConnectorAdapter = {
     const documents: IngestedDocument[] = [];
     let fetchedCount = 0;
 
-    // 1. Local .ics and WeChat/Alipay .csv files
-    const entries = await fs.readdir(importDir, { withFileTypes: true });
+    // The new wizard routes bills exclusively through the unlocked vault.
+    const entries = await listExportFiles('calendar-bills', importDir, settings.discoverExports === true);
     for (const entry of entries) {
-      if (entry.isSymbolicLink() || !entry.isFile() || entry.name.startsWith('.')) continue;
-      if (!/\.(ics|ical|csv|xlsx)$/i.test(entry.name)) continue;
-
-      const fullPath = path.join(importDir, entry.name);
-      const stat = await fs.stat(fullPath);
-      const mtimeMs = Math.floor(stat.mtimeMs);
+      if (typeof settings.discoverExports === 'boolean' && /\.(?:csv|xlsx)$/i.test(entry.name)) continue;
+      const { fullPath, mtimeMs } = entry;
       const prev = prevFiles[fullPath];
       if (context.mode === 'incremental' && prev && prev.mtimeMs === mtimeMs) {
         continue;

@@ -1,5 +1,6 @@
+import { LOCAL_SOURCES } from './LocalSourceImport.js';
 import { SourceIcon } from './SourceIcon.js';
-import { FolderUp, MessageSquareText, LockKeyhole, BookOpen, Compass } from 'lucide-react';
+import { FolderUp, MessageSquareText, BookOpen, ChevronDown, LockKeyhole } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   deleteConnectorConfig,
@@ -13,11 +14,11 @@ import {
 import {
   fetchVaultStatus,
   importVaultBills,
+  importScannedBills,
   initVault,
   unlockVault
 } from '../hooks/useVaultApi.js';
 import type {
-  ConnectorCategory,
   ConnectorHealthSummary,
   ConnectorSummary
 } from '../types/v2.js';
@@ -45,16 +46,16 @@ export interface ConnectorsHubProps {
   onOpenVaultBills?: () => void;
 }
 
-const CATEGORY_FILTERS: Array<{ id: 'all' | ConnectorCategory; label: string }> = [
-  { id: 'all', label: '全部数据源' },
-  { id: 'email', label: '邮箱' },
-  { id: 'knowledge', label: '本地文档' },
-  { id: 'radar', label: '行业雷达' },
-  { id: 'creator', label: '自媒体' },
-  { id: 'collab', label: '办公协同' },
-  { id: 'chat', label: '对话流' },
-  { id: 'life', label: '日历账单' }
-];
+const SOURCE_COPY: Record<string, [string, string]> = {
+  'agent-logs': ['AI 会话', '查找 Codex、Claude Code、Cursor 等工具的本地会话。'],
+  'local-docs': ['文档与笔记', '查找 Obsidian、Logseq、微信读书等笔记和本地文档。'],
+  'chat-stream': ['聊天记录', '查找已导出的聊天记录，也可以直接粘贴对话。'],
+  'creator-accounts': ['自媒体报表', '查找小红书、抖音、B 站和公众号的作品数据表。'],
+  'calendar-bills': ['日历与账单', '查找日历文件、微信支付和支付宝账单。'],
+  'email-imap': ['邮箱', '连接 QQ、网易、Gmail 等邮箱，读取收件箱。'],
+  'industry-radar': ['资讯订阅', '选择推荐资讯源，或追踪自己关心的关键词。'],
+  'work-collab': ['办公协同', '授权飞书、钉钉或企业微信，读取文档和日程。']
+};
 
 const STATUS_META: Record<
   ConnectorSummary['status'],
@@ -109,7 +110,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   const [health, setHealth] = useState<ConnectorHealthSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [categoryFilter, setCategoryFilter] = useState<'all' | ConnectorCategory>('all');
+  const [moreId, setMoreId] = useState<string | null>(null);
   const [wizardState, setWizardState] = useState<{
     connectorId: string;
     entryId: string | null;
@@ -141,6 +142,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   const [pendingBillPayloads, setPendingBillPayloads] = useState<
     Array<{ name: string; contentBase64: string }>
   >([]);
+  const [pendingScan, setPendingScan] = useState<{ id: string; count: number } | null>(null);
   const [billVaultMode, setBillVaultMode] = useState<'none' | 'unlock' | 'init'>('none');
   const [billVaultPassword, setBillVaultPassword] = useState('');
   const [billVaultConfirm, setBillVaultConfirm] = useState('');
@@ -188,10 +190,10 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     if (!pasteModalOpen && !importTarget) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.key === 'Escape' || e.key === 'Esc') && !e.isComposing) {
-        if (importTarget && !importBusy) {
+        if (importTarget && !importBusy && !billVaultSubmitting) {
           e.preventDefault();
           e.stopPropagation();
-          setImportTarget(null);
+          closeImportModal();
         } else if (pasteModalOpen && !pasteSubmitting) {
           e.preventDefault();
           e.stopPropagation();
@@ -201,7 +203,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pasteModalOpen, pasteSubmitting, importTarget, importBusy]);
+  }, [pasteModalOpen, pasteSubmitting, importTarget, importBusy, billVaultSubmitting]);
 
   const activeWizardConnector = useMemo(
     () => (wizardState ? connectors.find((c) => c.id === wizardState.connectorId) ?? null : null),
@@ -245,15 +247,16 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         handleQuickAction(subEntry.quickAction, connector);
         return;
       }
+      setMoreId(null);
       setWizardState({ connectorId: connector.id, entryId });
     },
     [handleQuickAction]
   );
 
-  const filteredConnectors = useMemo(() => {
-    if (categoryFilter === 'all') return connectors;
-    return connectors.filter((c) => c.manifest.category === categoryFilter);
-  }, [connectors, categoryFilter]);
+  const groups = [
+    { name: '本机资料', items: connectors.filter((c) => LOCAL_SOURCES[c.id]) },
+    { name: '在线服务', items: connectors.filter((c) => !LOCAL_SOURCES[c.id]) }
+  ];
 
   const showToast = (
     type: 'ok' | 'error',
@@ -269,6 +272,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   };
 
   const resetBillVaultGate = () => {
+    setPendingScan(null);
     setPendingBillPayloads([]);
     setBillVaultMode('none');
     setBillVaultPassword('');
@@ -407,9 +411,10 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
 
   const runEncryptedBillImport = async (
     token: string,
-    billPayloads: Array<{ name: string; contentBase64: string }>
+    billPayloads: Array<{ name: string; contentBase64: string }>,
+    scanId?: string
   ) => {
-    const billRes = await importVaultBills(token, billPayloads);
+    const billRes = scanId ? await importScannedBills(token, scanId) : await importVaultBills(token, billPayloads);
     onBillsPolicySync?.({
       billsCount: billRes.totalTransactions,
       allowAiRead: billRes.allowAiRead
@@ -428,7 +433,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
 
   const handleBillVaultUnlockAndImport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pendingBillPayloads.length === 0) return;
+    if (!pendingScan && pendingBillPayloads.length === 0) return;
     setBillVaultError(null);
 
     if (billVaultMode === 'init') {
@@ -454,7 +459,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
       onVaultSessionTokenChange?.(authRes.sessionToken);
       setBillVaultPassword('');
       setBillVaultConfirm('');
-      await runEncryptedBillImport(authRes.sessionToken, pendingBillPayloads);
+      await runEncryptedBillImport(authRes.sessionToken, pendingBillPayloads, pendingScan?.id);
     } catch (err) {
       setBillVaultError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -493,6 +498,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         }
       }
 
+      // 1. Handle non-bill files (e.g. .ics calendar files or other connectors)
       let regularImportedDocs = 0;
       let regularAdded = 0;
       let regularUpdated = 0;
@@ -520,6 +526,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         regularUpdated = res.result.updated;
       }
 
+      // 2. Route personal bills through the shared-master-password Encrypted Vault
       if (billFiles.length > 0) {
         const billPayloads: Array<{ name: string; contentBase64: string }> = [];
         for (const file of billFiles) {
@@ -568,8 +575,8 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     <main className="cz-main cz-v2-cabin" aria-label="数据源连接器中心">
       <div className="cz-cabin-page-head">
         <div>
-          <h2 className="cz-cabin-page-title">数据源连接器中心</h2>
-          <p className="cz-cabin-page-desc">选择数据源，设置只读同步。凭据单独保存在本机。</p>
+          <h2 className="cz-cabin-page-title">数据源</h2>
+          <p className="cz-cabin-page-desc">选择本机资料即可自动查找，确认后再导入知识库。</p>
         </div>
 
         <div className="cz-cabin-head-actions">
@@ -595,98 +602,16 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         </div>
       </div>
 
-      {/* Zero-Source Beginner Guide Strip */}
-      {!loading && health && health.configuredCount === 0 && connectors.length > 0 && (
-        <section className="cz-zero-source-strip" aria-label="新手数据源接入建议">
-          <div className="cz-zero-source-head">
-            <Compass size={16} aria-hidden="true" />
-            <span>推荐从最容易的一步开始接入你的真实资料：</span>
-          </div>
-          <div className="cz-zero-source-steps">
-            <button
-              type="button"
-              className="cz-zero-step-btn"
-              onClick={() => {
-                const localDocs = connectors.find((c) => c.id === 'local-docs');
-                if (localDocs) openConnectorEntry(localDocs, null);
-              }}
-            >
-              ① 导入本地文件 / 接入本地笔记目录
+      {health && health.configuredCount > 0 && (
+        <div className="cz-sync-summary">
+          <span>已连接 {health.configuredCount} 个数据源 · 已同步 {health.totalSyncedDocs.toLocaleString()} 份文档</span>
+          {health.errorCount > 0 && <span className="cz-connector-error-note">{health.errorCount} 个同步异常</span>}
+          {(onOpenKnowledge || onGoToKnowledge) && (
+            <button type="button" className="cz-btn cz-btn-ghost cz-btn-compact" onClick={() => openKnowledgeForConnector()}>
+              打开知识库 →
             </button>
-            <button
-              type="button"
-              className="cz-zero-step-btn"
-              onClick={() => {
-                const email = connectors.find((c) => c.id === 'email-imap');
-                if (email) openConnectorEntry(email, null);
-              }}
-            >
-              ② 连接邮箱收件箱
-            </button>
-            <button
-              type="button"
-              className="cz-zero-step-btn"
-              onClick={() => {
-                const radar = connectors.find((c) => c.id === 'industry-radar');
-                if (radar) openConnectorEntry(radar, null);
-              }}
-            >
-              ③ 订阅行业 RSS 雷达
-            </button>
-            {connectors.some((c) => c.id === 'agent-logs') && (
-              <button
-                type="button"
-                className="cz-zero-step-btn"
-                onClick={() => {
-                  const agentLogs = connectors.find((c) => c.id === 'agent-logs');
-                  if (agentLogs) openConnectorEntry(agentLogs, null);
-                }}
-              >
-                ④ 同步本地 AI 对话记录
-              </button>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* Health Summary Bar */}
-      {health && (
-        <section className="cz-health-bar" aria-label="连接器健康状态总览">
-          <div className="cz-health-stat">
-            <span className="cz-health-num cz-mono-num">{health.totalConnectors}</span>
-            <span className="cz-health-label">数据源</span>
-          </div>
-          <div className="cz-health-stat">
-            <span className="cz-health-num cz-mono-num">{health.configuredCount}</span>
-            <span className="cz-health-label">已配置</span>
-          </div>
-          <div className="cz-health-stat is-ok">
-            <span className="cz-health-num cz-mono-num">{health.healthyCount}</span>
-            <span className="cz-health-label">运行健康</span>
-          </div>
-          <div className={`cz-health-stat${health.errorCount > 0 ? ' is-error' : ''}`}>
-            <span className="cz-health-num cz-mono-num">{health.errorCount}</span>
-            <span className="cz-health-label">异常告警</span>
-          </div>
-          <div className="cz-health-stat">
-            <span className="cz-health-num cz-mono-num">{health.totalSyncedDocs}</span>
-            <span className="cz-health-label">已同步文档</span>
-          </div>
-          <div className="cz-health-stat is-meta">
-            <span className="cz-health-time">
-              最近同步：{formatRelativeTime(health.lastSyncAt)}
-            </span>
-            {(onOpenKnowledge || onGoToKnowledge) && (
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact"
-                onClick={() => openKnowledgeForConnector()}
-              >
-                去知识库检索 →
-              </button>
-            )}
-          </div>
-        </section>
+          )}
+        </div>
       )}
 
       {toast && (
@@ -728,22 +653,6 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         </div>
       )}
 
-      {/* Category Filter Pills */}
-      <div className="cz-filter-pill-row" role="tablist" aria-label="按类别筛选连接器">
-        {CATEGORY_FILTERS.map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            role="tab"
-            aria-selected={categoryFilter === cat.id}
-            className={`cz-filter-pill${categoryFilter === cat.id ? ' is-active' : ''}`}
-            onClick={() => setCategoryFilter(cat.id)}
-          >
-            {cat.label}
-          </button>
-        ))}
-      </div>
-
       {/* Connector Cards Grid */}
       {loading ? (
         <div className="cz-connectors-grid">
@@ -752,9 +661,15 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
           <div className="cz-skeleton-card" />
         </div>
       ) : (
-        <div className="cz-connectors-grid">
-          {filteredConnectors.map((conn) => {
+        groups.map((group) => group.items.length > 0 && (
+        <section key={group.name} className="cz-sync-group" aria-label={group.name}>
+          <h3>{group.name}</h3>
+          <div className="cz-connectors-grid">
+          {group.items.map((conn) => {
             const statusInfo = STATUS_META[conn.status];
+            const local = Boolean(LOCAL_SOURCES[conn.id]);
+            const more = moreId === conn.id;
+            const [title, description] = SOURCE_COPY[conn.id] ?? [conn.manifest.name, conn.manifest.tagline];
             const busyAction = busyMap[conn.id];
             const isConfirmingDelete = confirmDisconnectId === conn.id;
             const entrySpec = getConnectorEntrySpec(conn.id);
@@ -769,34 +684,43 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                 aria-label={`配置连接器 ${conn.manifest.name}`}
                 onClick={() => openConnectorEntry(conn, null)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
                     openConnectorEntry(conn, null);
                   }
                 }}
               >
-                <div className="cz-connector-card-top">
-                  <div className="cz-connector-title-wrap">
-                    <SourceIcon id={conn.manifest.id} />
-                    <div>
-                      <h3 className="cz-connector-name">{conn.manifest.name}</h3>
-                      <div className="cz-connector-badges">
-                        <span className={`cz-status-pill ${statusInfo.className}`}>
-                          <span className="cz-status-dot" aria-hidden="true" />
-                          {statusInfo.label}
-                        </span>
-                        {activeSub && (
-                          <span className="cz-badge">当前：{activeSub.shortLabel}</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                <div className="cz-sync-card-head">
+                  <SourceIcon id={conn.manifest.id} />
+                  <h4 className="cz-connector-name">{title}</h4>
+                  {conn.configured && (
+                    <span className={`cz-status-pill ${statusInfo.className}`}>
+                      <span className="cz-status-dot" aria-hidden="true" />
+                      {conn.status === 'error' ? '同步异常' : !conn.enabled || !conn.intervalMinutes ? '手动同步' : '已连接'}
+                    </span>
+                  )}
                 </div>
-
-                <p className="cz-connector-tagline">
-                  {entrySpec?.cardSummary ?? conn.manifest.tagline}
-                </p>
-
+                <p className="cz-connector-tagline">{description}</p>
+                {conn.configured && (
+                  <span className="cz-sync-meta">已同步 {conn.totalSyncedDocs.toLocaleString()} 份 · {formatRelativeTime(conn.lastSyncAt)}</span>
+                )}
+                <div className="cz-connector-card-actions cz-sync-actions" onClick={(e) => e.stopPropagation()}>
+                  <button type="button" className="cz-btn cz-btn-compact is-primary"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => conn.configured && !local ? void handleQuickSync(conn) : openConnectorEntry(conn)}>
+                    {busyAction === 'sync' ? '同步中…' : local ? '自动检测' : conn.configured ? '立即同步' :
+                      conn.id === 'industry-radar' ? '选择订阅' : '连接账号'}
+                  </button>
+                  <button type="button" className="cz-btn cz-btn-compact cz-btn-ghost" aria-expanded={more}
+                    onClick={() => {
+                      setMoreId(more ? null : conn.id);
+                      setConfirmDisconnectId(null);
+                      setDisconnectPurgeDocs(false);
+                    }}>
+                    更多 <ChevronDown size={14} aria-hidden="true" />
+                  </button>
+                </div>
+                {more && <div className="cz-sync-more" onClick={(e) => e.stopPropagation()}>
                 {/* Fine-grained sub-entry shortcuts */}
                 {entrySpec && (
                   <div
@@ -821,20 +745,6 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                   </div>
                 )}
 
-                <div className="cz-connector-meta-row">
-                  <span className="cz-mono-num">
-                    文档 {conn.totalSyncedDocs} ·{' '}
-                    {conn.intervalMinutes > 0 ? `每 ${conn.intervalMinutes} 分钟` : '手动同步'}
-                  </span>
-                  <span>{formatRelativeTime(conn.lastSyncAt)}</span>
-                </div>
-
-                {conn.secrets?.hasSecret && (
-                  <div className="cz-connector-secret-note">
-                    <LockKeyhole size={14} /> 凭据已保存在本机 ({conn.secrets.maskedPreview})
-                  </div>
-                )}
-
                 {conn.lastError && (
                   <div className="cz-connector-error-note" role="alert">
                     ⚠ {conn.lastError}
@@ -845,32 +755,11 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                   className="cz-connector-card-actions"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <button
-                    type="button"
-                    className={`cz-btn cz-btn-compact${conn.configured ? '' : ' is-primary'}`}
-                    onClick={() => openConnectorEntry(conn, null)}
-                  >
-                    {conn.id === 'agent-logs' ? '同步会话' : conn.configured ? '修改配置' : '选择接入 →'}
-                  </button>
-
-                  {conn.configured && conn.id !== 'agent-logs' && (
+                  {conn.configured && !local && (
                     <>
-                      <button
-                        type="button"
-                        className="cz-btn cz-btn-compact is-primary"
-                        disabled={Boolean(busyAction)}
-                        onClick={() => void handleQuickSync(conn)}
-                      >
-                        {busyAction === 'sync' ? '同步中...' : '立即同步'}
-                      </button>
-                      <button
-                        type="button"
-                        className="cz-btn cz-btn-compact"
-                        disabled={Boolean(busyAction)}
-                        onClick={() => void handleQuickTest(conn)}
-                      >
-                        {busyAction === 'test' ? '检测中...' : '测试'}
-                      </button>
+                      <button type="button" className="cz-btn cz-btn-compact" onClick={() => openConnectorEntry(conn)}>修改配置</button>
+                      <button type="button" className="cz-btn cz-btn-compact" disabled={Boolean(busyAction)}
+                        onClick={() => void handleQuickTest(conn)}>{busyAction === 'test' ? '检测中…' : '测试连接'}</button>
                     </>
                   )}
 
@@ -940,10 +829,13 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                       </button>
                     ))}
                 </div>
+                </div>}
               </article>
             );
           })}
-        </div>
+          </div>
+        </section>
+        ))
       )}
 
       {/* Subtle Secondary Demo Data Footnote (Demoted from primary CTA) */}
@@ -968,6 +860,18 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         initialEntryId={wizardState?.entryId ?? null}
         onClose={() => setWizardState(null)}
         onQuickAction={handleQuickAction}
+        onImportBills={async (id, count) => {
+          const status = await fetchVaultStatus(vaultSessionToken);
+          if (status.unlocked && vaultSessionToken) {
+            await runEncryptedBillImport(vaultSessionToken, [], id);
+          } else {
+            resetBillVaultGate();
+            setPendingScan({ id, count });
+            setImportTarget(activeWizardConnector);
+            setBillVaultMode(status.initialized ? 'unlock' : 'init');
+          }
+          setWizardState(null);
+        }}
         onSaved={() => {
           void loadConnectors();
           onDataMutated?.();
@@ -1105,7 +1009,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
             </div>
 
             <div className="cz-panel-body">
-              <div
+              {!pendingScan && <div
                 className={`cz-dropzone${importDragging ? ' is-dragging' : ''}`}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -1156,9 +1060,9 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                 >
                   {importBusy ? '正在解析并入库...' : '选择本地文件'}
                 </button>
-              </div>
+              </div>}
 
-              {billVaultMode !== 'none' && pendingBillPayloads.length > 0 && (
+              {billVaultMode !== 'none' && (pendingScan || pendingBillPayloads.length > 0) && (
                 <form
                   className="cz-vault-inline-unlock-box"
                   onSubmit={(e) => void handleBillVaultUnlockAndImport(e)}
@@ -1171,7 +1075,8 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                         : '请输入密钥库主密码以解锁并加密导入账单'}
                     </strong>
                     <p className="cz-muted-text" style={{ margin: '4px 0 0', fontSize: '0.8rem' }}>
-                      待加密文件：{pendingBillPayloads.map((f) => f.name).join('、')}。账单将直接用 AES-256-GCM 加密写入 <code>my-space/.vault/bills.enc.json</code>，不在知识库留存明文；解锁后可在密钥库自主开关是否授权 AI 读取。
+                      {pendingScan ? `已检测到 ${pendingScan.count} 份账单。` : `已选择 ${pendingBillPayloads.map((f) => f.name).join('、')}。`}
+                      账单仅在本机加密保存。你可以在密钥库中设置是否允许 AI 读取。
                     </p>
                   </div>
 

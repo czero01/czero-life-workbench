@@ -1,3 +1,4 @@
+import { exportPreview, listExportFiles } from '../../core/connectors/local-files.js';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -443,16 +444,12 @@ export const creatorAccountsAdapter: ConnectorAdapter = {
   async testConnection(
     settings: Record<string, unknown>,
     _secrets: Record<string, string>,
-    context: { spaceDir: string }
+    context: { spaceDir: string; cursor?: Record<string, unknown> }
   ): Promise<ConnectorTestResult> {
     const exportDir = resolveExportDir(settings, context.spaceDir);
     const useOpenCli = settings.useOpenCli === true;
 
-    await fs.mkdir(exportDir, { recursive: true });
-    const entries = await fs.readdir(exportDir, { withFileTypes: true });
-    const exportFiles = entries.filter(
-      (e) => e.isFile() && /\.(csv|json|md|txt)$/i.test(e.name) && !e.name.startsWith('.')
-    );
+    const exportFiles = await listExportFiles('creator-accounts', exportDir, settings.discoverExports === true);
 
     const openCli = useOpenCli ? await detectCreatorOpenCli() : { available: false };
 
@@ -466,6 +463,7 @@ export const creatorAccountsAdapter: ConnectorAdapter = {
       ok: true,
       summary: `${cliText}；监控目录 ${exportDir} 当前包含 ${exportFiles.length} 个可解析导出文件。`,
       details: {
+        ...exportPreview(exportFiles, context.cursor),
         exportDir,
         exportFileCount: exportFiles.length,
         openCli
@@ -530,15 +528,9 @@ export const creatorAccountsAdapter: ConnectorAdapter = {
     }
 
     // Track 2: Built-in Creator Studio CSV / JSON / MD export folder scanner
-    const entries = await fs.readdir(exportDir, { withFileTypes: true });
+    const entries = await listExportFiles('creator-accounts', exportDir, settings.discoverExports === true);
     for (const entry of entries) {
-      if (entry.isSymbolicLink() || !entry.isFile() || entry.name.startsWith('.')) continue;
-      if (entry.name.toLowerCase().endsWith('.vault.enc.json') || entry.name.toLowerCase() === 'vault.enc.json') continue;
-      if (!/\.(csv|json|md|txt)$/i.test(entry.name)) continue;
-
-      const fullPath = path.join(exportDir, entry.name);
-      const stat = await fs.stat(fullPath);
-      const mtimeMs = Math.floor(stat.mtimeMs);
+      const { fullPath, mtimeMs } = entry;
       const prev = prevFiles[fullPath];
       if (context.mode === 'incremental' && prev && prev.mtimeMs === mtimeMs) {
         continue;

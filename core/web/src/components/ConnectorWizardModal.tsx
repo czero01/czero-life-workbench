@@ -9,7 +9,6 @@ import {
   LockKeyhole,
   ShieldCheck,
   Sparkles,
-  Upload,
   X
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -37,10 +36,9 @@ import {
   type ConnectorQuickAction,
   type ConnectorSubEntry,
   type EntryConfigStep,
-  type EntryFieldOverride,
-  type EntryGuideStep
+  type EntryFieldOverride
 } from './connectorEntries.js';
-import { AgentLogImport } from './AgentLogImport.js';
+import { LocalSourceImport, LOCAL_SOURCES } from './LocalSourceImport.js';
 import { SourceIcon } from './SourceIcon.js';
 
 export interface ConnectorWizardModalProps {
@@ -49,6 +47,7 @@ export interface ConnectorWizardModalProps {
   initialEntryId?: string | null;
   onClose: () => void;
   onSaved?: (connector?: ConnectorSummary, kbStats?: KbStats) => void;
+  onImportBills?: (scanId: string, count: number) => Promise<void>;
   onQuickAction?: (action: ConnectorQuickAction, connector: ConnectorSummary) => void;
 }
 
@@ -58,6 +57,7 @@ const SYNC_INTERVAL_OPTIONS = [
   { value: 30, label: '每 30 分钟（推荐）' },
   { value: 60, label: '每 1 小时' },
   { value: 120, label: '每 2 小时' },
+  { value: 180, label: '每 3 小时' },
   { value: 360, label: '每 6 小时' },
   { value: 1440, label: '每天一次' }
 ];
@@ -72,7 +72,6 @@ const AGENT_LOG_SOURCE_PRESETS: ReadonlyArray<{ id: string; label: string; pathH
 ];
 
 type RenderStep =
-  | { kind: 'guide'; id: string; guide: EntryGuideStep }
   | { kind: 'config'; id: string; config: EntryConfigStep }
   | { kind: 'manifest'; id: string; step: WizardStep }
   | { kind: 'finish'; id: string };
@@ -131,22 +130,11 @@ function buildInitialFormState(connector: ConnectorSummary): {
 
 function applyEntryPresets(
   base: Record<string, unknown>,
-  entry: ConnectorSubEntry | null,
-  preserveExistingTextKeys: boolean
+  entry: ConnectorSubEntry | null
 ): Record<string, unknown> {
   if (!entry?.presetSettings) return base;
   const next = { ...base };
   for (const [key, value] of Object.entries(entry.presetSettings)) {
-    const existing = next[key];
-    // Preserve user's already-configured RSS/keywords/directories when editing existing config
-    if (
-      preserveExistingTextKeys &&
-      (key === 'rssUrls' || key === 'keywords' || key === 'directories') &&
-      ((typeof existing === 'string' && existing.trim().length > 0) ||
-        (Array.isArray(existing) && existing.length > 0))
-    ) {
-      continue;
-    }
     next[key] = Array.isArray(value) ? [...value] : value;
   }
   return next;
@@ -162,6 +150,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
   initialEntryId,
   onClose,
   onSaved,
+  onImportBills,
   onQuickAction
 }) => {
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
@@ -194,6 +183,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
 
   const manifest = connector?.manifest;
   const isAgentLog = connector?.id === 'agent-logs';
+  const localSource = connector && LOCAL_SOURCES[connector.id];
   const entrySpec = useMemo(
     () => (connector ? getConnectorEntrySpec(connector.id) : null),
     [connector]
@@ -228,15 +218,9 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     if (!manifest) return [];
     if (entrySpec) {
       if (!activeEntry) return [];
-      const list: RenderStep[] = [];
-      if (activeEntry.guideStep) {
-        list.push({ kind: 'guide', id: `${activeEntry.id}-guide`, guide: activeEntry.guideStep });
-      }
-      if (activeEntry.configStep) {
-        list.push({ kind: 'config', id: `${activeEntry.id}-config`, config: activeEntry.configStep });
-      }
-      if (!isAgentLog) list.push({ kind: 'finish', id: `${activeEntry.id}-finish` });
-      return list;
+      return activeEntry.configStep
+        ? [{ kind: 'config', id: activeEntry.id, config: activeEntry.configStep }]
+        : [];
     }
 
     return [
@@ -247,7 +231,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       })),
       { kind: 'finish' as const, id: 'test-and-sync' }
     ];
-  }, [manifest, entrySpec, activeEntry, isAgentLog]);
+  }, [manifest, entrySpec, activeEntry]);
 
   // Group entries for the picker view
   const groupedEntries = useMemo(() => {
@@ -287,7 +271,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     const spec = getConnectorEntrySpec(connector.id);
     const explicitEntry = findConnectorSubEntry(connector.id, initialEntryId);
     const detectedEntry =
-      connector.configured && (!explicitEntry || isAgentLog)
+      connector.configured
         ? detectConfiguredSubEntry(connector.id, connector.configured, connector.settings)
         : null;
 
@@ -298,28 +282,35 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     }
 
     const chosenEntry = explicitEntry ?? detectedEntry ??
-      (isAgentLog ? findConnectorSubEntry(connector.id, 'auto-all') : null);
+      (localSource ? findConnectorSubEntry(connector.id, localSource.entry) : null);
     // A multi-source selection can be a subset of the auto-all preset. Never
     // expand a saved selection or reset a directory-only setup on reopen.
-    const reuseAgentSettings = isAgentLog && connector.configured &&
+    const reuseSettings = connector.configured &&
       (!explicitEntry || explicitEntry.id === detectedEntry?.id);
-    if (reuseAgentSettings) {
+    if (isAgentLog && reuseSettings) {
       const hasDirs = Array.isArray(baseSettings.directories) && baseSettings.directories.length > 0;
       if (!connector.settings.sources && hasDirs) baseSettings.sources = [];
       if (!hasDirs && Array.isArray(baseSettings.sources) && !baseSettings.sources.length) {
         baseSettings.sources = manifestFieldMap.get('sources')?.defaultValue;
       }
     }
-    const mergedSettings = reuseAgentSettings
+    const mergedSettings = reuseSettings || (localSource && !explicitEntry && !isAgentLog)
       ? baseSettings
-      : applyEntryPresets(baseSettings, chosenEntry, Boolean(detectedEntry && !explicitEntry));
-
-    // When editing an already-configured entry directly, land on the form step so users don't re-read setup tips
-    const initialStep =
-      detectedEntry && !explicitEntry && detectedEntry.guideStep ? 1 : 0;
+      : applyEntryPresets(baseSettings, chosenEntry);
+    if (connector.id === 'local-docs' && explicitEntry && !reuseSettings) {
+      mergedSettings.directories = [];
+    }
+    if (localSource && !isAgentLog && connector.id !== 'local-docs') {
+      mergedSettings.discoverExports ??= !(
+        mergedSettings.watchDir || mergedSettings.exportDir || mergedSettings.importDir
+      );
+      if (connector.id === 'chat-stream' && !connector.configured && !explicitEntry) {
+        mergedSettings.enableWebhook = false;
+      }
+    }
 
     setSelectedEntryId(spec ? chosenEntry?.id ?? null : null);
-    setStepIndex(initialStep);
+    setStepIndex(0);
     setAdvancedOpen(false);
     setSettingsValues(mergedSettings);
     setSecretValues(baseSecrets);
@@ -337,7 +328,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     setFieldErrors({});
     setDraftPathStatus(null);
     setTagPathStatuses({});
-  }, [open, connector, initialEntryId, isAgentLog, manifestFieldMap]);
+  }, [open, connector, initialEntryId, isAgentLog, manifestFieldMap, localSource]);
 
   const currentStep = steps[stepIndex] ?? steps[0];
   const hasDirectoriesFieldOnStep = useMemo(() => {
@@ -509,7 +500,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       }
 
       if (isSecretField(field)) {
-        const savedSecret = connector.secrets?.keys?.[field.key];
+        const savedSecret = activeEntry?.id === configuredEntry?.id ? connector.secrets?.keys?.[field.key] : undefined;
         const typedSecret = (secretValues[field.key] ?? '').trim();
         if (!savedSecret?.hasSecret && typedSecret.length === 0) {
           nextErrors[field.key] = `请先填写「${label}」`;
@@ -546,7 +537,11 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
 
     const committed = commitPendingTagDrafts();
     const isSameConfigured = configuredEntry?.id === entry.id;
-    const nextSettings = applyEntryPresets(committed, entry, isSameConfigured);
+    const nextSettings = isSameConfigured
+      ? buildInitialFormState(connector).settings
+      : applyEntryPresets(committed, entry);
+    setSecretValues({});
+    setRevealedSecrets({});
 
     setSettingsValues(nextSettings);
     setSelectedEntryId(entry.id);
@@ -572,6 +567,9 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
   const buildSanitizedPayload = (committedSettings = commitPendingTagDrafts()) => {
     const cleanedSettings: Record<string, unknown> = {};
     const cleanedSecrets: Record<string, string> = {};
+    if (typeof committedSettings.discoverExports === 'boolean') {
+      cleanedSettings.discoverExports = committedSettings.discoverExports;
+    }
 
     for (const step of manifest.wizard.steps) {
       for (const field of step.fields) {
@@ -692,11 +690,13 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
   };
 
   const handleRunTest = async () => {
+    const committed = commitPendingTagDrafts();
+    if (entrySpec && !validateCurrentStep(committed)) return;
     setTesting(true);
     setErrorMsg(null);
     setTestResult(null);
     try {
-      const payload = buildSanitizedPayload();
+      const payload = buildSanitizedPayload(committed);
       const result = await testConnector(connector.id, payload);
       setTestResult(result);
     } catch (err) {
@@ -707,11 +707,18 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
   };
 
   const handleSave = async (runSyncImmediately: boolean) => {
+    const committed = commitPendingTagDrafts();
+    if (entrySpec && !validateCurrentStep(committed)) return;
     setSaving(true);
     setErrorMsg(null);
     setSyncResult(null);
     try {
-      const payload = buildSanitizedPayload();
+      const payload = buildSanitizedPayload(committed);
+      if (entrySpec && runSyncImmediately) {
+        const checked = await testConnector(connector.id, payload);
+        setTestResult(checked);
+        if (!checked.ok) return;
+      }
       const saved = await saveConnectorConfig(connector.id, {
         settings: payload.settings,
         secrets: payload.secrets,
@@ -742,7 +749,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     const helpText = override?.helpText !== undefined ? override.helpText : field.helpText;
     const fieldId = `cz-wiz-${connector.id}-${field.key}`;
     const isSecret = isSecretField(field);
-    const savedSecretMeta = connector.secrets?.keys?.[field.key];
+    const savedSecretMeta = activeEntry?.id === configuredEntry?.id ? connector.secrets?.keys?.[field.key] : undefined;
 
     if (field.type === 'checkbox') {
       const checked = Boolean(settingsValues[field.key]);
@@ -1113,63 +1120,64 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     );
   };
 
+  const renderGuide = (entry: ConnectorSubEntry) => {
+    const guide = entry.guideStep;
+    if (!guide) return null;
+    return (
+      <details className="cz-sync-help">
+        <summary>{guide.title}</summary>
+        <ol>{guide.steps.map((line) => <li key={line}>{line}</li>)}</ol>
+        {guide.actionLink && isSafeHttpUrl(guide.actionLink.url) && (
+          <a href={guide.actionLink.url} target="_blank" rel="noopener noreferrer">
+            {guide.actionLink.label} <ExternalLink size={13} aria-hidden="true" />
+          </a>
+        )}
+      </details>
+    );
+  };
+
   const renderConfigStep = (config: EntryConfigStep) => {
-    const primaryList = config.primaryFields
-      .map((key) => manifestFieldMap.get(key))
-      .filter((f): f is WizardField => Boolean(f) && shouldShowField(f!, settingsValues));
-
-    const advancedList = (config.advancedFields ?? [])
-      .map((key) => manifestFieldMap.get(key))
-      .filter((f): f is WizardField => Boolean(f) && shouldShowField(f!, settingsValues));
-
+    if (!activeEntry) return null;
+    const presetFeed = connector.id === 'industry-radar' && ['cn-tech', 'global-ai'].includes(activeEntry.id);
+    const primary = presetFeed ? [] : config.primaryFields;
+    const advanced = [...(presetFeed ? config.primaryFields : []), ...(config.advancedFields ?? [])];
+    const fieldFor = (key: string) => {
+      const field = manifestFieldMap.get(key);
+      return field && renderField(field, config.fieldOverrides?.[key]);
+    };
     return (
       <div className="cz-wizard-step-panel">
-        <div className="cz-wiz-step-intro">
-          <h3 className="cz-wizard-step-heading">{config.title}</h3>
-          {config.subtitle && <p className="cz-wizard-step-desc">{config.subtitle}</p>}
-        </div>
-
-        <div className="cz-wizard-fields-grid">
-          {primaryList.map((field) => renderField(field, config.fieldOverrides?.[field.key]))}
-        </div>
-
-        {config.secondaryQuickAction && onQuickAction && (
-          <button
-            type="button"
-            className="cz-wiz-quick-link"
-            onClick={() => {
-              onClose();
-              onQuickAction(config.secondaryQuickAction!.action, connector);
-            }}
-          >
-            <Upload size={14} aria-hidden="true" />
-            <span>{config.secondaryQuickAction.label}</span>
-          </button>
-        )}
-
-        {advancedList.length > 0 && (
-          <div className="cz-wiz-advanced">
-            <button
-              type="button"
-              className="cz-wiz-advanced-toggle"
-              aria-expanded={advancedOpen}
-              onClick={() => setAdvancedOpen((prev) => !prev)}
-            >
-              <span>更多设置（可选）</span>
-              <ChevronDown
-                size={15}
-                className={advancedOpen ? 'is-open' : undefined}
-                aria-hidden="true"
-              />
-            </button>
-            {advancedOpen && (
-              <div className="cz-wiz-advanced-body">
-                {advancedList.map((field) =>
-                  renderField(field, config.fieldOverrides?.[field.key])
-                )}
+        {syncResult?.ok ? (
+          <div role="status" className="cz-wizard-result-banner is-ok">
+            <strong>同步完成，新增 {syncResult.stats.added} 条，更新 {syncResult.stats.updated} 条</strong>
+          </div>
+        ) : (
+          <>
+            {presetFeed && <p className="cz-wizard-step-desc">{activeEntry.hint}，可直接订阅。</p>}
+            {primary.map(fieldFor)}
+            {renderGuide(activeEntry)}
+            {testResult && (!testResult.ok || advancedOpen) && (
+              <div role="status" className={`cz-wizard-result-banner ${testResult.ok ? 'is-ok' : 'is-error'}`}>
+                <strong>{testResult.summary}</strong>
+                {testResult.hint && <p>{testResult.hint}</p>}
               </div>
             )}
-          </div>
+            {syncResult && <div role="alert" className="cz-card-error">{syncResult.summary}</div>}
+            <div className="cz-wiz-advanced">
+              <button type="button" className="cz-wiz-advanced-toggle" aria-expanded={advancedOpen}
+                onClick={() => setAdvancedOpen(!advancedOpen)}>
+                高级选项 <ChevronDown size={15} className={advancedOpen ? 'is-open' : undefined} />
+              </button>
+              {advancedOpen && (
+                <div className="cz-wiz-advanced-body">
+                  {advanced.map(fieldFor)}
+                  {schedule}
+                  <button type="button" className="cz-btn" disabled={testing || saving}
+                    onClick={() => void handleRunTest()}>{testing ? '正在检测…' : '测试连接'}</button>
+                </div>
+              )}
+            </div>
+          </>
         )}
       </div>
     );
@@ -1203,13 +1211,14 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
           onChange={(e) => setEnabled(e.target.checked)}
         />
         <span className="cz-wiz-checkbox-label">
-          {isAgentLog ? '启用会话同步' : '启用该连接器（后台 0 AI 额度增量同步）'}
+          启用自动同步
         </span>
       </label>
     </section>
   );
 
-  const dialogAriaLabel = isAgentLog ? '同步本地 AI 会话' : activeEntry
+  const localPayload = localSource ? buildSanitizedPayload(settingsValues) : null;
+  const dialogAriaLabel = localSource ? localSource.title : activeEntry
     ? `${manifest.name} · ${activeEntry.name} 接入引导向导`
     : `${manifest.name} 接入引导向导`;
 
@@ -1229,8 +1238,8 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
           <div className="cz-wizard-head-left">
             <SourceIcon id={manifest.id} />
             <div className="cz-wizard-head-text">
-              {isAgentLog ? (
-                <h2 className="cz-wizard-title">同步本地 AI 会话</h2>
+              {localSource ? (
+                <h2 className="cz-wizard-title">{localSource.title}</h2>
               ) : isPickerMode ? (
                 <>
                   <h2 className="cz-wizard-title">{entrySpec?.pickerTitle ?? manifest.name}</h2>
@@ -1239,7 +1248,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
               ) : (
                 <>
                   <div className="cz-wizard-kicker-row">
-                    <span className="cz-wizard-kicker">{manifest.name}</span>
+                    <span className="cz-wizard-kicker">{connector.id === 'email-imap' ? '邮箱' : manifest.name}</span>
                     {entrySpec && (
                       <button
                         type="button"
@@ -1288,10 +1297,23 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
           </div>
         )}
 
-        {isAgentLog && activeEntry?.configStep && (
-          <AgentLogImport
+        {localSource && localPayload && activeEntry?.configStep && (
+          <LocalSourceImport
             key={activeEntry.id}
-            settings={buildSanitizedPayload(settingsValues).settings}
+            connectorId={connector.id}
+            entryId={initialEntryId}
+            settings={localPayload.settings}
+            secrets={localPayload.secrets}
+            setDirectories={(directories) => setSettingsValues((prev) => ({ ...prev, directories }))}
+            onImportBills={connector.id === 'calendar-bills' ? onImportBills : undefined}
+            onUpload={manifest.supportsFileImport && onQuickAction ? () => {
+              onClose();
+              onQuickAction('import-file', connector);
+            } : undefined}
+            onPaste={connector.id === 'chat-stream' && onQuickAction ? () => {
+              onClose();
+              onQuickAction('paste-chat', connector);
+            } : undefined}
             enabled={enabled}
             intervalMinutes={intervalMinutes}
             saving={saving}
@@ -1299,19 +1321,28 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
             onClose={onClose}
             onSaved={onSaved}
             sourceNames={AGENT_LOG_SOURCE_PRESETS}
-            customDirectory={activeEntry.id === 'custom-dir' && initialEntryId === 'custom-dir'}
+            initialAdvanced={['custom-dir', 'ics-calendar', 'caldav', 'webhook', 'opencli'].includes(initialEntryId ?? '')}
             hasDraft={Object.values(tagDrafts).some((draft) => draft.trim().length > 0)}
           >
-            {[...activeEntry.configStep.primaryFields, ...(activeEntry.configStep.advancedFields ?? [])].map((key) => {
-              const field = manifestFieldMap.get(key);
-              return field && renderField(field, activeEntry.configStep?.fieldOverrides?.[key]);
-            })}
+            {typeof settingsValues.discoverExports === 'boolean' && (
+              <label className="cz-wiz-checkbox-row">
+                <input type="checkbox" checked={settingsValues.discoverExports}
+                  onChange={(e) => setSettingsValues({ ...settingsValues, discoverExports: e.target.checked })} />
+                同时查找下载、文档和桌面中的匹配文件
+              </label>
+            )}
+            {[...manifestFieldMap.values()].filter((field) => field.key !== 'emitPerTransaction').map((field) =>
+              renderField(field, activeEntry.configStep?.fieldOverrides?.[field.key])
+            )}
             {schedule}
-          </AgentLogImport>
+            {entrySpec?.entries.filter((entry) => entry.guideStep).map((entry) => (
+              <React.Fragment key={entry.id}>{renderGuide(entry)}</React.Fragment>
+            ))}
+          </LocalSourceImport>
         )}
 
         {/* Body */}
-        {!isAgentLog && <div className="cz-wizard-body">
+        {!localSource && <div className="cz-wizard-body">
           {errorMsg && (
             <div className="cz-card-error" role="alert">
               {errorMsg}
@@ -1342,7 +1373,9 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
                                 <span className="cz-entry-badge">{entry.badge}</span>
                               ) : null}
                             </div>
-                            <span className="cz-entry-option-hint">{entry.hint}</span>
+                            {(connector.id !== 'email-imap' || entry.id === 'custom') && (
+                              <span className="cz-entry-option-hint">{entry.hint}</span>
+                            )}
                           </div>
                           <ChevronRight size={16} className="cz-entry-option-arrow" aria-hidden="true" />
                         </button>
@@ -1351,39 +1384,6 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
                   </div>
                 </section>
               ))}
-            </div>
-          ) : currentStep?.kind === 'guide' ? (
-            <div className="cz-wizard-step-panel">
-              <div className="cz-wiz-step-intro">
-                <h3 className="cz-wizard-step-heading">{currentStep.guide.title}</h3>
-                {currentStep.guide.subtitle && (
-                  <p className="cz-wizard-step-desc">{currentStep.guide.subtitle}</p>
-                )}
-              </div>
-
-              <ol className="cz-wiz-numbered-steps">
-                {currentStep.guide.steps.map((line, i) => (
-                  <li key={i} className="cz-wiz-numbered-item">
-                    <span className="cz-wiz-numbered-dot cz-mono-num">{i + 1}</span>
-                    <span>{line}</span>
-                  </li>
-                ))}
-              </ol>
-
-              {/* Single clear external jump button */}
-              {currentStep.guide.actionLink && isSafeHttpUrl(currentStep.guide.actionLink.url) && (
-                <div className="cz-wiz-single-cta-wrap">
-                  <a
-                    href={currentStep.guide.actionLink.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="cz-btn cz-wiz-single-cta"
-                  >
-                    <span>{currentStep.guide.actionLink.label}</span>
-                    <ExternalLink size={15} aria-hidden="true" />
-                  </a>
-                </div>
-              )}
             </div>
           ) : currentStep?.kind === 'config' ? (
             renderConfigStep(currentStep.config)
@@ -1503,13 +1503,29 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
           {!isPickerMode && (
             <div className="cz-wiz-footnote">
               <ShieldCheck size={14} aria-hidden="true" />
-              <span>只读接入 · 密钥仅以 0600 权限保存在本机 .secrets/</span>
+              <span>{connector.id === 'industry-radar' ? '仅订阅公开资讯。' : '凭据仅保存在本机。'}</span>
             </div>
           )}
         </div>}
 
         {/* Footer (hidden on picker screen — clicking any entry immediately enters) */}
-        {!isAgentLog && !isPickerMode && (
+        {!localSource && entrySpec && !isPickerMode && (
+          <div className="cz-wizard-foot cz-session-foot">
+            {syncResult?.ok ? (
+              <button type="button" className="cz-btn is-primary" onClick={onClose}>完成</button>
+            ) : (
+              <>
+                {advancedOpen && <button type="button" className="cz-btn" disabled={saving || testing}
+                  onClick={() => void handleSave(false)}>仅保存</button>}
+                <button type="button" className="cz-btn is-primary" disabled={saving || testing}
+                  onClick={() => void handleSave(true)}>
+                  {saving ? '正在同步…' : connector.id === 'industry-radar' ? '一键订阅' : '连接并同步'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {!entrySpec && !isPickerMode && (
           <div className="cz-wizard-foot">
             <div className="cz-wizard-foot-left">
               {stepIndex > 0 ? (
@@ -1551,9 +1567,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
                   }}
                 >
                   <span>
-                    {currentStep?.kind === 'guide' && currentStep.guide.nextLabel
-                      ? currentStep.guide.nextLabel
-                      : '下一步'}
+                    下一步
                   </span>
                   <ArrowRight size={15} aria-hidden="true" />
                 </button>

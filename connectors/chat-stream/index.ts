@@ -1,3 +1,4 @@
+import { exportPreview, listExportFiles } from '../../core/connectors/local-files.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -473,14 +474,10 @@ export const chatStreamAdapter: ConnectorAdapter = {
   async testConnection(
     settings: Record<string, unknown>,
     secrets: Record<string, string>,
-    context: { spaceDir: string }
+    context: { spaceDir: string; cursor?: Record<string, unknown> }
   ): Promise<ConnectorTestResult> {
     const watchDir = resolveChatWatchDir(settings, context.spaceDir);
-    await fs.mkdir(watchDir, { recursive: true });
-    const entries = await fs.readdir(watchDir, { withFileTypes: true });
-    const files = entries.filter(
-      (e) => e.isFile() && /\.(jsonl|ndjson|json|txt|html|htm|csv|md)$/i.test(e.name) && !e.name.startsWith('.')
-    );
+    const files = await listExportFiles('chat-stream', watchDir, settings.discoverExports === true);
     const webhookEnabled = settings.enableWebhook !== false;
     const hasToken = Boolean(secrets.webhookToken);
 
@@ -488,6 +485,7 @@ export const chatStreamAdapter: ConnectorAdapter = {
       ok: true,
       summary: `本地对话流通道就绪！Watch Folder (${watchDir}) 检测到 ${files.length} 个归档文件；回环 Webhook ${webhookEnabled ? (hasToken ? '已启用（带令牌保护）' : '已启用（仅限 127.0.0.1）') : '已关闭'}。`,
       details: {
+        ...exportPreview(files, context.cursor),
         watchDir,
         archiveFileCount: files.length,
         webhookEnabled,
@@ -521,15 +519,9 @@ export const chatStreamAdapter: ConnectorAdapter = {
     const documents: IngestedDocument[] = [];
     let scannedFiles = 0;
 
-    const entries = await fs.readdir(watchDir, { withFileTypes: true });
+    const entries = await listExportFiles('chat-stream', watchDir, settings.discoverExports === true);
     for (const entry of entries) {
-      if (entry.isSymbolicLink() || !entry.isFile() || entry.name.startsWith('.')) continue;
-      if (entry.name.toLowerCase().endsWith('.vault.enc.json') || entry.name.toLowerCase() === 'vault.enc.json') continue;
-      if (!/\.(jsonl|ndjson|json|txt|html|htm|csv|md)$/i.test(entry.name)) continue;
-
-      const fullPath = path.join(watchDir, entry.name);
-      const stat = await fs.stat(fullPath);
-      const mtimeMs = Math.floor(stat.mtimeMs);
+      const { fullPath, mtimeMs } = entry;
       scannedFiles += 1;
 
       const prev = prevFiles[fullPath];

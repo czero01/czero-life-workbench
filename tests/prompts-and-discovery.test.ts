@@ -7,6 +7,8 @@ import {
   EXTERNAL_FEED_PRESETS,
   discoverLocalKnowledgeSources
 } from '../core/connectors/index.js';
+import { discoverDocumentFolders, discoverAgentLogSources } from '../core/connectors/discovery.js';
+import { listExportFiles, exportPreview } from '../core/connectors/local-files.js';
 import { buildOnboardingConfiguredSources } from '../core/server/v2-routes.js';
 import {
   CARD_VISUAL_TONES,
@@ -37,6 +39,66 @@ afterEach(async () => {
 });
 
 describe('core/connectors/discovery — Safe Local Knowledge & Agent-Logs Discovery', () => {
+  it.each(['win32', 'darwin'] as const)('discovers %s app and export folders read-only and filters unrelated downloads', async (platform) => {
+    const homeDir = await makeTempDir('czero-local-preview-');
+    const options = { homeDir, platform };
+    const cloud = platform === 'win32' ? path.join(homeDir, 'OneDrive')
+      : path.join(homeDir, 'Library', 'Mobile Documents', 'com~apple~CloudDocs');
+    const appData = platform === 'win32' ? path.join(homeDir, 'AppData', 'Local')
+      : path.join(homeDir, 'Library', 'Application Support');
+    const downloads = path.join(homeDir, 'Downloads');
+    const inbox = path.join(homeDir, 'missing-inbox');
+    async function seed(root: string, file: string) {
+      const full = path.join(root, file);
+      await fs.mkdir(path.dirname(full), { recursive: true });
+      await fs.writeFile(full, 'fixture');
+    }
+    await seed(cloud, 'Documents/研究库/.obsidian/app.json');
+    await seed(cloud, 'Documents/研究库/readme.md');
+    await seed(cloud, 'Documents/Logseq/pages/demo.md');
+    await seed(cloud, 'Desktop/会议.ics');
+    await seed(appData, 'opencode/storage/session/example.json');
+    await seed(downloads, 'flomo-2026/index.html');
+    await seed(downloads, '微信支付账单-202612/微信支付账单.csv');
+    await seed(downloads, '支付宝交易明细.csv');
+    await seed(downloads, '聊天记录/张三.jsonl');
+    await seed(downloads, '小红书笔记数据.csv');
+    await seed(downloads, '抖音/报表.csv');
+    await seed(downloads, '抖音/无关.csv');
+    const transfer = platform === 'win32' ? 'Documents/WeChat Files/demo/FileStorage/File'
+      : 'Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/demo/msg/file';
+    await seed(homeDir, transfer + '/2026-12/微信支付账单.xlsx');
+    await seed(homeDir, transfer + '/2026-12/无关文件.csv');
+    await seed(downloads, '无关文件.csv');
+    await seed(downloads, '聊天记录/auth.json');
+    await seed(downloads, '聊天记录/.secrets/share.txt');
+    await seed(downloads, '聊天记录/.vault/entries.txt');
+    await seed(downloads, '聊天记录/credentials.json');
+    await seed(downloads, '聊天记录/passwords.csv');
+    await seed(downloads, '聊天记录/czero-vault-plaintext-export.csv');
+    await seed(downloads, '聊天记录/微信支付账单.csv');
+    await seed(downloads, '.backups/私人日历.ics');
+    if (process.platform !== 'win32') await fs.symlink(path.join(downloads, '无关文件.csv'), path.join(downloads, '作品数据.csv'));
+    const folders = await discoverDocumentFolders(options);
+    expect(folders.filter((f) => f.kind === 'obsidian').map((f) => f.name)).toEqual(['研究库']);
+    expect(folders.map((f) => f.name)).toEqual(expect.arrayContaining(['Logseq', 'flomo-2026']));
+    const sources = await discoverAgentLogSources(homeDir, platform);
+    expect(sources.map((source) => source.agentId)).toEqual(['opencode']);
+    await seed(homeDir, '.codex/sessions/active.jsonl');
+    await seed(homeDir, '.codex/archived_sessions/archived.jsonl');
+    const sessions = await discoverAgentLogSources(homeDir, platform, 12, new Set(['codex']));
+    expect(sessions.map((source) => path.basename(source.path))).toEqual(['sessions', 'archived_sessions']);
+    const chat = await listExportFiles('chat-stream', inbox, true, options);
+    expect(chat.map((f) => f.name)).toEqual(['张三.jsonl']);
+    expect(exportPreview(chat, { files: { [chat[0].fullPath]: chat[0] } }).pendingCount).toBe(0);
+    const reports = await listExportFiles('creator-accounts', inbox, true, options);
+    expect(reports.map((f) => f.name).sort()).toEqual(['小红书笔记数据.csv', '报表.csv'].sort());
+    const calendar = await listExportFiles('calendar-bills', inbox, true, options);
+    expect(calendar.map((f) => f.name).sort()).toEqual(['微信支付账单.csv', '微信支付账单.xlsx', '支付宝交易明细.csv', '会议.ics'].sort());
+    expect(await listExportFiles('chat-stream', inbox, false, options)).toHaveLength(0);
+    await expect(fs.stat(inbox)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('discovers Obsidian vaults (obsidian.json + iCloud + Documents), local notes, and local Agent logs in isolated homeDir without reading secrets', async () => {
     const fakeHome = await makeTempDir('czero-fake-home-');
 

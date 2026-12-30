@@ -33,6 +33,7 @@ import {
   type IngestDocumentsFn,
   type LocalDiscoveryResult,
   discoverLocalKnowledgeSources,
+  discoverDocumentFolders,
   formatDisplayPath as formatDiscoveryDisplayPath
 } from '../connectors/index.js';
 import {
@@ -1945,6 +1946,13 @@ export async function handleV2ApiRequest(
   // =========================================================================
   // 6. Local Path Helpers (Loopback-Only, Read-Only statSync, Never Reads .secrets/.vault)
   // =========================================================================
+  if (method === 'GET' && pathname === '/api/system/document-folders') {
+    if (!enforceLoopback(ctx, req, res)) return true;
+    const folders = await discoverDocumentFolders({ spaceDir: ctx.spaceDir });
+    sendJson(res, 200, { ok: true, folders });
+    return true;
+  }
+
   if (method === 'GET' && pathname === '/api/system/common-dirs') {
     if (!enforceLoopback(ctx, req, res)) return true;
     const dirs = getExistingCommonDirs();

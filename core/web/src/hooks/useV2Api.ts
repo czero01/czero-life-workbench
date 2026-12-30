@@ -209,6 +209,17 @@ export async function testConnector(
   );
 }
 
+export interface DocumentFolder {
+  displayPath?: string;
+  path: string;
+  name: string;
+  kind: string;
+}
+
+export function fetchDocumentFolders(): Promise<{ folders: DocumentFolder[] }> {
+  return fetchJson('/api/system/document-folders', undefined, '无法查找本机文档');
+}
+
 export async function exportAgentSessions(settings: Record<string, unknown>): Promise<Blob> {
   const res = await fetch('/api/connectors/agent-logs/export', {
     method: 'POST',

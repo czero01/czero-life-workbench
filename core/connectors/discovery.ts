@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isPersonalBill, isPrivatePath, isReadableFolder, localRoots } from './local-files.js';
 
 export type LocalDocsFolderKind =
   | 'notes'
@@ -214,14 +215,7 @@ export function formatDisplayPath(targetPath: string, homeDir: string): string {
   return resolvedTarget.split(path.sep).join('/');
 }
 
-async function isExistingDirectory(dirPath: string): Promise<boolean> {
-  try {
-    const stat = await fs.stat(dirPath);
-    return stat.isDirectory();
-  } catch {
-    return false;
-  }
-}
+const isExistingDirectory = isReadableFolder;
 
 async function countMatchingFilesBounded(
   rootDir: string,
@@ -251,7 +245,7 @@ async function countMatchingFilesBounded(
       if (count >= options.maxCount) break;
       if (entry.isSymbolicLink()) continue;
       if (HARD_EXCLUDED_DIR_NAMES.has(entry.name)) continue;
-      if (SENSITIVE_NAME_PATTERN.test(entry.name)) continue;
+      if (SENSITIVE_NAME_PATTERN.test(entry.name) || isPrivatePath(entry.name) || isPersonalBill(entry.name)) continue;
 
       const fullPath = path.join(currentDir, entry.name);
       if (entry.isDirectory()) {
@@ -279,7 +273,9 @@ function getObsidianConfigPath(homeDir: string, platform: NodeJS.Platform): stri
     return path.join(homeDir, 'Library', 'Application Support', 'obsidian', 'obsidian.json');
   }
   if (platform === 'win32') {
-    return path.join(homeDir, 'AppData', 'Roaming', 'obsidian', 'obsidian.json');
+    const roaming = homeDir === os.homedir() && process.env.APPDATA
+      ? process.env.APPDATA : path.join(homeDir, 'AppData', 'Roaming');
+    return path.join(roaming, 'obsidian', 'obsidian.json');
   }
   return path.join(homeDir, '.config', 'obsidian', 'obsidian.json');
 }
@@ -334,6 +330,9 @@ async function discoverObsidianVaults(
   // 1. Read Obsidian's vault path registry (obsidian.json contains only vault paths & timestamps, no secrets)
   const configPath = getObsidianConfigPath(homeDir, platform);
   try {
+    if (isPrivatePath(await fs.realpath(configPath)) || !(await fs.lstat(configPath)).isFile()) {
+      throw new Error('跳过受保护的配置路径');
+    }
     const raw = await fs.readFile(configPath, 'utf-8');
     const parsed = JSON.parse(raw) as {
       vaults?: Record<string, { path?: unknown; open?: unknown; ts?: unknown }>;
@@ -400,8 +399,8 @@ async function discoverObsidianVaults(
     }
   }
 
-  const documentsDir = path.join(homeDir, 'Documents');
-  if (await isExistingDirectory(documentsDir)) {
+  for (const documentsDir of localRoots({ homeDir, platform }).documents) {
+    if (!(await isExistingDirectory(documentsDir))) continue;
     try {
       const children = await fs.readdir(documentsDir, { withFileTypes: true });
       for (const child of children) {
@@ -424,7 +423,8 @@ async function discoverLocalDocsFolders(
   homeDir: string,
   obsidianPaths: Set<string>,
   spaceDir: string | undefined,
-  maxCandidates: number
+  maxCandidates: number,
+  platform: NodeJS.Platform
 ): Promise<DiscoveredLocalDocsFolder[]> {
   const candidates: Array<{ relPath: string; name: string; kind: LocalDocsFolderKind; requireFiles: boolean }> = [
     { relPath: path.join('Documents', 'Notes'), name: '本地笔记 (Documents/Notes)', kind: 'notes', requireFiles: false },
@@ -440,6 +440,27 @@ async function discoverLocalDocsFolders(
     { relPath: 'Documents', name: '文稿目录 (Documents)', kind: 'documents', requireFiles: true },
     { relPath: 'Desktop', name: '桌面文档 (Desktop)', kind: 'desktop', requireFiles: true }
   ];
+
+  const roots = localRoots({ homeDir, platform });
+  const appFolders = candidates.filter((c) => c.relPath.startsWith('Documents' + path.sep));
+  for (const root of [...roots.documents, ...roots.downloads, ...roots.desktops]) {
+    for (const folder of appFolders) {
+      candidates.push({ ...folder, relPath: path.join(root, path.basename(folder.relPath)) });
+    }
+    const children = await isReadableFolder(root)
+      ? await fs.readdir(root, { withFileTypes: true }).catch(() => []) : [];
+    for (const child of children) {
+      if (!child.isDirectory() || child.name.startsWith('.') || isPrivatePath(child.name)) continue;
+      const kind = /^(?:flomo|浮墨笔记|微信读书|weread)/i.test(child.name) ? 'reading-export'
+        : /^(?:notion[-_ ]?export|notion 导出)/i.test(child.name) ? 'notion-export'
+        : /^logseq/i.test(child.name) ? 'logseq' : null;
+      if (kind) candidates.push({ relPath: path.join(root, child.name), name: child.name, kind, requireFiles: true });
+    }
+  }
+  for (const dir of [...roots.documents, ...roots.desktops]) {
+    const desktop = roots.desktops.includes(dir);
+    candidates.push({ relPath: dir, name: desktop ? '桌面' : '文档', kind: desktop ? 'desktop' : 'documents', requireFiles: true });
+  }
 
   const skipPaths = new Set<string>(obsidianPaths);
   if (spaceDir) {
@@ -488,6 +509,20 @@ async function discoverLocalDocsFolders(
   }
 
   return results;
+}
+
+/** Prefer app libraries. Show broad document folders separately so they can be deselected. */
+export async function discoverDocumentFolders(options: LocalDiscoveryOptions = {}) {
+  const home = options.homeDir ?? os.homedir();
+  const platform = options.platform ?? process.platform;
+  const vaults = await discoverObsidianVaults(home, platform, 32);
+  const folders = await discoverLocalDocsFolders(home, new Set(vaults.map((v) => v.path)), options.spaceDir, 48, platform);
+  return [
+    ...vaults.map((v) => ({ path: v.path, displayPath: v.displayPath, name: v.name, kind: 'obsidian' })),
+    ...folders.filter((f) => f.estimatedFiles > 0).map((f) => ({
+      path: f.path, displayPath: f.displayPath, name: path.basename(f.path), kind: f.kind
+    }))
+  ];
 }
 
 interface AgentLogProbeSpec {
@@ -590,7 +625,18 @@ export async function discoverAgentLogSources(
   for (const probe of AGENT_LOG_PROBES) {
     if (requestedSources && !requestedSources.has(probe.agentId)) continue;
     if (results.length >= maxCandidates) break;
-    for (const candidatePath of probe.candidatePaths(homeDir, platform)) {
+    const candidates = probe.candidatePaths(homeDir, platform);
+    const env = homeDir === os.homedir() ? process.env : {};
+    if (probe.agentId === 'codex' && env.CODEX_HOME) candidates.unshift(path.join(env.CODEX_HOME, 'sessions'), path.join(env.CODEX_HOME, 'archived_sessions'));
+    if (probe.agentId === 'claude-code' && env.CLAUDE_CONFIG_DIR) candidates.unshift(path.join(env.CLAUDE_CONFIG_DIR, 'projects'));
+    if (probe.agentId === 'opencode') {
+      if (env.XDG_DATA_HOME) candidates.unshift(path.join(env.XDG_DATA_HOME, 'opencode', 'storage', 'session'));
+      const dataDirs = platform === 'win32'
+        ? [env.APPDATA ?? path.join(homeDir, 'AppData', 'Roaming'), env.LOCALAPPDATA ?? path.join(homeDir, 'AppData', 'Local')]
+        : platform === 'darwin' ? [path.join(homeDir, 'Library', 'Application Support')] : [];
+      for (const dir of dataDirs) candidates.push(path.join(dir, 'opencode', 'storage', 'session'), path.join(dir, 'opencode', 'sessions'));
+    }
+    for (const candidatePath of candidates) {
       const resolved = path.resolve(candidatePath);
       if (seenPaths.has(resolved)) continue;
       if (!(await isExistingDirectory(resolved))) continue;
@@ -618,8 +664,8 @@ export async function discoverAgentLogSources(
         description: probe.description,
         recommendedConnectorId: 'agent-logs'
       });
-      // Found primary directory for this agent; move to next agent probe
-      break;
+      // Onboarding shows each app once. A sync also needs archives and secondary locations.
+      if (!requestedSources || results.length >= maxCandidates) break;
     }
   }
 
@@ -646,7 +692,7 @@ export async function discoverLocalKnowledgeSources(
   const obsidianPathSet = new Set(obsidianVaults.map((v) => path.resolve(v.path)));
 
   const [localDocsFolders, agentLogSources] = await Promise.all([
-    discoverLocalDocsFolders(homeDir, obsidianPathSet, options.spaceDir, maxCandidates),
+    discoverLocalDocsFolders(homeDir, obsidianPathSet, options.spaceDir, maxCandidates, platform),
     discoverAgentLogSources(homeDir, platform, maxCandidates)
   ]);
 

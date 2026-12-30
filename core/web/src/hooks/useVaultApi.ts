@@ -429,6 +429,12 @@ export function fetchVaultBills(
   return vaultFetchJson<VaultBillsOverviewResponse>(`/api/vault/bills${suffix}`, { token });
 }
 
+export function importScannedBills(token: string, scanId: string) {
+  return vaultFetchJson<VaultBillsImportResponse>('/api/vault/bills/import-local', {
+    method: 'POST', token, body: { scanId }
+  });
+}
+
 export function importVaultBills(
   token: string,
   files: Array<{ name: string; contentBase64?: string; contentText?: string }>

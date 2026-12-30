@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
+import { readScannedBills } from '../../connectors/calendar-bills/index.js';
 import {
   VaultAutoLockMinutesSchema,
   VaultBillDirectionSchema,
@@ -467,6 +468,23 @@ export async function handleVaultApiRequest(
         ok: true,
         ...overview
       });
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/vault/bills/import-local') {
+      if (!(await vaultManager.getStatus(token)).unlocked) {
+        sendVaultError(res, 401, 'VAULT_LOCKED', '请先解锁密钥库。');
+        return true;
+      }
+      const parsed = z.object({ scanId: z.string().uuid() }).safeParse(await readJsonBody(req));
+      const files = parsed.success ? await readScannedBills(vaultManager.spaceDir, parsed.data.scanId)
+        .catch(() => null) : null;
+      if (!files) {
+        sendVaultError(res, 409, 'INVALID_SCAN', '账单有变动或检测已过期，请重新检测。超过 20 个文件或 20 MB 时请分批选择文件。');
+        return true;
+      }
+      const result = await vaultManager.importBillFiles(token, files);
+      sendVaultJson(res, 200, { ok: true, ...result });
       return true;
     }
 
