@@ -17,6 +17,7 @@ import {
   type PluginWorkspaceConfig,
   RESERVED_PLUGIN_IDS,
   type ResolvedPlugin,
+  isReservedOfficialPluginPrefix,
   packManifestToPluginManifest,
   resolvePluginCategory,
   resolvePluginWorkspaceSrc
@@ -287,11 +288,20 @@ async function readLayoutEnabledSetIfPresent(
 
 function computePluginEnabled(
   manifest: PluginManifest,
+  source: PluginSource,
   state: PluginStateOverride | undefined,
   layoutEnabledSet: Set<string> | null
 ): boolean {
   if (manifest.slots.bentoCards.length > 0 && layoutEnabledSet) {
     return layoutEnabledSet.has(manifest.id);
+  }
+  // Never auto-enable non-core official plugins without explicit user activation.
+  if (
+    source === 'official' &&
+    resolvePluginCategory(manifest, source) !== 'core' &&
+    state?.enabled === undefined
+  ) {
+    return false;
   }
   return (state?.enabled ?? true) !== false;
 }
@@ -378,6 +388,7 @@ async function scanPluginDirectories(
       const rawState = options.states[parsed.data.id];
       const enabled = computePluginEnabled(
         parsed.data,
+        options.source,
         rawState,
         options.layoutEnabledSet
       );
@@ -454,6 +465,7 @@ async function scanLegacyPackDirectoriesAsPlugins(
       const rawState = options.states[pluginManifest.id];
       const enabled = computePluginEnabled(
         pluginManifest,
+        options.source,
         rawState,
         options.layoutEnabledSet
       );
@@ -492,6 +504,28 @@ export async function listAvailablePluginsWithWarnings(
   warnings.push(...stateWarnings);
   const states = statesFile.states;
 
+  // Pre-scan existing user-space plugin IDs (`my-space/plugins/<id>/plugin.json`) so
+  // non-reserved (`!core-*` and `!official-*`) custom boards are never silently hijacked
+  // by a later identically named non-prefixed plugin.
+  const preExistingUserIds = new Set<string>();
+  if (spaceDir) {
+    const spacePluginsDir = path.join(spaceDir, 'plugins');
+    if (await pathExists(spacePluginsDir)) {
+      const entries = await fs.readdir(spacePluginsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        if (!safeIdSchema.safeParse(entry.name).success) continue;
+        if (RESERVED_PLUGIN_IDS.has(entry.name) || isReservedOfficialPluginPrefix(entry.name)) {
+          continue;
+        }
+        const manifestPath = resolveSafeChild(spacePluginsDir, entry.name, 'plugin.json');
+        if (await pathExists(manifestPath)) {
+          preExistingUserIds.add(entry.name);
+        }
+      }
+    }
+  }
+
   // 1. Official built-in plugins (`plugins/<id>/plugin.json`)
   const officialResult = await scanPluginDirectories(path.join(repoRoot, 'plugins'), {
     skipNames: new Set(['installed']),
@@ -500,6 +534,12 @@ export async function listAvailablePluginsWithWarnings(
     layoutEnabledSet
   });
   for (const item of officialResult.plugins) {
+    if (preExistingUserIds.has(item.manifest.id)) {
+      warnings.push(
+        `Preserved user plugin "my-space/plugins/${item.manifest.id}" over non-prefixed official plugin "${item.manifest.id}" to protect user data.`
+      );
+      continue;
+    }
     pluginsById.set(item.manifest.id, item);
   }
   warnings.push(...officialResult.warnings);
@@ -512,7 +552,7 @@ export async function listAvailablePluginsWithWarnings(
       source: 'official',
       states,
       layoutEnabledSet,
-      existingIds: new Set(pluginsById.keys())
+      existingIds: new Set([...pluginsById.keys(), ...preExistingUserIds])
     }
   );
   for (const item of legacyOfficialPacks.plugins) {
@@ -538,6 +578,12 @@ export async function listAvailablePluginsWithWarnings(
       );
       continue;
     }
+    if (preExistingUserIds.has(item.manifest.id)) {
+      warnings.push(
+        `Preserved user plugin "my-space/plugins/${item.manifest.id}" over non-prefixed installed plugin "${item.manifest.id}" to protect user data.`
+      );
+      continue;
+    }
     pluginsById.set(item.manifest.id, item);
   }
   warnings.push(...installedResult.warnings);
@@ -549,7 +595,7 @@ export async function listAvailablePluginsWithWarnings(
       source: 'installed',
       states,
       layoutEnabledSet,
-      existingIds: new Set(pluginsById.keys())
+      existingIds: new Set([...pluginsById.keys(), ...preExistingUserIds])
     }
   );
   for (const item of legacyInstalledPacks.plugins) {
@@ -597,7 +643,7 @@ export async function listAvailablePluginsWithWarnings(
         continue;
       }
       const rawState = states[manifest.id];
-      const enabled = computePluginEnabled(manifest, rawState, layoutEnabledSet);
+      const enabled = computePluginEnabled(manifest, 'registered', rawState, layoutEnabledSet);
       pluginsById.set(manifest.id, {
         manifest,
         source: 'registered',
@@ -635,6 +681,7 @@ export async function listAvailablePluginsWithWarnings(
           const rawState = states[pluginManifest.id];
           const enabled = computePluginEnabled(
             pluginManifest,
+            'registered',
             rawState,
             layoutEnabledSet
           );

@@ -24,6 +24,7 @@ import {
 } from '../../../schema/plugin.js';
 import type { CrossPackConstraints } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
+import type { UpdaterStatusSnapshot } from '../../../updater/types.js';
 import {
   buildPluginIngestCurlExample,
   checkPluginHealthApi,
@@ -37,6 +38,7 @@ import type { LayoutPatchPayload } from '../hooks/useWorkbench.js';
 import { HomeCardChoices, homeSummary } from './HomeCardChoices.js';
 import { packPlacements, setHomeChoice } from './homePlacements.js';
 import '../styles/pack-manager.css';
+import { OfficialPluginCatalogSection } from './OfficialPluginCatalogSection.js';
 import { PackMark } from './PackMark.js';
 import { PluginManagerPanel, navSlotLabel, usePluginCreationPrompt } from './PluginManagerPanel.js';
 import { SheetHandle } from './SheetHandle.js';
@@ -54,6 +56,9 @@ export interface PackManagerDrawerProps {
   onRefreshWorkbench?: () => Promise<void> | void;
   onOpenPluginWorkspace?: (pluginId: string) => void;
   onPackIconUploaded?: () => Promise<void> | void;
+  updaterStatus?: UpdaterStatusSnapshot | null;
+  canMutateUpdater?: boolean;
+  onUpdaterStatusChange?: (next: UpdaterStatusSnapshot, canMutate?: boolean) => void;
 }
 
 interface UnifiedBoardEntry {
@@ -132,7 +137,10 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   onUpdateLayout,
   onRefreshWorkbench,
   onOpenPluginWorkspace,
-  onPackIconUploaded
+  onPackIconUploaded,
+  updaterStatus = null,
+  canMutateUpdater = false,
+  onUpdaterStatusChange
 }) => {
   const [formOpen, setFormOpen] = useState(false);
   const creationPrompt = usePluginCreationPrompt();
@@ -932,6 +940,15 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                 </section>
               );
             })}
+            {!formOpen && updaterStatus && (
+              <OfficialPluginCatalogSection
+                status={updaterStatus}
+                canMutate={canMutateUpdater}
+                onStatusUpdated={onUpdaterStatusChange}
+                onPluginInstalledOrUpdated={onRefreshWorkbench}
+                onError={setErrorMsg}
+              />
+            )}
           </PluginManagerPanel>
         </div>
         {!formOpen && <footer className="pm-footer">

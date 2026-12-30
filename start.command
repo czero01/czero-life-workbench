@@ -125,7 +125,7 @@ echo "🚀 正在启动工作台服务（${URL}）..."
 echo "   提示：请保持本窗口开启；关闭窗口或按 Ctrl+C 将安全停止工作台。"
 echo ""
 
-PORT="$PORT" node "$SCRIPT_DIR/dist/server/core/server/index.js" &
+PORT="$PORT" node "$SCRIPT_DIR/scripts/start-supervised.mjs" &
 SERVER_PID=$!
 
 cleanup() {

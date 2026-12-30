@@ -63,6 +63,11 @@ import {
   type VaultSessionManager,
   createVaultSessionManager
 } from '../vault/index.js';
+import {
+  type GitWorktreeProtectionStatus,
+  type UpdaterManager,
+  createUpdaterManager
+} from '../updater/index.js';
 import { createDeskPreferencesRouteHandler } from './desk-preferences-routes.js';
 import {
   assertLocalOrLanRequest,
@@ -75,6 +80,7 @@ import { handlePackIconRequest } from './pack-icon-routes.js';
 import { handlePluginApiRequest } from './plugin-routes.js';
 import { resetWorkbenchSpace } from './space-reset.js';
 import { handleSyncApiRequest } from './sync-routes.js';
+import { handleUpdaterApiRequest } from './updater-routes.js';
 import { handleVaultApiRequest } from './vault-routes.js';
 import { handleVoice } from './voice.js';
 import { createWeatherRouteHandler } from './weather-routes.js';
@@ -104,6 +110,14 @@ export interface CreateWorkbenchServerOptions {
   feishuSyncFetch?: typeof fetch;
   weatherFetch?: typeof fetch;
   disableFeishuSyncBackground?: boolean;
+  updaterFetch?: typeof fetch;
+  updaterApiBaseUrl?: string;
+  updaterPublicKeyPem?: string;
+  updaterNodeVersion?: string;
+  updaterInspectGitWorktree?: (repoRoot: string) => Promise<GitWorktreeProtectionStatus>;
+  updaterRunDependencyInstall?: (repoRoot: string) => Promise<void>;
+  disableUpdaterBackground?: boolean;
+  onRestartRequested?: (info: { fromVersion: string; toVersion: string }) => void;
 }
 
 export interface WorkbenchServerHandle {
@@ -120,6 +134,7 @@ export interface WorkbenchServerHandle {
   scheduler: TieredScheduler;
   vaultManager: VaultSessionManager;
   feishuSyncManager: FeishuSyncManager;
+  updaterManager: UpdaterManager;
 }
 
 const ChecklistToggleRequestSchema = z.object({
@@ -199,6 +214,35 @@ export function createWorkbenchServer(
   const broadcast = (event: WorkbenchBroadcastEvent): void => {
     broadcastEvent('workbench-update', event);
   };
+
+  const updaterManager = createUpdaterManager({
+    repoRoot,
+    spaceDir,
+    pluginManager,
+    apiBaseUrl: options.updaterApiBaseUrl,
+    publicKeyPem: options.updaterPublicKeyPem,
+    fetchFn: options.updaterFetch,
+    nodeVersion: options.updaterNodeVersion,
+    inspectGitWorktree: options.updaterInspectGitWorktree,
+    runDependencyInstall: options.updaterRunDependencyInstall,
+    isBusy: () => activeChatAborts.size > 0,
+    onStatusChanged: ({ action, status }) => {
+      broadcastEvent('updater-updated', {
+        action,
+        currentVersion: status.currentVersion,
+        updateAvailable: status.updateAvailable,
+        latestVersion: status.latestRelease?.version ?? null,
+        pluginUpdatesCount: status.pluginUpdatesCount,
+        hasAnnouncement: Boolean(status.announcement),
+        inFlight: status.inFlight,
+        timestamp: new Date().toISOString()
+      });
+    },
+    onWorkbenchMutated: (reason) => {
+      watcher?.scheduleBroadcast(reason, 'plugins');
+    },
+    onRestartRequested: options.onRestartRequested
+  });
 
   const feishuSyncManager = createFeishuSyncManager({
     spaceDir,
@@ -353,7 +397,7 @@ export function createWorkbenchServer(
       });
       sendJson(res, 200, {
         ok: true,
-        version: '2.0.0',
+        version: updaterManager.getCurrentVersion(),
         port: boundPort,
         spaceDir,
         isDemoFallback: !hasInitializedSpace(spaceDir),
@@ -900,6 +944,22 @@ export function createWorkbenchServer(
       if (handledSync) {
         return;
       }
+      const handledUpdater = await handleUpdaterApiRequest({
+        req,
+        res,
+        method,
+        pathname,
+        updaterManager,
+        ensureInitializedSpace: async () => {
+          if (!hasInitializedSpace(spaceDir)) {
+            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+          }
+        },
+        resolveRemoteAddress: options.resolveRemoteAddress
+      });
+      if (handledUpdater) {
+        return;
+      }
       const handledPackIcon = await handlePackIconRequest({
         req,
         res,
@@ -1133,10 +1193,20 @@ export function createWorkbenchServer(
       feishuSyncManager.startBackgroundTasks();
     }
 
+    if (
+      options.disableUpdaterBackground === false ||
+      (!options.disableScheduler &&
+        !options.disableUpdaterBackground &&
+        !process.env.VITEST)
+    ) {
+      updaterManager.startBackgroundTasks();
+    }
+
     return boundPort;
   };
 
   const close = async (): Promise<void> => {
+    updaterManager.stopBackgroundTasks();
     feishuSyncManager.stopBackgroundTasks();
     vaultManager.lockAndZero('shutdown');
     scheduler.stop();
@@ -1197,6 +1267,7 @@ export function createWorkbenchServer(
     pluginManager,
     scheduler,
     vaultManager,
-    feishuSyncManager
+    feishuSyncManager,
+    updaterManager
   };
 }

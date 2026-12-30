@@ -6,6 +6,7 @@ import {
 import { useTheme } from '../../../theme-runtime/index.js';
 import { FeishuSyncPanel } from './FeishuSyncPanel.js';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
+import { UpdaterSettingsPanel } from './UpdaterSettingsPanel.js';
 import {
   fetchVaultLanPolicy,
   updateVaultLanPolicy,
@@ -43,6 +44,7 @@ export interface AutopilotMcpHubProps {
   syncTick?: number;
   vaultTick?: number;
   agentTick?: number;
+  updaterTick?: number;
   vaultUnlocked?: boolean;
   onFeishuSyncStatusChange?: (snapshot: FeishuSyncStatusSnapshot) => void;
   onOpenChatWithAdapter?: (adapterId: CliAdapterId) => void;
@@ -89,6 +91,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   syncTick = 0,
   vaultTick = 0,
   agentTick = 0,
+  updaterTick = 0,
   vaultUnlocked = false,
   onFeishuSyncStatusChange,
   onOpenChatWithAdapter,
@@ -988,6 +991,12 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
               <div className="cz-muted-text">暂未加载 MCP 配置模板。</div>
             )}
           </section>
+
+          {/* 4b. Workbench Self-Update & Transparent Telemetry Controls */}
+          <UpdaterSettingsPanel
+            updaterTick={updaterTick}
+            onWorkbenchMutated={onWorkbenchMutated}
+          />
 
           {/* 5. Workspace Data & Clean-Start Reset */}
           <section

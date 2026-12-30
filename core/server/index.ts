@@ -1,5 +1,7 @@
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CZERO_RESTART_EXIT_CODE } from '../updater/index.js';
 import { createWorkbenchServer } from './app.js';
 import { detectLanInfo } from './lan.js';
 
@@ -61,7 +63,39 @@ export async function startWorkbenchServerCli(
   argv: string[] = process.argv.slice(2)
 ): Promise<void> {
   const cliOptions = parseServerCliArgs(argv);
-  const server = createWorkbenchServer(cliOptions);
+  let restarting = false;
+  const server = createWorkbenchServer({
+    ...cliOptions,
+    onRestartRequested: ({ fromVersion, toVersion }) => {
+      if (restarting) return;
+      restarting = true;
+      console.log(
+        `[czero-server] update applied (v${fromVersion} -> v${toVersion}); restarting server...`
+      );
+      void (async () => {
+        try {
+          await server.close();
+        } catch (err) {
+          console.error('[czero-server] error closing server before restart:', err);
+        }
+        if (process.env.CZERO_SUPERVISED === '1') {
+          process.exit(CZERO_RESTART_EXIT_CODE);
+        }
+        try {
+          const child = spawn(process.execPath, process.argv.slice(1), {
+            cwd: process.cwd(),
+            env: process.env,
+            detached: true,
+            stdio: 'inherit'
+          });
+          child.unref();
+        } catch (err) {
+          console.error('[czero-server] failed to respawn server process:', err);
+        }
+        process.exit(0);
+      })();
+    }
+  });
   const port = await server.start();
   const lan = await detectLanInfo(port);
 
@@ -103,6 +137,7 @@ if (isDirectExecution) {
 export * from './app.js';
 export * from './http-utils.js';
 export * from './lan.js';
+export * from './updater-routes.js';
 export * from './v2-routes.js';
 export * from './watcher.js';
 export * from './workbench-loader.js';

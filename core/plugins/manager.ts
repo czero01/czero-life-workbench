@@ -40,6 +40,7 @@ import {
   deleteUserPluginFiles,
   isCleanStartSpace,
   isHttpOrHttpsUrl,
+  isReservedOfficialPluginPrefix,
   isSafeHealthUrl,
   listAvailablePacks,
   listAvailablePluginsWithWarnings,
@@ -505,6 +506,14 @@ export class PluginManager {
       throw new SpaceOperationError(
         'PLUGIN_ID_CONFLICT',
         `Plugin ID "${input.id}" is reserved by the workbench kernel.`,
+        { statusCode: 409 }
+      );
+    }
+
+    if (isReservedOfficialPluginPrefix(input.id)) {
+      throw new SpaceOperationError(
+        'PLUGIN_ID_CONFLICT',
+        `Plugin ID "${input.id}" uses a reserved official prefix ("core-" or "official-"). Choose a custom ID such as "hobby-..." or "my-...".`,
         { statusCode: 409 }
       );
     }

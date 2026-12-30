@@ -13,10 +13,12 @@ import {
   type PluginStateOverride,
   ProfilePreferencesSchema,
   ProfileSchema,
-  SUPPORTED_SCHEMA_VERSIONS,
+  SchemaVersionSchema,
   atomicWriteJson,
+  compareSemver,
   packManifestToPluginManifest,
   readPluginStatesFile,
+  resolvePreservedSchemaVersion,
   resolveSafeChild,
   safeIdSchema,
   writePluginStatesFile,
@@ -42,7 +44,7 @@ export interface MigrateResult {
 
 const LegacyProfileMigrateSchema = z
   .object({
-    schemaVersion: z.enum(SUPPORTED_SCHEMA_VERSIONS).default('1.0.0'),
+    schemaVersion: SchemaVersionSchema.default('1.0.0'),
     nickname: z.string().min(1).max(40).optional(),
     greeting: z.string().min(1).max(120).optional(),
     todayInsight: z.string().max(200).optional(),
@@ -55,7 +57,7 @@ const LegacyProfileMigrateSchema = z
   .passthrough();
 
 const LegacyLayoutMigrateSchema = LayoutSchema.extend({
-  schemaVersion: z.enum(SUPPORTED_SCHEMA_VERSIONS).default('1.0.0')
+  schemaVersion: SchemaVersionSchema.default('1.0.0')
 }).passthrough();
 
 const V2_REQUIRED_DIRS = [
@@ -260,8 +262,8 @@ export async function migrateSpace(
     !hasPendingPluginMigration &&
     strictProfileCheck.success &&
     strictLayoutCheck.success &&
-    strictProfileCheck.data.schemaVersion === CURRENT_SCHEMA_VERSION &&
-    strictLayoutCheck.data.schemaVersion === CURRENT_SCHEMA_VERSION;
+    compareSemver(strictProfileCheck.data.schemaVersion, CURRENT_SCHEMA_VERSION) >= 0 &&
+    compareSemver(strictLayoutCheck.data.schemaVersion, CURRENT_SCHEMA_VERSION) >= 0;
 
   if (isAlreadyUpToDate) {
     let backupDir: string | null = null;
@@ -302,9 +304,10 @@ export async function migrateSpace(
   if (!rawProfileObj.greeting) {
     changes.push(`profile.json: backfilled greeting="${backfilledGreeting}"`);
   }
-  if (rawProfileObj.schemaVersion !== CURRENT_SCHEMA_VERSION) {
+  const targetProfileVersion = resolvePreservedSchemaVersion(rawProfileObj.schemaVersion);
+  if (rawProfileObj.schemaVersion !== targetProfileVersion) {
     changes.push(
-      `profile.json: schemaVersion ${rawProfileObj.schemaVersion} -> ${CURRENT_SCHEMA_VERSION}`
+      `profile.json: schemaVersion ${rawProfileObj.schemaVersion} -> ${targetProfileVersion}`
     );
   }
 
@@ -315,7 +318,7 @@ export async function migrateSpace(
 
   const migratedProfile = {
     ...rawProfileObj,
-    schemaVersion: CURRENT_SCHEMA_VERSION,
+    schemaVersion: targetProfileVersion,
     nickname,
     greeting: backfilledGreeting,
     todayInsight: rawProfileObj.todayInsight ?? '',
@@ -335,15 +338,16 @@ export async function migrateSpace(
     );
   }
 
-  if (rawLayoutObj.schemaVersion !== CURRENT_SCHEMA_VERSION) {
+  const targetLayoutVersion = resolvePreservedSchemaVersion(rawLayoutObj.schemaVersion);
+  if (rawLayoutObj.schemaVersion !== targetLayoutVersion) {
     changes.push(
-      `layout.json: schemaVersion ${rawLayoutObj.schemaVersion} -> ${CURRENT_SCHEMA_VERSION}`
+      `layout.json: schemaVersion ${rawLayoutObj.schemaVersion} -> ${targetLayoutVersion}`
     );
   }
 
   const migratedLayout = {
     ...rawLayoutObj,
-    schemaVersion: CURRENT_SCHEMA_VERSION,
+    schemaVersion: targetLayoutVersion,
     activeTheme: rawLayoutObj.activeTheme ?? 'czero-editorial',
     colorMode: rawLayoutObj.colorMode ?? 'light',
     enabledPacks: rawLayoutObj.enabledPacks,

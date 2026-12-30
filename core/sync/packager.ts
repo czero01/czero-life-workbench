@@ -93,6 +93,7 @@ function isAllowedCoreRelPath(relPath: string): boolean {
     segs.includes('.secrets') ||
     segs.includes('.vault') ||
     segs.includes('.backups') ||
+    segs.includes('.runtime') ||
     segs.includes('sync') ||
     segs.includes('kb')
   ) {

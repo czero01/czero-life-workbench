@@ -27,6 +27,7 @@ export function isIgnoredWatchPath(filePath: string): boolean {
     segments.includes('.backups') ||
     segments.includes('.secrets') ||
     segments.includes('.vault') ||
+    segments.includes('.runtime') ||
     segments.includes('sync')
   ) {
     return true;

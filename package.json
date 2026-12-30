@@ -13,7 +13,8 @@
     "build:server": "tsc -p tsconfig.server.json",
     "build:web": "vite build",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "start": "node dist/server/core/server/index.js",
+    "start": "node scripts/start-supervised.mjs",
+    "start:direct": "node dist/server/core/server/index.js",
     "mcp": "node dist/server/core/mcp-server/index.js",
     "mcp:dev": "tsx core/mcp-server/index.ts",
     "migrate": "tsx core/migrator/cli.ts migrate",
@@ -22,6 +23,9 @@
     "doctor": "tsx scripts/doctor.ts",
     "kb:reindex": "tsx core/kb/reindex-cli.ts",
     "mcp:config": "tsx scripts/generate-mcp-config.ts",
+    "release:keygen": "tsx scripts/release-publish.ts keygen",
+    "release:publish": "tsx scripts/release-publish.ts release",
+    "release:plugin": "tsx scripts/release-publish.ts plugin",
     "test": "vitest run"
   },
   "dependencies": {

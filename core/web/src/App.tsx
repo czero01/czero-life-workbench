@@ -23,12 +23,17 @@ import {
   TopBar
 } from './components/TopBar.js';
 import type { FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
+import { UpdateNoticeBanner } from './components/UpdateNoticeBanner.js';
 import { VaultCabin, type VaultCabinSection } from './components/VaultCabin.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
 import {
   fetchFeishuSyncStatus,
   type FeishuSyncStatusSnapshot
 } from './hooks/useFeishuSyncApi.js';
+import {
+  fetchUpdaterStatus,
+  type UpdaterStatusResponse
+} from './hooks/useUpdaterApi.js';
 import {
   fetchConnectors,
   fetchKbStats
@@ -107,6 +112,19 @@ export const App: React.FC = () => {
       cancelled = true;
     };
   }, [v2Events.sync, toFeishuBadgeSummary]);
+
+  const [updaterInfo, setUpdaterInfo] = useState<UpdaterStatusResponse | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchUpdaterStatus().then((res) => {
+      if (!cancelled && res) {
+        setUpdaterInfo(res);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [v2Events.updater]);
   // In-memory only vault session token (NEVER persisted to storage; vault secrets remain 100% AI-isolated)
   const [vaultSessionToken, setVaultSessionToken] = useState<string | null>(null);
   const [vaultInitialSection, setVaultInitialSection] = useState<VaultCabinSection | null>(null);
@@ -811,6 +829,18 @@ export const App: React.FC = () => {
             </div>
           )}
 
+          <UpdateNoticeBanner
+            status={updaterInfo?.status ?? null}
+            canMutate={updaterInfo?.canMutate ?? false}
+            onStatusUpdated={(nextStatus) =>
+              setUpdaterInfo((prev) =>
+                prev ? { ...prev, status: nextStatus } : { ok: true, canMutate: true, status: nextStatus }
+              )
+            }
+            onRefreshWorkbench={refresh}
+            onOpenPluginManager={() => setPackManager({})}
+          />
+
           {/* Cabin 1: Bento Desk */}
           {activeCabin === 'desk' && (
             <BentoGrid
@@ -892,6 +922,7 @@ export const App: React.FC = () => {
               syncTick={v2Events.sync ?? 0}
               vaultTick={v2Events.vault ?? 0}
               agentTick={v2Events.agents ?? 0}
+              updaterTick={v2Events.updater ?? 0}
               vaultUnlocked={Boolean(vaultSessionToken)}
               onFeishuSyncStatusChange={handleFeishuSyncSnapshot}
               onOpenChatWithAdapter={(adapterId) => {
@@ -1071,6 +1102,15 @@ export const App: React.FC = () => {
           onUpdateLayout={updateLayout}
           onRefreshWorkbench={refresh}
           onOpenPluginWorkspace={(pluginId) => navigate(`plugin:${pluginId}`)}
+          updaterStatus={updaterInfo?.status ?? null}
+          canMutateUpdater={updaterInfo?.canMutate ?? false}
+          onUpdaterStatusChange={(nextStatus, nextCanMutate) =>
+            setUpdaterInfo((prev) => ({
+              ok: true,
+              canMutate: nextCanMutate ?? prev?.canMutate ?? true,
+              status: nextStatus
+            }))
+          }
         />
 
         <NicknameEditModal

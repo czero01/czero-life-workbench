@@ -131,6 +131,7 @@ export function useWorkbench(): UseWorkbenchResult {
     chat: 0,
     vault: 0,
     agents: 0,
+    updater: 0,
     weather: 0,
     deskPreferences: 0
   });
@@ -177,6 +178,7 @@ export function useWorkbench(): UseWorkbenchResult {
       chat: (prev.chat ?? 0) + 1,
       vault: (prev.vault ?? 0) + 1,
       agents: (prev.agents ?? 0) + 1,
+      updater: (prev.updater ?? 0) + 1,
       weather: (prev.weather ?? 0) + 1,
       deskPreferences: (prev.deskPreferences ?? 0) + 1
     }));
@@ -264,6 +266,13 @@ export function useWorkbench(): UseWorkbenchResult {
         agents: (prev.agents ?? 0) + 1
       }));
     };
+    const handleUpdaterUpdated = () => {
+      markActivity();
+      setV2Events((prev) => ({
+        ...prev,
+        updater: (prev.updater ?? 0) + 1
+      }));
+    };
     const handleWeatherUpdated = () => {
       markActivity();
       setV2Events((prev) => ({
@@ -298,6 +307,7 @@ export function useWorkbench(): UseWorkbenchResult {
       eventSource.removeEventListener('chat-updated', handleChatUpdated);
       eventSource.removeEventListener('vault-updated', handleVaultUpdated);
       eventSource.removeEventListener('agent-updated', handleAgentUpdated);
+      eventSource.removeEventListener('updater-updated', handleUpdaterUpdated);
       eventSource.removeEventListener('weather-updated', handleWeatherUpdated);
       eventSource.removeEventListener('desk-preferences-updated', handleDeskPreferencesUpdated);
       eventSource.removeEventListener('heartbeat', handleHeartbeat);
@@ -334,6 +344,7 @@ export function useWorkbench(): UseWorkbenchResult {
       next.addEventListener('chat-updated', handleChatUpdated);
       next.addEventListener('vault-updated', handleVaultUpdated);
       next.addEventListener('agent-updated', handleAgentUpdated);
+      next.addEventListener('updater-updated', handleUpdaterUpdated);
       next.addEventListener('weather-updated', handleWeatherUpdated);
       next.addEventListener('desk-preferences-updated', handleDeskPreferencesUpdated);
       next.addEventListener('heartbeat', handleHeartbeat);

@@ -54,6 +54,7 @@ import {
   type PluginWorkspaceConfig,
   PluginWorkspaceConfigSchema,
   RESERVED_PLUGIN_IDS,
+  isReservedOfficialPluginPrefix,
   packManifestToPluginManifest,
   pluginToPackManifest,
   pluginToPackSource,
@@ -81,7 +82,11 @@ import {
   ThinkingDepthSchema
 } from './profile.js';
 import { type ThemeManifest, ThemeManifestSchema } from './theme.js';
-import { CURRENT_SCHEMA_VERSION, SUPPORTED_MOLD_SCHEMA } from './version.js';
+import {
+  CURRENT_SCHEMA_VERSION,
+  SUPPORTED_MOLD_SCHEMA,
+  resolvePreservedSchemaVersion
+} from './version.js';
 import type { PackSource, ThemeSource } from './workbench.js';
 
 export class SpaceOperationError extends Error {
@@ -1231,7 +1236,7 @@ export async function applyLayoutUpdate(
     const now = new Date().toISOString();
     const nextLayout = LayoutSchema.parse({
       ...existingLayout,
-      schemaVersion: CURRENT_SCHEMA_VERSION,
+      schemaVersion: resolvePreservedSchemaVersion(existingLayout.schemaVersion),
       activeTheme: nextActiveTheme,
       colorMode: update.colorMode ?? existingLayout.colorMode,
       enabledPacks: nextEnabledPacks,
@@ -1342,6 +1347,7 @@ export async function applyLayoutUpdate(
 
       const profileCandidate = {
         ...existingProfile,
+        schemaVersion: resolvePreservedSchemaVersion(existingProfile.schemaVersion),
         ...(update.profilePatch.nickname !== undefined
           ? { nickname: update.profilePatch.nickname }
           : {}),
@@ -1581,6 +1587,18 @@ export async function createCustomPackInSpace(
       {
         statusCode: 409,
         correctionHint: `Choose a unique plugin ID (e.g. "hobby-${input.id}") that does not collide with reserved workbench cabins.`
+      }
+    );
+  }
+
+  if (isReservedOfficialPluginPrefix(input.id)) {
+    throw new SpaceOperationError(
+      'PACK_ID_CONFLICT',
+      `Plugin ID "${input.id}" uses a reserved official prefix ("core-" or "official-").`,
+      {
+        statusCode: 409,
+        correctionHint:
+          'Prefixes "core-" and "official-" are reserved for built-in and official catalog plugins. Choose a custom ID such as "hobby-..." or "my-...".'
       }
     );
   }

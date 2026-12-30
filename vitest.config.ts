@@ -31,7 +31,8 @@ export default defineConfig({
             'tests/privacy-isolation.test.ts',
             'tests/lan-sync.test.ts',
             'tests/plugins.test.ts',
-            'tests/feishu-sync.test.ts'
+            'tests/feishu-sync.test.ts',
+            'tests/updater-and-compatibility.test.ts'
           ]
         }
       },
@@ -56,7 +57,8 @@ export default defineConfig({
             'tests/vault-ui.test.tsx',
             'tests/vault-bills-ui.test.tsx',
             'tests/plugins-ui.test.tsx',
-            'tests/feishu-sync-ui.test.tsx'
+            'tests/feishu-sync-ui.test.tsx',
+            'tests/updater-ui.test.tsx'
           ]
         }
       }

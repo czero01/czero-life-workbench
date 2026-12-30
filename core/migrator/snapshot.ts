@@ -23,6 +23,7 @@ export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
     name === '.backups' ||
     name === '.secrets' ||
     name === '.vault' ||
+    name === '.runtime' ||
     lowerName === 'bills.enc.json' ||
     lowerName.endsWith('.vault.enc.json') ||
     lowerName.endsWith('.bills.enc.json') ||
@@ -42,6 +43,8 @@ export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
       normalizedRel.startsWith('.secrets/') ||
       normalizedRel === '.vault' ||
       normalizedRel.startsWith('.vault/') ||
+      normalizedRel === '.runtime' ||
+      normalizedRel.startsWith('.runtime/') ||
       normalizedRel === 'sync/backups' ||
       normalizedRel.startsWith('sync/backups/') ||
       lowerRel.endsWith('.vault.enc.json') ||

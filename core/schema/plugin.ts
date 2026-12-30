@@ -41,6 +41,13 @@ export const RESERVED_PLUGIN_IDS = new Set<string>([
   'registry'
 ]);
 
+export const RESERVED_OFFICIAL_PLUGIN_PREFIXES = ['core-', 'official-'] as const;
+
+export function isReservedOfficialPluginPrefix(id: string): boolean {
+  const normalized = id.trim().toLowerCase();
+  return RESERVED_OFFICIAL_PLUGIN_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
 export const PLUGIN_CATEGORIES = ['core', 'official', 'custom', 'plugin'] as const;
 export const PluginCategorySchema = z.enum(PLUGIN_CATEGORIES);
 export type PluginCategory = z.infer<typeof PluginCategorySchema>;
@@ -168,6 +175,7 @@ export const PluginWorkspaceConfigSchema = z
     allowForms: z.boolean().default(true),
     allowDownloads: z.boolean().default(true)
   })
+  .passthrough()
   .superRefine((ws, ctx) => {
     if (ws.kind === 'remote-url') {
       if (!ws.url || !isHttpOrHttpsUrl(ws.url)) {
@@ -201,11 +209,13 @@ export const PluginWorkspaceConfigSchema = z
 
 export type PluginWorkspaceConfig = z.infer<typeof PluginWorkspaceConfigSchema>;
 
-export const PluginKbSlotConfigSchema = z.object({
-  enabled: z.boolean().default(true),
-  defaultSourceType: z.string().trim().min(1).max(64).default('plugin-note'),
-  defaultTags: z.array(z.string().trim().min(1).max(40)).max(20).default([])
-});
+export const PluginKbSlotConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    defaultSourceType: z.string().trim().min(1).max(64).default('plugin-note'),
+    defaultTags: z.array(z.string().trim().min(1).max(40)).max(20).default([])
+  })
+  .passthrough();
 
 export type PluginKbSlotConfig = z.infer<typeof PluginKbSlotConfigSchema>;
 
@@ -239,6 +249,11 @@ const RawPluginManifestSchema = z
     id: safeIdSchema,
     name: z.string().trim().min(1).max(50),
     version: z.string().trim().min(1).max(32).default('1.0.0'),
+    minWorkbenchVersion: z
+      .string()
+      .trim()
+      .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, 'minWorkbenchVersion must be semver (e.g. 2.0.0)')
+      .optional(),
     category: PluginCategorySchema.optional(),
     icon: z.string().trim().min(1).max(32).default('module'),
     iconAsset: safePackIconAssetSchema.optional(),
@@ -258,6 +273,7 @@ const RawPluginManifestSchema = z
       .array(PluginPermissionSchema)
       .default(['cards:write:self', 'kb:write:self'])
   })
+  .passthrough()
   .superRefine((manifest, ctx) => {
     const seenCardIds = new Set<string>();
     const seenDataFiles = new Set<string>();
@@ -352,7 +368,7 @@ export const PluginStateOverrideSchema = z.object({
   lastIngestAt: z.string().optional(),
   lastIngestStats: PluginIngestStatsSchema.optional(),
   updatedAt: z.string().optional()
-});
+}).passthrough();
 
 export type PluginStateOverride = z.infer<typeof PluginStateOverrideSchema>;
 
@@ -361,11 +377,13 @@ export type PluginStateOverride = z.infer<typeof PluginStateOverrideSchema>;
  * Physically separated from `plugin.json` manifests so upgrading any plugin
  * directory or manifest never overwrites user toggle states, slot overrides, or settings.
  */
-export const PluginStatesFileSchema = z.object({
-  schemaVersion: z.string().default(PLUGIN_SCHEMA_VERSION),
-  states: z.record(safeIdSchema, PluginStateOverrideSchema).default({}),
-  updatedAt: z.string().optional()
-});
+export const PluginStatesFileSchema = z
+  .object({
+    schemaVersion: z.string().default(PLUGIN_SCHEMA_VERSION),
+    states: z.record(safeIdSchema, PluginStateOverrideSchema).default({}),
+    updatedAt: z.string().optional()
+  })
+  .passthrough();
 
 export type PluginStatesFile = z.infer<typeof PluginStatesFileSchema>;
 

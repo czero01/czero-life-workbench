@@ -1,0 +1,378 @@
+import {
+  ArrowUpCircle,
+  CheckCircle2,
+  ChevronDown,
+  ExternalLink,
+  Loader2,
+  Megaphone,
+  Sparkles,
+  X
+} from 'lucide-react';
+import React, { useState } from 'react';
+import type { UpdaterStatusSnapshot } from '../../../updater/types.js';
+import { updatePluginApi } from '../hooks/usePluginApi.js';
+import {
+  applyWorkbenchUpdateApi,
+  dismissUpdaterNoticeApi,
+  waitForServerRestartVersion
+} from '../hooks/useUpdaterApi.js';
+import '../styles/updater.css';
+
+export interface UpdateNoticeBannerProps {
+  status: UpdaterStatusSnapshot | null;
+  canMutate: boolean;
+  onStatusUpdated: (next: UpdaterStatusSnapshot) => void;
+  onRefreshWorkbench: () => Promise<void> | void;
+  onOpenPluginManager: () => void;
+}
+
+function formatStageLabel(stage: string | null): string {
+  switch (stage) {
+    case 'downloading':
+      return '正在下载并校验官方签名...';
+    case 'verifying':
+      return '正在安全解包与完整性校验...';
+    case 'backing-up':
+      return '正在备份个人空间至 my-space/.backups/...';
+    case 'applying':
+      return '正在无损更新内核文件...';
+    case 'installing-deps':
+      return '正在同步运行依赖...';
+    case 'migrating':
+      return '正在执行无损数据兼容迁移...';
+    case 'restarting':
+      return '正在热重启工作台服务，即将自动刷新...';
+    default:
+      return '正在一键更新...';
+  }
+}
+
+export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
+  status,
+  canMutate,
+  onStatusUpdated,
+  onRefreshWorkbench,
+  onOpenPluginManager
+}) => {
+  const [notesExpanded, setNotesExpanded] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [restartingTo, setRestartingTo] = useState<string | null>(null);
+  const [enablingPluginId, setEnablingPluginId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  if (!status) return null;
+
+  const showReleaseBanner =
+    status.updateAvailable &&
+    status.latestRelease !== null &&
+    status.dismissedReleaseVersion !== status.latestRelease.version;
+
+  const showPostUpdateBanner =
+    (status.lastUpdateRecord !== null && !status.lastUpdateRecord.acknowledged) ||
+    status.unseenNewBuiltinPlugins.length > 0;
+
+  const showPluginUpdateHint =
+    !showReleaseBanner && status.pluginUpdatesCount > 0;
+
+  const showAnnouncement =
+    status.announcement !== null &&
+    status.dismissedAnnouncementId !== status.announcement.id;
+
+  if (
+    !showReleaseBanner &&
+    !showPostUpdateBanner &&
+    !showPluginUpdateHint &&
+    !showAnnouncement &&
+    !restartingTo
+  ) {
+    return null;
+  }
+
+  const handleApplyRelease = async () => {
+    if (!status.latestRelease || !canMutate) return;
+    setApplying(true);
+    setErrorMsg(null);
+    const targetVer = status.latestRelease.version;
+    try {
+      const res = await applyWorkbenchUpdateApi();
+      onStatusUpdated(res.status);
+      if (res.restarting) {
+        setRestartingTo(targetVer);
+        const ready = await waitForServerRestartVersion(targetVer, 22_000);
+        if (ready) {
+          window.location.reload();
+          return;
+        }
+      }
+      await onRefreshWorkbench();
+      setRestartingTo(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '更新未完成，当前版本不受影响');
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const handleDismissRelease = async () => {
+    if (!status.latestRelease || !canMutate) return;
+    try {
+      const res = await dismissUpdaterNoticeApi({
+        releaseVersion: status.latestRelease.version
+      });
+      onStatusUpdated(res.status);
+    } catch {
+      // ignore dismiss error
+    }
+  };
+
+  const handleAcknowledgePostUpdate = async () => {
+    if (!canMutate) return;
+    try {
+      const res = await dismissUpdaterNoticeApi({
+        acknowledgeLastUpdate: true,
+        markBuiltinPluginsSeen: true
+      });
+      onStatusUpdated(res.status);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleEnableNewBuiltinPlugin = async (pluginId: string) => {
+    if (!canMutate) return;
+    setEnablingPluginId(pluginId);
+    setErrorMsg(null);
+    try {
+      await updatePluginApi(pluginId, { enabled: true });
+      const res = await dismissUpdaterNoticeApi({
+        acknowledgeLastUpdate: true,
+        markBuiltinPluginsSeen: true
+      });
+      onStatusUpdated(res.status);
+      await onRefreshWorkbench();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '开启新板块失败');
+    } finally {
+      setEnablingPluginId(null);
+    }
+  };
+
+  const handleDismissAnnouncement = async () => {
+    if (!status.announcement || !canMutate) return;
+    try {
+      const res = await dismissUpdaterNoticeApi({
+        announcementId: status.announcement.id
+      });
+      onStatusUpdated(res.status);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <div className="cz-updater-stack" aria-label="版本更新与系统通知">
+      {(showReleaseBanner || restartingTo) && status.latestRelease && (
+        <section className="cz-updater-banner is-update" role="status">
+          <div className="cz-updater-banner-main">
+            <div className="cz-updater-banner-title">
+              <ArrowUpCircle size={16} aria-hidden="true" />
+              <span>发现新版本：{status.latestRelease.title}</span>
+              <span className="cz-updater-pill cz-mono-num">
+                v{status.currentVersion} → v{status.latestRelease.version}
+              </span>
+            </div>
+            <p className="cz-updater-banner-desc">
+              {restartingTo
+                ? `已升级至 v${restartingTo}，正在热重启本地服务并自动重连网页...`
+                : status.updateBlockedReason
+                  ? status.updateBlockedReason
+                  : '升级前自动在 my-space/.backups/ 创建快照，你的所有笔记、自建板块、卡片数据与密钥 100% 原位保留；即使暂不更新，当前版本也可正常长期使用。'}
+            </p>
+            {errorMsg && (
+              <p className="cz-updater-banner-desc" style={{ color: '#dc2626' }}>
+                {errorMsg}
+              </p>
+            )}
+            {notesExpanded && status.latestRelease.notesMd && (
+              <div className="cz-updater-notes-box">{status.latestRelease.notesMd}</div>
+            )}
+          </div>
+
+          <div className="cz-updater-banner-actions">
+            {status.latestRelease.notesMd && (
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact"
+                onClick={() => setNotesExpanded((v) => !v)}
+              >
+                <span>{notesExpanded ? '收起说明' : '更新内容'}</span>
+                <ChevronDown size={13} aria-hidden="true" />
+              </button>
+            )}
+
+            {canMutate && status.updateCompatible && (
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact is-primary"
+                disabled={applying || Boolean(restartingTo) || status.inFlight.applyingRelease}
+                onClick={() => void handleApplyRelease()}
+              >
+                {(applying || Boolean(restartingTo) || status.inFlight.applyingRelease) && (
+                  <Loader2 size={13} className="cz-spin" aria-hidden="true" />
+                )}
+                <span>
+                  {applying || restartingTo || status.inFlight.applyingRelease
+                    ? formatStageLabel(restartingTo ? 'restarting' : status.inFlight.stage)
+                    : '立即一键更新'}
+                </span>
+              </button>
+            )}
+
+            {canMutate && !applying && !restartingTo && (
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact"
+                onClick={() => void handleDismissRelease()}
+                aria-label="稍后更新，暂不提醒此版本"
+              >
+                <span>稍后</span>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {showPostUpdateBanner && (
+        <section
+          className={`cz-updater-banner ${
+            status.lastUpdateRecord?.status === 'rolled_back' ? 'is-warning' : 'is-applied'
+          }`}
+          role="status"
+        >
+          <div className="cz-updater-banner-main">
+            <div className="cz-updater-banner-title">
+              <CheckCircle2 size={16} aria-hidden="true" />
+              <span>
+                {status.lastUpdateRecord?.message ||
+                  `工作台已就绪（当前版本 v${status.currentVersion}）`}
+              </span>
+              {status.unseenNewBuiltinPlugins.length > 0 && (
+                <span className="cz-updater-pill is-ok">
+                  新增 {status.unseenNewBuiltinPlugins.length} 个官方板块可开启
+                </span>
+              )}
+            </div>
+
+            {status.lastUpdateRecord?.status === 'applied' &&
+              (status.lastUpdateRecord.linkedAgentsRequiringMcpReconnect?.length ?? 0) > 0 && (
+                <p className="cz-updater-banner-desc">
+                  已检测到你曾链接外部本地 Agent（
+                  {status.lastUpdateRecord.linkedAgentsRequiringMcpReconnect.join('、')}
+                  ）：请在对应客户端中刷新或重连 <code>czero-workbench</code> MCP
+                  服务，以加载新版接口与数据结构。
+                </p>
+              )}
+
+            {status.unseenNewBuiltinPlugins.length > 0 && (
+              <div className="cz-updater-new-plugins-row">
+                {status.unseenNewBuiltinPlugins.map((plugin) => (
+                  <div key={plugin.id} className="cz-updater-new-plugin-chip">
+                    <span>
+                      <strong>{plugin.name}</strong>
+                      {plugin.description ? ` · ${plugin.description}` : ''}
+                    </span>
+                    {canMutate && (
+                      <button
+                        type="button"
+                        className="cz-btn cz-btn-compact is-primary"
+                        disabled={enablingPluginId === plugin.id}
+                        onClick={() => void handleEnableNewBuiltinPlugin(plugin.id)}
+                      >
+                        {enablingPluginId === plugin.id ? '开启中...' : '一键开启'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {canMutate && (
+            <div className="cz-updater-banner-actions">
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact"
+                onClick={() => void handleAcknowledgePostUpdate()}
+              >
+                <X size={13} aria-hidden="true" />
+                <span>知道了</span>
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {showPluginUpdateHint && (
+        <section className="cz-updater-banner" role="status">
+          <div className="cz-updater-banner-main">
+            <div className="cz-updater-banner-title">
+              <Sparkles size={15} aria-hidden="true" />
+              <span>有 {status.pluginUpdatesCount} 个已安装的官方扩展插件发布了新版本</span>
+            </div>
+          </div>
+          <div className="cz-updater-banner-actions">
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact is-primary"
+              onClick={onOpenPluginManager}
+            >
+              前往插件管理更新
+            </button>
+          </div>
+        </section>
+      )}
+
+      {showAnnouncement && status.announcement && (
+        <section
+          className={`cz-updater-banner ${
+            status.announcement.level === 'warning' ? 'is-warning' : ''
+          }`}
+          role="status"
+        >
+          <div className="cz-updater-banner-main">
+            <div className="cz-updater-banner-title">
+              <Megaphone size={15} aria-hidden="true" />
+              <span>{status.announcement.title}</span>
+              <span className="cz-updater-pill">官方通知</span>
+            </div>
+            <p className="cz-updater-banner-desc">{status.announcement.body}</p>
+          </div>
+          <div className="cz-updater-banner-actions">
+            {status.announcement.actionUrl && (
+              <a
+                href={status.announcement.actionUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="cz-btn cz-btn-compact is-primary"
+              >
+                <span>{status.announcement.actionLabel || '查看详情'}</span>
+                <ExternalLink size={13} aria-hidden="true" />
+              </a>
+            )}
+            {canMutate && (
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact"
+                onClick={() => void handleDismissAnnouncement()}
+                aria-label="关闭此条通知"
+              >
+                <X size={13} aria-hidden="true" />
+                <span>关闭</span>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};
