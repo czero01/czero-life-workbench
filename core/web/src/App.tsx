@@ -695,6 +695,11 @@ export const App: React.FC = () => {
     if (!activePluginId || !snapshot) return null;
     return snapshot.packs.find((p) => p.manifest.id === activePluginId) ?? null;
   }, [snapshot, activePluginId]);
+  // The primary navigation already identifies the active external workspace.
+  const pluginToolsId = activePlugin?.enabled && activePlugin.effectiveNav === 'primary' &&
+    activePlugin.effectiveWorkspace?.kind === 'remote-url' && activePlugin.workspaceSrc
+    ? `plugin-tools-${activePlugin.id}`
+    : undefined;
 
   if (loading && !snapshot) {
     return (
@@ -896,6 +901,7 @@ export const App: React.FC = () => {
                 plugin={activePlugin}
                 pack={activePluginPack}
                 variant="cabin"
+                toolsPopoverId={pluginToolsId}
                 onOpenPluginManager={() => setPackManager({ targetId: activePlugin.id })}
                 onToggleItem={(packId, cardId, itemId, nextChecked) =>
                   toggleChecklistItem(packId, cardId, itemId, nextChecked)
@@ -930,7 +936,11 @@ export const App: React.FC = () => {
           )}
 
           <footer className="studio-footer">
-            <span>C-Zero LifeOS</span>
+            {pluginToolsId ? (
+              <button type="button" popoverTarget={pluginToolsId} className="cz-plugin-tools-trigger">
+                插件操作
+              </button>
+            ) : <span>C-Zero LifeOS</span>}
             <button type="button" onClick={() => openZeroBarrierOnboarding(1)}>AI 一键开箱</button>
             <button type="button" onClick={() => setTourOpen(true)}>新手引导</button>
           </footer>

@@ -246,6 +246,25 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     expect(onSelectPlugin).toHaveBeenCalledWith('local-clipper', expect.anything());
   });
 
+  it('keeps the workspace header out of the layout when the footer hosts plugin actions', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      ok: true, online: true, latencyMs: 12
+    })));
+    const { container } = render(
+      <PluginWorkspaceHost plugin={makeRemotePlugin()} pack={SAMPLE_PACK} toolsPopoverId="plugin-tools" />
+    );
+    const tools = container.querySelector('#plugin-tools')!;
+    expect(tools).toHaveAttribute('popover', 'auto');
+    expect(container.querySelector('.cz-plugin-host-header')).toBeNull();
+    await waitFor(() => expect(tools).toHaveTextContent('在线 · 12ms'));
+    const cards = screen.getByRole('tab', { name: /摘要卡片/ });
+    expect(cards).toHaveAttribute('popovertarget', 'plugin-tools');
+    fireEvent.click(cards);
+    expect(container.querySelector('.cz-plugin-cards-view')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '返回自媒体运营' }));
+    expect(screen.getByTitle('自媒体运营台 外部工作区')).toBeInTheDocument();
+  });
+
   it('renders cross-origin remote-url iframe when online, isolates local-bundle without allow-same-origin, and shows offline fallback when down', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(

@@ -149,6 +149,91 @@
   border-radius: 16px;
 }
 
+/* Primary remote workspaces share the desk's navigation and footer. */
+.cz-plugin-host.is-embedded {
+  min-height: calc(100dvh - 56px);
+  padding: 20px 0 0;
+}
+
+.cz-plugin-host.is-embedded .cz-plugin-stage {
+  min-height: 380px;
+  border-radius: 20px;
+}
+
+.cz-plugin-host.is-embedded .cz-plugin-iframe {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+}
+
+.cz-plugin-host.is-embedded + .studio-footer {
+  padding: 6px 4px 10px;
+  min-height: 56px;
+}
+
+.studio-footer .cz-plugin-tools-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  color: var(--cz-text-secondary);
+}
+
+.cz-plugin-tools-trigger::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: translateY(1px) rotate(-45deg);
+}
+
+.cz-plugin-tools {
+  width: min(388px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 18px;
+  border-radius: 18px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  box-shadow: 0 12px 40px #151a2426, 0 2px 6px #151a240a;
+  overflow-wrap: anywhere;
+}
+
+@supports (position-area: top span-right) {
+  .cz-plugin-tools {
+    position-area: top span-right;
+    inset: auto;
+    margin: 0 0 4px;
+  }
+}
+
+.cz-plugin-back { align-self: flex-start; }
+.cz-plugin-tools .cz-plugin-host-identity { align-items: flex-start; }
+.cz-plugin-tools .cz-plugin-host-title-row h2 { width: 100%; font-size: 16px; }
+.cz-plugin-tools .cz-plugin-host-desc { margin-top: 6px; line-height: 1.6; }
+.cz-plugin-tools .cz-plugin-last-ingest { display: block; margin: 4px 0 0; font-size: 12px; }
+.cz-plugin-tools .cz-plugin-host-actions {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--cz-border-subtle);
+}
+.cz-plugin-tools .cz-plugin-view-switch { width: 100%; }
+.cz-plugin-tools .cz-btn { flex: auto; padding-inline: 8px; text-decoration: none; }
+.cz-plugin-tools .cz-btn:not(.is-active, :hover) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (max-width: 720px) {
+  .cz-plugin-host.is-embedded {
+    min-height: calc(100dvh - var(--dock-clearance) - 128px - env(safe-area-inset-top));
+    padding-top: 4px;
+  }
+  .cz-plugin-host.is-embedded .cz-plugin-stage { border-radius: 14px; }
+}
+
 .cz-plugin-iframe {
   width: 100%;
   height: 100%;
@@ -241,7 +326,7 @@
 
 .cz-plugin-cards-view {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 16px;
 }
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
   ExternalLink,
   Layers3,
@@ -29,6 +30,7 @@ export interface PluginWorkspaceHostProps {
   plugin: ResolvedPlugin;
   pack?: ResolvedPack | null;
   variant?: 'cabin' | 'drawer';
+  toolsPopoverId?: string;
   onOpenPluginManager?: () => void;
   onOpenFullCabin?: (pluginId: string) => void;
   onToggleItem?: MoldToggleHandler;
@@ -84,6 +86,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   plugin,
   pack,
   variant = 'cabin',
+  toolsPopoverId,
   onOpenPluginManager,
   onOpenFullCabin,
   onToggleItem,
@@ -147,14 +150,21 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   const accentStyle = {
     '--cz-plugin-accent': `var(--cz-pack-${plugin.manifest.accentToken})`
   } as React.CSSProperties;
+  const closeTools = toolsPopoverId
+    ? { popoverTarget: toolsPopoverId, popoverTargetAction: 'hide' as const }
+    : undefined;
 
   return (
     <section
-      className={`cz-plugin-host is-${variant}`}
+      className={`cz-plugin-host is-${variant}${toolsPopoverId ? ' is-embedded' : ''}`}
       style={accentStyle}
       aria-label={`${plugin.manifest.name}板块工作区`}
     >
-      <header className="cz-plugin-host-header">
+      <div
+        id={toolsPopoverId}
+        popover={toolsPopoverId ? 'auto' : undefined}
+        className={toolsPopoverId ? 'cz-plugin-tools' : 'cz-plugin-host-header'}
+      >
         <div className="cz-plugin-host-identity">
           <PackMark
             id={plugin.id}
@@ -230,6 +240,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'workspace'}
+                {...closeTools}
                 className={`cz-btn cz-btn-compact${activeTab === 'workspace' ? ' is-active' : ''}`}
                 onClick={() => setActiveTab('workspace')}
               >
@@ -239,6 +250,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'cards'}
+                {...closeTools}
                 className={`cz-btn cz-btn-compact${activeTab === 'cards' ? ' is-active' : ''}`}
                 onClick={() => setActiveTab('cards')}
               >
@@ -253,6 +265,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
               type="button"
               className="cz-btn cz-btn-compact"
               onClick={handleReloadFrame}
+              {...closeTools}
               disabled={checking}
               title="重新探测外部服务并刷新页面"
             >
@@ -288,6 +301,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
               type="button"
               className="cz-btn cz-btn-compact"
               onClick={onOpenPluginManager}
+              {...closeTools}
               title="管理板块配置与数据推送 Token"
             >
               <Settings2 size={13} aria-hidden="true" />
@@ -295,8 +309,18 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
             </button>
           )}
         </div>
-      </header>
+      </div>
 
+      {activeTab === 'cards' && toolsPopoverId && (
+        <button
+          type="button"
+          className="cz-btn cz-btn-compact cz-plugin-back"
+          onClick={() => setActiveTab('workspace')}
+        >
+          <ArrowLeft size={14} aria-hidden="true" />
+          返回{plugin.effectiveNavLabel}
+        </button>
+      )}
       {activeTab === 'cards' && pack ? (
         <div className="cz-plugin-cards-view">
           {pack.cards.map((card) => (
