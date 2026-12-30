@@ -7,17 +7,21 @@ import {
   getSmartProgressStep
 } from './domain-profiles.js';
 import {
+  buildMoldSurfaceAttributes,
   handleEditorKeyDown,
   stopCardEvent,
+  type MoldAestheticContext,
   type MoldMutationHandler
 } from './types.js';
 
 export interface ProgressRingMoldProps {
   packId?: string;
   cardId?: string;
+  cardTitle?: string;
   data: ProgressRingPayload;
   compact?: boolean;
   cardSize?: CardSize;
+  aestheticContext?: MoldAestheticContext;
   onMutateCard?: MoldMutationHandler;
 }
 
@@ -36,10 +40,12 @@ export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
   cardId = '',
   data,
   compact = false,
+  aestheticContext,
   onMutateCard
 }) => {
   const gradId = useId();
   const canEdit = Boolean(onMutateCard && packId && cardId);
+  const surfaceAttrs = buildMoldSurfaceAttributes(aestheticContext, packId);
 
   const [isEditing, setIsEditing] = useState(false);
   const [draftCurrent, setDraftCurrent] = useState(String(data.current));
@@ -204,6 +210,7 @@ export const ProgressRingMold: React.FC<ProgressRingMoldProps> = ({
       className="cz-mold cz-progress-mold"
       data-mold="progress-ring"
       data-variant={data.variant}
+      {...surfaceAttrs}
     >
       {data.variant === 'bar' ? (
         <div className="cz-progress-bar-layout">

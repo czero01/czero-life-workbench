@@ -5,8 +5,15 @@ import path from 'node:path';
 import { z } from 'zod';
 import {
   type ConnectorManager,
-  createConnectorManager
+  type LocalDiscoveryOptions,
+  createConnectorManager,
+  discoverLocalKnowledgeSources,
+  getManifestSecretKeys
 } from '../connectors/index.js';
+import {
+  MODULE_DESIGN_SPEC,
+  type ModuleDesignSpec
+} from '../prompts/index.js';
 import {
   ChunkRangeSchema,
   KbSearchQuerySchema,
@@ -16,14 +23,13 @@ import {
   createKnowledgeBase
 } from '../kb/index.js';
 import {
-  AccentTokenSchema,
   type AnyMoldPayload,
-  CardSizeSchema,
   ChecklistGroupSchema,
   ChecklistItemSchema,
   type ChecklistPayload,
   CountdownEventSchema,
-  CrossPackLinkSchema,
+  CustomPackCardInputSchema,
+  CustomPackInputSchema,
   GalleryItemSchema,
   HeatmapEntrySchema,
   type HeatmapStreakPayload,
@@ -32,22 +38,18 @@ import {
   type MarkdownNotePayload,
   MetricPointSchema,
   type MetricTrendPayload,
-  MoldIdSchema,
   type PackCardDef,
-  type PackManifest,
-  PackManifestSchema,
   type Profile,
   ProfileSchema,
   type ProgressRingPayload,
   type RecipeStepsPayload,
   type ResolvedPack,
-  SUPPORTED_MOLD_SCHEMA,
   SpaceOperationError,
   applyLayoutUpdate,
-  atomicWriteJson,
   buildCrossPackSynergyHints,
   buildDefaultMoldPayload,
   buildEmptyMoldPayload,
+  createCustomPackInSpace,
   ensureMinimalSpace,
   isCleanStartSpace,
   listAvailablePacks,
@@ -58,7 +60,6 @@ import {
   resolveSafeChild,
   resolveSpaceDir,
   resolveThemeManifest,
-  safeFileNameSchema,
   safeIdSchema,
   validateMoldPayload,
   withSpaceLock,
@@ -83,31 +84,14 @@ export const UpsertDataInputSchema = z.object({
   payload: z.unknown()
 });
 
-export const CreateCustomPackCardInputSchema = z.object({
-  id: safeIdSchema,
-  title: z.string().min(1).max(60),
-  subtitle: z.string().max(120).optional(),
-  mold: MoldIdSchema,
-  dataFile: safeFileNameSchema.optional(),
-  defaultSize: CardSizeSchema.default('1x1'),
-  homeFeatured: z.boolean().default(false),
-  description: z.string().max(200).optional(),
-  initialData: z.unknown()
-});
+export const CreateCustomPackCardInputSchema = CustomPackCardInputSchema;
 
-export const CreateCustomPackInputSchema = z.object({
-  id: safeIdSchema,
-  name: z.string().min(1).max(50),
-  icon: z.string().min(1).max(16),
-  accentToken: AccentTokenSchema.default('coral'),
-  description: z.string().min(1).max(240),
-  crossPackLinks: z.array(CrossPackLinkSchema).default([]),
-  cards: z.array(CreateCustomPackCardInputSchema).min(1).max(12),
-  enableImmediately: z.boolean().default(true)
-});
+export const CreateCustomPackInputSchema = CustomPackInputSchema;
 
 export const ListCatalogInputSchema = z.object({
-  section: z.enum(['all', 'molds', 'packs', 'themes', 'connectors']).default('all')
+  section: z
+    .enum(['all', 'molds', 'packs', 'themes', 'connectors', 'design-spec'])
+    .default('all')
 });
 
 export const KbSearchToolInputSchema = KbSearchQuerySchema;
@@ -127,9 +111,22 @@ export const ConnectorSyncInputSchema = z.object({
   mode: z.enum(['incremental', 'full']).default('incremental')
 });
 
+export const ConnectorDiscoverInputSchema = z.object({
+  includeExternalPresets: z.boolean().default(true)
+});
+
+export const ConnectorConfigureInputSchema = z.object({
+  connectorId: safeIdSchema,
+  enabled: z.boolean().optional(),
+  intervalMinutes: z.number().int().min(0).max(43200).optional(),
+  settings: z.record(z.unknown()).default({}),
+  testAfterSave: z.boolean().default(false)
+});
+
 export interface McpStoreContext {
   repoRoot: string;
   spaceDir: string;
+  discoveryOptions?: LocalDiscoveryOptions;
   getKnowledgeBase?: () => KnowledgeBase;
   getConnectorManager?: () => ConnectorManager;
   close?: () => void;
@@ -138,6 +135,7 @@ export interface McpStoreContext {
 export function createMcpStoreContext(options?: {
   spaceDir?: string;
   repoRoot?: string;
+  discoveryOptions?: LocalDiscoveryOptions;
 }): McpStoreContext {
   const repoRoot = options?.repoRoot
     ? path.resolve(options.repoRoot)
@@ -150,6 +148,7 @@ export function createMcpStoreContext(options?: {
   return {
     repoRoot,
     spaceDir,
+    ...(options?.discoveryOptions ? { discoveryOptions: options.discoveryOptions } : {}),
     getKnowledgeBase() {
       if (!kbInstance) {
         kbInstance = createKnowledgeBase(spaceDir);
@@ -987,162 +986,15 @@ export async function createCustomPack(
   rawInput: unknown,
   options?: { beforeInitSpace?: () => Promise<void> }
 ): Promise<Record<string, unknown>> {
-  const parsedInput = CreateCustomPackInputSchema.safeParse(rawInput);
-  if (!parsedInput.success) {
-    throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
-      issues: parsedInput.error.issues,
-      correctionHint:
-        'Check custom pack id (safeId), name, icon, description, and cards[] (1-12 cards using one of the 8 trusted molds, .md only for markdown-note, and valid initialData).'
-    });
-  }
-  const input = parsedInput.data;
-
-  // Must NOT collide with core/official/installed pack IDs
-  const builtInPacks = await listAvailablePacks(ctx.repoRoot);
-  if (builtInPacks.some((p) => p.manifest.id === input.id)) {
-    throw new SpaceOperationError(
-      'PACK_ID_CONFLICT',
-      `Custom pack ID "${input.id}" collides with an existing core, official, or installed pack.`,
-      {
-        statusCode: 409,
-        correctionHint: `Choose a unique custom pack ID (e.g. "custom-${input.id}" or "hobby-...") that is not in: ${builtInPacks
-          .map((p) => p.manifest.id)
-          .join(', ')}`
-      }
-    );
-  }
-
-  // Check duplicate card IDs and duplicate dataFiles
-  const seenCardIds = new Set<string>();
-  const seenDataFiles = new Set<string>();
-  const normalizedCards: PackCardDef[] = [];
-
-  for (const card of input.cards) {
-    if (seenCardIds.has(card.id)) {
-      throw new SpaceOperationError(
-        'VALIDATION_ERROR',
-        `Duplicate card ID "${card.id}" in custom pack "${input.id}".`,
-        {
-          correctionHint: 'Each card inside a pack must have a unique safeId.'
-        }
-      );
-    }
-    seenCardIds.add(card.id);
-
-    const dataFile =
-      card.dataFile ??
-      (card.mold === 'markdown-note' ? `${card.id}.md` : `${card.id}.json`);
-
-    if (seenDataFiles.has(dataFile)) {
-      throw new SpaceOperationError(
-        'VALIDATION_ERROR',
-        `Duplicate dataFile "${dataFile}" in custom pack "${input.id}".`,
-        {
-          correctionHint: 'Each card inside a pack must map to a unique dataFile.'
-        }
-      );
-    }
-    seenDataFiles.add(dataFile);
-
-    normalizedCards.push({
-      id: card.id,
-      title: card.title,
-      ...(card.subtitle !== undefined ? { subtitle: card.subtitle } : {}),
-      mold: card.mold,
-      dataFile,
-      defaultSize: card.defaultSize,
-      homeFeatured: card.homeFeatured,
-      ...(card.description !== undefined ? { description: card.description } : {})
-    });
-  }
-
-  // Validate full PackManifestSchema (includes .md restriction to markdown-note)
-  const manifestCandidate: PackManifest = {
-    schemaVersion: SUPPORTED_MOLD_SCHEMA,
-    id: input.id,
-    name: input.name,
-    category: 'custom',
-    icon: input.icon,
-    accentToken: input.accentToken,
-    description: input.description,
-    crossPackLinks: input.crossPackLinks,
-    cards: normalizedCards
+  const created = await createCustomPackInSpace(
+    ctx.repoRoot,
+    ctx.spaceDir,
+    rawInput,
+    options
+  );
+  return {
+    ...created
   };
-
-  const manifestCheck = PackManifestSchema.safeParse(manifestCandidate);
-  if (!manifestCheck.success) {
-    throw new SpaceOperationError('VALIDATION_ERROR', manifestCheck.error.message, {
-      issues: manifestCheck.error.issues,
-      correctionHint:
-        'Ensure pack manifest conforms to PackManifestSchema and .md dataFiles are only used for "markdown-note" cards.'
-    });
-  }
-
-  // Validate every card's initialData BEFORE touching disk
-  const validatedPayloads: Array<{ card: PackCardDef; payload: AnyMoldPayload }> = [];
-  for (let i = 0; i < input.cards.length; i += 1) {
-    const rawCard = input.cards[i];
-    const cardDef = manifestCheck.data.cards[i];
-    const dataCheck = validateMoldPayload(cardDef.mold, rawCard.initialData);
-    if (!dataCheck.success) {
-      throw new SpaceOperationError(
-        'VALIDATION_ERROR',
-        `Card "${cardDef.id}" initialData failed "${cardDef.mold}" validation: ${dataCheck.error.message}`,
-        {
-          issues: dataCheck.error.issues,
-          correctionHint: `Fix initialData for card "${cardDef.id}" (mold "${cardDef.mold}"). Call workbench_list_catalog({ section: "molds" }) for schema & examplePayload.`
-        }
-      );
-    }
-    validatedPayloads.push({ card: cardDef, payload: dataCheck.data });
-  }
-
-  // All validations succeeded — perform serialized atomic writes!
-  return await withSpaceLock(ctx.spaceDir, async () => {
-    if (options?.beforeInitSpace) {
-      await options.beforeInitSpace();
-    }
-    await ensureMinimalSpace(ctx.repoRoot, ctx.spaceDir, {
-      seedDefaults: true,
-      seedMode: isCleanStartSpace(ctx.spaceDir) ? 'empty' : 'defaults'
-    });
-
-    const manifestPath = resolveSafeChild(
-      ctx.spaceDir,
-      'custom-packs',
-      `${manifestCheck.data.id}.json`
-    );
-    await atomicWriteJson(manifestPath, manifestCheck.data);
-
-    const writtenDataFiles: string[] = [];
-    for (const { card, payload } of validatedPayloads) {
-      const dataPath = resolveSafeChild(
-        ctx.spaceDir,
-        'data',
-        manifestCheck.data.id,
-        card.dataFile
-      );
-      await writeCardDataFile(dataPath, card, payload);
-      writtenDataFiles.push(path.join('data', manifestCheck.data.id, card.dataFile));
-    }
-
-    let layout: Layout | undefined;
-    if (input.enableImmediately !== false) {
-      const updated = await applyLayoutUpdate(ctx.repoRoot, ctx.spaceDir, {
-        enablePacks: [manifestCheck.data.id]
-      });
-      layout = updated.layout;
-    }
-
-    return {
-      ok: true,
-      packId: manifestCheck.data.id,
-      manifestPath: path.join('custom-packs', `${manifestCheck.data.id}.json`),
-      dataFiles: writtenDataFiles,
-      enabled: input.enableImmediately !== false,
-      ...(layout ? { layout } : {})
-    };
-  });
 }
 
 export interface ConnectorCatalogItem {
@@ -1168,6 +1020,7 @@ export interface ConnectorCatalogItem {
 
 export interface ExtendedCatalogResponse extends CatalogResponse {
   connectors?: ConnectorCatalogItem[];
+  moduleDesignSpec?: ModuleDesignSpec;
 }
 
 export async function getCatalogInfo(
@@ -1179,15 +1032,19 @@ export async function getCatalogInfo(
     throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
       issues: parsedInput.error.issues,
       correctionHint:
-        'Pass optional { section: "all" | "molds" | "packs" | "themes" | "connectors" }.'
+        'Pass optional { section: "all" | "molds" | "packs" | "themes" | "connectors" | "design-spec" }.'
     });
   }
   const section = parsedInput.data.section;
 
   const base: ExtendedCatalogResponse =
-    section === 'connectors'
+    section === 'connectors' || section === 'design-spec'
       ? {}
       : await listCatalog(ctx.repoRoot, ctx.spaceDir, section);
+
+  if (section === 'all' || section === 'molds' || section === 'design-spec') {
+    base.moduleDesignSpec = MODULE_DESIGN_SPEC;
+  }
 
   if (section === 'all' || section === 'connectors') {
     const connectorManager = getContextConnectorManager(ctx);
@@ -1395,4 +1252,332 @@ export async function syncConnectorData(
       ...runResult
     };
   });
+}
+
+const FORBIDDEN_SECRET_KEY_REGEX =
+  /(password|passwd|secret|token|authcode|auth_code|apikey|api_key|privatekey|private_key|cookie|credential|passphrase|access_key)/i;
+
+const FORBIDDEN_SECRET_VALUE_REGEX =
+  /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|xox[baprs]-[0-9A-Za-z-]{10,})/;
+
+function assertNoSecretFieldsOrValues(
+  obj: Record<string, unknown>,
+  manifestSecretKeys: Set<string>,
+  declaredNonSecretBooleanKeys: Set<string>,
+  keyPrefix = ''
+): void {
+  for (const [key, value] of Object.entries(obj)) {
+    const fullKey = keyPrefix ? `${keyPrefix}.${key}` : key;
+    const isSafeNonSecretBooleanFlag =
+      !keyPrefix &&
+      declaredNonSecretBooleanKeys.has(key) &&
+      typeof value === 'boolean';
+
+    if (
+      manifestSecretKeys.has(key) ||
+      (!isSafeNonSecretBooleanFlag && FORBIDDEN_SECRET_KEY_REGEX.test(key))
+    ) {
+      throw new SpaceOperationError(
+        'SECRET_FIELD_FORBIDDEN',
+        `Secret field "${fullKey}" cannot be passed to connector_configure via MCP.`,
+        {
+          statusCode: 403,
+          correctionHint:
+            'Secrets (passwords, IMAP auth codes, API tokens, cookies) MUST NEVER be sent through MCP or chat. Instruct the user to enter credentials exclusively in the workbench "连接器中心" secure wizard (saved to 0600 my-space/.secrets/).'
+        }
+      );
+    }
+
+    if (typeof value === 'string') {
+      if (value.includes('\0')) {
+        throw new SpaceOperationError(
+          'SECURITY_ERROR',
+          `Setting "${fullKey}" contains an illegal null byte.`,
+          { statusCode: 400 }
+        );
+      }
+      if (FORBIDDEN_SECRET_VALUE_REGEX.test(value)) {
+        throw new SpaceOperationError(
+          'SECRET_FIELD_FORBIDDEN',
+          `Setting "${fullKey}" appears to contain a raw credential or private key, which is forbidden via MCP.`,
+          {
+            statusCode: 403,
+            correctionHint:
+              'Remove raw credentials from settings and guide the user to enter secrets inside the workbench secure wizard.'
+          }
+        );
+      }
+    } else if (Array.isArray(value)) {
+      for (const entry of value) {
+        if (typeof entry === 'string') {
+          if (entry.includes('\0')) {
+            throw new SpaceOperationError(
+              'SECURITY_ERROR',
+              `Setting "${fullKey}" contains an illegal null byte.`,
+              { statusCode: 400 }
+            );
+          }
+          if (FORBIDDEN_SECRET_VALUE_REGEX.test(entry)) {
+            throw new SpaceOperationError(
+              'SECRET_FIELD_FORBIDDEN',
+              `Setting "${fullKey}" appears to contain a raw credential or token, which is forbidden via MCP.`,
+              { statusCode: 403 }
+            );
+          }
+        } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+          assertNoSecretFieldsOrValues(
+            entry as Record<string, unknown>,
+            manifestSecretKeys,
+            declaredNonSecretBooleanKeys,
+            fullKey
+          );
+        }
+      }
+    } else if (value && typeof value === 'object') {
+      assertNoSecretFieldsOrValues(
+        value as Record<string, unknown>,
+        manifestSecretKeys,
+        declaredNonSecretBooleanKeys,
+        fullKey
+      );
+    }
+  }
+}
+
+function assertSafeLocalDirectories(settings: Record<string, unknown>): void {
+  const pathKeys = ['directories', 'watchDir', 'inboxDir', 'directory', 'exportDir'];
+  for (const key of pathKeys) {
+    const val = settings[key];
+    if (val === undefined) continue;
+    const entries = Array.isArray(val) ? val : typeof val === 'string' ? [val] : [];
+    for (const item of entries) {
+      if (typeof item !== 'string') continue;
+      const segments = item.split(/[/\\]/).map((s) => s.trim().toLowerCase());
+      if (segments.includes('.secrets') || segments.includes('.ssh')) {
+        throw new SpaceOperationError(
+          'SECURITY_ERROR',
+          `Directory path in "${key}" cannot target protected folder (.secrets / .ssh).`,
+          {
+            statusCode: 403,
+            correctionHint:
+              'Provide safe personal notes, Obsidian vaults, or agent session log directories only.'
+          }
+        );
+      }
+    }
+  }
+}
+
+export async function discoverLocalSources(
+  ctx: McpStoreContext,
+  rawInput: unknown
+): Promise<Record<string, unknown>> {
+  const parsedInput = ConnectorDiscoverInputSchema.safeParse(rawInput ?? {});
+  if (!parsedInput.success) {
+    throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
+      issues: parsedInput.error.issues,
+      correctionHint: 'Pass optional { includeExternalPresets?: boolean }.'
+    });
+  }
+
+  const connectorManager = getContextConnectorManager(ctx);
+  const [discovery, connectors] = await Promise.all([
+    discoverLocalKnowledgeSources({
+      spaceDir: ctx.spaceDir,
+      ...(ctx.discoveryOptions ?? {})
+    }),
+    connectorManager.listConnectors()
+  ]);
+
+  return {
+    ok: true,
+    scannedAt: discovery.scannedAt,
+    platform: discovery.platform,
+    obsidianVaults: discovery.obsidianVaults,
+    localDocsFolders: discovery.localDocsFolders,
+    agentLogSources: discovery.agentLogSources,
+    externalFeedPresets: parsedInput.data.includeExternalPresets
+      ? discovery.externalFeedPresets
+      : [],
+    summary: discovery.summary,
+    configuredConnectorIds: connectors.filter((c) => c.configured).map((c) => c.id),
+    enabledConnectorIds: connectors.filter((c) => c.enabled).map((c) => c.id)
+  };
+}
+
+export async function configureConnectorNonSecret(
+  ctx: McpStoreContext,
+  rawInput: unknown
+): Promise<Record<string, unknown>> {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+    throw new SpaceOperationError('VALIDATION_ERROR', 'Input must be a JSON object.', {
+      correctionHint:
+        'Provide { connectorId, enabled?, intervalMinutes?, settings: { ... }, testAfterSave? } with non-secret settings only.'
+    });
+  }
+
+  const rawRecord = rawInput as Record<string, unknown>;
+  for (const [topKey, topVal] of Object.entries(rawRecord)) {
+    if (
+      topVal !== undefined &&
+      (topKey === 'secrets' || FORBIDDEN_SECRET_KEY_REGEX.test(topKey))
+    ) {
+      throw new SpaceOperationError(
+        'SECRET_FIELD_FORBIDDEN',
+        `MCP connector_configure strictly forbids secret parameter "${topKey}".`,
+        {
+          statusCode: 403,
+          correctionHint:
+            'NEVER submit passwords, IMAP auth codes, or API tokens via MCP. Guide the user to enter secrets exclusively inside the workbench "连接器中心" secure wizard.'
+        }
+      );
+    }
+  }
+
+  const parsedInput = ConnectorConfigureInputSchema.safeParse(rawInput);
+  if (!parsedInput.success) {
+    throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
+      issues: parsedInput.error.issues,
+      correctionHint:
+        'Provide { connectorId: "<safe-id>", enabled?: boolean, intervalMinutes?: 0..43200, settings: Record<string, unknown>, testAfterSave?: boolean }.'
+    });
+  }
+
+  const { connectorId, enabled, intervalMinutes, settings, testAfterSave } = parsedInput.data;
+  const connectorManager = getContextConnectorManager(ctx);
+  const manifest = await connectorManager.getManifest(connectorId);
+  if (!manifest) {
+    const available = await connectorManager.listConnectors();
+    throw new SpaceOperationError(
+      'UNKNOWN_CONNECTOR',
+      `Connector "${connectorId}" was not found.`,
+      {
+        statusCode: 404,
+        correctionHint: `Available connectors: ${available.map((c) => c.id).join(', ') || '(none)'}`
+      }
+    );
+  }
+
+  // 1. Strict secret field & value rejection BEFORE any disk access
+  const fieldDefs = new Map(
+    manifest.wizard.steps.flatMap((s) => s.fields).map((f) => [f.key, f])
+  );
+  const manifestSecretKeys = getManifestSecretKeys(manifest);
+  const declaredNonSecretBooleanKeys = new Set(
+    Array.from(fieldDefs.values())
+      .filter((f) => !f.secret && f.type === 'checkbox')
+      .map((f) => f.key)
+  );
+  assertNoSecretFieldsOrValues(settings, manifestSecretKeys, declaredNonSecretBooleanKeys);
+  assertSafeLocalDirectories(settings);
+
+  // 2. Validate non-secret settings against manifest wizard field types
+  const allowedNonSecretKeys = Array.from(fieldDefs.values())
+    .filter((f) => !f.secret && f.type !== 'password')
+    .map((f) => f.key);
+
+  for (const [key, value] of Object.entries(settings)) {
+    const def = fieldDefs.get(key);
+    if (!def) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        `Unknown setting key "${key}" for connector "${connectorId}".`,
+        {
+          correctionHint: `Allowed non-secret settings for "${connectorId}": ${
+            allowedNonSecretKeys.join(', ') || '(none)'
+          }`
+        }
+      );
+    }
+
+    if (def.type === 'number') {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Setting "${key}" on "${connectorId}" must be a finite number.`,
+          { correctionHint: `Provide a numeric value for "${key}".` }
+        );
+      }
+    } else if (def.type === 'checkbox') {
+      if (typeof value !== 'boolean') {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Setting "${key}" on "${connectorId}" must be a boolean.`,
+          { correctionHint: `Provide true or false for "${key}".` }
+        );
+      }
+    } else if (def.type === 'select') {
+      if (typeof value !== 'string') {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Setting "${key}" on "${connectorId}" must be a string.`,
+          { correctionHint: `Provide one of: ${(def.options ?? []).map((o) => o.value).join(', ')}` }
+        );
+      }
+      if (def.options && def.options.length > 0 && !def.options.some((o) => o.value === value)) {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Invalid option "${value}" for setting "${key}" on "${connectorId}".`,
+          {
+            correctionHint: `Valid values for "${key}": ${def.options.map((o) => o.value).join(', ')}`
+          }
+        );
+      }
+    } else if (def.type === 'tags') {
+      const validTags =
+        typeof value === 'string' ||
+        (Array.isArray(value) && value.every((v) => typeof v === 'string'));
+      if (!validTags) {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Setting "${key}" on "${connectorId}" must be a string[] or string.`,
+          { correctionHint: `Provide an array of strings for "${key}".` }
+        );
+      }
+    } else if (def.type === 'text' || def.type === 'textarea' || def.type === 'path') {
+      const validText =
+        typeof value === 'string' ||
+        (def.type === 'textarea' &&
+          Array.isArray(value) &&
+          value.every((v) => typeof v === 'string'));
+      if (!validText) {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Setting "${key}" on "${connectorId}" must be a string.`,
+          { correctionHint: `Provide a string value for "${key}".` }
+        );
+      }
+    }
+  }
+
+  // Normalize string[] passed to textarea (e.g. rssUrls: string[]) into newline-delimited string
+  const normalizedSettings: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(settings)) {
+    const def = fieldDefs.get(key);
+    if (def?.type === 'textarea' && Array.isArray(value)) {
+      normalizedSettings[key] = value.map((v) => String(v).trim()).filter(Boolean).join('\n');
+    } else {
+      normalizedSettings[key] = value;
+    }
+  }
+
+  const saved = await connectorManager.saveConnectorConfig(connectorId, {
+    ...(enabled !== undefined ? { enabled } : {}),
+    ...(intervalMinutes !== undefined ? { intervalMinutes } : {}),
+    settings: normalizedSettings
+  });
+
+  if (testAfterSave) {
+    const testResult = await connectorManager.testConnector(connectorId);
+    return {
+      ok: true,
+      connector: saved,
+      testResult
+    };
+  }
+
+  return {
+    ok: true,
+    connector: saved
+  };
 }

@@ -9,7 +9,8 @@ export type McpClient =
   | 'cursor'
   | 'workbuddy'
   | 'opencode'
-  | 'deepseek-harness';
+  | 'deepseek-harness'
+  | 'antigravity';
 
 export type SingleMcpClient = Exclude<McpClient, 'all'>;
 
@@ -19,7 +20,8 @@ export const MCP_CLIENTS: readonly SingleMcpClient[] = [
   'cursor',
   'workbuddy',
   'opencode',
-  'deepseek-harness'
+  'deepseek-harness',
+  'antigravity'
 ];
 
 const VALID_CLIENTS: readonly McpClient[] = ['all', ...MCP_CLIENTS];
@@ -77,6 +79,11 @@ export interface GeneratedMcpConfig {
       cliCommand: string;
     };
     'deepseek-harness'?: {
+      targetPath: string;
+      format: 'json';
+      mcpJson: Record<string, unknown>;
+    };
+    antigravity?: {
       targetPath: string;
       format: 'json';
       mcpJson: Record<string, unknown>;
@@ -314,6 +321,22 @@ export function buildMcpConfigs(options?: {
     });
   }
 
+  if (include('antigravity')) {
+    configs.antigravity = {
+      targetPath: '~/.gemini/antigravity/mcp_config.json',
+      format: 'json',
+      mcpJson: standardMcpJson
+    };
+    clients.push({
+      id: 'antigravity',
+      displayName: 'Antigravity',
+      targetPath: configs.antigravity.targetPath,
+      format: 'json',
+      copyContent: JSON.stringify(standardMcpJson, null, 2),
+      setupHint: '可在工作台一键自动写入 ~/.gemini/antigravity/mcp_config.json，或粘贴至 Antigravity MCP 配置中保存。'
+    });
+  }
+
   return {
     repoRoot,
     entrypoint,
@@ -415,16 +438,26 @@ export function formatHumanMcpConfig(result: GeneratedMcpConfig): string {
     );
   }
 
+  if (result.configs.antigravity) {
+    lines.push(
+      `## 7. Antigravity (${result.configs.antigravity.targetPath})`,
+      '```json',
+      JSON.stringify(result.configs.antigravity.mcpJson, null, 2),
+      '```',
+      ''
+    );
+  }
+
   return lines.join('\n');
 }
 
 function printUsage(): void {
   console.log(
     [
-      'Usage: npm run mcp:config -- [--client <all|codex|claude|cursor|workbuddy|opencode|deepseek-harness>] [--space-dir <path>] [--json]',
+      'Usage: npm run mcp:config -- [--client <all|codex|claude|cursor|workbuddy|opencode|deepseek-harness|antigravity>] [--space-dir <path>] [--json]',
       '',
       'Options:',
-      '  --client <name>     Target client: all (default), codex, claude, cursor, workbuddy, opencode, deepseek-harness',
+      '  --client <name>     Target client: all (default), codex, claude, cursor, workbuddy, opencode, deepseek-harness, antigravity',
       '  --space-dir <path>  Override CZERO_SPACE_DIR (defaults to <repoRoot>/my-space)',
       '  --json              Emit machine-readable JSON output',
       '  -h, --help          Show this help message'

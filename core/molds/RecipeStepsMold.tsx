@@ -1,20 +1,25 @@
 import React, { useState } from 'react';
 import { Pencil, Plus, ShoppingBasket, Sparkles, Trash2, X } from 'lucide-react';
 import type { RecipeStepsPayload } from '../schema/molds.js';
-import { getRecipeStepsProfile } from './domain-profiles.js';
+import { getMoldSemanticMeta, getRecipeStepsProfile } from './domain-profiles.js';
 import {
+  buildMoldSurfaceAttributes,
   handleEditorKeyDown,
   parseTagList,
+  resolveEffectivePackCategory,
   stopCardEvent,
   type MoldActionContext,
+  type MoldAestheticContext,
   type MoldMutationHandler
 } from './types.js';
 
 export interface RecipeStepsMoldProps {
   packId?: string;
   cardId?: string;
+  cardTitle?: string;
   data: RecipeStepsPayload;
   compact?: boolean;
+  aestheticContext?: MoldAestheticContext;
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
 }
@@ -22,13 +27,22 @@ export interface RecipeStepsMoldProps {
 export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
   packId = '',
   cardId = '',
+  cardTitle,
   data,
   compact = false,
+  aestheticContext,
   onMutateCard,
   actionContext
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
-  const profile = getRecipeStepsProfile(packId, cardId);
+  const effectiveCategory = resolveEffectivePackCategory(aestheticContext, packId);
+  const surfaceAttrs = buildMoldSurfaceAttributes(aestheticContext, packId);
+  const semanticMeta = getMoldSemanticMeta('recipe-steps');
+  const profile = getRecipeStepsProfile(packId, cardId, {
+    packCategory: effectiveCategory,
+    packName: aestheticContext?.packName,
+    cardTitle
+  });
   const [expandedStep, setExpandedStep] = useState<number | null>(compact ? null : 1);
 
   // Ingredient / gear add state
@@ -276,6 +290,7 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
       className="cz-mold cz-recipe-mold"
       data-mold="recipe-steps"
       data-domain-mode={profile.mode}
+      {...surfaceAttrs}
     >
       {/* Recessed Telemetry Strip — hidden when empty with 0m */}
       {showHud && (
@@ -583,7 +598,15 @@ export const RecipeStepsMold: React.FC<RecipeStepsMoldProps> = ({
       )}
 
       {isCompletelyEmpty ? (
-        <div className="cz-mold-empty">
+        <div
+          className={`cz-mold-empty${effectiveCategory === 'custom' ? ' is-custom-empty' : ''}`}
+        >
+          {effectiveCategory === 'custom' && (
+            <div className="cz-mold-empty-kicker">
+              <span className="cz-mold-empty-dot" aria-hidden="true" />
+              <span>{semanticMeta.emptyKicker}</span>
+            </div>
+          )}
           <p className="cz-mold-empty-text">{profile.emptyText}</p>
           {canEdit && !addingIng && !addingStep && (
             <div className="cz-mold-empty-actions" onClick={stopCardEvent}>

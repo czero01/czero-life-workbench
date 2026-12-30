@@ -1,22 +1,27 @@
 import React, { useState } from 'react';
 import { Columns2, Columns3, Pencil, Plus, Timer, Trash2 } from 'lucide-react';
 import type { GalleryShelfPayload } from '../schema/molds.js';
-import { getGalleryShelfProfile } from './domain-profiles.js';
+import { getGalleryShelfProfile, getMoldSemanticMeta } from './domain-profiles.js';
 import {
+  buildMoldSurfaceAttributes,
   generateSafeId,
   handleEditorKeyDown,
   isSafeHttpUrl,
   parseTagList,
+  resolveEffectivePackCategory,
   stopCardEvent,
   type MoldActionContext,
+  type MoldAestheticContext,
   type MoldMutationHandler
 } from './types.js';
 
 export interface GalleryShelfMoldProps {
   packId?: string;
   cardId?: string;
+  cardTitle?: string;
   data: GalleryShelfPayload;
   compact?: boolean;
+  aestheticContext?: MoldAestheticContext;
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
 }
@@ -45,13 +50,22 @@ const FALLBACK_COVERS = [
 export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
   packId = '',
   cardId = '',
+  cardTitle,
   data,
   compact = false,
+  aestheticContext,
   onMutateCard,
   actionContext
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
-  const profile = getGalleryShelfProfile(packId, cardId);
+  const effectiveCategory = resolveEffectivePackCategory(aestheticContext, packId);
+  const surfaceAttrs = buildMoldSurfaceAttributes(aestheticContext, packId);
+  const semanticMeta = getMoldSemanticMeta('gallery-shelf');
+  const profile = getGalleryShelfProfile(packId, cardId, {
+    packCategory: effectiveCategory,
+    packName: aestheticContext?.packName,
+    cardTitle
+  });
   const allItems = data.items ?? [];
   const items = compact ? allItems.slice(0, 4) : allItems;
 
@@ -206,6 +220,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
       className="cz-mold cz-gallery-mold"
       data-mold="gallery-shelf"
       data-columns={data.columns}
+      {...surfaceAttrs}
     >
       {canEdit && (allItems.length > 0 || draft) && (
         <div className="cz-mold-toolbar" onClick={stopCardEvent}>
@@ -405,7 +420,16 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
       )}
 
       {items.length === 0 ? (
-        <div className="cz-mold-empty" onClick={stopCardEvent}>
+        <div
+          className={`cz-mold-empty${effectiveCategory === 'custom' ? ' is-custom-empty' : ''}`}
+          onClick={stopCardEvent}
+        >
+          {effectiveCategory === 'custom' && (
+            <div className="cz-mold-empty-kicker">
+              <span className="cz-mold-empty-dot" aria-hidden="true" />
+              <span>{semanticMeta.emptyKicker}</span>
+            </div>
+          )}
           <p className="cz-mold-empty-text">{profile.emptyText}</p>
           {canEdit && !draft && (
             <div className="cz-mold-empty-actions">

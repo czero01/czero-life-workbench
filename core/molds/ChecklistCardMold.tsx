@@ -10,12 +10,15 @@ import {
   X
 } from 'lucide-react';
 import type { ChecklistPayload } from '../schema/molds.js';
-import { getChecklistCardProfile } from './domain-profiles.js';
+import { getChecklistCardProfile, getMoldSemanticMeta } from './domain-profiles.js';
 import {
+  buildMoldSurfaceAttributes,
   generateSafeId,
   handleEditorKeyDown,
+  resolveEffectivePackCategory,
   stopCardEvent,
   type MoldActionContext,
+  type MoldAestheticContext,
   type MoldMutationHandler
 } from './types.js';
 
@@ -29,8 +32,10 @@ export type MoldToggleHandler = (
 export interface ChecklistCardMoldProps {
   packId: string;
   cardId: string;
+  cardTitle?: string;
   data: ChecklistPayload;
   compact?: boolean;
+  aestheticContext?: MoldAestheticContext;
   onToggleItem?: MoldToggleHandler;
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
@@ -47,14 +52,23 @@ const PRIORITY_LABELS: Record<ChecklistPriority, string> = {
 export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
   packId,
   cardId,
+  cardTitle,
   data,
   compact = false,
+  aestheticContext,
   onToggleItem,
   onMutateCard,
   actionContext
 }) => {
   const canEdit = Boolean(onMutateCard);
-  const profile = getChecklistCardProfile(packId, cardId);
+  const effectiveCategory = resolveEffectivePackCategory(aestheticContext, packId);
+  const surfaceAttrs = buildMoldSurfaceAttributes(aestheticContext, packId);
+  const semanticMeta = getMoldSemanticMeta('checklist-card');
+  const profile = getChecklistCardProfile(packId, cardId, {
+    packCategory: effectiveCategory,
+    packName: aestheticContext?.packName,
+    cardTitle
+  });
   const groups = data.groups ?? [];
   const allItems = groups.flatMap((g) => g.items);
   const totalCount = allItems.length;
@@ -253,7 +267,7 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
   };
 
   return (
-    <div className="cz-mold cz-checklist-mold" data-mold="checklist-card">
+    <div className="cz-mold cz-checklist-mold" data-mold="checklist-card" {...surfaceAttrs}>
       {data.showProgress !== false && !compact && (
         <div
           className="cz-checklist-dial"
@@ -318,7 +332,16 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
       )}
 
       {totalCount === 0 ? (
-        <div className="cz-mold-empty" onClick={stopCardEvent}>
+        <div
+          className={`cz-mold-empty${effectiveCategory === 'custom' ? ' is-custom-empty' : ''}`}
+          onClick={stopCardEvent}
+        >
+          {effectiveCategory === 'custom' && (
+            <div className="cz-mold-empty-kicker">
+              <span className="cz-mold-empty-dot" aria-hidden="true" />
+              <span>{semanticMeta.emptyKicker}</span>
+            </div>
+          )}
           <p className="cz-mold-empty-text">{profile.emptyText}</p>
           {cardId === 'cross-source-actions' && actionContext?.onNavigateTab && (
             <div className="cz-mold-empty-actions">

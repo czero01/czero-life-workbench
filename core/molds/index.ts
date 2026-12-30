@@ -17,15 +17,19 @@ export { CountdownAlertMold, type CountdownAlertMoldProps } from './CountdownAle
 export { MarkdownNoteMold, type MarkdownNoteMoldProps } from './MarkdownNoteMold.js';
 export { MoldRenderer, type MoldRendererProps } from './MoldRenderer.js';
 export {
+  buildMoldSurfaceAttributes,
   generateSafeId,
   getTodayIsoDate,
   getTodayShortDate,
   addDaysToIsoDate,
+  inferPackCategoryFromId,
   parseTagList,
+  resolveEffectivePackCategory,
   isSafeHttpUrl,
   type MoldOperation,
   type MoldMutationHandler,
-  type MoldActionContext
+  type MoldActionContext,
+  type MoldAestheticContext
 } from './types.js';
 export {
   getChecklistCardProfile,
@@ -35,16 +39,19 @@ export {
   getHeatmapStreakProfile,
   getMarkdownNoteProfile,
   getMetricTrendProfile,
+  getMoldSemanticMeta,
   getProgressRingProfile,
   getRecipeStepsProfile,
   getSmartProgressStep,
   type ChecklistCardDomainProfile,
   type CountdownAlertDomainProfile,
   type CountdownRecurringPreset,
+  type DomainProfileContext,
   type GalleryShelfDomainProfile,
   type HeatmapStreakDomainProfile,
   type MarkdownNoteDomainProfile,
   type MetricTrendDomainProfile,
+  type MoldSemanticMeta,
   type ProgressRingDomainProfile,
   type RecipeStepsDomainProfile
 } from './domain-profiles.js';

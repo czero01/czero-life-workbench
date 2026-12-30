@@ -2,7 +2,7 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { AccentTokenSchema, safeIdSchema } from './ids.js';
+import { AccentTokenSchema, safeFileNameSchema, safeIdSchema } from './ids.js';
 import {
   type BentoCardPlacement,
   type CardSize,
@@ -20,9 +20,21 @@ import {
   MOLD_CATALOG,
   MarkdownNotePayloadSchema,
   type MoldCatalogEntry,
+  MoldIdSchema,
   validateMoldPayload
 } from './molds.js';
-import { type PackCardDef, type PackManifest, PackManifestSchema } from './pack.js';
+import {
+  type CardTone,
+  CardToneSchema,
+  CrossPackLinkSchema,
+  type PackAesthetic,
+  PackAestheticSchema,
+  type PackCardDef,
+  type PackManifest,
+  PackManifestSchema,
+  inferCustomPackAccent,
+  normalizeCustomPackManifest
+} from './pack.js';
 import {
   atomicWriteFile,
   atomicWriteJson,
@@ -31,7 +43,7 @@ import {
 } from './paths.js';
 import { type Profile, ProfileSchema } from './profile.js';
 import { type ThemeManifest, ThemeManifestSchema } from './theme.js';
-import { CURRENT_SCHEMA_VERSION } from './version.js';
+import { CURRENT_SCHEMA_VERSION, SUPPORTED_MOLD_SCHEMA } from './version.js';
 import type { PackSource, ThemeSource } from './workbench.js';
 
 export class SpaceOperationError extends Error {
@@ -1005,6 +1017,35 @@ export async function ensureMinimalSpace(
   });
 }
 
+export const ProfileOnboardingPatchSchema = z.object({
+  completed: z.boolean().optional(),
+  cleanStartApplied: z.boolean().optional(),
+  completedSteps: z.array(z.string().max(64)).optional(),
+  dismissedAt: z.string().nullable().optional()
+});
+
+export const ProfileAgentPreferencesPatchSchema = z.object({
+  defaultAdapter: z.string().min(1).max(64).nullable().optional(),
+  defaultModels: z
+    .record(z.string().min(1).max(64), z.string().max(160).nullable())
+    .optional(),
+  linkedAgents: z.array(z.string().min(1).max(64)).max(32).optional(),
+  updatedAt: z.string().optional()
+});
+
+export const ProfilePatchSchema = z.object({
+  nickname: z.string().min(1).max(40).optional(),
+  greeting: z.string().max(120).optional(),
+  todayInsight: z.string().max(200).optional(),
+  bio: z.string().max(300).optional(),
+  lifeTags: z.array(z.string().min(1).max(24)).max(12).optional(),
+  crossPackConstraints: z.record(z.string(), z.unknown()).optional(),
+  onboarding: ProfileOnboardingPatchSchema.optional(),
+  agentPreferences: ProfileAgentPreferencesPatchSchema.optional()
+});
+
+export type ProfilePatch = z.infer<typeof ProfilePatchSchema>;
+
 export const LayoutUpdateInputSchema = z.object({
   activeTheme: safeIdSchema.optional(),
   colorMode: ColorModeSchema.optional(),
@@ -1033,24 +1074,7 @@ export const LayoutUpdateInputSchema = z.object({
     })
     .optional(),
   packOverrides: z.record(safeIdSchema, PackOverrideSchema).optional(),
-  profilePatch: z
-    .object({
-      nickname: z.string().min(1).max(40).optional(),
-      greeting: z.string().max(120).optional(),
-      todayInsight: z.string().max(200).optional(),
-      bio: z.string().max(300).optional(),
-      lifeTags: z.array(z.string().min(1).max(24)).max(12).optional(),
-      crossPackConstraints: z.record(z.string(), z.unknown()).optional(),
-      onboarding: z
-        .object({
-          completed: z.boolean().optional(),
-          cleanStartApplied: z.boolean().optional(),
-          completedSteps: z.array(z.string().max(64)).optional(),
-          dismissedAt: z.string().nullable().optional()
-        })
-        .optional()
-    })
-    .optional()
+  profilePatch: ProfilePatchSchema.optional()
 });
 
 export type LayoutUpdateInput = z.infer<typeof LayoutUpdateInputSchema>;
@@ -1330,6 +1354,42 @@ export async function applyLayoutUpdate(
         mergedOnboarding = nextOnb as Profile['onboarding'];
       }
 
+      let mergedAgentPreferences = existingProfile.agentPreferences;
+      if (update.profilePatch.agentPreferences) {
+        const patchPrefs = update.profilePatch.agentPreferences;
+        const basePrefs = mergedAgentPreferences ?? {
+          defaultModels: {},
+          linkedAgents: []
+        };
+        const nextModels: Record<string, string> = {
+          ...(basePrefs.defaultModels ?? {})
+        };
+        if (patchPrefs.defaultModels) {
+          for (const [agentKey, modelVal] of Object.entries(patchPrefs.defaultModels)) {
+            if (modelVal === null || modelVal.trim() === '') {
+              delete nextModels[agentKey];
+            } else {
+              nextModels[agentKey] = modelVal.trim();
+            }
+          }
+        }
+        const nextPrefs: Record<string, unknown> = {
+          ...basePrefs,
+          defaultModels: nextModels,
+          linkedAgents:
+            patchPrefs.linkedAgents !== undefined
+              ? deduplicateStrings(patchPrefs.linkedAgents)
+              : deduplicateStrings(basePrefs.linkedAgents ?? []),
+          updatedAt: patchPrefs.updatedAt ?? now
+        };
+        if (patchPrefs.defaultAdapter === null) {
+          delete nextPrefs.defaultAdapter;
+        } else if (patchPrefs.defaultAdapter !== undefined) {
+          nextPrefs.defaultAdapter = patchPrefs.defaultAdapter;
+        }
+        mergedAgentPreferences = nextPrefs as Profile['agentPreferences'];
+      }
+
       const profileCandidate = {
         ...existingProfile,
         ...(update.profilePatch.nickname !== undefined
@@ -1348,6 +1408,9 @@ export async function applyLayoutUpdate(
           ? { lifeTags: update.profilePatch.lifeTags }
           : {}),
         ...(mergedOnboarding !== undefined ? { onboarding: mergedOnboarding } : {}),
+        ...(mergedAgentPreferences !== undefined
+          ? { agentPreferences: mergedAgentPreferences }
+          : {}),
         crossPackConstraints: mergedConstraints,
         updatedAt: now
       };
@@ -1395,6 +1458,310 @@ export async function applyLayoutUpdate(
   });
 }
 
+export const CustomPackCardInputSchema = z.object({
+  id: safeIdSchema,
+  title: z.string().min(1).max(60),
+  subtitle: z.string().max(120).optional(),
+  eyebrow: z.string().max(32).optional(),
+  tone: CardToneSchema.optional(),
+  mold: MoldIdSchema,
+  dataFile: safeFileNameSchema.optional(),
+  defaultSize: CardSizeSchema.optional(),
+  homeFeatured: z.boolean().optional(),
+  description: z.string().max(200).optional(),
+  initialData: z.unknown().optional()
+});
+
+export const CustomPackInputSchema = z.object({
+  id: safeIdSchema,
+  name: z.string().min(1).max(50),
+  icon: z.string().min(1).max(16).default('✨'),
+  accentToken: AccentTokenSchema.optional(),
+  description: z.string().min(1).max(240),
+  aesthetic: PackAestheticSchema.optional(),
+  crossPackLinks: z.array(CrossPackLinkSchema).default([]),
+  cards: z.array(CustomPackCardInputSchema).min(1).max(12),
+  enableImmediately: z.boolean().default(true),
+  autoPlaceOnBento: z.boolean().default(true)
+});
+
+export type CustomPackCardInput = z.infer<typeof CustomPackCardInputSchema>;
+export type CustomPackInput = z.infer<typeof CustomPackInputSchema>;
+
+export function planCustomPackBentoPlacements(
+  existingBentoCards: readonly BentoCardPlacement[],
+  manifest: PackManifest,
+  options?: { fallbackFirstCard?: boolean }
+): { nextBentoCards: BentoCardPlacement[]; addedPlacements: BentoCardPlacement[] } {
+  const validCardIds = new Set(manifest.cards.map((c) => c.id));
+  const nextBentoCards = existingBentoCards
+    .filter((c) => c.packId !== manifest.id || validCardIds.has(c.cardId))
+    .map((c) => ({ ...c }));
+  const existingKeys = new Set(nextBentoCards.map((c) => `${c.packId}:${c.cardId}`));
+  let maxOrder = nextBentoCards.reduce((max, c) => (c.order > max ? c.order : max), -1);
+
+  const featuredCards = manifest.cards.filter((c) => c.homeFeatured);
+  const candidates =
+    featuredCards.length > 0
+      ? featuredCards
+      : options?.fallbackFirstCard
+        ? manifest.cards.slice(0, 1)
+        : [];
+
+  const addedPlacements: BentoCardPlacement[] = [];
+  for (const card of candidates) {
+    const key = `${manifest.id}:${card.id}`;
+    if (existingKeys.has(key)) continue;
+    existingKeys.add(key);
+    maxOrder += 1;
+    const placement: BentoCardPlacement = {
+      packId: manifest.id,
+      cardId: card.id,
+      size: card.defaultSize,
+      order: maxOrder,
+      hidden: false
+    };
+    nextBentoCards.push(placement);
+    addedPlacements.push(placement);
+  }
+
+  return { nextBentoCards, addedPlacements };
+}
+
+export interface CreateCustomPackInSpaceOptions {
+  beforeInitSpace?: () => Promise<void>;
+  seedMode?: PackSeedMode;
+}
+
+export interface CreateCustomPackInSpaceResult {
+  ok: true;
+  packId: string;
+  manifest: PackManifest;
+  manifestPath: string;
+  dataFiles: string[];
+  enabled: boolean;
+  autoPlaced: boolean;
+  placedBentoCards: BentoCardPlacement[];
+  layout?: Layout;
+}
+
+export async function createCustomPackInSpace(
+  repoRoot: string,
+  spaceDir: string,
+  rawInput: unknown,
+  options?: CreateCustomPackInSpaceOptions
+): Promise<CreateCustomPackInSpaceResult> {
+  const parsedInput = CustomPackInputSchema.safeParse(rawInput);
+  if (!parsedInput.success) {
+    throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
+      issues: parsedInput.error.issues,
+      correctionHint:
+        'Check custom pack id (safeId), name, icon, description, aesthetic, and cards[] (1-12 cards using one of the 8 trusted molds, .md only for markdown-note, and valid initialData).'
+    });
+  }
+  const input = parsedInput.data;
+
+  // Must NOT collide with core/official/installed pack IDs
+  const builtInPacks = await listAvailablePacks(repoRoot);
+  if (builtInPacks.some((p) => p.manifest.id === input.id)) {
+    throw new SpaceOperationError(
+      'PACK_ID_CONFLICT',
+      `Custom pack ID "${input.id}" collides with an existing core, official, or installed pack.`,
+      {
+        statusCode: 409,
+        correctionHint: `Choose a unique custom pack ID (e.g. "custom-${input.id}" or "hobby-...") that is not in: ${builtInPacks
+          .map((p) => p.manifest.id)
+          .join(', ')}`
+      }
+    );
+  }
+
+  const seenCardIds = new Set<string>();
+  const seenDataFiles = new Set<string>();
+  const explicitSizes = new Set<string>();
+  const explicitHomeFeatured = new Map<string, boolean>();
+  const rawNormalizedCards: PackCardDef[] = [];
+
+  for (const card of input.cards) {
+    if (seenCardIds.has(card.id)) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        `Duplicate card ID "${card.id}" in custom pack "${input.id}".`,
+        {
+          correctionHint: 'Each card inside a pack must have a unique safeId.'
+        }
+      );
+    }
+    seenCardIds.add(card.id);
+
+    const dataFile =
+      card.dataFile ??
+      (card.mold === 'markdown-note' ? `${card.id}.md` : `${card.id}.json`);
+
+    if (seenDataFiles.has(dataFile)) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        `Duplicate dataFile "${dataFile}" in custom pack "${input.id}".`,
+        {
+          correctionHint: 'Each card inside a pack must map to a unique dataFile.'
+        }
+      );
+    }
+    seenDataFiles.add(dataFile);
+
+    if (card.defaultSize !== undefined) {
+      explicitSizes.add(card.id);
+    }
+    if (card.homeFeatured !== undefined) {
+      explicitHomeFeatured.set(card.id, card.homeFeatured);
+    }
+
+    rawNormalizedCards.push({
+      id: card.id,
+      title: card.title,
+      ...(card.subtitle !== undefined ? { subtitle: card.subtitle } : {}),
+      ...(card.eyebrow !== undefined ? { eyebrow: card.eyebrow } : {}),
+      ...(card.tone !== undefined ? { tone: card.tone } : {}),
+      mold: card.mold,
+      dataFile,
+      defaultSize: card.defaultSize ?? '1x1',
+      homeFeatured: card.homeFeatured ?? false,
+      ...(card.description !== undefined ? { description: card.description } : {})
+    });
+  }
+
+  const resolvedAccent =
+    input.accentToken ?? inferCustomPackAccent(input.id, input.name, input.description);
+
+  const manifestCandidate = {
+    schemaVersion: SUPPORTED_MOLD_SCHEMA,
+    id: input.id,
+    name: input.name,
+    category: 'custom' as const,
+    icon: input.icon.trim() || '✨',
+    accentToken: resolvedAccent,
+    description: input.description,
+    ...(input.aesthetic ? { aesthetic: input.aesthetic } : {}),
+    crossPackLinks: input.crossPackLinks,
+    cards: rawNormalizedCards
+  };
+
+  const manifestCheck = PackManifestSchema.safeParse(manifestCandidate);
+  if (!manifestCheck.success) {
+    throw new SpaceOperationError('VALIDATION_ERROR', manifestCheck.error.message, {
+      issues: manifestCheck.error.issues,
+      correctionHint:
+        'Ensure pack manifest conforms to PackManifestSchema and .md dataFiles are only used for "markdown-note" cards.'
+    });
+  }
+
+  const normalizedManifest = normalizeCustomPackManifest(manifestCheck.data, {
+    explicitSizes,
+    explicitHomeFeatured,
+    explicitAccent: input.accentToken !== undefined,
+    autoPlaceOnBento: input.autoPlaceOnBento
+  });
+
+  // Validate every card's initialData BEFORE touching disk (zero-pollution guarantee)
+  const validatedPayloads: Array<{ card: PackCardDef; payload: AnyMoldPayload }> = [];
+  for (let i = 0; i < input.cards.length; i += 1) {
+    const rawCard = input.cards[i];
+    const cardDef = normalizedManifest.cards[i];
+    const payloadInput =
+      rawCard.initialData !== undefined
+        ? rawCard.initialData
+        : buildEmptyMoldPayload(cardDef, normalizedManifest.id);
+    const dataCheck = validateMoldPayload(cardDef.mold, payloadInput);
+    if (!dataCheck.success) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        `Card "${cardDef.id}" initialData failed "${cardDef.mold}" validation: ${dataCheck.error.message}`,
+        {
+          issues: dataCheck.error.issues,
+          correctionHint: `Fix initialData for card "${cardDef.id}" (mold "${cardDef.mold}"). Call workbench_list_catalog({ section: "molds" }) for schema & examplePayload.`
+        }
+      );
+    }
+    validatedPayloads.push({ card: cardDef, payload: dataCheck.data });
+  }
+
+  return await withSpaceLock(spaceDir, async () => {
+    if (options?.beforeInitSpace) {
+      await options.beforeInitSpace();
+    }
+    await ensureMinimalSpace(repoRoot, spaceDir, {
+      seedDefaults: true,
+      seedMode: options?.seedMode ?? (isCleanStartSpace(spaceDir) ? 'empty' : 'defaults')
+    });
+
+    const manifestPath = resolveSafeChild(
+      spaceDir,
+      'custom-packs',
+      `${normalizedManifest.id}.json`
+    );
+    await atomicWriteJson(manifestPath, normalizedManifest);
+
+    const writtenDataFiles: string[] = [];
+    for (const { card, payload } of validatedPayloads) {
+      const dataPath = resolveSafeChild(
+        spaceDir,
+        'data',
+        normalizedManifest.id,
+        card.dataFile
+      );
+      await writeCardDataFile(dataPath, card, payload);
+      writtenDataFiles.push(path.join('data', normalizedManifest.id, card.dataFile));
+    }
+
+    let layout: Layout | undefined;
+    let placedBentoCards: BentoCardPlacement[] = [];
+    const shouldEnable = input.enableImmediately !== false;
+    const shouldAutoPlace = shouldEnable && input.autoPlaceOnBento !== false;
+
+    if (shouldEnable) {
+      const layoutPath = resolveSafeChild(spaceDir, 'layout.json');
+      const existingRaw = await fs.readFile(layoutPath, 'utf-8');
+      const existingLayout = LayoutSchema.parse(JSON.parse(existingRaw));
+
+      if (shouldAutoPlace) {
+        const planned = planCustomPackBentoPlacements(
+          existingLayout.bentoCards,
+          normalizedManifest,
+          { fallbackFirstCard: true }
+        );
+        placedBentoCards = planned.addedPlacements;
+        const updated = await applyLayoutUpdate(repoRoot, spaceDir, {
+          enablePacks: [normalizedManifest.id],
+          bentoCards: planned.nextBentoCards
+        });
+        layout = updated.layout;
+      } else {
+        const validCardIds = new Set(normalizedManifest.cards.map((c) => c.id));
+        const prunedBentoCards = existingLayout.bentoCards.filter(
+          (c) => c.packId !== normalizedManifest.id || validCardIds.has(c.cardId)
+        );
+        const updated = await applyLayoutUpdate(repoRoot, spaceDir, {
+          enablePacks: [normalizedManifest.id],
+          bentoCards: prunedBentoCards
+        });
+        layout = updated.layout;
+      }
+    }
+
+    return {
+      ok: true,
+      packId: normalizedManifest.id,
+      manifest: normalizedManifest,
+      manifestPath: path.join('custom-packs', `${normalizedManifest.id}.json`),
+      dataFiles: writtenDataFiles,
+      enabled: shouldEnable,
+      autoPlaced: shouldAutoPlace && placedBentoCards.length > 0,
+      placedBentoCards,
+      ...(layout ? { layout } : {})
+    };
+  });
+}
+
 export interface CatalogResponse {
   molds?: readonly MoldCatalogEntry[];
   packs?: Array<{
@@ -1405,10 +1772,14 @@ export interface CatalogResponse {
     icon: string;
     accentToken: z.infer<typeof AccentTokenSchema>;
     description: string;
+    aesthetic?: PackAesthetic;
     crossPackLinks: PackManifest['crossPackLinks'];
     cards: Array<{
       id: string;
       title: string;
+      subtitle?: string;
+      eyebrow?: string;
+      tone?: CardTone;
       mold: PackCardDef['mold'];
       dataFile: string;
       defaultSize: CardSize;
@@ -1447,10 +1818,14 @@ export async function listCatalog(
       icon: p.manifest.icon,
       accentToken: p.manifest.accentToken,
       description: p.manifest.description,
+      ...(p.manifest.aesthetic ? { aesthetic: p.manifest.aesthetic } : {}),
       crossPackLinks: p.manifest.crossPackLinks,
       cards: p.manifest.cards.map((c) => ({
         id: c.id,
         title: c.title,
+        ...(c.subtitle ? { subtitle: c.subtitle } : {}),
+        ...(c.eyebrow ? { eyebrow: c.eyebrow } : {}),
+        ...(c.tone ? { tone: c.tone } : {}),
         mold: c.mold,
         dataFile: c.dataFile,
         defaultSize: c.defaultSize,

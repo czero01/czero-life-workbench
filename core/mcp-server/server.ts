@@ -1,10 +1,13 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { LocalDiscoveryOptions } from '../connectors/index.js';
+import { registerWorkbenchPrompts, WORKBENCH_PROMPT_NAMES } from './prompts.js';
 import { createMcpStoreContext, type McpStoreContext } from './store.js';
 import { registerWorkbenchTools, WORKBENCH_TOOL_NAMES } from './tools.js';
 
 export interface CreateWorkbenchMcpServerOptions {
   spaceDir?: string;
   repoRoot?: string;
+  discoveryOptions?: LocalDiscoveryOptions;
   name?: string;
   version?: string;
 }
@@ -22,7 +25,8 @@ export function createWorkbenchMcpServer(
 ): WorkbenchMcpServerInstance {
   const context = createMcpStoreContext({
     spaceDir: options.spaceDir,
-    repoRoot: options.repoRoot
+    repoRoot: options.repoRoot,
+    discoveryOptions: options.discoveryOptions
   });
 
   const server = new McpServer({
@@ -31,6 +35,7 @@ export function createWorkbenchMcpServer(
   });
 
   registerWorkbenchTools(server, context);
+  registerWorkbenchPrompts(server, context);
 
   const originalClose = server.close.bind(server);
   const cleanupContext = () => {
@@ -63,5 +68,10 @@ export function createWorkbenchMcpServer(
   };
 }
 
-export { registerWorkbenchTools, WORKBENCH_TOOL_NAMES };
+export {
+  registerWorkbenchTools,
+  WORKBENCH_TOOL_NAMES,
+  registerWorkbenchPrompts,
+  WORKBENCH_PROMPT_NAMES
+};
 export * from './store.js';

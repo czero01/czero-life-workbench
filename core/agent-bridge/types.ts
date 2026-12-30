@@ -12,6 +12,43 @@ export const CLI_ADAPTER_IDS = [
 export const CliAdapterIdSchema = z.enum(CLI_ADAPTER_IDS);
 export type CliAdapterId = z.infer<typeof CliAdapterIdSchema>;
 
+export const LOCAL_AGENT_IDS = [
+  'codex',
+  'antigravity',
+  'claude',
+  'opencode',
+  'gemini',
+  'cursor',
+  'workbuddy',
+  'claude-desktop',
+  'deepseek-harness',
+  'custom'
+] as const;
+
+export const LocalAgentIdSchema = z.enum(LOCAL_AGENT_IDS);
+export type LocalAgentId = z.infer<typeof LocalAgentIdSchema>;
+
+export type AgentKind = 'cli' | 'gui' | 'hybrid';
+
+export type AgentMcpLinkStatus =
+  | 'linked'
+  | 'needs-update'
+  | 'not-linked'
+  | 'manual-only';
+
+export type AgentDetectionSource =
+  | 'binary'
+  | 'app-bundle'
+  | 'config-dir'
+  | 'none';
+
+export interface RecommendedModelOption {
+  id: string;
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
 export const AttachedKbSnippetSchema = z.object({
   docId: z.string().min(1).max(160),
   title: z.string().min(1).max(240),
@@ -97,6 +134,29 @@ export type AgentStreamEvent =
       timestamp: string;
     };
 
+export interface DetectedAgentInfo {
+  id: LocalAgentId;
+  name: string;
+  kind: AgentKind;
+  available: boolean;
+  canDirectChat: boolean;
+  cliAdapterId?: CliAdapterId;
+  canAutoLinkMcp: boolean;
+  mcpLinked: boolean;
+  mcpLinkStatus: AgentMcpLinkStatus;
+  mcpConfigPath: string | null;
+  mcpConfigFormat?: 'toml' | 'json';
+  resolvedPath: string | null;
+  detectionSource?: AgentDetectionSource;
+  version: string | null;
+  recommendedModels: RecommendedModelOption[];
+  defaultModelHint: string | null;
+  supportsFreeformModel: boolean;
+  installHint: string;
+  mcpSetupCommand?: string;
+  supportsSessionResume?: boolean;
+}
+
 export interface DetectedCliInfo {
   id: CliAdapterId;
   name: string;
@@ -108,6 +168,14 @@ export interface DetectedCliInfo {
   supportsSessionResume: boolean;
   installHint: string;
   mcpSetupCommand?: string;
+  kind?: AgentKind;
+  canDirectChat?: boolean;
+  canAutoLinkMcp?: boolean;
+  mcpLinked?: boolean;
+  mcpLinkStatus?: AgentMcpLinkStatus;
+  mcpConfigPath?: string | null;
+  recommendedModels?: RecommendedModelOption[];
+  defaultModelHint?: string | null;
 }
 
 export interface CliFallbackAdvice {
@@ -125,6 +193,22 @@ export interface CliDetectionReport {
   recommendedAdapter: CliAdapterId | null;
   clis: DetectedCliInfo[];
   fallbackAdvice: CliFallbackAdvice;
+  agents?: DetectedAgentInfo[];
+  availableAgentCount?: number;
+  recommendedAgent?: LocalAgentId | null;
+}
+
+export interface LocalAgentsDetectionReport {
+  checkedAt: string;
+  platform: NodeJS.Platform;
+  availableCount: number;
+  directChatAvailableCount: number;
+  linkedCount: number;
+  recommendedAdapter: CliAdapterId | null;
+  recommendedAgent: LocalAgentId | null;
+  agents: DetectedAgentInfo[];
+  clis: DetectedCliInfo[];
+  fallbackAdvice: CliFallbackAdvice;
 }
 
 export interface DetectLocalClisOptions {
@@ -132,11 +216,75 @@ export interface DetectLocalClisOptions {
   platform?: NodeJS.Platform;
   homeDir?: string;
   extraSearchDirs?: string[];
+  appSearchDirs?: string[];
+  includeSystemDirs?: boolean;
   probeVersion?: boolean;
   versionTimeoutMs?: number;
   customCommandTemplate?: string;
   repoRoot?: string;
   spaceDir?: string;
+}
+
+export type DetectLocalAgentsOptions = DetectLocalClisOptions;
+
+export interface AgentMcpInspectOptions {
+  agentId: LocalAgentId;
+  repoRoot?: string;
+  spaceDir?: string;
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  configPathOverride?: string;
+}
+
+export interface AgentMcpStatus {
+  agentId: LocalAgentId;
+  canAutoLink: boolean;
+  linked: boolean;
+  status: AgentMcpLinkStatus;
+  configPath: string | null;
+  matchedConfigPath: string | null;
+  format: 'toml' | 'json';
+  configExists: boolean;
+  configuredEntrypoint: string | null;
+  configuredSpaceDir: string | null;
+  matchesCurrentWorkspace: boolean;
+  error?: string;
+}
+
+export interface LinkAgentMcpOptions {
+  agentId: LocalAgentId;
+  repoRoot?: string;
+  spaceDir?: string;
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  configPathOverride?: string;
+  force?: boolean;
+  dryRun?: boolean;
+}
+
+export interface LinkAgentMcpResult {
+  ok: boolean;
+  agentId: LocalAgentId;
+  mode: 'auto' | 'manual';
+  linked: boolean;
+  alreadyLinked: boolean;
+  changed: boolean;
+  configPath: string | null;
+  backupPath: string | null;
+  format: 'toml' | 'json';
+  configSnippet: string;
+  fallbackCommand?: string;
+  instructions: string[];
+  message: string;
+  entrypoint: string;
+  spaceDir: string;
+  entrypointExists: boolean;
+  error?: {
+    code: string;
+    message: string;
+  };
 }
 
 export const ChatToolTraceSchema = z.object({
@@ -192,6 +340,8 @@ export interface RunCliChatTurnOptions {
   sessionId?: string;
   externalSessionId?: string;
   model?: string;
+  defaultModel?: string;
+  useSavedDefaultModel?: boolean;
   binaryPath?: string;
   customCommandTemplate?: string;
   customEnv?: Record<string, string>;
@@ -219,6 +369,7 @@ export interface RunCliChatTurnResult {
   sessionId: string;
   externalSessionId?: string;
   adapterId: CliAdapterId;
+  model?: string;
   fullText: string;
   citations: CitationRef[];
   toolCalls: RunCliChatTurnToolCall[];

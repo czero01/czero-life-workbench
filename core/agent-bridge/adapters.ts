@@ -16,6 +16,7 @@ export interface AdapterBuildContext {
   mcpConfigPath?: string;
   externalSessionId?: string;
   model?: string;
+  defaultModel?: string;
   customCommandTemplate?: string;
   customEnv?: Record<string, string>;
   baseEnv: NodeJS.ProcessEnv;
@@ -91,8 +92,21 @@ export const CZERO_WORKBENCH_MCP_TOOLS = [
   'kb_search',
   'kb_get_doc',
   'connector_status',
-  'connector_sync'
+  'connector_sync',
+  'connector_discover',
+  'connector_configure'
 ] as const;
+
+export function resolveEffectiveModel(
+  explicitModel?: string,
+  fallbackModel?: string
+): string | undefined {
+  const explicit = explicitModel?.trim();
+  if (explicit) return explicit;
+  const fallback = fallbackModel?.trim();
+  if (fallback) return fallback;
+  return undefined;
+}
 
 export function buildOpenCodeMcpOverlay(
   repoRoot: string,
@@ -270,6 +284,7 @@ function buildCleanEnv(
 export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation {
   const resolvedSpace = path.resolve(ctx.spaceDir);
   const resolvedRoot = path.resolve(ctx.repoRoot);
+  const effectiveModel = resolveEffectiveModel(ctx.model, ctx.defaultModel);
   const commonEnv = buildCleanEnv(ctx.baseEnv, {
     CZERO_SPACE_DIR: resolvedSpace,
     CZERO_ROOT: resolvedRoot,
@@ -280,7 +295,7 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
   switch (ctx.adapterId) {
     case 'codex': {
       // Verified against `codex exec --help`, `codex exec resume --help`, and live `codex-cli 0.154.0`.
-      // `-c` accepts dotted TOML overrides so MCP auto-wires and pre-approves all 9 czero_workbench
+      // `-c` accepts dotted TOML overrides so MCP auto-wires and pre-approves all czero_workbench
       // tools non-interactively without editing ~/.codex/config.toml.
       const mcpConfigOverrides = [
         '-c',
@@ -303,8 +318,8 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
           '--skip-git-repo-check',
           ...mcpConfigOverrides
         ];
-        if (ctx.model) {
-          args.push('-m', ctx.model);
+        if (effectiveModel) {
+          args.push('-m', effectiveModel);
         }
         args.push(ctx.externalSessionId, '-');
         return {
@@ -323,8 +338,8 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
         resolvedRoot,
         ...mcpConfigOverrides
       ];
-      if (ctx.model) {
-        args.push('-m', ctx.model);
+      if (effectiveModel) {
+        args.push('-m', effectiveModel);
       }
       args.push('-');
       return {
@@ -343,8 +358,8 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
       if (ctx.externalSessionId) {
         args.push('--resume', ctx.externalSessionId);
       }
-      if (ctx.model) {
-        args.push('--model', ctx.model);
+      if (effectiveModel) {
+        args.push('--model', effectiveModel);
       }
       args.push(ctx.effectivePrompt);
       return {
@@ -361,8 +376,8 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
       if (ctx.externalSessionId) {
         args.push('--session', ctx.externalSessionId);
       }
-      if (ctx.model) {
-        args.push('--model', ctx.model);
+      if (effectiveModel) {
+        args.push('--model', effectiveModel);
       }
       args.push(ctx.effectivePrompt);
       return {
@@ -379,8 +394,8 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
 
     case 'gemini': {
       const args = ['-p', ctx.effectivePrompt, '--output-format', 'stream-json'];
-      if (ctx.model) {
-        args.push('-m', ctx.model);
+      if (effectiveModel) {
+        args.push('-m', effectiveModel);
       }
       return {
         command: ctx.binaryPath,
@@ -400,7 +415,8 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
         prompt: ctx.effectivePrompt,
         mcpConfigPath: ctx.mcpConfigPath ?? '',
         spaceDir: resolvedSpace,
-        repoRoot: resolvedRoot
+        repoRoot: resolvedRoot,
+        model: effectiveModel ?? ''
       });
       const [command, ...args] = tokens;
       return {

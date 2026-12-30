@@ -7,6 +7,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createConnectorManager } from '../core/connectors/index.js';
 import {
+  WORKBENCH_PROMPT_NAMES,
   WORKBENCH_TOOL_NAMES,
   createWorkbenchMcpServer
 } from '../core/mcp-server/index.js';
@@ -316,8 +317,12 @@ async function createFixtureRepo(): Promise<string> {
   return repoRoot;
 }
 
-async function createConnectedClient(repoRoot: string, spaceDir: string) {
-  const { server } = createWorkbenchMcpServer({ repoRoot, spaceDir });
+async function createConnectedClient(
+  repoRoot: string,
+  spaceDir: string,
+  discoveryOptions?: { homeDir?: string; platform?: NodeJS.Platform }
+) {
+  const { server } = createWorkbenchMcpServer({ repoRoot, spaceDir, discoveryOptions });
   const client = new Client({ name: 'test-client', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -336,15 +341,19 @@ function parseToolJson(result: Awaited<ReturnType<Client['callTool']>>) {
   return JSON.parse(text) as Record<string, unknown>;
 }
 
-describe('core/mcp-server 9-tool protocol & zero-pollution guarantees', () => {
-  it('exposes ONLY the exact 9 tools and reads uninitialized space without mutation', async () => {
+describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantees', () => {
+  it('exposes the exact 11 tools and 4 prompts and reads uninitialized space without mutation', async () => {
     const repoRoot = await createFixtureRepo();
     const spaceDir = await makeTempDir('czero-mcp-space-');
-    const conn = await createConnectedClient(repoRoot, spaceDir);
+    const fakeHome = await makeTempDir('czero-mcp-home-');
+    const conn = await createConnectedClient(repoRoot, spaceDir, {
+      homeDir: fakeHome,
+      platform: 'darwin'
+    });
 
     try {
       const listed = await conn.client.listTools();
-      expect(WORKBENCH_TOOL_NAMES).toHaveLength(9);
+      expect(WORKBENCH_TOOL_NAMES).toHaveLength(11);
       expect(listed.tools.map((t) => t.name)).toEqual([...WORKBENCH_TOOL_NAMES]);
 
       const readOnlySet = new Set([
@@ -352,7 +361,8 @@ describe('core/mcp-server 9-tool protocol & zero-pollution guarantees', () => {
         'workbench_list_catalog',
         'kb_search',
         'kb_get_doc',
-        'connector_status'
+        'connector_status',
+        'connector_discover'
       ]);
       for (const tool of listed.tools) {
         expect(tool.annotations).toEqual({
@@ -362,6 +372,10 @@ describe('core/mcp-server 9-tool protocol & zero-pollution guarantees', () => {
         });
       }
 
+      const listedPrompts = await conn.client.listPrompts();
+      expect(WORKBENCH_PROMPT_NAMES).toHaveLength(4);
+      expect(listedPrompts.prompts.map((p) => p.name)).toEqual([...WORKBENCH_PROMPT_NAMES]);
+
       const catalogRes = await conn.client.callTool({
         name: 'workbench_list_catalog',
         arguments: { section: 'all' }
@@ -369,11 +383,39 @@ describe('core/mcp-server 9-tool protocol & zero-pollution guarantees', () => {
       expect(catalogRes.isError).toBeFalsy();
       const catalog = parseToolJson(catalogRes);
       expect(catalog.molds as unknown[]).toHaveLength(8);
+      expect(catalog.moduleDesignSpec).toBeDefined();
       expect((catalog.packs as Array<{ id: string }>).map((p) => p.id)).toContain('core-focus');
       expect((catalog.themes as Array<{ id: string }>).map((t) => t.id)).toEqual(
         expect.arrayContaining(['czero-editorial', 'cozy-journal'])
       );
       expect(Array.isArray(catalog.connectors)).toBe(true);
+
+      const designSpecRes = await conn.client.callTool({
+        name: 'workbench_list_catalog',
+        arguments: { section: 'design-spec' }
+      });
+      expect(designSpecRes.isError).toBeFalsy();
+      const designSpecPayload = parseToolJson(designSpecRes);
+      expect((designSpecPayload.moduleDesignSpec as { version: string }).version).toBe('2.0.0');
+
+      const discoverRes = await conn.client.callTool({
+        name: 'connector_discover',
+        arguments: {}
+      });
+      expect(discoverRes.isError).toBeFalsy();
+      const discovered = parseToolJson(discoverRes);
+      expect(discovered.ok).toBe(true);
+      expect(Array.isArray(discovered.externalFeedPresets)).toBe(true);
+
+      const promptRes = await conn.client.getPrompt({
+        name: 'full-zero-barrier-setup',
+        arguments: { userNickname: '林晨', hobbyRequest: '手冲咖啡' }
+      });
+      expect(promptRes.messages.length).toBeGreaterThanOrEqual(1);
+      const firstText = (promptRes.messages[0].content as { text: string }).text;
+      expect(firstText).toContain('林晨');
+      expect(firstText).toContain('connector_discover');
+      expect(firstText).toContain('workbench_create_custom_pack');
 
       const ctxRes = await conn.client.callTool({
         name: 'workbench_get_context',
@@ -791,7 +833,246 @@ describe('core/mcp-server 9-tool protocol & zero-pollution guarantees', () => {
     }
   });
 
-  it('communicates cleanly over real StdioClientTransport across all 9 tools (including kb_search, kb_get_doc, connector_status masking, connector_sync)', async () => {
+  it('supports connector_discover, non-secret connector_configure with strict secret rejection, aesthetic custom pack auto-Bento, and hydrated MCP prompts', async () => {
+    const realRepoRoot = resolveRepoRoot();
+    const spaceDir = await makeTempDir('czero-mcp-onboard-');
+    const fakeHome = await makeTempDir('czero-mcp-fakehome-');
+
+    // Create isolated Obsidian vault & Codex logs inside fakeHome
+    const vaultDir = path.join(fakeHome, 'Documents', 'MyObsidian');
+    await fs.mkdir(path.join(vaultDir, '.obsidian'), { recursive: true });
+    await fs.writeFile(
+      path.join(vaultDir, 'mcp-guide.md'),
+      '# MCP 零门槛指南\n\n通过对话式接入本地知识库。\n',
+      'utf-8'
+    );
+    const codexDir = path.join(fakeHome, '.codex', 'sessions');
+    await fs.mkdir(codexDir, { recursive: true });
+    await fs.writeFile(
+      path.join(codexDir, 'rollout-1.jsonl'),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'user_message', message: '帮我规划一个胶片摄影暗房模块' }
+      }) + '\n',
+      'utf-8'
+    );
+
+    const conn = await createConnectedClient(realRepoRoot, spaceDir, {
+      homeDir: fakeHome,
+      platform: 'darwin'
+    });
+
+    try {
+      // 1. Strict secret rejection on connector_configure with ZERO disk pollution!
+      const topSecretsRes = await conn.client.callTool({
+        name: 'connector_configure',
+        arguments: {
+          connectorId: 'email-imap',
+          settings: { email: 'user@163.com' },
+          secrets: { authCode: 'SUPER-SECRET-1234' }
+        }
+      });
+      expect(topSecretsRes.isError).toBe(true);
+      expect(parseToolJson(topSecretsRes).code).toBe('SECRET_FIELD_FORBIDDEN');
+
+      const inlineSecretKeyRes = await conn.client.callTool({
+        name: 'connector_configure',
+        arguments: {
+          connectorId: 'email-imap',
+          settings: { email: 'user@163.com', authCode: 'INLINE-AUTH-CODE' }
+        }
+      });
+      expect(inlineSecretKeyRes.isError).toBe(true);
+      expect(parseToolJson(inlineSecretKeyRes).code).toBe('SECRET_FIELD_FORBIDDEN');
+
+      const inlineSecretValRes = await conn.client.callTool({
+        name: 'connector_configure',
+        arguments: {
+          connectorId: 'local-docs',
+          settings: { directories: ['sk-proj-secretvalue1234567890abcdef'] }
+        }
+      });
+      expect(inlineSecretValRes.isError).toBe(true);
+      expect(parseToolJson(inlineSecretValRes).code).toBe('SECRET_FIELD_FORBIDDEN');
+
+      const protectedDirRes = await conn.client.callTool({
+        name: 'connector_configure',
+        arguments: {
+          connectorId: 'local-docs',
+          settings: { directories: [path.join(spaceDir, '.secrets')] }
+        }
+      });
+      expect(protectedDirRes.isError).toBe(true);
+      expect(parseToolJson(protectedDirRes).code).toBe('SECURITY_ERROR');
+
+      // Zero-pollution check after all rejected calls
+      expect(await fs.readdir(spaceDir)).toEqual([]);
+
+      // 2. connector_discover surfaces our fakeHome Obsidian vault + Codex logs + external presets
+      const discoverRes = await conn.client.callTool({
+        name: 'connector_discover',
+        arguments: { includeExternalPresets: true }
+      });
+      expect(discoverRes.isError).toBeFalsy();
+      const discoverData = parseToolJson(discoverRes);
+      const vaults = discoverData.obsidianVaults as Array<{ name: string; path: string }>;
+      expect(vaults.some((v) => v.name === 'MyObsidian')).toBe(true);
+      const agentLogs = discoverData.agentLogSources as Array<{ agentId: string; path: string }>;
+      expect(agentLogs.some((a) => a.agentId === 'codex')).toBe(true);
+
+      // 3. Configure local-docs, agent-logs, and industry-radar safely via connector_configure
+      const cfgDocsRes = await conn.client.callTool({
+        name: 'connector_configure',
+        arguments: {
+          connectorId: 'local-docs',
+          enabled: true,
+          intervalMinutes: 30,
+          settings: { directories: [vaultDir] },
+          testAfterSave: true
+        }
+      });
+      expect(cfgDocsRes.isError).toBeFalsy();
+      const cfgDocs = parseToolJson(cfgDocsRes);
+      expect(cfgDocs.ok).toBe(true);
+      expect((cfgDocs.testResult as { ok: boolean }).ok).toBe(true);
+
+      const cfgLogsRes = await conn.client.callTool({
+        name: 'connector_configure',
+        arguments: {
+          connectorId: 'agent-logs',
+          enabled: true,
+          settings: { directories: [codexDir], lookbackDays: 0, redactSecrets: true },
+          testAfterSave: true
+        }
+      });
+      expect(cfgLogsRes.isError).toBeFalsy();
+      expect((parseToolJson(cfgLogsRes).testResult as { ok: boolean }).ok).toBe(true);
+
+      const cfgRadarRes = await conn.client.callTool({
+        name: 'connector_configure',
+        arguments: {
+          connectorId: 'industry-radar',
+          enabled: true,
+          settings: {
+            keywords: ['AI Agent', 'MCP'],
+            rssUrls: ['https://www.ruanyifeng.com/blog/atom.xml'],
+            matchMode: 'all'
+          }
+        }
+      });
+      expect(cfgRadarRes.isError).toBeFalsy();
+
+      // 4. Sync both local-docs and agent-logs & verify searchable via kb_search
+      const syncDocs = await conn.client.callTool({
+        name: 'connector_sync',
+        arguments: { connectorId: 'local-docs', mode: 'incremental' }
+      });
+      expect(syncDocs.isError).toBeFalsy();
+      expect((parseToolJson(syncDocs).stats as { added: number }).added).toBe(1);
+
+      const syncLogs = await conn.client.callTool({
+        name: 'connector_sync',
+        arguments: { connectorId: 'agent-logs', mode: 'incremental' }
+      });
+      expect(syncLogs.isError).toBeFalsy();
+      expect((parseToolJson(syncLogs).stats as { added: number }).added).toBe(1);
+
+      const kbRes = await conn.client.callTool({
+        name: 'kb_search',
+        arguments: { query: '胶片摄影 暗房', connectorIds: ['agent-logs'] }
+      });
+      expect(kbRes.isError).toBeFalsy();
+      expect((parseToolJson(kbRes).hits as unknown[]).length).toBeGreaterThanOrEqual(1);
+
+      // 5. workbench_create_custom_pack with aesthetic metadata & automatic balanced Bento placement
+      const customPackRes = await conn.client.callTool({
+        name: 'workbench_create_custom_pack',
+        arguments: {
+          id: 'hobby-film-darkroom',
+          name: '胶片暗房',
+          icon: '🎞️',
+          description: '记录胶卷库存、显影配方与冲扫笔记',
+          aesthetic: {
+            style: 'atelier',
+            badgeLabel: '胶片工坊',
+            headerSubtitle: '从装卷到暗房显影的慢摄影记录',
+            layoutPreset: 'hero-first'
+          },
+          crossPackLinks: [{ targetPackId: 'pack-finance', relation: '胶卷与冲洗预算联动' }],
+          cards: [
+            {
+              id: 'film-stock',
+              title: '胶卷冷柜',
+              eyebrow: '存片柜',
+              tone: 'accent',
+              mold: 'gallery-shelf',
+              initialData: {
+                columns: 2,
+                items: [{ id: 'portra-400', title: 'Kodak Portra 400', status: '库存 3 卷' }]
+              }
+            },
+            {
+              id: 'shoot-streak',
+              title: '出片节奏',
+              eyebrow: '按快门',
+              mold: 'heatmap-streak',
+              initialData: {
+                unitLabel: '张',
+                currentStreak: 3,
+                entries: [{ date: '2026-03-12', count: 12, level: 3 }]
+              }
+            },
+            {
+              id: 'darkroom-notes',
+              title: '冲洗笔记',
+              mold: 'markdown-note',
+              initialData: { content: 'D-76 1+1 20℃ 显影 9 分钟。', tags: ['黑白'] }
+            }
+          ],
+          enableImmediately: true,
+          autoPlaceOnBento: true
+        }
+      });
+      expect(customPackRes.isError).toBeFalsy();
+      const customPack = parseToolJson(customPackRes);
+      expect(customPack.autoPlaced).toBe(true);
+      const placed = customPack.placedBentoCards as Array<{
+        packId: string;
+        cardId: string;
+        size: string;
+      }>;
+      expect(placed.length).toBe(2);
+      expect(placed[0]).toMatchObject({ packId: 'hobby-film-darkroom', cardId: 'film-stock', size: '2x1' });
+      expect(placed[1]).toMatchObject({ packId: 'hobby-film-darkroom', cardId: 'shoot-streak', size: '1x1' });
+      const manifest = customPack.manifest as {
+        aesthetic: { style: string; badgeLabel: string };
+        cards: Array<{ eyebrow?: string }>;
+      };
+      expect(manifest.aesthetic.style).toBe('atelier');
+      expect(manifest.aesthetic.badgeLabel).toBe('胶片工坊');
+      expect(manifest.cards[0].eyebrow).toBe('存片柜');
+
+      // 6. Hydrated MCP prompts reflect discovered vault & new custom context
+      const kbPrompt = await conn.client.getPrompt({
+        name: 'knowledge-onboarding',
+        arguments: { targetAgentName: 'Antigravity', focusSources: 'obsidian,agent-logs' }
+      });
+      const kbPromptText = (kbPrompt.messages[0].content as { text: string }).text;
+      expect(kbPromptText).toContain('MyObsidian');
+      expect(kbPromptText).toContain('Antigravity');
+      expect(kbPromptText).toContain('obsidian、agent-logs');
+
+      const singlePrompt = await conn.client.getPrompt({
+        name: 'craft-single-module',
+        arguments: { hobbyRequest: '黑胶唱片收藏' }
+      });
+      expect((singlePrompt.messages[0].content as { text: string }).text).toContain('黑胶唱片收藏');
+    } finally {
+      await conn.close();
+    }
+  });
+
+  it('communicates cleanly over real StdioClientTransport across all 11 tools and 4 native prompts', async () => {
     const realRepoRoot = resolveRepoRoot();
     const spaceDir = await makeTempDir('czero-mcp-stdio-');
     const docsDir = await makeTempDir('czero-mcp-docs-');
@@ -828,6 +1109,8 @@ describe('core/mcp-server 9-tool protocol & zero-pollution guarantees', () => {
       await client.connect(transport);
       const tools = await client.listTools();
       expect(tools.tools.map((t) => t.name)).toEqual([...WORKBENCH_TOOL_NAMES]);
+      const prompts = await client.listPrompts();
+      expect(prompts.prompts.map((p) => p.name)).toEqual([...WORKBENCH_PROMPT_NAMES]);
 
       // 1. workbench_list_catalog({ section: 'connectors' })
       const connCatalogRes = await client.callTool({
@@ -838,7 +1121,7 @@ describe('core/mcp-server 9-tool protocol & zero-pollution guarantees', () => {
       const connCatalog = parseToolJson(connCatalogRes);
       const connectorIds = (connCatalog.connectors as Array<{ id: string }>).map((c) => c.id);
       expect(connectorIds).toEqual(
-        expect.arrayContaining(['email-imap', 'local-docs', 'industry-radar', 'chat-stream'])
+        expect.arrayContaining(['email-imap', 'local-docs', 'agent-logs', 'industry-radar', 'chat-stream'])
       );
       expect(JSON.stringify(connCatalog)).not.toContain('SUPER-SECRET-IMAP-AUTH-CODE-9876');
 

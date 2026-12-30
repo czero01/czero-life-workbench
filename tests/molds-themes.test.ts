@@ -856,4 +856,81 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
       size: '2x1'
     });
   });
+
+  it('applies unified studio aesthetic grammar to custom packs in BentoGrid without regressing official packs', () => {
+    const customManifest = PackManifestSchema.parse({
+      id: 'hobby-espresso',
+      name: '手冲实验室',
+      category: 'custom',
+      icon: '☕',
+      accentToken: 'amber',
+      description: '日常冲煮与豆单',
+      aesthetic: {
+        style: 'atelier',
+        badgeLabel: '咖啡志',
+        layoutPreset: 'balanced'
+      },
+      cards: [
+        {
+          id: 'beans',
+          title: '当季豆单',
+          subtitle: '浅烘单品为主',
+          eyebrow: '风味档案',
+          tone: 'accent',
+          mold: 'gallery-shelf',
+          dataFile: 'beans.json',
+          defaultSize: '2x1',
+          homeFeatured: true
+        }
+      ]
+    });
+
+    const customPack: ResolvedPack = {
+      manifest: customManifest,
+      source: 'custom',
+      cards: [
+        {
+          id: 'beans',
+          title: '当季豆单',
+          subtitle: '浅烘单品为主',
+          mold: 'gallery-shelf',
+          dataFile: 'beans.json',
+          defaultSize: '2x1',
+          homeFeatured: true,
+          data: { columns: 2, items: [] }
+        }
+      ]
+    };
+
+    const layout = LayoutSchema.parse({
+      activeTheme: 'czero-editorial',
+      colorMode: 'light',
+      enabledPacks: ['hobby-espresso'],
+      bentoCards: [
+        { packId: 'hobby-espresso', cardId: 'beans', size: '2x1', order: 0, hidden: false }
+      ]
+    });
+
+    const { container } = render(
+      React.createElement(BentoGrid, {
+        layout,
+        packs: [customPack],
+        synergyHints: [],
+        onSelectPack: vi.fn(),
+        onToggleItem: vi.fn()
+      })
+    );
+
+    const cardEl = container.querySelector('.bento-card.is-custom-module');
+    expect(cardEl).toBeTruthy();
+    expect(cardEl?.getAttribute('data-pack-category')).toBe('custom');
+    expect(cardEl?.getAttribute('data-aesthetic-style')).toBe('atelier');
+    expect(cardEl?.getAttribute('data-card-tone')).toBe('accent');
+    expect(cardEl?.querySelector('.bento-card-accent-bar.is-custom-bar')).toBeTruthy();
+    expect(cardEl?.querySelector('.pack-icon.is-custom-emblem')?.textContent).toBe('☕');
+    expect(cardEl?.querySelector('.bento-card-eyebrow')?.textContent).toBe('风味档案');
+    expect(cardEl?.querySelector('.bento-card-custom-badge')?.textContent).toBe('咖啡志');
+    expect(cardEl?.querySelector('.bento-card-mold-pill')?.textContent).toBe('橱窗');
+    expect(cardEl?.querySelector('.cz-mold-empty.is-custom-empty')).toBeTruthy();
+  });
 });

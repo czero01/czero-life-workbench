@@ -456,6 +456,18 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
             >
               ③ 订阅行业 RSS 雷达
             </button>
+            {connectors.some((c) => c.id === 'agent-logs') && (
+              <button
+                type="button"
+                className="cz-zero-step-btn"
+                onClick={() => {
+                  const agentLogs = connectors.find((c) => c.id === 'agent-logs');
+                  if (agentLogs) openConnectorEntry(agentLogs, null);
+                }}
+              >
+                ④ 同步本地 AI 对话记录
+              </button>
+            )}
           </div>
         </section>
       )}

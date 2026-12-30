@@ -2,21 +2,26 @@ import React, { useId, useState } from 'react';
 import { Plug, Plus, Settings2, Trash2, X } from 'lucide-react';
 import type { CardSize } from '../schema/layout.js';
 import type { MetricTrendPayload } from '../schema/molds.js';
-import { getMetricTrendProfile } from './domain-profiles.js';
+import { getMetricTrendProfile, getMoldSemanticMeta } from './domain-profiles.js';
 import {
+  buildMoldSurfaceAttributes,
   getTodayShortDate,
   handleEditorKeyDown,
+  resolveEffectivePackCategory,
   stopCardEvent,
   type MoldActionContext,
+  type MoldAestheticContext,
   type MoldMutationHandler
 } from './types.js';
 
 export interface MetricTrendMoldProps {
   packId?: string;
   cardId?: string;
+  cardTitle?: string;
   data: MetricTrendPayload;
   compact?: boolean;
   cardSize?: CardSize;
+  aestheticContext?: MoldAestheticContext;
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
 }
@@ -48,14 +53,23 @@ function buildSmoothPath(coords: Array<{ x: number; y: number }>): string {
 export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
   packId = '',
   cardId = '',
+  cardTitle,
   data,
   compact = false,
+  aestheticContext,
   onMutateCard,
   actionContext
 }) => {
   const areaGradId = useId();
   const canEdit = Boolean(onMutateCard && packId && cardId);
-  const profile = getMetricTrendProfile(packId, cardId, data.unit);
+  const effectiveCategory = resolveEffectivePackCategory(aestheticContext, packId);
+  const surfaceAttrs = buildMoldSurfaceAttributes(aestheticContext, packId);
+  const semanticMeta = getMoldSemanticMeta('metric-trend');
+  const profile = getMetricTrendProfile(packId, cardId, data.unit, {
+    packCategory: effectiveCategory,
+    packName: aestheticContext?.packName,
+    cardTitle
+  });
   const connectorShortcut = profile.connectorShortcut;
 
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -352,6 +366,7 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
         className="cz-mold cz-metric-mold"
         data-mold="metric-trend"
         data-chart-type={data.chartType}
+        {...surfaceAttrs}
       >
         <div className="cz-metric-header">
           <div className="cz-metric-kpi-block">
@@ -395,7 +410,16 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
         {renderSettingsForm()}
         {renderAddPointForm()}
 
-        <div className="cz-mold-empty" onClick={stopCardEvent}>
+        <div
+          className={`cz-mold-empty${effectiveCategory === 'custom' ? ' is-custom-empty' : ''}`}
+          onClick={stopCardEvent}
+        >
+          {effectiveCategory === 'custom' && (
+            <div className="cz-mold-empty-kicker">
+              <span className="cz-mold-empty-dot" aria-hidden="true" />
+              <span>{semanticMeta.emptyKicker}</span>
+            </div>
+          )}
           <p className="cz-mold-empty-text">{profile.emptyText}</p>
           <div className="cz-mold-empty-actions">
             {connectorShortcut && actionContext?.onNavigateTab && (
@@ -491,6 +515,7 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
       className="cz-mold cz-metric-mold"
       data-mold="metric-trend"
       data-chart-type={data.chartType}
+      {...surfaceAttrs}
     >
       <div className="cz-metric-header">
         <div className="cz-metric-kpi-block">

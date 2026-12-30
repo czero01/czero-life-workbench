@@ -3,22 +3,28 @@ import { CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CountdownAlertPayload } from '../schema/molds.js';
 import {
   getCountdownAlertProfile,
+  getMoldSemanticMeta,
   type CountdownRecurringPreset
 } from './domain-profiles.js';
 import {
   addDaysToIsoDate,
+  buildMoldSurfaceAttributes,
   generateSafeId,
   getTodayIsoDate,
   handleEditorKeyDown,
+  resolveEffectivePackCategory,
   stopCardEvent,
+  type MoldAestheticContext,
   type MoldMutationHandler
 } from './types.js';
 
 export interface CountdownAlertMoldProps {
   packId?: string;
   cardId?: string;
+  cardTitle?: string;
   data: CountdownAlertPayload;
   compact?: boolean;
+  aestheticContext?: MoldAestheticContext;
   onMutateCard?: MoldMutationHandler;
 }
 
@@ -78,12 +84,21 @@ const SEVERITY_TEXT: Record<SeverityLevel, string> = {
 export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
   packId = '',
   cardId = '',
+  cardTitle,
   data,
   compact = false,
+  aestheticContext,
   onMutateCard
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
-  const profile = getCountdownAlertProfile(packId, cardId);
+  const effectiveCategory = resolveEffectivePackCategory(aestheticContext, packId);
+  const surfaceAttrs = buildMoldSurfaceAttributes(aestheticContext, packId);
+  const semanticMeta = getMoldSemanticMeta('countdown-alert');
+  const profile = getCountdownAlertProfile(packId, cardId, {
+    packCategory: effectiveCategory,
+    packName: aestheticContext?.packName,
+    cardTitle
+  });
   const allEvents = data.events ?? [];
   const events = compact ? allEvents.slice(0, 3) : allEvents;
 
@@ -217,7 +232,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
   };
 
   return (
-    <div className="cz-mold cz-countdown-mold" data-mold="countdown-alert">
+    <div className="cz-mold cz-countdown-mold" data-mold="countdown-alert" {...surfaceAttrs}>
       {canEdit && (allEvents.length > 0 || draft) && (
         <div className="cz-mold-toolbar" onClick={stopCardEvent}>
           <button
@@ -398,7 +413,16 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
       )}
 
       {events.length === 0 ? (
-        <div className="cz-mold-empty" onClick={stopCardEvent}>
+        <div
+          className={`cz-mold-empty${effectiveCategory === 'custom' ? ' is-custom-empty' : ''}`}
+          onClick={stopCardEvent}
+        >
+          {effectiveCategory === 'custom' && (
+            <div className="cz-mold-empty-kicker">
+              <span className="cz-mold-empty-dot" aria-hidden="true" />
+              <span>{semanticMeta.emptyKicker}</span>
+            </div>
+          )}
           <p className="cz-mold-empty-text">{profile.emptyText}</p>
           {canEdit &&
             !draft &&

@@ -8,12 +8,15 @@ import {
   Trash2
 } from 'lucide-react';
 import type { MarkdownNotePayload } from '../schema/molds.js';
-import { getMarkdownNoteProfile } from './domain-profiles.js';
+import { getMarkdownNoteProfile, getMoldSemanticMeta } from './domain-profiles.js';
 import {
+  buildMoldSurfaceAttributes,
   handleEditorKeyDown,
   parseTagList,
+  resolveEffectivePackCategory,
   stopCardEvent,
   type MoldActionContext,
+  type MoldAestheticContext,
   type MoldMutationHandler
 } from './types.js';
 
@@ -23,6 +26,7 @@ export interface MarkdownNoteMoldProps {
   cardTitle?: string;
   data: MarkdownNotePayload;
   compact?: boolean;
+  aestheticContext?: MoldAestheticContext;
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
 }
@@ -153,12 +157,20 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
   cardTitle,
   data,
   compact = false,
+  aestheticContext,
   onMutateCard,
   actionContext
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
   const isJarvisBriefing = packId === 'core-jarvis' && cardId === 'daily-briefing';
-  const profile = getMarkdownNoteProfile(packId, cardId);
+  const effectiveCategory = resolveEffectivePackCategory(aestheticContext, packId);
+  const surfaceAttrs = buildMoldSurfaceAttributes(aestheticContext, packId);
+  const semanticMeta = getMoldSemanticMeta('markdown-note');
+  const profile = getMarkdownNoteProfile(packId, cardId, {
+    packCategory: effectiveCategory,
+    packName: aestheticContext?.packName,
+    cardTitle
+  });
 
   const rawContent = data.content ?? '';
   const trimmed = rawContent.trim();
@@ -318,7 +330,7 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
       canEdit);
 
   return (
-    <div className="cz-mold cz-markdown-mold" data-mold="markdown-note">
+    <div className="cz-mold cz-markdown-mold" data-mold="markdown-note" {...surfaceAttrs}>
       {showBriefingBar && !isEditing && (
         <div className="cz-md-briefing-bar" onClick={stopCardEvent} onPointerDown={stopCardEvent}>
           <span className="cz-md-status-chip cz-mono-num">
@@ -536,7 +548,16 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
           )}
 
           {isEmpty ? (
-            <div className="cz-mold-empty" onClick={stopCardEvent}>
+            <div
+              className={`cz-mold-empty${effectiveCategory === 'custom' ? ' is-custom-empty' : ''}`}
+              onClick={stopCardEvent}
+            >
+              {effectiveCategory === 'custom' && !isJarvisBriefing && (
+                <div className="cz-mold-empty-kicker">
+                  <span className="cz-mold-empty-dot" aria-hidden="true" />
+                  <span>{semanticMeta.emptyKicker}</span>
+                </div>
+              )}
               {isJarvisBriefing ? (
                 <>
                   <p className="cz-mold-empty-text">

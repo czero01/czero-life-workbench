@@ -1,7 +1,38 @@
-import type { RecipeStepsPayload } from '../schema/molds.js';
+import type { MoldId, RecipeStepsPayload } from '../schema/molds.js';
+import {
+  MOLD_AESTHETIC_DEFAULTS,
+  type MoldAestheticDefault,
+  type PackManifest
+} from '../schema/pack.js';
+
+export interface DomainProfileContext {
+  packCategory?: PackManifest['category'];
+  packName?: string;
+  cardTitle?: string;
+}
+
+export interface MoldSemanticMeta extends MoldAestheticDefault {
+  emptyKicker: string;
+}
+
+export function getMoldSemanticMeta(mold: MoldId): MoldSemanticMeta {
+  const base = MOLD_AESTHETIC_DEFAULTS[mold];
+  return {
+    ...base,
+    emptyKicker: `${base.eyebrow} · 空白画布`
+  };
+}
+
+function isCustomDomainContext(packId: string, context?: DomainProfileContext): boolean {
+  return (
+    context?.packCategory === 'custom' ||
+    packId.startsWith('custom-') ||
+    packId.startsWith('hobby-')
+  );
+}
 
 export interface RecipeStepsDomainProfile {
-  mode: 'culinary' | 'workout' | 'brew';
+  mode: 'culinary' | 'workout' | 'brew' | 'routine';
   prepTimeLabel: string;
   servingsLabel: string;
   servingsUnit: string;
@@ -134,9 +165,17 @@ const WORKOUT_SPLIT_STARTER: RecipeStepsPayload = {
 
 export function getRecipeStepsProfile(
   packId = '',
-  cardId = ''
+  cardId = '',
+  context?: DomainProfileContext
 ): RecipeStepsDomainProfile {
-  if (packId === 'pack-fitness' || cardId === 'split-plan') {
+  const semanticText = `${packId} ${cardId} ${context?.packName ?? ''} ${context?.cardTitle ?? ''}`;
+
+  if (
+    packId === 'pack-fitness' ||
+    cardId === 'split-plan' ||
+    (isCustomDomainContext(packId, context) &&
+      /训练|健身|分化|力量|拉伸|瑜伽|workout|train|gym|yoga/i.test(semanticText))
+  ) {
     return {
       mode: 'workout',
       prepTimeLabel: '预计时长',
@@ -174,7 +213,12 @@ export function getRecipeStepsProfile(
     };
   }
 
-  if (packId === 'hobby-pourover' || cardId === 'brew-guide') {
+  if (
+    packId === 'hobby-pourover' ||
+    cardId === 'brew-guide' ||
+    (isCustomDomainContext(packId, context) &&
+      /咖啡|手冲|茶艺|泡茶|萃取|brew|pourover|coffee|espresso|tea/i.test(semanticText))
+  ) {
     return {
       mode: 'brew',
       prepTimeLabel: '总萃取时长',
@@ -199,6 +243,43 @@ export function getRecipeStepsProfile(
       stepInstructionPlaceholder: '如：91℃ 绕圈注水至 150g，保持粉床平稳',
       tagsPlaceholder: '如 V60 浅烘',
       tipsPlaceholder: '可选，如 研磨度或水温微调建议',
+      showNutritionConstraints: false,
+      enableMissingToGrocery: false
+    };
+  }
+
+  const looksCulinary =
+    packId === 'pack-chef' ||
+    cardId === 'tonight-recipe' ||
+    /菜|食谱|料理|烹饪|烘焙|主菜|晚餐|早餐|厨房|甜品|recipe|cook|chef|meal|bake|food/i.test(
+      semanticText
+    );
+
+  if (isCustomDomainContext(packId, context) && !looksCulinary) {
+    return {
+      mode: 'routine',
+      prepTimeLabel: '预计耗时',
+      servingsLabel: '执行轮次',
+      servingsUnit: '次',
+      caloriesLabel: '',
+      showCalories: false,
+      ingredientsHeading: '准备与材料',
+      ingredientsToggleHint: '点按切换备齐状态',
+      addIngredientLabel: '添加准备项',
+      stepsHeading: '执行步骤',
+      addStepLabel: '添加步骤',
+      emptyText: '还没有编排流程步骤，添加第一项准备材料或第一步执行指引吧。',
+      emptyStepsText: '还没有流程步骤记录。',
+      ingredientNameLabel: '准备项名称',
+      ingredientNamePlaceholder: '如：核心工具 / 关键材料',
+      ingredientAmountLabel: '规格或数量',
+      ingredientAmountPlaceholder: '数量（默认 1 份）',
+      ingredientStockLabel: '已备齐',
+      defaultIngredientAmount: '1 份',
+      stepTitlePlaceholder: '阶段标题（可选，如 准备 / 执行 / 收尾）',
+      stepInstructionPlaceholder: '填写这一步的具体做法或节奏要点…',
+      tagsPlaceholder: '如 流程 常规',
+      tipsPlaceholder: '可选，如 注意事项或经验小贴士',
       showNutritionConstraints: false,
       enableMissingToGrocery: false
     };
@@ -297,7 +378,8 @@ export function getProgressRingProfile(
 
 export function getGalleryShelfProfile(
   packId = '',
-  cardId = ''
+  cardId = '',
+  context?: DomainProfileContext
 ): GalleryShelfDomainProfile {
   if (cardId === 'media-shelf' || packId === 'pack-learning') {
     return {
@@ -370,6 +452,24 @@ export function getGalleryShelfProfile(
       statusOptions: ['愿望单', '在玩', '常驻', '已通关', '搁置'],
       emptyText: '游戏收藏架还是空的，放进第一部在玩或愿望单作品吧。',
       addToolbarLabel: '添加游戏',
+      enableSplitToFocus: false
+    };
+  }
+
+  if (isCustomDomainContext(packId, context)) {
+    const label = context?.cardTitle?.trim() || context?.packName?.trim();
+    return {
+      titlePlaceholder: '条目名称、作品或收藏标的',
+      subtitleLabel: '副标题 / 来源 / 参数',
+      subtitlePlaceholder: '可选，如作者、型号、产地或风格',
+      tagsPlaceholder: '空格或逗号分隔，如 精选 常用 推荐',
+      defaultEmoji: '✦',
+      defaultStatus: '进行中',
+      statusOptions: ['计划中', '进行中', '已收藏', '已完成'],
+      emptyText: label
+        ? `「${label}」还是空白陈列架，添加第一条收藏或作品记录吧。`
+        : '陈列架还是空的，添加第一条你想珍藏的条目、作品或灵感吧。',
+      addToolbarLabel: '添加条目',
       enableSplitToFocus: false
     };
   }
@@ -459,7 +559,8 @@ const PLANT_CARE_PRESETS: readonly CountdownRecurringPreset[] = [
 
 export function getCountdownAlertProfile(
   packId = '',
-  cardId = ''
+  cardId = '',
+  context?: DomainProfileContext
 ): CountdownAlertDomainProfile {
   if (cardId === 'pet-countdowns' || packId === 'pack-pet') {
     return {
@@ -491,6 +592,18 @@ export function getCountdownAlertProfile(
     };
   }
 
+  if (isCustomDomainContext(packId, context)) {
+    const label = context?.cardTitle?.trim() || context?.packName?.trim();
+    return {
+      emptyText: label
+        ? `「${label}」还没有周期或倒计时节点，添加第一个重要时间锚点吧。`
+        : '还没有倒计时节点，添加第一个重要日程或周期提醒吧。',
+      labelPlaceholder: '如：器材保养 / 比赛日 / 周期复查',
+      categoryPlaceholder: '可选，如 节点 / 保养 / 计划',
+      notePlaceholder: '补充准备要点或注意事项（可选）'
+    };
+  }
+
   return {
     emptyText: '还没有倒计时提醒，记下重要日程、账单或周期养护节点吧。',
     labelPlaceholder: '如：信用卡还款 / 体检预约 / 出行出发',
@@ -506,7 +619,8 @@ export function getHeatmapCheckInStep(targetPerDay: number): number {
 
 export function getHeatmapStreakProfile(
   packId = '',
-  cardId = ''
+  cardId = '',
+  context?: DomainProfileContext
 ): HeatmapStreakDomainProfile {
   if (cardId === 'activity-heatmap' || packId === 'core-review') {
     return {
@@ -532,6 +646,18 @@ export function getHeatmapStreakProfile(
     };
   }
 
+  if (isCustomDomainContext(packId, context)) {
+    const label = context?.cardTitle?.trim() || context?.packName?.trim();
+    return {
+      emptyCompactText: label
+        ? `「${label}」等待第一次打卡，点一下开启连续节律。`
+        : '还没有打卡记录，点一下开启今天的第一笔节律。',
+      emptyFullText:
+        '还没有打卡记录。点击上方今日打卡开启连续足迹，后续点击任意日期格即可补录数值或写下备注。',
+      notePlaceholder: '备注（可选，如 今日状态、时长或收获）'
+    };
+  }
+
   return {
     emptyCompactText: '还没有打卡记录，点一下开始今天的第一笔。',
     emptyFullText: '还没有打卡记录。点击上方今日打卡开启连续记录，后续点击任意日期格即可补录或写备注。',
@@ -541,7 +667,8 @@ export function getHeatmapStreakProfile(
 
 export function getChecklistCardProfile(
   packId = '',
-  cardId = ''
+  cardId = '',
+  context?: DomainProfileContext
 ): ChecklistCardDomainProfile {
   if (cardId === 'cross-source-actions') {
     return {
@@ -592,6 +719,17 @@ export function getChecklistCardProfile(
     };
   }
 
+  if (isCustomDomainContext(packId, context)) {
+    const label = context?.cardTitle?.trim() || context?.packName?.trim();
+    return {
+      emptyText: label
+        ? `「${label}」还是空的，直接在下方写下第一项行动计划吧。`
+        : '清单还是空的，直接在下方写下第一项行动计划吧。',
+      quickAddPlaceholder: '+ 记下第一项行动，回车保存…',
+      defaultGroupLabel: '核心清单'
+    };
+  }
+
   return {
     emptyText: '清单还是空的，写下今天最想推进的一件小事吧。',
     quickAddPlaceholder: '+ 添加待办，回车保存…',
@@ -602,7 +740,8 @@ export function getChecklistCardProfile(
 export function getMetricTrendProfile(
   packId = '',
   cardId = '',
-  unit = ''
+  unit = '',
+  context?: DomainProfileContext
 ): MetricTrendDomainProfile {
   if (cardId === 'kb-pulse') {
     return {
@@ -645,6 +784,17 @@ export function getMetricTrendProfile(
     };
   }
 
+  if (isCustomDomainContext(packId, context)) {
+    const label = context?.cardTitle?.trim() || context?.packName?.trim();
+    return {
+      emptyText: label
+        ? `「${label}」还没有记录，填入第一个数值即可绘制趋势曲线。`
+        : '还没有趋势记录，填入第一个数值即可生成变化曲线。',
+      valuePlaceholder: unit ? `数值 (${unit})` : '数值',
+      notePlaceholder: '备注（可选，如 当日条件或感受）'
+    };
+  }
+
   return {
     emptyText: '还没有数据记录，记下第一个数据点即可生成趋势图。',
     valuePlaceholder: unit ? `数值 (${unit})` : '数值',
@@ -654,7 +804,8 @@ export function getMetricTrendProfile(
 
 export function getMarkdownNoteProfile(
   packId = '',
-  cardId = ''
+  cardId = '',
+  context?: DomainProfileContext
 ): MarkdownNoteDomainProfile {
   if (cardId === 'quick-inbox') {
     return {
@@ -735,6 +886,17 @@ export function getMarkdownNoteProfile(
       emptyText: '还没有记录今日节奏，写下今天想保护的深度专注块或晚间收尾边界吧。',
       quickPlaceholder: '+ 记一条专注时段或收尾提醒，回车保存…',
       quickAriaLabel: '记录今日节奏'
+    };
+  }
+
+  if (isCustomDomainContext(packId, context)) {
+    const label = context?.cardTitle?.trim() || context?.packName?.trim();
+    return {
+      emptyText: label
+        ? `「${label}」还是空白手札，在下方记下一行观察或点击编辑展开 Markdown。`
+        : '还没有手札内容，在下方记下一行观察或点击编辑展开 Markdown。',
+      quickPlaceholder: '+ 快速记录一条观察或心得，回车保存…',
+      quickAriaLabel: '快速记录笔记'
     };
   }
 

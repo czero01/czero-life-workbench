@@ -1,6 +1,49 @@
 import type React from 'react';
+import type { CardTone, PackAestheticStyle, PackManifest } from '../schema/pack.js';
 
 export type MoldOperation = 'replace' | 'merge' | 'append' | 'toggle';
+
+export interface MoldAestheticContext {
+  packCategory?: PackManifest['category'];
+  aestheticStyle?: PackAestheticStyle;
+  cardTone?: CardTone;
+  packName?: string;
+}
+
+export function inferPackCategoryFromId(
+  packId?: string
+): PackManifest['category'] | undefined {
+  if (!packId) return undefined;
+  if (packId.startsWith('custom-') || packId.startsWith('hobby-')) return 'custom';
+  if (packId.startsWith('core-')) return 'core';
+  if (packId.startsWith('pack-')) return 'official';
+  return undefined;
+}
+
+export function resolveEffectivePackCategory(
+  aesthetic?: MoldAestheticContext,
+  packId?: string
+): PackManifest['category'] | undefined {
+  return aesthetic?.packCategory ?? inferPackCategoryFromId(packId);
+}
+
+export function buildMoldSurfaceAttributes(
+  aesthetic?: MoldAestheticContext,
+  packId?: string
+): Record<string, string> {
+  const category = resolveEffectivePackCategory(aesthetic, packId);
+  const attrs: Record<string, string> = {};
+  if (category) {
+    attrs['data-pack-category'] = category;
+  }
+  if (aesthetic?.aestheticStyle) {
+    attrs['data-aesthetic-style'] = aesthetic.aestheticStyle;
+  }
+  if (aesthetic?.cardTone) {
+    attrs['data-card-tone'] = aesthetic.cardTone;
+  }
+  return attrs;
+}
 
 export type MoldMutationHandler = (
   packId: string,

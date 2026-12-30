@@ -6,12 +6,14 @@ import {
   BriefcaseBusiness,
   ChevronDown,
   Compass,
+  Cpu,
   FileText,
   History,
   Lightbulb,
   ListChecks,
   MessageCircle,
   Paperclip,
+  Sparkles,
   Square,
   SquarePen,
   Trash2,
@@ -30,18 +32,24 @@ import {
   copyTextToClipboard,
   createChatSession,
   deleteChatSession,
+  fetchAgentsStatus,
   fetchChatSessions,
   fetchLocalClis,
-  streamChatTurn
+  fetchOnboardingPrompts,
+  streamChatTurn,
+  updateAgentPreferences
 } from '../hooks/useV2Api.js';
 import type {
+  AgentPreferences,
+  AgentsStatusResponse,
   AttachedKbSnippet,
   ChatMessage,
   ChatSession,
   ChatToolTrace,
   CitationRef,
   CliAdapterId,
-  CliDetectionReport
+  CliDetectionReport,
+  OnboardingPromptId
 } from '../types/v2.js';
 
 export interface JarvisChatDrawerProps {
@@ -62,7 +70,15 @@ export interface JarvisChatDrawerProps {
   onWorkbenchMutated?: () => void;
 }
 
-const KB_STARTER_PROMPTS = [
+interface StarterPromptItem {
+  label: string;
+  prompt: string;
+  icon: React.ComponentType<{ size?: number }>;
+  playbookId?: OnboardingPromptId;
+  fallbackHint?: string;
+}
+
+const KB_STARTER_PROMPTS: StarterPromptItem[] = [
   {
     label: '梳理今日要事',
     prompt: '结合我的本地知识库，总结最近最紧急的 3 件跟进事项',
@@ -77,10 +93,18 @@ const KB_STARTER_PROMPTS = [
     label: '寻找创作灵感',
     prompt: '对比我最近的行业资讯雷达和自媒体表现，给我 3 个爆款选题建议',
     icon: Lightbulb
+  },
+  {
+    label: '现场捏一个专属模块',
+    prompt: '我想给桌面新增一个专属兴趣模块，请先问我爱好并帮我现场捏成审美统一的独立板块放到桌面',
+    icon: Sparkles,
+    playbookId: 'craft-single-module',
+    fallbackHint:
+      '请先调用 workbench_list_catalog 了解规范，询问用户兴趣后调用 workbench_create_custom_pack 现场创造结构清晰、审美统一的独立模块并自动放上桌面。'
   }
 ];
 
-const BEGINNER_STARTER_PROMPTS = [
+const BEGINNER_STARTER_PROMPTS: StarterPromptItem[] = [
   {
     label: '排列今日待办',
     prompt: '帮我把今天的待办按优先级排一下',
@@ -95,6 +119,22 @@ const BEGINNER_STARTER_PROMPTS = [
     label: '推荐接入数据源',
     prompt: '我该先接入哪些数据源？',
     icon: Compass
+  },
+  {
+    label: '帮我接入知识库',
+    prompt: '请先调用 connector_discover 扫描我本机的 Obsidian 笔记库、常用文档目录、本地 Agent 对话记录和精选外部信息源，帮我一步步对话式接入并完成同步',
+    icon: BookOpen,
+    playbookId: 'knowledge-onboarding',
+    fallbackHint:
+      '请调用 connector_discover 探测本机知识源，通过 connector_configure 保存非密钥配置并运行 connector_sync 同步入库，最后用简洁中文汇报。'
+  },
+  {
+    label: '现场捏一个专属模块',
+    prompt: '我想根据自己的爱好现场捏一个专属独立模块放到桌面，请先聊聊我平时喜欢什么，再通过 MCP 帮我实时创建出来',
+    icon: Sparkles,
+    playbookId: 'craft-single-module',
+    fallbackHint:
+      '请先调用 workbench_list_catalog 查看官方模板与统一审美规范，随后按需启用官方模板或调用 workbench_create_custom_pack 现场捏出审美统一的专属模块。'
   }
 ];
 
@@ -123,7 +163,14 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   onWorkbenchMutated
 }) => {
   const [cliReport, setCliReport] = useState<CliDetectionReport | null>(null);
+  const [agentsStatus, setAgentsStatus] = useState<AgentsStatusResponse | null>(null);
+  const [agentPreferences, setAgentPreferences] = useState<AgentPreferences>({
+    defaultModels: {},
+    linkedAgents: []
+  });
   const [selectedAdapter, setSelectedAdapter] = useState<CliAdapterId>('codex');
+  const [selectedModel, setSelectedModel] = useState<string>('');
+  const [pendingPlaybookHint, setPendingPlaybookHint] = useState<string | null>(null);
   const [customCommand, setCustomCommand] = useState('');
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -152,9 +199,34 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   const loadBootstrap = useCallback(
     async (cancelled: () => boolean) => {
       const revision = sessionRevision.current;
-      const [clisRes, sessionsRes] = await Promise.allSettled([fetchLocalClis(), fetchChatSessions()]);
+      const [clisRes, sessionsRes, agentsRes] = await Promise.allSettled([
+        fetchLocalClis(),
+        fetchChatSessions(),
+        fetchAgentsStatus()
+      ]);
 
       if (cancelled()) return;
+
+      const resolvedPrefs: AgentPreferences | undefined =
+        agentsRes.status === 'fulfilled'
+          ? agentsRes.value.agentPreferences
+          : clisRes.status === 'fulfilled'
+            ? clisRes.value.agentPreferences
+            : undefined;
+
+      if (agentsRes.status === 'fulfilled') {
+        setAgentsStatus(agentsRes.value);
+      }
+      if (resolvedPrefs) {
+        setAgentPreferences(resolvedPrefs);
+      }
+
+      const validCliIds = new Set<CliAdapterId>(['codex', 'claude', 'opencode', 'gemini', 'custom']);
+      const savedAdapter =
+        resolvedPrefs?.defaultAdapter && validCliIds.has(resolvedPrefs.defaultAdapter as CliAdapterId)
+          ? (resolvedPrefs.defaultAdapter as CliAdapterId)
+          : undefined;
+
       if (clisRes.status === 'fulfilled') {
         const report = clisRes.value;
         const initial = !cliReportLoaded.current;
@@ -162,8 +234,15 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
         setCliReport(report);
         if (preferredAdapterId) {
           setSelectedAdapter(preferredAdapterId);
-        } else if (initial && report.recommendedAdapter && !loadedSessionIdRef.current) {
-          setSelectedAdapter(report.recommendedAdapter);
+        } else if (initial && !loadedSessionIdRef.current) {
+          const savedAvailable =
+            savedAdapter &&
+            report.clis.some((c) => c.id === savedAdapter && (c.available || savedAdapter === 'custom'));
+          if (savedAvailable && savedAdapter) {
+            setSelectedAdapter(savedAdapter);
+          } else if (report.recommendedAdapter) {
+            setSelectedAdapter(report.recommendedAdapter);
+          }
         }
       } else {
         setErrorMsg('暂时无法检测本机引擎，请检查工作台服务。');
@@ -180,6 +259,10 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
     },
     [preferredAdapterId]
   );
+
+  useEffect(() => {
+    setSelectedModel(agentPreferences.defaultModels?.[selectedAdapter] ?? '');
+  }, [selectedAdapter, agentPreferences.defaultModels]);
 
   useEffect(() => {
     if (!open) return;
@@ -416,14 +499,20 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
       citations: []
     });
 
+    const effectiveSystemHint = spoken
+      ? '当前是实时语音对话。请用自然、简洁、适合朗读的中文回答。先说结论，通常只说一到三句，避免表格、网址和长篇清单。需要执行操作时先确认语音转写的意图。'
+      : pendingPlaybookHint ?? undefined;
+    if (!spoken && pendingPlaybookHint) {
+      setPendingPlaybookHint(null);
+    }
+
     try {
       await streamChatTurn({
         sessionId: activeSessionId ?? undefined,
         adapterId: selectedAdapter,
+        model: selectedModel.trim() || undefined,
         message: text,
-        systemPromptHint: spoken
-          ? '当前是实时语音对话。请用自然、简洁、适合朗读的中文回答。先说结论，通常只说一到三句，避免表格、网址和长篇清单。需要执行操作时先确认语音转写的意图。'
-          : undefined,
+        systemPromptHint: effectiveSystemHint,
         attachedContext: contextToSend.length > 0 ? contextToSend : undefined,
         customCommand: selectedAdapter === 'custom' ? customCommand.trim() || undefined : undefined,
         signal: controller.signal,
@@ -705,6 +794,41 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
     custom: '自定义 CLI'
   };
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
+  const currentAgentInfo =
+    agentsStatus?.agents.find((a) => a.id === selectedAdapter || a.cliAdapterId === selectedAdapter) ??
+    cliReport?.agents?.find((a) => a.id === selectedAdapter || a.cliAdapterId === selectedAdapter) ??
+    null;
+  const modelOptions = currentAgentInfo?.recommendedModels ?? [];
+
+  const handleModelChange = async (nextModel: string) => {
+    setSelectedModel(nextModel);
+    try {
+      const res = await updateAgentPreferences({
+        defaultModels: { [selectedAdapter]: nextModel.trim() || null }
+      });
+      setAgentPreferences(res.agentPreferences);
+    } catch {
+      // Keep local selection even if preference persistence endpoint is unavailable in mocks
+    }
+  };
+
+  const handleSelectStarterPrompt = (item: StarterPromptItem) => {
+    insertPrompt(item.prompt);
+    if (item.playbookId) {
+      setPendingPlaybookHint(item.fallbackHint ?? null);
+      void fetchOnboardingPrompts()
+        .then((res) => {
+          const built = res.prompts?.[item.playbookId!];
+          if (built?.systemPrompt) {
+            setPendingPlaybookHint(built.systemPrompt);
+          }
+        })
+        .catch(() => undefined);
+    } else {
+      setPendingPlaybookHint(null);
+    }
+  };
+
   const insertPrompt = (prompt: string, focus = true) => {
     const previous = previousPrompt.current;
     setInputText((prev) => {
@@ -1057,6 +1181,33 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                     )}
                   </select>
                 </label>
+                {(modelOptions.length > 0 || selectedModel) && (
+                  <label className="j-model-pill" title="切换当前引擎的默认模型">
+                    <Cpu size={13} aria-hidden="true" />
+                    <span>
+                      {selectedModel
+                        ? modelOptions.find((m) => m.id === selectedModel)?.label ?? selectedModel
+                        : '默认模型'}
+                    </span>
+                    <ChevronDown size={12} aria-hidden="true" />
+                    <select
+                      aria-label="选择对话模型"
+                      value={selectedModel}
+                      disabled={streaming}
+                      onChange={(e) => void handleModelChange(e.target.value)}
+                    >
+                      <option value="">默认模型</option>
+                      {modelOptions.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                      {selectedModel && !modelOptions.some((m) => m.id === selectedModel) && (
+                        <option value={selectedModel}>{selectedModel}</option>
+                      )}
+                    </select>
+                  </label>
+                )}
                 {kbDocCount === 0 && (onOpenConnectors || onOpenKnowledge) ? (
                   <button
                     type="button"
@@ -1139,17 +1290,20 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
             {!compact && (
               <div className="j-suggestions" aria-label="推荐问题">
                 {((kbDocCount ?? 0) > 0 ? KB_STARTER_PROMPTS : BEGINNER_STARTER_PROMPTS).map(
-                  ({ label, prompt, icon: Icon }) => (
-                    <button
-                      type="button"
-                      key={prompt}
-                      title={prompt}
-                      onClick={() => insertPrompt(prompt)}
-                    >
-                      <Icon size={16} />
-                      {label}
-                    </button>
-                  )
+                  (item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        type="button"
+                        key={item.prompt}
+                        title={item.prompt}
+                        onClick={() => handleSelectStarterPrompt(item)}
+                      >
+                        <Icon size={16} />
+                        {item.label}
+                      </button>
+                    );
+                  }
                 )}
               </div>
             )}

@@ -6,12 +6,17 @@ import path from 'node:path';
 import { resolveRepoRoot } from '../schema/paths.js';
 import { safeIdSchema } from '../schema/ids.js';
 import {
+  AgentPreferencesSchema,
+  type AgentPreferences
+} from '../schema/profile.js';
+import {
   adapterNeedsTempMcpConfig,
   buildCliInvocation,
   buildEffectivePrompt,
   buildMcpConfigJson,
   createStreamParseState,
   parseCliStdoutLine,
+  resolveEffectiveModel,
   resolveMcpEntrypoint
 } from './adapters.js';
 import { resolveCliBinary } from './detector.js';
@@ -34,6 +39,37 @@ import {
 
 const DEFAULT_TIMEOUT_MS = 180_000;
 const MAX_STDERR_CHARS = 8192;
+
+export async function readProfileAgentPreferences(
+  spaceDir: string
+): Promise<AgentPreferences | undefined> {
+  const profilePath = path.join(path.resolve(spaceDir), 'profile.json');
+  try {
+    const raw = await fs.readFile(profilePath, 'utf-8');
+    const parsedJson = JSON.parse(raw) as { agentPreferences?: unknown };
+    if (
+      !parsedJson ||
+      typeof parsedJson !== 'object' ||
+      parsedJson.agentPreferences === undefined
+    ) {
+      return undefined;
+    }
+    const validated = AgentPreferencesSchema.safeParse(parsedJson.agentPreferences);
+    return validated.success ? validated.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function resolveSavedDefaultModel(
+  spaceDir: string,
+  adapterId: string
+): Promise<string | undefined> {
+  const prefs = await readProfileAgentPreferences(spaceDir);
+  const candidate = prefs?.defaultModels?.[adapterId];
+  const trimmed = candidate?.trim();
+  return trimmed ? trimmed : undefined;
+}
 
 async function writeTempMcpConfigFile(
   repoRoot: string,
@@ -141,6 +177,17 @@ export async function runCliChatTurn(
     systemPromptHint: options.systemPromptHint
   });
 
+  const savedDefaultModel =
+    !options.model?.trim() &&
+    !options.defaultModel?.trim() &&
+    options.useSavedDefaultModel !== false
+      ? await resolveSavedDefaultModel(spaceDir, adapterId)
+      : undefined;
+  const resolvedModel = resolveEffectiveModel(
+    options.model,
+    options.defaultModel ?? savedDefaultModel
+  );
+
   let tmpMcpConfigPath: string | undefined;
   const userMsgTimestamp = new Date().toISOString();
 
@@ -158,7 +205,7 @@ export async function runCliChatTurn(
       mcpEntrypoint,
       mcpConfigPath: tmpMcpConfigPath,
       externalSessionId,
-      model: options.model,
+      model: resolvedModel,
       customCommandTemplate: options.customCommandTemplate,
       customEnv: options.customEnv,
       baseEnv: process.env
@@ -435,6 +482,7 @@ export async function runCliChatTurn(
       sessionId,
       externalSessionId: resolvedExtSession,
       adapterId,
+      ...(resolvedModel ? { model: resolvedModel } : {}),
       fullText,
       citations,
       toolCalls,
@@ -458,6 +506,7 @@ export async function runCliChatTurn(
       sessionId,
       externalSessionId,
       adapterId,
+      ...(resolvedModel ? { model: resolvedModel } : {}),
       fullText: '',
       citations: [],
       toolCalls: [],

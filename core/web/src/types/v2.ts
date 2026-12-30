@@ -354,6 +354,227 @@ export interface CliDetectionReport {
   recommendedAdapter: CliAdapterId | null;
   clis: DetectedCliInfo[];
   fallbackAdvice: CliFallbackAdvice;
+  agents?: DetectedAgentInfo[];
+  availableAgentCount?: number;
+  recommendedAgent?: LocalAgentId | null;
+  agentPreferences?: AgentPreferences;
+}
+
+export type LocalAgentId =
+  | 'codex'
+  | 'antigravity'
+  | 'claude'
+  | 'opencode'
+  | 'gemini'
+  | 'cursor'
+  | 'workbuddy'
+  | 'claude-desktop'
+  | 'deepseek-harness'
+  | 'custom';
+
+export type AgentKind = 'cli' | 'gui' | 'hybrid';
+
+export interface RecommendedModelOption {
+  id: string;
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+export interface DetectedAgentInfo {
+  id: LocalAgentId;
+  name: string;
+  kind: AgentKind;
+  available: boolean;
+  canDirectChat: boolean;
+  cliAdapterId?: CliAdapterId;
+  canAutoLinkMcp: boolean;
+  mcpLinked: boolean;
+  mcpLinkStatus: 'linked' | 'needs-update' | 'not-linked' | 'manual-only';
+  mcpConfigPath: string | null;
+  mcpConfigFormat?: 'toml' | 'json';
+  resolvedPath: string | null;
+  detectionSource?: 'binary' | 'app-bundle' | 'config-dir' | 'none';
+  version: string | null;
+  recommendedModels: RecommendedModelOption[];
+  defaultModelHint: string | null;
+  supportsFreeformModel: boolean;
+  installHint: string;
+  mcpSetupCommand?: string;
+  supportsSessionResume?: boolean;
+}
+
+export interface AgentPreferences {
+  defaultAdapter?: string;
+  defaultModels: Record<string, string>;
+  linkedAgents: string[];
+  updatedAt?: string;
+}
+
+export interface AgentsStatusResponse {
+  ok: true;
+  checkedAt: string;
+  platform: string;
+  availableCount: number;
+  directChatAvailableCount: number;
+  linkedCount: number;
+  recommendedAdapter: CliAdapterId | null;
+  recommendedAgent: LocalAgentId | null;
+  agents: DetectedAgentInfo[];
+  clis: DetectedCliInfo[];
+  agentPreferences: AgentPreferences;
+  fallbackAdvice: CliFallbackAdvice;
+}
+
+export interface LinkAgentRequest {
+  agentId: LocalAgentId;
+  setAsDefault?: boolean;
+  defaultModel?: string;
+  dryRun?: boolean;
+}
+
+export interface LinkAgentResponse {
+  ok: boolean;
+  agentId: LocalAgentId;
+  mode: 'auto' | 'manual';
+  linked: boolean;
+  alreadyLinked: boolean;
+  changed: boolean;
+  configPath: string | null;
+  backupPath: string | null;
+  format?: 'toml' | 'json';
+  configSnippet?: string;
+  fallbackCommand?: string;
+  instructions: string[];
+  message: string;
+  entrypoint?: string;
+  spaceDir?: string;
+  entrypointExists?: boolean;
+  error?: string | { code: string; message: string };
+  agentPreferences?: AgentPreferences;
+}
+
+export interface UpdateAgentPreferencesRequest {
+  defaultAdapter?: string | null;
+  defaultModels?: Record<string, string | null>;
+  linkedAgents?: string[];
+}
+
+export interface UpdateAgentPreferencesResponse {
+  ok: true;
+  agentPreferences: AgentPreferences;
+}
+
+/* =========================================================
+   Zero-Barrier Onboarding Discovery & Prompt Playbooks
+   ========================================================= */
+export interface DiscoveredObsidianVault {
+  id: string;
+  name: string;
+  path: string;
+  displayPath: string;
+  source?: 'obsidian-config' | 'icloud' | 'documents-scan';
+  isOpen?: boolean;
+  estimatedMarkdownFiles?: number;
+  recommendedConnectorId?: 'local-docs';
+}
+
+export interface DiscoveredLocalDocsFolder {
+  id: string;
+  name: string;
+  path: string;
+  displayPath: string;
+  kind?: string;
+  estimatedFiles?: number;
+  recommendedConnectorId?: 'local-docs';
+}
+
+export interface DiscoveredAgentLogSource {
+  id: string;
+  agentId: string;
+  agentName: string;
+  path: string;
+  displayPath: string;
+  formats?: string[];
+  estimatedSessions?: number;
+  description?: string;
+  recommendedConnectorId?: 'agent-logs';
+}
+
+export interface ExternalFeedPreset {
+  id: string;
+  name: string;
+  icon?: string;
+  category?: string;
+  description?: string;
+  keywords?: string[];
+  rssUrls?: string[];
+  recommendedConnectorId?: 'industry-radar';
+}
+
+export interface LocalDiscoverySummary {
+  obsidianVaultCount: number;
+  localDocsFolderCount: number;
+  agentLogSourceCount: number;
+  externalFeedPresetCount: number;
+  totalLocalCandidates: number;
+}
+
+export interface LocalDiscoveryResult {
+  scannedAt?: string;
+  platform?: string;
+  obsidianVaults: DiscoveredObsidianVault[];
+  localDocsFolders: DiscoveredLocalDocsFolder[];
+  agentLogSources: DiscoveredAgentLogSource[];
+  externalFeedPresets: ExternalFeedPreset[];
+  summary?: LocalDiscoverySummary;
+}
+
+export interface OnboardingPackSummary {
+  id: string;
+  name: string;
+  icon: string;
+  category: 'core' | 'official' | 'installed' | 'custom';
+  accentToken: string;
+  description: string;
+  enabled: boolean;
+}
+
+export interface OnboardingDiscoveryResponse {
+  ok: true;
+  discoveredAt: string;
+  discovery: LocalDiscoveryResult;
+  kbStats: KbStats;
+  connectorHealth: ConnectorHealthSummary;
+  packs: {
+    enabledPacks: string[];
+    officialPacks: OnboardingPackSummary[];
+    customPacks: OnboardingPackSummary[];
+  };
+}
+
+export type OnboardingPromptId =
+  | 'knowledge-onboarding'
+  | 'hobby-crafting'
+  | 'full-zero-barrier-setup'
+  | 'craft-single-module';
+
+export interface BuiltOnboardingPrompt {
+  id: OnboardingPromptId;
+  title: string;
+  subtitle: string;
+  badge: string;
+  deliveryMode?: string;
+  systemPrompt: string;
+  copyPrompt: string;
+  suggestedUserMessage: string;
+  recommendedTools: string[];
+}
+
+export interface OnboardingPromptsResponse {
+  ok: true;
+  generatedAt: string;
+  prompts: Record<OnboardingPromptId, BuiltOnboardingPrompt>;
 }
 
 export interface ChatToolTrace {
@@ -634,7 +855,8 @@ export type SingleMcpClient =
   | 'cursor'
   | 'workbuddy'
   | 'opencode'
-  | 'deepseek-harness';
+  | 'deepseek-harness'
+  | 'antigravity';
 
 export interface McpClientCard {
   id: SingleMcpClient;

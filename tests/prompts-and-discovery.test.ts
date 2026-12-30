@@ -1,0 +1,281 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  EXTERNAL_FEED_PRESETS,
+  discoverLocalKnowledgeSources
+} from '../core/connectors/index.js';
+import {
+  CARD_VISUAL_TONES,
+  MODULE_AESTHETIC_STYLES,
+  MODULE_DESIGN_SPEC,
+  MODULE_LAYOUT_PRESETS,
+  ONBOARDING_PROMPT_IDS,
+  buildAllOnboardingPrompts,
+  buildOnboardingPrompt,
+  formatModuleDesignSpecForPrompt,
+  listOnboardingPromptMetadata
+} from '../core/prompts/index.js';
+import { ACCENT_TOKENS, MOLD_IDS } from '../core/schema/index.js';
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix = 'czero-disc-test-'): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+describe('core/connectors/discovery — Safe Local Knowledge & Agent-Logs Discovery', () => {
+  it('discovers Obsidian vaults (obsidian.json + iCloud + Documents), local notes, and local Agent logs in isolated homeDir without reading secrets', async () => {
+    const fakeHome = await makeTempDir('czero-fake-home-');
+
+    // 1. Obsidian vault from macOS obsidian.json
+    const mainVault = path.join(fakeHome, 'MyKnowledgeVault');
+    await fs.mkdir(path.join(mainVault, '.obsidian'), { recursive: true });
+    await fs.writeFile(path.join(mainVault, 'index.md'), '# 个人知识库首页\n', 'utf-8');
+    await fs.writeFile(path.join(mainVault, 'ai-notes.md'), '# AI 笔记\n', 'utf-8');
+    // Put a secret file inside vault to confirm it is NEVER counted or surfaced
+    await fs.mkdir(path.join(mainVault, '.secrets'), { recursive: true });
+    await fs.writeFile(path.join(mainVault, '.secrets', 'api.md'), 'SECRET', 'utf-8');
+
+    const obsidianCfgDir = path.join(fakeHome, 'Library', 'Application Support', 'obsidian');
+    await fs.mkdir(obsidianCfgDir, { recursive: true });
+    await fs.writeFile(
+      path.join(obsidianCfgDir, 'obsidian.json'),
+      JSON.stringify({
+        vaults: {
+          v1: { path: mainVault, ts: 1730000000000, open: true },
+          vMissing: { path: path.join(fakeHome, 'DoesNotExist'), ts: 1700000000000 }
+        }
+      }),
+      'utf-8'
+    );
+
+    // 2. iCloud Obsidian vault
+    const icloudVault = path.join(
+      fakeHome,
+      'Library',
+      'Mobile Documents',
+      'iCloud~md~obsidian',
+      'Documents',
+      'DailyGarden'
+    );
+    await fs.mkdir(path.join(icloudVault, '.obsidian'), { recursive: true });
+    await fs.writeFile(path.join(icloudVault, 'journal.md'), '# 随笔\n', 'utf-8');
+
+    // 3. Documents sub-vault + Local Notes folder + Logseq
+    const docsVault = path.join(fakeHome, 'Documents', 'SecondBrain');
+    await fs.mkdir(path.join(docsVault, '.obsidian'), { recursive: true });
+    await fs.writeFile(path.join(docsVault, 'welcome.md'), '# Second Brain\n', 'utf-8');
+
+    const notesDir = path.join(fakeHome, 'Documents', 'Notes');
+    await fs.mkdir(notesDir, { recursive: true });
+    await fs.writeFile(path.join(notesDir, 'reading.md'), '# 读书笔记\n', 'utf-8');
+    await fs.writeFile(path.join(notesDir, 'plan.txt'), '年度计划', 'utf-8');
+
+    const logseqDir = path.join(fakeHome, 'Logseq');
+    await fs.mkdir(path.join(logseqDir, 'pages'), { recursive: true });
+    await fs.writeFile(path.join(logseqDir, 'pages', 'home.md'), '# Logseq\n', 'utf-8');
+
+    // 4. Local AI Agent log directories + decoy secret files that MUST be ignored
+    const codexSessions = path.join(fakeHome, '.codex', 'sessions', '2026', '03', '12');
+    await fs.mkdir(codexSessions, { recursive: true });
+    await fs.writeFile(path.join(codexSessions, 'rollout-1.jsonl'), '{"type":"session_meta"}\n', 'utf-8');
+    await fs.writeFile(path.join(fakeHome, '.codex', 'auth.json'), '{"token":"NEVER_READ"}', 'utf-8');
+
+    const claudeProjects = path.join(fakeHome, '.claude', 'projects', 'demo-proj');
+    await fs.mkdir(claudeProjects, { recursive: true });
+    await fs.writeFile(path.join(claudeProjects, 'session-a.jsonl'), '{"type":"user"}\n', 'utf-8');
+
+    const agyBrain = path.join(fakeHome, '.gemini', 'antigravity', 'brain', 'conv-1', '.system_generated', 'logs');
+    await fs.mkdir(agyBrain, { recursive: true });
+    await fs.writeFile(path.join(agyBrain, 'transcript.jsonl'), '{"role":"user","text":"hi"}\n', 'utf-8');
+
+    const openCodeSessions = path.join(fakeHome, '.local', 'share', 'opencode', 'storage', 'session');
+    await fs.mkdir(openCodeSessions, { recursive: true });
+    await fs.writeFile(path.join(openCodeSessions, 'sess-1.json'), '{"messages":[]}', 'utf-8');
+
+    const cursorTranscripts = path.join(fakeHome, '.cursor', 'projects', 'proj-1', 'agent-transcripts');
+    await fs.mkdir(cursorTranscripts, { recursive: true });
+    await fs.writeFile(path.join(cursorTranscripts, 'chat-1.jsonl'), '{"role":"user"}\n', 'utf-8');
+
+    const result = await discoverLocalKnowledgeSources({
+      homeDir: fakeHome,
+      platform: 'darwin'
+    });
+
+    // Obsidian vaults
+    expect(result.obsidianVaults.map((v) => v.name)).toEqual(
+      expect.arrayContaining(['MyKnowledgeVault', 'DailyGarden', 'SecondBrain'])
+    );
+    const primaryVault = result.obsidianVaults.find((v) => v.name === 'MyKnowledgeVault')!;
+    expect(primaryVault.source).toBe('obsidian-config');
+    expect(primaryVault.isOpen).toBe(true);
+    expect(primaryVault.estimatedMarkdownFiles).toBe(2); // .secrets/api.md excluded!
+    expect(primaryVault.displayPath).toBe('~/MyKnowledgeVault');
+    expect(primaryVault.recommendedConnectorId).toBe('local-docs');
+
+    // Local docs folders (must not duplicate Obsidian vaults)
+    expect(result.localDocsFolders.map((f) => f.displayPath)).toEqual(
+      expect.arrayContaining(['~/Documents/Notes', '~/Logseq'])
+    );
+    expect(result.localDocsFolders.some((f) => f.path === docsVault)).toBe(false);
+
+    // Local Agent log sources
+    const agentIds = result.agentLogSources.map((a) => a.agentId);
+    expect(agentIds).toEqual(
+      expect.arrayContaining(['codex', 'claude-code', 'opencode', 'antigravity', 'cursor'])
+    );
+    for (const src of result.agentLogSources) {
+      expect(src.estimatedSessions).toBeGreaterThanOrEqual(1);
+      expect(src.recommendedConnectorId).toBe('agent-logs');
+    }
+
+    // External feed presets
+    expect(result.externalFeedPresets.length).toBe(EXTERNAL_FEED_PRESETS.length);
+    expect(result.externalFeedPresets.map((p) => p.id)).toEqual(
+      expect.arrayContaining(['ai-tech', 'design-product', 'indie-maker', 'finance-macro'])
+    );
+
+    // Summary counts match arrays
+    expect(result.summary.obsidianVaultCount).toBe(result.obsidianVaults.length);
+    expect(result.summary.localDocsFolderCount).toBe(result.localDocsFolders.length);
+    expect(result.summary.agentLogSourceCount).toBe(result.agentLogSources.length);
+    expect(result.summary.externalFeedPresetCount).toBe(result.externalFeedPresets.length);
+    expect(result.summary.totalLocalCandidates).toBe(
+      result.obsidianVaults.length +
+        result.localDocsFolders.length +
+        result.agentLogSources.length
+    );
+    expect(JSON.stringify(result)).not.toContain('NEVER_READ');
+  });
+
+  it('handles empty homeDir gracefully on Linux and Windows platforms', async () => {
+    const emptyHome = await makeTempDir('czero-empty-home-');
+
+    const linuxRes = await discoverLocalKnowledgeSources({
+      homeDir: emptyHome,
+      platform: 'linux'
+    });
+    expect(linuxRes.obsidianVaults).toEqual([]);
+    expect(linuxRes.localDocsFolders).toEqual([]);
+    expect(linuxRes.agentLogSources).toEqual([]);
+    expect(linuxRes.externalFeedPresets.length).toBeGreaterThanOrEqual(4);
+    expect(linuxRes.summary.totalLocalCandidates).toBe(0);
+
+    // Windows obsidian.json location
+    const winVault = path.join(emptyHome, 'WinVault');
+    await fs.mkdir(winVault, { recursive: true });
+    await fs.writeFile(path.join(winVault, 'note.md'), '# hi\n', 'utf-8');
+    const winCfgDir = path.join(emptyHome, 'AppData', 'Roaming', 'obsidian');
+    await fs.mkdir(winCfgDir, { recursive: true });
+    await fs.writeFile(
+      path.join(winCfgDir, 'obsidian.json'),
+      JSON.stringify({ vaults: { w1: { path: winVault, open: true } } }),
+      'utf-8'
+    );
+
+    const winRes = await discoverLocalKnowledgeSources({
+      homeDir: emptyHome,
+      platform: 'win32'
+    });
+    expect(winRes.obsidianVaults).toHaveLength(1);
+    expect(winRes.obsidianVaults[0].name).toBe('WinVault');
+  });
+});
+
+describe('core/prompts — Module Design Spec & Onboarding Prompt Playbook Engine', () => {
+  it('defines canonical design spec covering all 8 molds, 7 accents, 5 styles, and 3 layout presets', () => {
+    expect(MODULE_DESIGN_SPEC.moldGuidance.map((m) => m.mold).sort()).toEqual([...MOLD_IDS].sort());
+    expect(MODULE_DESIGN_SPEC.accentPalette.map((a) => a.token).sort()).toEqual(
+      [...ACCENT_TOKENS].sort()
+    );
+    expect(MODULE_DESIGN_SPEC.aestheticStyles.map((s) => s.style)).toEqual([
+      ...MODULE_AESTHETIC_STYLES
+    ]);
+    expect(Object.keys(MODULE_DESIGN_SPEC.layoutPresets).sort()).toEqual(
+      [...MODULE_LAYOUT_PRESETS].sort()
+    );
+    expect(CARD_VISUAL_TONES).toEqual(['subtle', 'accent', 'elevated']);
+
+    const rendered = formatModuleDesignSpecForPrompt();
+    expect(rendered).toContain('2–4 张互补标准模具卡');
+    expect(rendered).toContain('autoPlaceOnBento: true');
+    expect(rendered).toContain('gallery-shelf');
+    expect(rendered).toContain('markdown-note');
+  });
+
+  it('builds all 4 hydrated Chinese playbooks for both direct Jarvis chat and GUI Agent copy-paste', async () => {
+    const fakeHome = await makeTempDir('czero-prompt-home-');
+    const vault = path.join(fakeHome, 'Documents', 'Obsidian');
+    await fs.mkdir(vault, { recursive: true });
+    await fs.writeFile(path.join(vault, 'hello.md'), '# hello', 'utf-8');
+    const discovery = await discoverLocalKnowledgeSources({
+      homeDir: fakeHome,
+      platform: 'darwin'
+    });
+
+    const meta = listOnboardingPromptMetadata();
+    expect(meta.map((m) => m.id)).toEqual([...ONBOARDING_PROMPT_IDS]);
+
+    const all = buildAllOnboardingPrompts({
+      userNickname: '小零',
+      userGoal: '接入 Obsidian 和 AI 新闻',
+      hobbyRequest: '胶片摄影和手冲咖啡',
+      targetAgentName: 'Antigravity',
+      deliveryMode: 'copy-paste',
+      discovery,
+      enabledPackIds: ['core-focus', 'core-jarvis'],
+      kbTotalDocuments: 0,
+      configuredConnectorIds: []
+    });
+
+    expect(Object.keys(all)).toEqual([...ONBOARDING_PROMPT_IDS]);
+
+    // 1. knowledge-onboarding hydrates discovery, cites MCP tools, and enforces secret redline
+    const kbPrompt = all['knowledge-onboarding'];
+    expect(kbPrompt.deliveryMode).toBe('copy-paste');
+    expect(kbPrompt.systemPrompt).toContain('connector_discover');
+    expect(kbPrompt.systemPrompt).toContain('connector_configure');
+    expect(kbPrompt.systemPrompt).toContain('connector_sync');
+    expect(kbPrompt.systemPrompt).toContain('kb_search');
+    expect(kbPrompt.systemPrompt).toContain('~/Documents/Obsidian');
+    expect(kbPrompt.systemPrompt).toContain('严禁');
+    expect(kbPrompt.copyPrompt).toContain('接入 Obsidian 和 AI 新闻');
+    expect(kbPrompt.recommendedTools).toEqual(
+      expect.arrayContaining(['connector_discover', 'connector_configure', 'connector_sync', 'kb_search'])
+    );
+
+    // 2. hobby-crafting includes module design spec and custom pack creation rules
+    const hobbyPrompt = all['hobby-crafting'];
+    expect(hobbyPrompt.systemPrompt).toContain('workbench_create_custom_pack');
+    expect(hobbyPrompt.systemPrompt).toContain('workbench_manage_layout');
+    expect(hobbyPrompt.systemPrompt).toContain('autoPlaceOnBento: true');
+    expect(hobbyPrompt.copyPrompt).toContain('胶片摄影和手冲咖啡');
+
+    // 3. full-zero-barrier-setup combines knowledge + hobby + profile
+    const fullPrompt = all['full-zero-barrier-setup'];
+    expect(fullPrompt.systemPrompt).toContain('小零');
+    expect(fullPrompt.systemPrompt).toContain('connector_configure');
+    expect(fullPrompt.systemPrompt).toContain('workbench_create_custom_pack');
+    expect(fullPrompt.systemPrompt).toContain('profilePatch');
+
+    // 4. craft-single-module focuses cleanly on live-crafting one module
+    const single = buildOnboardingPrompt('craft-single-module', {
+      hobbyRequest: '路亚钓鱼'
+    });
+    expect(single.deliveryMode).toBe('direct-chat');
+    expect(single.systemPrompt).toContain('路亚钓鱼');
+    expect(single.copyPrompt).toContain('路亚钓鱼');
+    expect(single.suggestedUserMessage).toContain('路亚钓鱼');
+  });
+});

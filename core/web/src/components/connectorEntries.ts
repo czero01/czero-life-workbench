@@ -71,6 +71,13 @@ const LOCAL_DOCS_ADVANCED_FIELDS = [
   'maxFilesPerSync'
 ];
 
+const AGENT_LOGS_ADVANCED_FIELDS = [
+  'lookbackDays',
+  'maxSessionsPerSync',
+  'maxFileSizeMb',
+  'redactSecrets'
+];
+
 export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
   'email-imap': {
     connectorId: 'email-imap',
@@ -554,6 +561,195 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
         group: '目录与快捷上传',
         badge: '免配置',
         quickAction: 'import-file'
+      }
+    ]
+  },
+
+  'agent-logs': {
+    connectorId: 'agent-logs',
+    cardSummary: '离线只读扫描 Codex / Claude Code / Antigravity / OpenCode / Cursor 本地对话，自动脱敏入库。',
+    pickerTitle: '选择本机 AI 对话记录来源',
+    pickerSubtitle: '零密钥、100% 离线只读，自动剔除工具噪声与敏感令牌。',
+    detectActiveEntryId: (settings) => {
+      const sources = Array.isArray(settings.sources)
+        ? settings.sources.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+        : [];
+      const dirs = Array.isArray(settings.directories)
+        ? settings.directories.map((d) => String(d).trim()).filter(Boolean)
+        : [];
+      if (sources.length === 0 && dirs.length > 0) return 'custom-dir';
+      if (sources.length === 1) {
+        const single = sources[0];
+        if (single === 'codex') return 'codex';
+        if (single === 'claude-code') return 'claude-code';
+        if (single === 'antigravity') return 'antigravity';
+        if (single === 'opencode') return 'opencode';
+        if (single === 'cursor' || single === 'gemini-cli') return 'cursor';
+      }
+      if (sources.length > 1) return 'auto-all';
+      return null;
+    },
+    entries: [
+      {
+        id: 'auto-all',
+        shortLabel: '全自动发现',
+        name: '自动扫描全部本机 AI 对话',
+        hint: 'Codex / Claude Code / Antigravity / OpenCode / Cursor',
+        group: '一键自动发现',
+        badge: '推荐',
+        presetSettings: {
+          sources: ['codex', 'claude-code', 'opencode', 'antigravity', 'cursor'],
+          directories: [],
+          redactSecrets: true
+        },
+        configStep: {
+          title: '确认自动扫描的本机 AI 来源',
+          subtitle: '已启用全部常见本机智能体会话目录，入库前自动脱敏所有 API Key 与 Token。',
+          primaryFields: ['sources', 'directories'],
+          advancedFields: AGENT_LOGS_ADVANCED_FIELDS,
+          fieldOverrides: {
+            sources: {
+              label: '自动扫描的智能体来源',
+              placeholder: '点击下方芯片快速勾选，或输入来源 ID 回车添加',
+              helpText: '仅扫描本机已存在的目录，未安装的智能体会自动跳过。'
+            },
+            directories: {
+              label: '额外自定义对话目录（可选）',
+              placeholder: '例如：~/.codex/sessions 或导出的对话文件夹',
+              helpText: '留空时仅按上方选中的智能体默认目录扫描，支持 ~ 主目录简写。'
+            }
+          }
+        }
+      },
+      {
+        id: 'codex',
+        shortLabel: 'Codex',
+        name: 'Codex 本地会话记录',
+        hint: '~/.codex/sessions (JSONL)',
+        group: '按单个智能体选择',
+        presetSettings: {
+          sources: ['codex'],
+          redactSecrets: true
+        },
+        configStep: {
+          title: '配置 Codex 本地对话同步',
+          subtitle: '只读解析 ~/.codex/sessions 中的人机问答与架构决策，自动过滤工具调用噪声。',
+          primaryFields: ['sources', 'directories'],
+          advancedFields: AGENT_LOGS_ADVANCED_FIELDS,
+          fieldOverrides: {
+            directories: {
+              label: '补充 Codex 会话目录（可选）',
+              placeholder: '默认自动扫描 ~/.codex/sessions',
+              helpText: '如需覆盖或补充历史归档目录可在此添加。'
+            }
+          }
+        }
+      },
+      {
+        id: 'claude-code',
+        shortLabel: 'Claude Code',
+        name: 'Claude Code 本地项目会话',
+        hint: '~/.claude/projects (JSONL)',
+        group: '按单个智能体选择',
+        presetSettings: {
+          sources: ['claude-code'],
+          redactSecrets: true
+        },
+        configStep: {
+          title: '配置 Claude Code 对话同步',
+          subtitle: '只读扫描 ~/.claude/projects 会话日志，自动剥离敏感凭据与工具输出。',
+          primaryFields: ['sources', 'directories'],
+          advancedFields: AGENT_LOGS_ADVANCED_FIELDS,
+          fieldOverrides: {
+            directories: {
+              label: '补充 Claude Code 日志目录（可选）',
+              placeholder: '默认自动扫描 ~/.claude/projects',
+              helpText: ''
+            }
+          }
+        }
+      },
+      {
+        id: 'antigravity',
+        shortLabel: 'Antigravity',
+        name: 'Antigravity 对话与笔记',
+        hint: '~/.gemini/antigravity/brain',
+        group: '按单个智能体选择',
+        presetSettings: {
+          sources: ['antigravity'],
+          redactSecrets: true
+        },
+        configStep: {
+          title: '配置 Antigravity 对话同步',
+          subtitle: '只读解析 ~/.gemini/antigravity/brain 中的对话记录与产出文档，跳过内部元数据。',
+          primaryFields: ['sources', 'directories'],
+          advancedFields: AGENT_LOGS_ADVANCED_FIELDS,
+          fieldOverrides: {
+            directories: {
+              label: '补充 Antigravity 目录（可选）',
+              placeholder: '默认自动扫描 ~/.gemini/antigravity/brain',
+              helpText: ''
+            }
+          }
+        }
+      },
+      {
+        id: 'opencode',
+        shortLabel: 'OpenCode',
+        name: 'OpenCode 本地会话',
+        hint: '~/.local/share/opencode',
+        group: '按单个智能体选择',
+        presetSettings: {
+          sources: ['opencode'],
+          redactSecrets: true
+        },
+        configStep: {
+          title: '配置 OpenCode 对话同步',
+          subtitle: '只读扫描 OpenCode 本机会话记录并自动沉淀到本地知识库。',
+          primaryFields: ['sources', 'directories'],
+          advancedFields: AGENT_LOGS_ADVANCED_FIELDS
+        }
+      },
+      {
+        id: 'cursor',
+        shortLabel: 'Cursor',
+        name: 'Cursor / Gemini CLI 会话',
+        hint: '本机 IDE 与 CLI 对话记录',
+        group: '按单个智能体选择',
+        presetSettings: {
+          sources: ['cursor', 'gemini-cli'],
+          redactSecrets: true
+        },
+        configStep: {
+          title: '配置 Cursor / Gemini CLI 对话同步',
+          subtitle: '读取本机 Cursor / Gemini CLI 会话目录，也可在下方补充导出的 Markdown 对话目录。',
+          primaryFields: ['sources', 'directories'],
+          advancedFields: AGENT_LOGS_ADVANCED_FIELDS
+        }
+      },
+      {
+        id: 'custom-dir',
+        shortLabel: '自定义目录',
+        name: '指定自定义对话日志目录',
+        hint: '导入任意 JSONL / JSON / MD 对话目录',
+        group: '自定义路径',
+        presetSettings: {
+          sources: [],
+          redactSecrets: true
+        },
+        configStep: {
+          title: '填写自定义对话日志目录',
+          subtitle: '适合同步你手动归档或导出的 AI 对话文件夹（支持 JSONL / JSON / Markdown）。',
+          primaryFields: ['directories'],
+          advancedFields: ['sources', ...AGENT_LOGS_ADVANCED_FIELDS],
+          fieldOverrides: {
+            directories: {
+              label: '对话日志目录路径',
+              placeholder: '例如：~/Documents/AI-Chats 或 ~/.codex/sessions（回车添加）',
+              helpText: '支持添加多个目录，点击下方快捷目录或输入路径即可实时校验。'
+            }
+          }
+        }
       }
     ]
   },

@@ -6,11 +6,16 @@ import { z } from 'zod';
 import {
   AttachedKbSnippetSchema,
   CliAdapterIdSchema,
+  LocalAgentIdSchema,
   createChatSession,
   deleteChatSession,
+  detectLocalAgents,
   detectLocalClis,
   getChatSession,
+  linkAgentMcp,
   listChatSessions,
+  readProfileAgentPreferences,
+  resolveSavedDefaultModel,
   runCliChatTurn
 } from '../agent-bridge/index.js';
 import {
@@ -18,7 +23,8 @@ import {
   ConnectorNotFoundError,
   ConnectorValidationError,
   type ImportedFilePayload,
-  type IngestDocumentsFn
+  type IngestDocumentsFn,
+  discoverLocalKnowledgeSources
 } from '../connectors/index.js';
 import {
   type DeleteByConnectorResult,
@@ -34,10 +40,14 @@ import {
   AutopilotBriefingPatchSchema,
   type TieredScheduler
 } from '../scheduler/index.js';
+import { buildAllOnboardingPrompts } from '../prompts/index.js';
 import {
+  LayoutSchema,
+  ProfileSchema,
   SecurityError,
   SpaceOperationError,
   applyLayoutUpdate,
+  listAvailablePacks,
   safeIdSchema,
   withSpaceLock
 } from '../schema/index.js';
@@ -146,16 +156,32 @@ const ChatStreamBodySchema = z
     message: z.string().max(64_000).optional(),
     prompt: z.string().max(64_000).optional(),
     attachedContext: z.array(AttachedKbSnippetSchema).max(20).optional(),
-    model: z.string().trim().min(1).max(120).optional(),
+    model: z.string().trim().min(1).max(160).optional(),
     customCommand: z.string().trim().min(1).max(1000).optional(),
     customCommandTemplate: z.string().trim().min(1).max(1000).optional(),
-    systemPromptHint: z.string().max(4000).optional(),
+    systemPromptHint: z.string().max(16_000).optional(),
     timeoutMs: z.number().int().min(1000).max(600_000).optional()
   })
   .refine(
     (body) => Boolean((body.message ?? body.prompt)?.trim()),
     'Field "message" (non-empty string) is required.'
   );
+
+const LinkAgentBodySchema = z.object({
+  agentId: LocalAgentIdSchema,
+  setAsDefault: z.boolean().optional(),
+  defaultModel: z.string().trim().max(160).nullable().optional(),
+  dryRun: z.boolean().optional(),
+  force: z.boolean().optional()
+});
+
+const AgentPreferencesPatchBodySchema = z.object({
+  defaultAdapter: z.union([z.string().trim().min(1).max(64), z.null()]).optional(),
+  defaultModels: z
+    .record(z.string().min(1).max(64), z.union([z.string().trim().max(160), z.null()]))
+    .optional(),
+  linkedAgents: z.array(z.string().trim().min(1).max(64)).max(32).optional()
+});
 
 const TriggerBriefingBodySchema = z.object({
   mode: z.enum(['auto', 'ai', 'local']).optional(),
@@ -271,6 +297,44 @@ function getExistingCommonDirs(): CommonDirItem[] {
 
 async function getSafeKbStats(kb: KnowledgeBase): Promise<KbStats> {
   return readKbStatsZeroPollution(kb);
+}
+
+async function readSpaceProfileAndLayoutSafe(spaceDir: string): Promise<{
+  nickname?: string;
+  enabledPacks: string[];
+}> {
+  let nickname: string | undefined;
+  let enabledPacks: string[] = [];
+
+  try {
+    const profilePath = path.join(spaceDir, 'profile.json');
+    if (fsSync.existsSync(profilePath)) {
+      const parsed = ProfileSchema.safeParse(
+        JSON.parse(fsSync.readFileSync(profilePath, 'utf-8'))
+      );
+      if (parsed.success) {
+        nickname = parsed.data.nickname;
+      }
+    }
+  } catch {
+    // Missing or malformed profile.json; keep zero-pollution fallback
+  }
+
+  try {
+    const layoutPath = path.join(spaceDir, 'layout.json');
+    if (fsSync.existsSync(layoutPath)) {
+      const parsed = LayoutSchema.safeParse(
+        JSON.parse(fsSync.readFileSync(layoutPath, 'utf-8'))
+      );
+      if (parsed.success) {
+        enabledPacks = parsed.data.enabledPacks;
+      }
+    }
+  } catch {
+    // Missing or malformed layout.json; keep zero-pollution fallback
+  }
+
+  return { nickname, enabledPacks };
 }
 
 function mergeSettingsAliases(
@@ -888,18 +952,185 @@ export async function handleV2ApiRequest(
   }
 
   // =========================================================================
-  // 4. Local CLI Chat & Sessions Endpoints
+  // 4. Local Agents Detection, One-Click MCP Linking & Chat Endpoints
   // =========================================================================
-  if (method === 'GET' && pathname === '/api/chat/clis') {
+  if (method === 'GET' && pathname === '/api/agents/status') {
     const customCommand = searchParams.get('customCommand') ?? undefined;
-    const report = await detectLocalClis({
+    const [report, savedPrefs] = await Promise.all([
+      detectLocalAgents({
+        repoRoot: ctx.repoRoot,
+        spaceDir: ctx.spaceDir,
+        customCommandTemplate: customCommand
+      }),
+      readProfileAgentPreferences(ctx.spaceDir)
+    ]);
+    const agentPreferences = {
+      ...(savedPrefs?.defaultAdapter ? { defaultAdapter: savedPrefs.defaultAdapter } : {}),
+      defaultModels: savedPrefs?.defaultModels ?? {},
+      linkedAgents: savedPrefs?.linkedAgents ?? [],
+      ...(savedPrefs?.updatedAt ? { updatedAt: savedPrefs.updatedAt } : {})
+    };
+    sendJson(res, 200, {
+      ok: true,
+      ...report,
+      agentPreferences
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/agents/link') {
+    const body = await readJsonBody(req);
+    const parsed = LinkAgentBodySchema.safeParse(body);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+
+    const linkResult = await linkAgentMcp({
+      agentId: parsed.data.agentId,
       repoRoot: ctx.repoRoot,
       spaceDir: ctx.spaceDir,
-      customCommandTemplate: customCommand
+      dryRun: parsed.data.dryRun,
+      force: parsed.data.force
+    });
+
+    const existingPrefs = await readProfileAgentPreferences(ctx.spaceDir);
+    let updatedPrefs = {
+      ...(existingPrefs?.defaultAdapter ? { defaultAdapter: existingPrefs.defaultAdapter } : {}),
+      defaultModels: existingPrefs?.defaultModels ?? {},
+      linkedAgents: existingPrefs?.linkedAgents ?? [],
+      ...(existingPrefs?.updatedAt ? { updatedAt: existingPrefs.updatedAt } : {})
+    };
+
+    const shouldUpdateProfile =
+      !parsed.data.dryRun &&
+      (linkResult.linked ||
+        parsed.data.setAsDefault === true ||
+        parsed.data.defaultModel !== undefined);
+
+    if (shouldUpdateProfile) {
+      await seedSpaceFromExampleIfNeeded(ctx.repoRoot, ctx.spaceDir);
+      const nextLinked = linkResult.linked
+        ? Array.from(new Set([...(existingPrefs?.linkedAgents ?? []), parsed.data.agentId]))
+        : existingPrefs?.linkedAgents ?? [];
+      const prefsPatch: {
+        defaultAdapter?: string | null;
+        defaultModels?: Record<string, string | null>;
+        linkedAgents?: string[];
+        updatedAt?: string;
+      } = {
+        linkedAgents: nextLinked,
+        updatedAt: new Date().toISOString()
+      };
+      if (parsed.data.setAsDefault) {
+        prefsPatch.defaultAdapter = parsed.data.agentId;
+      }
+      if (parsed.data.defaultModel !== undefined) {
+        prefsPatch.defaultModels = {
+          [parsed.data.agentId]:
+            parsed.data.defaultModel === null || parsed.data.defaultModel.trim() === ''
+              ? null
+              : parsed.data.defaultModel.trim()
+        };
+      }
+
+      const applied = await applyLayoutUpdate(ctx.repoRoot, ctx.spaceDir, {
+        profilePatch: { agentPreferences: prefsPatch }
+      });
+      const saved = applied.profile.agentPreferences;
+      updatedPrefs = {
+        ...(saved?.defaultAdapter ? { defaultAdapter: saved.defaultAdapter } : {}),
+        defaultModels: saved?.defaultModels ?? {},
+        linkedAgents: saved?.linkedAgents ?? [],
+        ...(saved?.updatedAt ? { updatedAt: saved.updatedAt } : {})
+      };
+      ctx.broadcastWorkbenchUpdate('agent-linked', 'profile.json');
+      ctx.broadcastEvent('agent-updated', {
+        agentId: parsed.data.agentId,
+        linked: linkResult.linked,
+        agentPreferences: updatedPrefs,
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    sendJson(res, 200, {
+      ...linkResult,
+      agentPreferences: updatedPrefs
+    });
+    return true;
+  }
+
+  if (method === 'PATCH' && pathname === '/api/agents/preferences') {
+    const body = await readJsonBody(req);
+    const parsed = AgentPreferencesPatchBodySchema.safeParse(body);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+
+    await seedSpaceFromExampleIfNeeded(ctx.repoRoot, ctx.spaceDir);
+    const applied = await applyLayoutUpdate(ctx.repoRoot, ctx.spaceDir, {
+      profilePatch: {
+        agentPreferences: {
+          ...(parsed.data.defaultAdapter !== undefined
+            ? { defaultAdapter: parsed.data.defaultAdapter }
+            : {}),
+          ...(parsed.data.defaultModels !== undefined
+            ? { defaultModels: parsed.data.defaultModels }
+            : {}),
+          ...(parsed.data.linkedAgents !== undefined
+            ? { linkedAgents: parsed.data.linkedAgents }
+            : {}),
+          updatedAt: new Date().toISOString()
+        }
+      }
+    });
+    const saved = applied.profile.agentPreferences;
+    const agentPreferences = {
+      ...(saved?.defaultAdapter ? { defaultAdapter: saved.defaultAdapter } : {}),
+      defaultModels: saved?.defaultModels ?? {},
+      linkedAgents: saved?.linkedAgents ?? [],
+      ...(saved?.updatedAt ? { updatedAt: saved.updatedAt } : {})
+    };
+    ctx.broadcastWorkbenchUpdate('agent-preferences', 'profile.json');
+    ctx.broadcastEvent('agent-updated', {
+      agentPreferences,
+      timestamp: new Date().toISOString()
     });
     sendJson(res, 200, {
       ok: true,
-      ...report
+      agentPreferences
+    });
+    return true;
+  }
+
+  if (
+    method === 'GET' &&
+    (pathname === '/api/chat/clis' || pathname === '/api/agent/clis')
+  ) {
+    const customCommand = searchParams.get('customCommand') ?? undefined;
+    const [report, savedPrefs] = await Promise.all([
+      detectLocalClis({
+        repoRoot: ctx.repoRoot,
+        spaceDir: ctx.spaceDir,
+        customCommandTemplate: customCommand
+      }),
+      readProfileAgentPreferences(ctx.spaceDir)
+    ]);
+    const agentPreferences = {
+      ...(savedPrefs?.defaultAdapter ? { defaultAdapter: savedPrefs.defaultAdapter } : {}),
+      defaultModels: savedPrefs?.defaultModels ?? {},
+      linkedAgents: savedPrefs?.linkedAgents ?? [],
+      ...(savedPrefs?.updatedAt ? { updatedAt: savedPrefs.updatedAt } : {})
+    };
+    sendJson(res, 200, {
+      ok: true,
+      ...report,
+      agentPreferences
     });
     return true;
   }
@@ -968,7 +1199,10 @@ export async function handleV2ApiRequest(
     }
   }
 
-  if (method === 'POST' && pathname === '/api/chat/stream') {
+  if (
+    method === 'POST' &&
+    (pathname === '/api/chat/stream' || pathname === '/api/agent/chat/stream')
+  ) {
     const body = await readJsonBody(req);
     const parsed = ChatStreamBodySchema.safeParse(body);
     if (!parsed.success) {
@@ -981,6 +1215,9 @@ export async function handleV2ApiRequest(
     const message = (parsed.data.message ?? parsed.data.prompt)!.trim();
     const customCommandTemplate =
       parsed.data.customCommand ?? parsed.data.customCommandTemplate;
+    const resolvedModel =
+      parsed.data.model ??
+      (await resolveSavedDefaultModel(ctx.spaceDir, parsed.data.adapterId));
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -1011,7 +1248,7 @@ export async function handleV2ApiRequest(
         repoRoot: ctx.repoRoot,
         sessionId: parsed.data.sessionId,
         attachedContext: parsed.data.attachedContext,
-        model: parsed.data.model,
+        model: resolvedModel,
         customCommandTemplate,
         systemPromptHint: parsed.data.systemPromptHint,
         timeoutMs: parsed.data.timeoutMs,
@@ -1032,6 +1269,108 @@ export async function handleV2ApiRequest(
         res.end();
       }
     }
+    return true;
+  }
+
+  // =========================================================================
+  // 4b. Zero-Barrier Onboarding Discovery & Context-Hydrated Prompts
+  // =========================================================================
+  if (method === 'GET' && pathname === '/api/onboarding/discovery') {
+    const [discovery, kbStats, connectorHealth, availablePacks, spaceState] =
+      await Promise.all([
+        discoverLocalKnowledgeSources({ spaceDir: ctx.spaceDir }),
+        getSafeKbStats(ctx.kb),
+        ctx.connectorManager.getHealthSummary(),
+        listAvailablePacks(ctx.repoRoot, ctx.spaceDir),
+        readSpaceProfileAndLayoutSafe(ctx.spaceDir)
+      ]);
+
+    const enabledSet = new Set(spaceState.enabledPacks);
+    const officialPacks = availablePacks
+      .filter((p) => p.manifest.category === 'official' || p.source === 'installed')
+      .map((p) => ({
+        id: p.manifest.id,
+        name: p.manifest.name,
+        icon: p.manifest.icon,
+        category: p.source === 'installed' ? ('installed' as const) : ('official' as const),
+        accentToken: p.manifest.accentToken,
+        description: p.manifest.description,
+        enabled: enabledSet.has(p.manifest.id)
+      }));
+    const customPacks = availablePacks
+      .filter((p) => p.source === 'custom' || p.manifest.category === 'custom')
+      .map((p) => ({
+        id: p.manifest.id,
+        name: p.manifest.name,
+        icon: p.manifest.icon,
+        category: 'custom' as const,
+        accentToken: p.manifest.accentToken,
+        description: p.manifest.description,
+        enabled: enabledSet.has(p.manifest.id)
+      }));
+
+    sendJson(res, 200, {
+      ok: true,
+      discoveredAt: discovery.scannedAt,
+      discovery,
+      kbStats,
+      connectorHealth,
+      packs: {
+        enabledPacks: spaceState.enabledPacks,
+        officialPacks,
+        customPacks
+      }
+    });
+    return true;
+  }
+
+  if (method === 'GET' && pathname === '/api/onboarding/prompts') {
+    const hobby = searchParams.get('hobby')?.trim() || undefined;
+    const intent = searchParams.get('intent')?.trim() || undefined;
+    const agentName = searchParams.get('agentName')?.trim() || undefined;
+    const modeParam = searchParams.get('mode');
+    const deliveryMode = modeParam === 'gui' ? 'copy-paste' : 'direct-chat';
+
+    const [discovery, kbStats, connectorHealth, availablePacks, spaceState] =
+      await Promise.all([
+        discoverLocalKnowledgeSources({ spaceDir: ctx.spaceDir }),
+        getSafeKbStats(ctx.kb),
+        ctx.connectorManager.getHealthSummary(),
+        listAvailablePacks(ctx.repoRoot, ctx.spaceDir),
+        readSpaceProfileAndLayoutSafe(ctx.spaceDir)
+      ]);
+
+    const availableOfficialPacks = availablePacks
+      .filter((p) => p.manifest.category === 'official' || p.source === 'installed')
+      .map((p) => ({
+        id: p.manifest.id,
+        name: p.manifest.name,
+        icon: p.manifest.icon,
+        description: p.manifest.description
+      }));
+
+    const configuredConnectorIds = connectorHealth.connectors
+      .filter((c) => c.status !== 'unconfigured')
+      .map((c) => c.id);
+
+    const prompts = buildAllOnboardingPrompts({
+      userNickname: spaceState.nickname,
+      userGoal: intent,
+      hobbyRequest: hobby,
+      targetAgentName: agentName,
+      deliveryMode,
+      discovery,
+      enabledPackIds: spaceState.enabledPacks,
+      availableOfficialPacks,
+      kbTotalDocuments: kbStats.totalDocuments,
+      configuredConnectorIds
+    });
+
+    sendJson(res, 200, {
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      prompts
+    });
     return true;
   }
 

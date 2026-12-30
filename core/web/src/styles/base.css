@@ -809,6 +809,69 @@ body.cz-is-dragging-card * {
   line-height: 1.45;
 }
 
+/* Unified Custom Module Structural Defaults */
+.bento-card-header-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.bento-card-eyebrow-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
+.bento-card-eyebrow {
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--cz-card-accent, var(--cz-accent-primary));
+  flex-shrink: 0;
+}
+
+.bento-card-eyebrow-sep {
+  color: var(--cz-text-muted);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.bento-card-pack-chip {
+  color: var(--cz-text-muted);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bento-card-custom-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--cz-card-accent, var(--cz-accent-primary));
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 10%, transparent);
+}
+
+.bento-card-mold-pill {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--cz-text-secondary);
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 9%, var(--cz-bg-surface-muted));
+  border: 1px solid color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 18%, var(--cz-border-subtle));
+}
+
 .bento-card-open-hint {
   width: 32px;
   height: 32px;

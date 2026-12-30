@@ -15,6 +15,10 @@ import {
 } from '../../../molds/index.js';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { BentoCardPlacement, CardSize, Layout } from '../../../schema/layout.js';
+import {
+  resolveCardAesthetic,
+  resolvePackAesthetic
+} from '../../../schema/pack.js';
 import { ArrowUpRight, Check, GripVertical, LayoutDashboard, Layers, Lightbulb, Plus, Sparkles } from 'lucide-react';
 import { PackMark } from './PackMark.js';
 import type {
@@ -66,6 +70,17 @@ const CARD_SIZES: Array<{ value: CardSize; label: string }> = [
 ];
 
 const DRAG_ACTIVATION_PX = 6;
+
+function renderPackEmblem(pack: ResolvedPack): React.ReactNode {
+  if (pack.manifest.category === 'custom' && pack.manifest.icon?.trim()) {
+    return (
+      <span className="pack-icon is-custom-emblem" aria-hidden="true">
+        {pack.manifest.icon}
+      </span>
+    );
+  }
+  return <PackMark id={pack.manifest.id} />;
+}
 
 function isInteractiveDescendant(target: EventTarget | null, boundary: HTMLElement): boolean {
   let node = target instanceof Element ? target : null;
@@ -846,6 +861,38 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
               const packTitle = pack.customTitle || pack.manifest.name;
               const isDropSlot = dragSession?.key === key;
               const canDrag = Boolean(onUpdateLayout);
+              const isCustomPack = pack.manifest.category === 'custom';
+              const cardIndex = pack.manifest.cards.findIndex((c) => c.id === card.id);
+              const cardDef = cardIndex >= 0 ? pack.manifest.cards[cardIndex] : undefined;
+              const resolvedPackAesthetic = resolvePackAesthetic(pack.manifest);
+              const resolvedCardAesthetic = resolveCardAesthetic(
+                {
+                  id: card.id,
+                  title: card.title,
+                  mold: card.mold,
+                  eyebrow: cardDef?.eyebrow,
+                  tone: cardDef?.tone,
+                  subtitle: card.subtitle ?? cardDef?.subtitle
+                },
+                {
+                  index: cardIndex >= 0 ? cardIndex : 0,
+                  packCategory: pack.manifest.category,
+                  packAestheticStyle: resolvedPackAesthetic.style
+                }
+              );
+              const cardSubtitle =
+                card.subtitle ??
+                cardDef?.subtitle ??
+                (isCustomPack && cardIndex === 0
+                  ? pack.manifest.aesthetic?.headerSubtitle?.trim() || undefined
+                  : undefined);
+              const customBadge =
+                isCustomPack &&
+                pack.manifest.aesthetic?.badgeLabel?.trim() &&
+                pack.manifest.aesthetic.badgeLabel.trim() !== '定制模块' &&
+                pack.manifest.aesthetic.badgeLabel.trim() !== packTitle
+                  ? pack.manifest.aesthetic.badgeLabel.trim()
+                  : null;
 
               const cardStyle = {
                 '--cz-card-accent': `var(--cz-pack-${accentToken})`,
@@ -863,11 +910,17 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                     }
                   }}
                   className={`bento-card size-${size} mold-${card.mold}${
+                    isCustomPack ? ' is-custom-module' : ''
+                  } tone-${resolvedCardAesthetic.tone} aesthetic-${resolvedPackAesthetic.style}${
                     isDropSlot ? ' is-drop-slot' : ''
                   }${editMode ? ' is-editable' : ''}`}
                   data-size={size}
                   data-artifact={card.mold}
                   data-pack={pack.manifest.id}
+                  data-pack-category={pack.manifest.category}
+                  data-aesthetic-style={resolvedPackAesthetic.style}
+                  data-aesthetic-badge={resolvedPackAesthetic.badgeLabel}
+                  data-card-tone={resolvedCardAesthetic.tone}
                   data-card-key={key}
                   style={cardStyle}
                   tabIndex={0}
@@ -968,23 +1021,72 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                     </div>
                   )}
 
+                  {isCustomPack && !editMode && (
+                    <div className="bento-card-accent-bar is-custom-bar" aria-hidden="true" />
+                  )}
+
                   <div className="bento-card-inner">
-                    <div className="bento-card-header">
-                      <PackMark id={pack.manifest.id} />
-                      <h2 className="bento-card-title"><span>{card.title}</span></h2>
-                      {canDrag && !editMode && (
-                        <span className="bento-card-drag-grip" data-drag-handle="true" title="拖拽换位" aria-hidden="true">
-                          <GripVertical size={17} />
-                        </span>
-                      )}
-                      {!editMode && <span className="bento-card-open-hint" aria-hidden="true"><ArrowUpRight size={18} /></span>}
-                    </div>
+                    {isCustomPack ? (
+                      <div className="bento-card-header is-custom-header">
+                        {renderPackEmblem(pack)}
+                        <div className="bento-card-header-stack">
+                          <div className="bento-card-eyebrow-row">
+                            <span className="bento-card-eyebrow">
+                              {resolvedCardAesthetic.eyebrow}
+                            </span>
+                            {resolvedCardAesthetic.eyebrow !== packTitle && (
+                              <>
+                                <span className="bento-card-eyebrow-sep" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="bento-card-pack-chip">{packTitle}</span>
+                              </>
+                            )}
+                            {customBadge && (
+                              <span className="bento-card-custom-badge">{customBadge}</span>
+                            )}
+                            <span className="bento-card-mold-pill">
+                              {resolvedCardAesthetic.roleLabel}
+                            </span>
+                          </div>
+                          <h2 className="bento-card-title"><span>{card.title}</span></h2>
+                          {cardSubtitle && (
+                            <p className="bento-card-subtitle is-custom-subtitle">
+                              {cardSubtitle}
+                            </p>
+                          )}
+                        </div>
+                        {canDrag && !editMode && (
+                          <span className="bento-card-drag-grip" data-drag-handle="true" title="拖拽换位" aria-hidden="true">
+                            <GripVertical size={17} />
+                          </span>
+                        )}
+                        {!editMode && <span className="bento-card-open-hint" aria-hidden="true"><ArrowUpRight size={18} /></span>}
+                      </div>
+                    ) : (
+                      <div className="bento-card-header">
+                        <PackMark id={pack.manifest.id} />
+                        <h2 className="bento-card-title"><span>{card.title}</span></h2>
+                        {canDrag && !editMode && (
+                          <span className="bento-card-drag-grip" data-drag-handle="true" title="拖拽换位" aria-hidden="true">
+                            <GripVertical size={17} />
+                          </span>
+                        )}
+                        {!editMode && <span className="bento-card-open-hint" aria-hidden="true"><ArrowUpRight size={18} /></span>}
+                      </div>
+                    )}
                     <div className="bento-card-body">
                       <MoldRenderer
                         packId={pack.manifest.id}
                         card={card}
                         compact
                         cardSize={size}
+                        aestheticContext={{
+                          packCategory: pack.manifest.category,
+                          aestheticStyle: resolvedPackAesthetic.style,
+                          cardTone: resolvedCardAesthetic.tone,
+                          packName: packTitle
+                        }}
                         onToggleItem={onToggleItem}
                         onMutateCard={onMutateCard}
                         actionContext={actionContext}
@@ -1025,7 +1127,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                           onClick={e => onSelectPack(pack.manifest.id, card.id, e.currentTarget)}
                         >
                           <span className="cz-explore-link-icon" aria-hidden="true">
-                            <PackMark id={pack.manifest.id} />
+                            {renderPackEmblem(pack)}
                           </span>
                           <span className="cz-explore-link-text">
                             <strong className="cz-explore-link-title">{card.title}</strong>
@@ -1096,7 +1198,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
           <div className="bento-card-accent-bar" />
           <div className="cz-drag-floating-inner">
             <div className="cz-drag-floating-eyebrow">
-              <PackMark id={draggingItem.pack.manifest.id} />
+              {renderPackEmblem(draggingItem.pack)}
               <span>{draggingItem.pack.customTitle || draggingItem.pack.manifest.name}</span>
               <span className="cz-drag-floating-pill cz-mono-num">
                 {draggingItem.size.replace('x', '×')} · 移动中

@@ -94,6 +94,7 @@ export function formatBytes(bytes: number): string {
 export const CONNECTOR_LABELS: Record<string, { label: string; icon: string }> = {
   'email-imap': { label: '邮箱 IMAP', icon: '📧' },
   'local-docs': { label: '本地文档', icon: '📚' },
+  'agent-logs': { label: 'AI 对话记录', icon: '🤖' },
   'industry-radar': { label: '行业雷达', icon: '📡' },
   'creator-accounts': { label: '自媒体', icon: '🎬' },
   'work-collab': { label: '办公协同', icon: '💼' },

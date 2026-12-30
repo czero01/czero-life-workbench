@@ -1,25 +1,32 @@
 import { PackMark } from './PackMark.js';
-import { Palette, RotateCcw, ShieldCheck, User } from 'lucide-react';
+import { Bot, Cpu, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, User } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   copyTextToClipboard,
+  fetchAgentsStatus,
   fetchDoctorReport,
   fetchLocalClis,
   fetchMcpConfigs,
   fetchSchedulerState,
+  linkLocalAgent,
   resetSpace,
   saveLayoutPatchFallback,
   triggerBriefing,
+  updateAgentPreferences,
   updateAutopilotConfig
 } from '../hooks/useV2Api.js';
 import type {
+  AgentsStatusResponse,
   BriefingOutcome,
   BriefingTriggerMode,
   CliAdapterId,
   CliDetectionReport,
+  DetectedAgentInfo,
   DoctorCheckStatus,
   DoctorReport,
   GeneratedMcpConfig,
+  LinkAgentResponse,
+  LocalAgentId,
   SchedulerStateResponse,
   SingleMcpClient
 } from '../types/v2.js';
@@ -45,6 +52,7 @@ export interface AutopilotMcpHubProps {
     nickname?: string;
   }) => Promise<{ ok: boolean; backupDir?: string } | void>;
   onOpenConnectors?: (connectorId?: string) => void;
+  onOpenZeroBarrierOnboarding?: (step?: 1 | 2 | 3) => void;
 }
 
 interface BriefingFeedbackState {
@@ -93,11 +101,19 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   onSaveProfile,
   onChangeTheme,
   onResetSpace,
-  onOpenConnectors
+  onOpenConnectors,
+  onOpenZeroBarrierOnboarding
 }) => {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
   const [schedulerResp, setSchedulerResp] = useState<SchedulerStateResponse | null>(null);
   const [cliReport, setCliReport] = useState<CliDetectionReport | null>(null);
+  const [agentsStatus, setAgentsStatus] = useState<AgentsStatusResponse | null>(null);
+  const [linkingAgentId, setLinkingAgentId] = useState<LocalAgentId | null>(null);
+  const [agentFeedback, setAgentFeedback] = useState<{
+    type: 'ok' | 'warn' | 'error';
+    text: string;
+    detail?: LinkAgentResponse;
+  } | null>(null);
   const [mcpConfigs, setMcpConfigs] = useState<GeneratedMcpConfig | null>(null);
   const [activeMcpClient, setActiveMcpClient] = useState<SingleMcpClient>('codex');
 
@@ -171,7 +187,8 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
       fetchDoctorReport(),
       fetchSchedulerState(),
       fetchLocalClis(),
-      fetchMcpConfigs('all')
+      fetchMcpConfigs('all'),
+      fetchAgentsStatus()
     ]);
 
     if (results[0].status === 'fulfilled') setDoctor(results[0].value);
@@ -189,8 +206,12 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     if (results[3].status === 'fulfilled') {
       setMcpConfigs(results[3].value);
     }
+    if (results[4].status === 'fulfilled') {
+      setAgentsStatus(results[4].value);
+    }
 
-    const firstRejected = results.find((r) => r.status === 'rejected');
+    const coreResults = results.slice(0, 4);
+    const firstRejected = coreResults.find((r) => r.status === 'rejected');
     if (firstRejected && firstRejected.status === 'rejected') {
       setError(
         firstRejected.reason instanceof Error
@@ -200,6 +221,56 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     }
     setLoading(false);
   }, []);
+
+  const handleLinkAgentFromHub = async (agent: DetectedAgentInfo) => {
+    setLinkingAgentId(agent.id);
+    setAgentFeedback(null);
+    try {
+      const res = await linkLocalAgent({
+        agentId: agent.id,
+        setAsDefault: agent.canDirectChat && !agentsStatus?.agentPreferences?.defaultAdapter
+      });
+      setAgentFeedback({
+        type: res.linked ? 'ok' : res.mode === 'manual' ? 'warn' : 'error',
+        text: res.message,
+        detail: res
+      });
+      const fresh = await fetchAgentsStatus().catch(() => null);
+      if (fresh) setAgentsStatus(fresh);
+      if (res.linked) onWorkbenchMutated?.();
+    } catch (err) {
+      setAgentFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : '关联失败'
+      });
+    } finally {
+      setLinkingAgentId(null);
+    }
+  };
+
+  const handleChangeAgentModelFromHub = async (agentId: LocalAgentId, model: string) => {
+    setAgentFeedback(null);
+    try {
+      const res = await updateAgentPreferences({
+        defaultModels: { [agentId]: model.trim() || null }
+      });
+      setAgentsStatus((prev) =>
+        prev ? { ...prev, agentPreferences: res.agentPreferences } : prev
+      );
+      setAgentFeedback({
+        type: 'ok',
+        text: model.trim()
+          ? `已保存 ${agentId} 默认模型：${model.trim()}`
+          : `已恢复 ${agentId} 默认模型`
+      });
+      onWorkbenchMutated?.();
+    } catch (err) {
+      setAgentFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : '保存默认模型失败'
+      });
+    }
+  };
 
   useEffect(() => {
     void loadAll();
@@ -402,6 +473,16 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
         </div>
 
         <div className="cz-cabin-head-actions">
+          {onOpenZeroBarrierOnboarding && (
+            <button
+              type="button"
+              className="cz-btn is-primary"
+              onClick={() => onOpenZeroBarrierOnboarding(1)}
+            >
+              <Sparkles size={15} aria-hidden="true" />
+              <span>打开 AI 零门槛开箱引导</span>
+            </button>
+          )}
           <button
             type="button"
             className="cz-btn"
@@ -918,20 +999,172 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
             )}
           </section>
 
-          {/* 3. Local CLI Detection Cards */}
+          {/* 3. Local CLI & GUI Agent Detection + One-Click MCP Linking */}
           <section className="cz-v2-panel" aria-label="本机 AI 引擎">
             <div className="cz-v2-panel-head">
               <div>
                 <h3 className="cz-v2-panel-title">本机 AI 引擎</h3>
               </div>
-              {cliReport && (
-                <span className="cz-badge cz-mono-num">
-                  可用 {cliReport.availableCount} 个
-                </span>
-              )}
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                {agentsStatus ? (
+                  <span className="cz-badge cz-mono-num">
+                    发现 {agentsStatus.availableCount} · 已关联 {agentsStatus.linkedCount}
+                  </span>
+                ) : cliReport ? (
+                  <span className="cz-badge cz-mono-num">
+                    可用 {cliReport.availableCount} 个
+                  </span>
+                ) : null}
+              </div>
             </div>
 
-            {cliReport ? (
+            {agentFeedback && (
+              <div
+                className={`cz-wizard-result-banner ${
+                  agentFeedback.type === 'ok'
+                    ? 'is-ok'
+                    : agentFeedback.type === 'warn'
+                      ? 'is-warn'
+                      : 'is-error'
+                }`}
+                role="status"
+              >
+                <p>{agentFeedback.text}</p>
+                {agentFeedback.detail?.configPath && (
+                  <p className="cz-muted-text cz-mono-num" style={{ fontSize: '0.78rem' }}>
+                    配置文件：{agentFeedback.detail.configPath}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {agentsStatus && agentsStatus.agents.length > 0 ? (
+              <div className="cz-cli-cards-list">
+                {[...agentsStatus.agents]
+                  .sort((a, b) => Number(b.available) - Number(a.available))
+                  .map((agent) => {
+                    const savedModel =
+                      agentsStatus.agentPreferences?.defaultModels?.[agent.id] ?? '';
+                    const isLinking = linkingAgentId === agent.id;
+                    return (
+                      <div
+                        key={agent.id}
+                        className={`cz-cli-card${agent.available ? ' is-available' : ''}`}
+                      >
+                        <div className="cz-cli-card-top">
+                          <div>
+                            <strong>{agent.name}</strong>
+                            <span className="cz-muted-text">
+                              {' '}
+                              · {agent.kind === 'cli' ? 'CLI' : agent.kind === 'hybrid' ? '桌面 + CLI' : '桌面 / IDE'}
+                            </span>
+                          </div>
+                          <span
+                            className={`cz-status-pill ${
+                              agent.mcpLinked
+                                ? 'is-ok'
+                                : agent.available
+                                  ? 'is-warn'
+                                  : 'is-unconfigured'
+                            }`}
+                          >
+                            <span className="cz-status-dot" aria-hidden="true" />
+                            {agent.mcpLinked
+                              ? 'MCP 已关联'
+                              : agent.available
+                                ? '已就绪 · 待关联'
+                                : '未安装'}
+                          </span>
+                        </div>
+
+                        <div className="cz-cli-card-meta">
+                          {agent.version && (
+                            <span className="cz-badge cz-mono-num">{agent.version}</span>
+                          )}
+                          {agent.canDirectChat && (
+                            <span className="cz-badge">工作台直连对话</span>
+                          )}
+                          {agent.canAutoLinkMcp && (
+                            <span className="cz-badge">一键关联 MCP</span>
+                          )}
+                        </div>
+
+                        {!agent.available && agent.installHint && (
+                          <p className="cz-muted-text cz-cli-hint">{agent.installHint}</p>
+                        )}
+
+                        {agent.resolvedPath && (
+                          <div className="cz-cli-path cz-mono-num">{agent.resolvedPath}</div>
+                        )}
+
+                        {agent.available && agent.recommendedModels.length > 0 && (
+                          <div className="cz-agent-model-inline">
+                            <label htmlFor={`hub-model-${agent.id}`}>
+                              <Cpu size={12} style={{ verticalAlign: '-1px', marginRight: 4 }} aria-hidden="true" />
+                              默认模型
+                            </label>
+                            <select
+                              id={`hub-model-${agent.id}`}
+                              className="cz-select cz-select-compact"
+                              value={savedModel}
+                              onChange={(e) =>
+                                void handleChangeAgentModelFromHub(agent.id, e.target.value)
+                              }
+                            >
+                              <option value="">跟随官方默认</option>
+                              {agent.recommendedModels.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.label}
+                                </option>
+                              ))}
+                              {savedModel &&
+                                !agent.recommendedModels.some((m) => m.id === savedModel) && (
+                                  <option value={savedModel}>{savedModel}</option>
+                                )}
+                            </select>
+                          </div>
+                        )}
+
+                        <div className="cz-cli-card-foot" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className={`cz-btn cz-btn-compact${
+                              agent.available && !agent.mcpLinked ? ' is-primary' : ''
+                            }`}
+                            disabled={isLinking}
+                            onClick={() => void handleLinkAgentFromHub(agent)}
+                          >
+                            <Link2 size={13} aria-hidden="true" />
+                            <span>
+                              {isLinking
+                                ? '正在关联…'
+                                : agent.mcpLinked
+                                  ? '重新同步 MCP'
+                                  : agent.canAutoLinkMcp
+                                    ? '一键关联 MCP'
+                                    : '查看关联指引'}
+                            </span>
+                          </button>
+
+                          {agent.available &&
+                            agent.canDirectChat &&
+                            agent.cliAdapterId &&
+                            onOpenChatWithAdapter && (
+                              <button
+                                type="button"
+                                className="cz-btn cz-btn-compact"
+                                onClick={() => onOpenChatWithAdapter(agent.cliAdapterId!)}
+                              >
+                                <Bot size={13} aria-hidden="true" />
+                                <span>用 {agent.name} 开启对话 →</span>
+                              </button>
+                            )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            ) : cliReport ? (
               <div className="cz-cli-cards-list">
                 {cliReport.clis.map((cli) => (
                   <div

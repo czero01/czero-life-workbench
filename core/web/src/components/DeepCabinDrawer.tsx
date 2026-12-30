@@ -19,6 +19,10 @@ import {
   type MoldMutationHandler,
   type MoldToggleHandler
 } from '../../../molds/index.js';
+import {
+  resolveCardAesthetic,
+  resolvePackAesthetic
+} from '../../../schema/pack.js';
 import type { ResolvedCard, ResolvedPack } from '../../../schema/workbench.js';
 import '../styles/cabin-drawer.css';
 
@@ -66,6 +70,17 @@ const portraits = new Map([
 function packColor(pack: ResolvedPack) {
   const token = pack.accentOverride ?? pack.manifest.accentToken;
   return { '--cz-card-accent': `var(--cz-pack-${token})` } as React.CSSProperties;
+}
+
+function renderCabinPackMark(pack: ResolvedPack) {
+  if (pack.manifest.category === 'custom' && pack.manifest.icon?.trim()) {
+    return (
+      <span className="pack-icon is-custom-emblem" aria-hidden="true">
+        {pack.manifest.icon}
+      </span>
+    );
+  }
+  return <PackMark id={pack.manifest.id} />;
 }
 
 export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
@@ -278,6 +293,14 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   const packTitle = pack.customTitle || pack.manifest.name;
   const portrait = portraits.get(pack.manifest.id);
   const fromCard = origin?.kind === 'card';
+  const isCustomPack = pack.manifest.category === 'custom';
+  const resolvedPackAesthetic = resolvePackAesthetic(pack.manifest);
+  const customCabinBadge =
+    isCustomPack &&
+    pack.manifest.aesthetic?.badgeLabel?.trim() &&
+    pack.manifest.aesthetic.badgeLabel.trim() !== '定制模块'
+      ? pack.manifest.aesthetic.badgeLabel.trim()
+      : null;
   const clearSearch = () => {
     setKeyword('');
     search.current?.focus();
@@ -295,7 +318,9 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
     >
       <aside
         ref={drawer}
-        className="cz-drawer cz-cabin-drawer"
+        className={`cz-drawer cz-cabin-drawer${isCustomPack ? ' is-custom-cabin' : ''}`}
+        data-pack-category={pack.manifest.category}
+        data-aesthetic-style={resolvedPackAesthetic.style}
         style={packColor(pack)}
         tabIndex={-1}
         onClick={event => event.stopPropagation()}
@@ -335,7 +360,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                         aria-current={current ? 'true' : undefined}
                         onClick={() => switchTo(item.manifest.id)}
                       >
-                        <PackMark id={item.manifest.id} />
+                        {renderCabinPackMark(item)}
                         <span>{item.customTitle || item.manifest.name}</span>
                         {current ? <Check size={16} /> : <small>{item.cards.length} 张</small>}
                       </button>
@@ -371,18 +396,25 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
         <div className="cz-panel-body cabin-content" ref={content} key={pack.manifest.id} {...swipe}>
           <div className={`cabin-intro${query ? ' is-searching' : ''}`}>
             <div>
-              {pack.source === 'custom' && <small>AI 自造板块</small>}
+              {pack.source === 'custom' && (
+                <div className="cabin-intro-kicker">
+                  <small>AI 自造板块</small>
+                  {customCabinBadge && (
+                    <span className="cabin-custom-badge-pill">{customCabinBadge}</span>
+                  )}
+                </div>
+              )}
               {pack.source === 'installed' && <small>扩展包</small>}
               <h2><span className={!initialCardId ? 'cabin-subject' : undefined}>{packTitle}</span></h2>
               {query
                 ? <p role="status">找到 {filteredCards.length} 张卡片</p>
-                : <p>{pack.manifest.description}</p>}
+                : <p>{isCustomPack ? resolvedPackAesthetic.headerSubtitle : pack.manifest.description}</p>}
             </div>
             {!query && (
               <div className="cabin-art" aria-hidden="true">
                 {portrait
                   ? <img src={portrait} alt="" width="420" height="250" />
-                  : <PackMark id={pack.manifest.id} />}
+                  : renderCabinPackMark(pack)}
               </div>
             )}
           </div>
@@ -477,11 +509,40 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
           <div className="cabin-cards">
             {filteredCards.map(card => {
               const Icon = getCardIcon(card);
+              const cardIndex = pack.manifest.cards.findIndex((c) => c.id === card.id);
+              const cardDef = cardIndex >= 0 ? pack.manifest.cards[cardIndex] : undefined;
+              const resolvedCardAesthetic = resolveCardAesthetic(
+                {
+                  id: card.id,
+                  title: card.title,
+                  mold: card.mold,
+                  eyebrow: cardDef?.eyebrow,
+                  tone: cardDef?.tone,
+                  subtitle: card.subtitle ?? cardDef?.subtitle
+                },
+                {
+                  index: cardIndex >= 0 ? cardIndex : 0,
+                  packCategory: pack.manifest.category,
+                  packAestheticStyle: resolvedPackAesthetic.style
+                }
+              );
               const hint = query && card.description?.toLowerCase().includes(query)
-                ? card.description : card.subtitle || card.description;
+                ? card.description : card.subtitle || cardDef?.subtitle || card.description;
               return (
-                <section key={card.id} className="cz-cabin-card">
+                <section
+                  key={card.id}
+                  className={`cz-cabin-card${isCustomPack ? ' is-custom-cabin-card' : ''}`}
+                  data-pack-category={pack.manifest.category}
+                  data-aesthetic-style={resolvedPackAesthetic.style}
+                  data-card-tone={resolvedCardAesthetic.tone}
+                >
                   <div className="cabin-heading">
+                    {isCustomPack && (
+                      <div className="cabin-card-eyebrow-row">
+                        <span className="cabin-card-eyebrow">{resolvedCardAesthetic.eyebrow}</span>
+                        <span className="cabin-card-mold-pill">{resolvedCardAesthetic.roleLabel}</span>
+                      </div>
+                    )}
                     <h3>
                       {fromCard && card.id === initialCardId
                         ? <PackMark id={pack.manifest.id} />
@@ -494,6 +555,12 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                     packId={pack.manifest.id}
                     card={card}
                     compact={false}
+                    aestheticContext={{
+                      packCategory: pack.manifest.category,
+                      aestheticStyle: resolvedPackAesthetic.style,
+                      cardTone: resolvedCardAesthetic.tone,
+                      packName: packTitle
+                    }}
                     onToggleItem={onToggleItem}
                     onMutateCard={onMutateCard}
                     actionContext={drawerActionContext}

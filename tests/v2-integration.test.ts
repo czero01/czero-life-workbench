@@ -327,15 +327,15 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     const sse = await openSse(`${baseUrl}/api/events`);
     cleanups.push(() => sse.close());
 
-    // 1. GET /api/connectors lists all 7 official connectors
+    // 1. GET /api/connectors lists all 8 official connectors (7 original + agent-logs)
     const listJson = (await (await fetch(`${baseUrl}/api/connectors`)).json()) as {
       ok: boolean;
       connectors: Array<{ id: string }>;
       healthSummary: { totalConnectors: number };
     };
     expect(listJson.ok).toBe(true);
-    expect(listJson.connectors).toHaveLength(7);
-    expect(listJson.healthSummary.totalConnectors).toBe(7);
+    expect(listJson.connectors).toHaveLength(8);
+    expect(listJson.healthSummary.totalConnectors).toBe(8);
 
     // 2. POST /api/connectors/:id/test accepts unsaved override BEFORE saving (Wizard Step 3)
     const testRes = await fetch(`${baseUrl}/api/connectors/local-docs/test`, {
@@ -780,5 +780,213 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     const portCheck = doctorJson.checks.find((c) => c.id === 'server-port');
     expect(portCheck?.status).toBe('pass');
     expect(portCheck?.details?.state).toBe('running');
+  });
+
+  it('supports /api/agents/status, /api/agents/link (dryRun + manual), /api/agents/preferences, default model fallback in /api/agent/chat/stream, and /api/onboarding/discovery + prompts', async () => {
+    const repoRoot = resolveRepoRoot();
+    const spaceDir = path.join(await makeTempDir('czero-v2-onboard-'), 'my-space');
+    const mockCliDir = await makeTempDir('czero-v2-model-cli-');
+
+    const modelEchoCli = path.join(mockCliDir, 'echo-model.mjs');
+    await fs.writeFile(
+      modelEchoCli,
+      [
+        'const model = process.argv[2] ?? "";',
+        'const prompt = process.argv[3] ?? "";',
+        'console.log("USED_MODEL=" + model + " PROMPT_LEN=" + prompt.length);'
+      ].join('\n'),
+      'utf-8'
+    );
+
+    const srv = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      spaceDir,
+      repoRoot,
+      debounceMs: 50
+    });
+    cleanups.push(() => srv.close());
+    const port = await srv.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. Zero-pollution discovery & prompts on fresh space
+    const discRes = await fetch(`${baseUrl}/api/onboarding/discovery`);
+    expect(discRes.status).toBe(200);
+    const discJson = (await discRes.json()) as {
+      ok: boolean;
+      discovery: {
+        obsidianVaults: unknown[];
+        localDocsFolders: unknown[];
+        agentLogSources: unknown[];
+        externalFeedPresets: Array<{ id: string; name: string }>;
+      };
+      kbStats: { totalDocuments: number };
+      connectorHealth: { totalConnectors: number };
+      packs: { enabledPacks: string[]; officialPacks: Array<{ id: string }> };
+    };
+    expect(discJson.ok).toBe(true);
+    expect(discJson.discovery.externalFeedPresets.length).toBeGreaterThanOrEqual(4);
+    expect(discJson.kbStats.totalDocuments).toBe(0);
+    expect(discJson.connectorHealth.totalConnectors).toBe(8);
+    expect(discJson.packs.officialPacks.some((p) => p.id === 'pack-fitness')).toBe(true);
+    expect(await fs.readdir(spaceDir)).toEqual([]);
+
+    const promptsRes = await fetch(
+      `${baseUrl}/api/onboarding/prompts?hobby=${encodeURIComponent('胶片摄影')}&agentName=Antigravity&mode=gui`
+    );
+    expect(promptsRes.status).toBe(200);
+    const promptsJson = (await promptsRes.json()) as {
+      ok: boolean;
+      prompts: Record<
+        string,
+        {
+          id: string;
+          systemPrompt: string;
+          copyPrompt: string;
+          suggestedUserMessage: string;
+          recommendedTools: string[];
+        }
+      >;
+    };
+    expect(promptsJson.ok).toBe(true);
+    expect(Object.keys(promptsJson.prompts)).toEqual(
+      expect.arrayContaining([
+        'knowledge-onboarding',
+        'hobby-crafting',
+        'full-zero-barrier-setup',
+        'craft-single-module'
+      ])
+    );
+    expect(promptsJson.prompts['knowledge-onboarding'].systemPrompt).toContain(
+      'connector_discover'
+    );
+    expect(promptsJson.prompts['hobby-crafting'].copyPrompt).toContain('胶片摄影');
+    expect(promptsJson.prompts['knowledge-onboarding'].systemPrompt).toContain('Antigravity');
+
+    // 2. GET /api/agents/status & /api/agent/clis alias
+    const statusRes = await fetch(`${baseUrl}/api/agents/status`);
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as {
+      ok: boolean;
+      agents: Array<{ id: string; recommendedModels: unknown[] }>;
+      clis: Array<{ id: string }>;
+      agentPreferences: { defaultModels: Record<string, string>; linkedAgents: string[] };
+    };
+    expect(statusJson.ok).toBe(true);
+    expect(statusJson.agents.map((a) => a.id)).toEqual(
+      expect.arrayContaining([
+        'codex',
+        'antigravity',
+        'claude',
+        'opencode',
+        'gemini',
+        'cursor',
+        'workbuddy',
+        'claude-desktop',
+        'deepseek-harness'
+      ])
+    );
+    expect(statusJson.agentPreferences.linkedAgents).toEqual([]);
+
+    const aliasClisRes = await fetch(`${baseUrl}/api/agent/clis`);
+    expect(aliasClisRes.status).toBe(200);
+    const aliasClisJson = (await aliasClisRes.json()) as {
+      ok: boolean;
+      clis: Array<{ id: string }>;
+      agentPreferences: { defaultModels: Record<string, string> };
+    };
+    expect(aliasClisJson.ok).toBe(true);
+    expect(aliasClisJson.clis.length).toBeGreaterThanOrEqual(4);
+
+    // 3. POST /api/agents/link (dryRun avoids mutating host HOME, manual client returns copy snippet)
+    const dryLinkRes = await fetch(`${baseUrl}/api/agents/link`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agentId: 'codex', dryRun: true })
+    });
+    expect(dryLinkRes.status).toBe(200);
+    const dryLinkJson = (await dryLinkRes.json()) as {
+      ok: boolean;
+      agentId: string;
+      configSnippet: string;
+    };
+    expect(dryLinkJson.ok).toBe(true);
+    expect(dryLinkJson.agentId).toBe('codex');
+    expect(dryLinkJson.configSnippet).toContain('czero_workbench');
+
+    const manualLinkRes = await fetch(`${baseUrl}/api/agents/link`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agentId: 'workbuddy' })
+    });
+    expect(manualLinkRes.status).toBe(200);
+    const manualLinkJson = (await manualLinkRes.json()) as {
+      ok: boolean;
+      mode: string;
+      linked: boolean;
+      instructions: string[];
+      configSnippet: string;
+    };
+    expect(manualLinkJson.ok).toBe(true);
+    expect(manualLinkJson.mode).toBe('manual');
+    expect(manualLinkJson.linked).toBe(false);
+    expect(manualLinkJson.instructions.length).toBeGreaterThan(0);
+
+    // 4. PATCH /api/agents/preferences persists defaultAdapter & defaultModels cleanly in profile.json
+    const prefRes = await fetch(`${baseUrl}/api/agents/preferences`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        defaultAdapter: 'custom',
+        defaultModels: {
+          codex: 'gpt-5.4',
+          custom: 'my-saved-default-model'
+        },
+        linkedAgents: ['codex', 'antigravity']
+      })
+    });
+    expect(prefRes.status).toBe(200);
+    const prefJson = (await prefRes.json()) as {
+      ok: boolean;
+      agentPreferences: {
+        defaultAdapter?: string;
+        defaultModels: Record<string, string>;
+        linkedAgents: string[];
+      };
+    };
+    expect(prefJson.ok).toBe(true);
+    expect(prefJson.agentPreferences.defaultAdapter).toBe('custom');
+    expect(prefJson.agentPreferences.defaultModels.codex).toBe('gpt-5.4');
+    expect(prefJson.agentPreferences.defaultModels.custom).toBe('my-saved-default-model');
+    expect(prefJson.agentPreferences.linkedAgents).toEqual(['codex', 'antigravity']);
+
+    // 5. POST /api/agent/chat/stream honors saved defaultModels[adapterId] when model is omitted
+    const streamRes = await fetch(`${baseUrl}/api/agent/chat/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        adapterId: 'custom',
+        message: '测试自动应用默认模型',
+        customCommand: `"${process.execPath}" "${modelEchoCli}" "{{model}}" "{{prompt}}"`
+      })
+    });
+    expect(streamRes.status).toBe(200);
+    const streamEvents = parseSseText(await streamRes.text());
+    const doneEvt = streamEvents.find((e) => e.data.type === 'done');
+    expect(String(doneEvt?.data.fullText)).toContain('USED_MODEL=my-saved-default-model');
+
+    // Clearing a model with null removes it cleanly
+    const clearPrefRes = await fetch(`${baseUrl}/api/agents/preferences`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ defaultModels: { codex: null } })
+    });
+    const clearPrefJson = (await clearPrefRes.json()) as {
+      ok: boolean;
+      agentPreferences: { defaultModels: Record<string, string> };
+    };
+    expect(clearPrefJson.ok).toBe(true);
+    expect(clearPrefJson.agentPreferences.defaultModels.codex).toBeUndefined();
+    expect(clearPrefJson.agentPreferences.defaultModels.custom).toBe('my-saved-default-model');
   });
 });

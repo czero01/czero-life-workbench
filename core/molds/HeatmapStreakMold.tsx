@@ -4,22 +4,28 @@ import type { CardSize } from '../schema/layout.js';
 import type { HeatmapStreakPayload } from '../schema/molds.js';
 import {
   getHeatmapCheckInStep,
-  getHeatmapStreakProfile
+  getHeatmapStreakProfile,
+  getMoldSemanticMeta
 } from './domain-profiles.js';
 import {
   addDaysToIsoDate,
+  buildMoldSurfaceAttributes,
   getTodayIsoDate,
   handleEditorKeyDown,
+  resolveEffectivePackCategory,
   stopCardEvent,
+  type MoldAestheticContext,
   type MoldMutationHandler
 } from './types.js';
 
 export interface HeatmapStreakMoldProps {
   packId?: string;
   cardId?: string;
+  cardTitle?: string;
   data: HeatmapStreakPayload;
   compact?: boolean;
   cardSize?: CardSize;
+  aestheticContext?: MoldAestheticContext;
   onMutateCard?: MoldMutationHandler;
 }
 
@@ -106,13 +112,22 @@ function shortDate(isoDate: string): string {
 export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
   packId = '',
   cardId = '',
+  cardTitle,
   data,
   compact = false,
   cardSize,
+  aestheticContext,
   onMutateCard
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
-  const profile = getHeatmapStreakProfile(packId, cardId);
+  const effectiveCategory = resolveEffectivePackCategory(aestheticContext, packId);
+  const surfaceAttrs = buildMoldSurfaceAttributes(aestheticContext, packId);
+  const semanticMeta = getMoldSemanticMeta('heatmap-streak');
+  const profile = getHeatmapStreakProfile(packId, cardId, {
+    packCategory: effectiveCategory,
+    packName: aestheticContext?.packName,
+    cardTitle
+  });
   const checkInStep = getHeatmapCheckInStep(data.targetPerDay);
   const checkInButtonLabel =
     checkInStep > 1 ? `+${checkInStep} ${data.unitLabel} 今日打卡` : '+1 今日打卡';
@@ -368,7 +383,7 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
     const max = Math.max(data.targetPerDay || 1, ...visibleEntries.map((entry) => entry.count), 1);
     const selected = visibleEntries.find((e) => e.date === hoveredEntry?.date);
     return (
-      <div className="cz-heatmap-compact-wrap" data-mold="heatmap-streak">
+      <div className="cz-heatmap-compact-wrap" data-mold="heatmap-streak" {...surfaceAttrs}>
         <div className="activity">
           <div className="activity-stats">
             <span>连续打卡</span>
@@ -452,7 +467,16 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
                 </div>
               </>
             ) : (
-              <div className="cz-mold-empty" onClick={stopCardEvent}>
+              <div
+                className={`cz-mold-empty${effectiveCategory === 'custom' ? ' is-custom-empty' : ''}`}
+                onClick={stopCardEvent}
+              >
+                {effectiveCategory === 'custom' && (
+                  <div className="cz-mold-empty-kicker">
+                    <span className="cz-mold-empty-dot" aria-hidden="true" />
+                    <span>{semanticMeta.emptyKicker}</span>
+                  </div>
+                )}
                 <p className="cz-mold-empty-text">{profile.emptyCompactText}</p>
               </div>
             )}
@@ -500,6 +524,7 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
     <div
       className={`cz-mold cz-heatmap-mold${isWide ? ' is-wide' : ''}`}
       data-mold="heatmap-streak"
+      {...surfaceAttrs}
     >
       <div className="cz-heatmap-hero">
         <div className="cz-heatmap-streak-hero">
@@ -629,7 +654,16 @@ export const HeatmapStreakMold: React.FC<HeatmapStreakMoldProps> = ({
       )}
 
       {visibleEntries.length === 0 ? (
-        <div className="cz-mold-empty" onClick={stopCardEvent}>
+        <div
+          className={`cz-mold-empty${effectiveCategory === 'custom' ? ' is-custom-empty' : ''}`}
+          onClick={stopCardEvent}
+        >
+          {effectiveCategory === 'custom' && (
+            <div className="cz-mold-empty-kicker">
+              <span className="cz-mold-empty-dot" aria-hidden="true" />
+              <span>{semanticMeta.emptyKicker}</span>
+            </div>
+          )}
           <p className="cz-mold-empty-text">{profile.emptyFullText}</p>
         </div>
       ) : (

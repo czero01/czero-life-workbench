@@ -1,9 +1,10 @@
 import React from 'react';
-import { BookOpen, BriefcaseBusiness, CalendarDays, Clapperboard, Mail, MessagesSquare, Plug, Radar } from 'lucide-react';
+import { BookOpen, Bot, BriefcaseBusiness, CalendarDays, Clapperboard, Mail, MessagesSquare, Plug, Radar } from 'lucide-react';
 
 const sources = {
   'email-imap': [Mail, '#397ad4'],
   'local-docs': [BookOpen, '#8060d2'],
+  'agent-logs': [Bot, '#1e7b85'],
   'industry-radar': [Radar, '#248b72'],
   'creator-accounts': [Clapperboard, '#e26932'],
   'work-collab': [BriefcaseBusiness, '#465073'],

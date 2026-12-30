@@ -14,6 +14,9 @@ import {
   getChatSession,
   listChatSessions,
   parseCliStdoutLine,
+  readProfileAgentPreferences,
+  resolveEffectiveModel,
+  resolveSavedDefaultModel,
   runCliChatTurn,
   tokenizeCommandTemplate,
   type AgentStreamEvent
@@ -21,6 +24,7 @@ import {
 import {
   MarkdownNotePayloadSchema,
   PackManifestSchema,
+  ProfileSchema,
   SecurityError,
   ThemeManifestSchema,
   parseMarkdownNoteFile,
@@ -204,6 +208,53 @@ describe('core/agent-bridge command tokenization & prompt builder', () => {
       '/tmp/mcp.json',
       'summarize'
     ]);
+
+    // Verify new MCP tools are included in Codex auto-approval list
+    expect(CZERO_WORKBENCH_MCP_TOOLS).toContain('connector_discover');
+    expect(CZERO_WORKBENCH_MCP_TOOLS).toContain('connector_configure');
+
+    // Verify defaultModel fallback and explicit model override in buildCliInvocation
+    expect(resolveEffectiveModel('  ', 'gpt-5.4')).toBe('gpt-5.4');
+    expect(resolveEffectiveModel('o4-mini', 'gpt-5.4')).toBe('o4-mini');
+
+    const codexWithDefault = buildCliInvocation({
+      adapterId: 'codex',
+      binaryPath: '/usr/local/bin/codex',
+      effectivePrompt: 'hello',
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint: mcpEntry,
+      defaultModel: 'gpt-5.4',
+      baseEnv: {}
+    });
+    expect(codexWithDefault.args).toContain('-m');
+    expect(codexWithDefault.args[codexWithDefault.args.indexOf('-m') + 1]).toBe('gpt-5.4');
+
+    const codexWithOverride = buildCliInvocation({
+      adapterId: 'codex',
+      binaryPath: '/usr/local/bin/codex',
+      effectivePrompt: 'hello',
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint: mcpEntry,
+      model: 'o4-mini',
+      defaultModel: 'gpt-5.4',
+      baseEnv: {}
+    });
+    expect(codexWithOverride.args[codexWithOverride.args.indexOf('-m') + 1]).toBe('o4-mini');
+
+    const customWithModel = buildCliInvocation({
+      adapterId: 'custom',
+      binaryPath: '',
+      effectivePrompt: 'hi',
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint: mcpEntry,
+      defaultModel: 'my-model-v1',
+      customCommandTemplate: 'my-cli --model {{model}} --prompt {{prompt}}',
+      baseEnv: {}
+    });
+    expect(customWithModel.args).toEqual(['--model', 'my-model-v1', '--prompt', 'hi']);
   });
 });
 
@@ -614,6 +665,87 @@ describe('core/agent-bridge subprocess runner, abort, and session persistence', 
     expect(await deleteChatSession(spaceDir, 'session-alpha')).toBe(true);
     expect(await listChatSessions(spaceDir)).toEqual([]);
   });
+
+  it('persists optional agentPreferences in ProfileSchema and falls back to saved default model in runCliChatTurn', async () => {
+    const tmp = await makeTempDir('czero-bridge-default-model-');
+    const spaceDir = path.join(tmp, 'space');
+    await fs.mkdir(spaceDir, { recursive: true });
+    const argsCaptureFile = path.join(tmp, 'model-args.json');
+
+    // Backward-compatible across 1.0.0 / 1.1.0 / 2.0.0 profiles
+    const legacyV1 = ProfileSchema.parse({
+      schemaVersion: '1.0.0',
+      nickname: 'LegacyUser'
+    });
+    expect(legacyV1.agentPreferences).toBeUndefined();
+
+    const profileWithPrefs = ProfileSchema.parse({
+      schemaVersion: '2.0.0',
+      nickname: 'ModelUser',
+      agentPreferences: {
+        defaultAdapter: 'codex',
+        defaultModels: {
+          codex: 'gpt-5.4',
+          claude: 'claude-sonnet-4-5'
+        },
+        linkedAgents: ['codex', 'antigravity']
+      }
+    });
+    await fs.writeFile(
+      path.join(spaceDir, 'profile.json'),
+      JSON.stringify(profileWithPrefs, null, 2),
+      'utf-8'
+    );
+
+    const readPrefs = await readProfileAgentPreferences(spaceDir);
+    expect(readPrefs?.defaultAdapter).toBe('codex');
+    expect(await resolveSavedDefaultModel(spaceDir, 'codex')).toBe('gpt-5.4');
+    expect(await resolveSavedDefaultModel(spaceDir, 'gemini')).toBeUndefined();
+
+    const mockCodex = await writeExecutableScript(
+      tmp,
+      'mock-codex-model.mjs',
+      `
+      import fs from 'node:fs';
+      for await (const _ of process.stdin) { /* drain */ }
+      fs.writeFileSync(${JSON.stringify(argsCaptureFile)}, JSON.stringify(process.argv.slice(2)));
+      console.log(JSON.stringify({ type: 'text_delta', text: 'model ok' }));
+      `
+    );
+
+    // 1. Omitting `model` falls back to profile.agentPreferences.defaultModels.codex
+    const fallbackTurn = await runCliChatTurn({
+      adapterId: 'codex',
+      binaryPath: mockCodex,
+      prompt: '测试默认模型',
+      spaceDir,
+      repoRoot: resolveRepoRoot(),
+      persistSession: false
+    });
+    expect(fallbackTurn.ok).toBe(true);
+    expect(fallbackTurn.model).toBe('gpt-5.4');
+    const capturedFallback = JSON.parse(
+      await fs.readFile(argsCaptureFile, 'utf-8')
+    ) as string[];
+    expect(capturedFallback[capturedFallback.indexOf('-m') + 1]).toBe('gpt-5.4');
+
+    // 2. Explicit `model` overrides the saved default model
+    const overrideTurn = await runCliChatTurn({
+      adapterId: 'codex',
+      binaryPath: mockCodex,
+      prompt: '测试显式覆盖模型',
+      model: 'o4-mini',
+      spaceDir,
+      repoRoot: resolveRepoRoot(),
+      persistSession: false
+    });
+    expect(overrideTurn.ok).toBe(true);
+    expect(overrideTurn.model).toBe('o4-mini');
+    const capturedOverride = JSON.parse(
+      await fs.readFile(argsCaptureFile, 'utf-8')
+    ) as string[];
+    expect(capturedOverride[capturedOverride.indexOf('-m') + 1]).toBe('o4-mini');
+  });
 });
 
 describe('core/agent-bridge local CLI detector', () => {
@@ -636,7 +768,8 @@ describe('core/agent-bridge local CLI detector', () => {
       env: { PATH: tmpBin },
       homeDir: emptyHome,
       platform: 'darwin',
-      extraSearchDirs: [tmpBin]
+      extraSearchDirs: [tmpBin],
+      versionTimeoutMs: 10000
     });
 
     const codexInfo = foundReport.clis.find((c) => c.id === 'codex');

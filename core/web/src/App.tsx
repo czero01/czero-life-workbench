@@ -22,6 +22,7 @@ import {
   ProfileAppearanceModal,
   TopBar
 } from './components/TopBar.js';
+import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
 import {
   fetchConnectors,
   fetchKbStats
@@ -91,8 +92,14 @@ export const App: React.FC = () => {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
 
-  // v2 Onboarding Tour, Chat Drawer, Doc Reader & Cross-Cabin handoffs
+  // v2 Onboarding Tour, Zero-Barrier AI Onboarding Studio, Chat Drawer, Doc Reader & Cross-Cabin handoffs
   const [tourOpen, setTourOpen] = useState(() => window.location.hash === '#tour');
+  const [onboardingOpen, setOnboardingOpen] = useState(
+    () =>
+      window.location.hash === '#onboarding' ||
+      new URLSearchParams(window.location.search).get('onboarding') === '1'
+  );
+  const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3>(1);
   const [chatOpen, setChatOpen] = useState(() => window.location.hash === '#jarvis');
   const [preferredChatAdapter, setPreferredChatAdapter] = useState<CliAdapterId | null>(null);
   const [attachedSnippets, setAttachedSnippets] = useState<AttachedKbSnippet[]>([]);
@@ -162,11 +169,24 @@ export const App: React.FC = () => {
     void refreshV2Badges();
   }, [hasSnapshot, v2Events.kb, v2Events.connectors, localV2Revision, refreshV2Badges]);
 
-  // The tour and chat are opt-in, including when opened by a direct link.
+  const openZeroBarrierOnboarding = useCallback((initialStep: 1 | 2 | 3 = 1) => {
+    setTourOpen(false);
+    setChatOpen(false);
+    setOnboardingStep(initialStep);
+    setOnboardingOpen(true);
+  }, []);
+
+  // The tour, onboarding studio, and chat are opt-in, including when opened by a direct link.
   useEffect(() => {
     const openFromLink = () => {
       setChatOpen(window.location.hash === '#jarvis');
       setTourOpen(window.location.hash === '#tour');
+      if (window.location.hash === '#onboarding') {
+        setOnboardingStep(1);
+        setOnboardingOpen(true);
+      } else {
+        setOnboardingOpen(false);
+      }
     };
     window.addEventListener('hashchange', openFromLink);
     return () => window.removeEventListener('hashchange', openFromLink);
@@ -174,10 +194,14 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const hash = window.location.hash;
-    if ((!chatOpen && hash === '#jarvis') || (!tourOpen && hash === '#tour')) {
+    if (
+      (!chatOpen && hash === '#jarvis') ||
+      (!tourOpen && hash === '#tour') ||
+      (!onboardingOpen && hash === '#onboarding')
+    ) {
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
     }
-  }, [chatOpen, tourOpen]);
+  }, [chatOpen, tourOpen, onboardingOpen]);
 
   // Global Cmd/Ctrl + K shortcut to toggle Jarvis Chat Drawer from any cabin
   useEffect(() => {
@@ -625,6 +649,7 @@ export const App: React.FC = () => {
           onChangeCabin={navigate}
           onSelectPack={openCabin}
           onOpenHobbyStudio={() => setHobbyModalOpen(true)}
+          onOpenZeroBarrierOnboarding={openZeroBarrierOnboarding}
           onOpenFirstRunTour={() => setTourOpen(true)}
           onOpenJarvisChat={() => setChatOpen(true)}
           onOpenLanQr={() => setLanModalOpen(true)}
@@ -649,6 +674,7 @@ export const App: React.FC = () => {
                 configuredConnectorsCount={connectorsConfiguredCount ?? 0}
                 onFocusCardInput={handleFocusCardInput}
                 onOpenConnectors={() => handleOpenConnectors()}
+                onOpenZeroBarrierOnboarding={openZeroBarrierOnboarding}
                 onDismiss={handleDismissQuickStart}
               />
               <BentoGrid
@@ -730,14 +756,29 @@ export const App: React.FC = () => {
               onChangeTheme={handleChangeTheme}
               onResetSpace={handleResetSpace}
               onOpenConnectors={handleOpenConnectors}
+              onOpenZeroBarrierOnboarding={openZeroBarrierOnboarding}
             />
           )}
 
           <footer className="studio-footer">
             <span>C-Zero LifeOS</span>
+            <button type="button" onClick={() => openZeroBarrierOnboarding(1)}>AI 一键开箱</button>
             <button type="button" onClick={() => setTourOpen(true)}>新手引导</button>
           </footer>
         </div>
+
+        <ZeroBarrierOnboardingModal
+          open={onboardingOpen}
+          initialStep={onboardingStep}
+          packs={snapshot.packs}
+          enabledPackIds={snapshot.layout.enabledPacks}
+          kbDocCount={kbDocCount ?? 0}
+          connectorsConfiguredCount={connectorsConfiguredCount ?? 0}
+          onClose={() => setOnboardingOpen(false)}
+          onWorkbenchMutated={handleV2DataMutated}
+          onOpenManualHobbyStudio={() => setHobbyModalOpen(true)}
+          onOpenConnectors={() => handleOpenConnectors()}
+        />
 
         {tourOpen && (
           <FirstRunTourModal

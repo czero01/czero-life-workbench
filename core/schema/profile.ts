@@ -26,6 +26,15 @@ export const ProfileOnboardingSchema = z.object({
   dismissedAt: z.string().optional()
 });
 
+export const AgentPreferencesSchema = z.object({
+  defaultAdapter: z.string().min(1).max(64).optional(),
+  defaultModels: z
+    .record(z.string().min(1).max(64), z.string().min(1).max(160))
+    .default({}),
+  linkedAgents: z.array(z.string().min(1).max(64)).max(32).default([]),
+  updatedAt: z.string().optional()
+});
+
 export const ProfileSchema = z.object({
   schemaVersion: z.enum(SUPPORTED_SCHEMA_VERSIONS).default(CURRENT_SCHEMA_VERSION),
   nickname: z.string().min(1).max(40),
@@ -50,10 +59,12 @@ export const ProfileSchema = z.object({
     notes: ''
   }),
   onboarding: ProfileOnboardingSchema.optional(),
+  agentPreferences: AgentPreferencesSchema.optional(),
   updatedAt: z.string().optional()
 });
 
 export type ProfilePreferences = z.infer<typeof ProfilePreferencesSchema>;
 export type CrossPackConstraints = z.infer<typeof CrossPackConstraintsSchema>;
 export type ProfileOnboarding = z.infer<typeof ProfileOnboardingSchema>;
+export type AgentPreferences = z.infer<typeof AgentPreferencesSchema>;
 export type Profile = z.infer<typeof ProfileSchema>;

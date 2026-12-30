@@ -9,7 +9,9 @@ import { KbValidationError } from '../kb/index.js';
 import { SecurityError, SpaceOperationError } from '../schema/index.js';
 import {
   type McpStoreContext,
+  configureConnectorNonSecret,
   createCustomPack,
+  discoverLocalSources,
   getCatalogInfo,
   getConnectorStatus,
   getKnowledgeBaseDoc,
@@ -29,7 +31,9 @@ export const WORKBENCH_TOOL_NAMES = [
   'kb_search',
   'kb_get_doc',
   'connector_status',
-  'connector_sync'
+  'connector_sync',
+  'connector_discover',
+  'connector_configure'
 ] as const;
 
 export interface StructuredToolErrorPayload {
@@ -237,17 +241,21 @@ export function registerWorkbenchTools(
     {
       title: 'Create Custom Hobby Pack',
       description:
-        'Validate and register a custom pack manifest in my-space/custom-packs/<id>.json using the 8 trusted molds and initial card payloads, optionally enabling it immediately.',
+        'Validate and register an aesthetically unified custom pack manifest in my-space/custom-packs/<id>.json using the 8 trusted molds, automatically harmonizing visual defaults and placing balanced Bento cards on the desk.',
       annotations: WRITE_NON_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         id: z.unknown().optional().describe('string (required, safeId) - Must not collide with core/official/installed pack IDs.'),
         name: z.unknown().optional().describe('string (required, 1..50 chars) - Display name.'),
-        icon: z.unknown().optional().describe('string (required, 1..16 chars) - Emoji or short icon.'),
+        icon: z.unknown().optional().describe('string (1..16 chars, default "✨") - Emoji or short icon.'),
         accentToken: z
           .unknown()
           .optional()
-          .describe('"coral" | "sage" | "amber" | "indigo" | "plum" | "teal" | "slate" (default "coral").'),
+          .describe('"coral" | "sage" | "amber" | "indigo" | "plum" | "teal" | "slate" (auto-inferred semantically if omitted).'),
         description: z.unknown().optional().describe('string (required, 1..240 chars) - Pack description.'),
+        aesthetic: z
+          .unknown()
+          .optional()
+          .describe('{ style?: "editorial" | "atelier" | "minimal" | "ledger" | "studio", headerSubtitle?: string, badgeLabel?: string, layoutPreset?: "balanced" | "hero-first" | "compact-grid" } - Unified module aesthetic metadata.'),
         crossPackLinks: z
           .unknown()
           .optional()
@@ -255,11 +263,15 @@ export function registerWorkbenchTools(
         cards: z
           .unknown()
           .optional()
-          .describe('Array<{ id, title, subtitle?, mold, dataFile?, defaultSize?, homeFeatured?, description?, initialData }> (1..12 cards).'),
+          .describe('Array<{ id, title, subtitle?, eyebrow?, tone?: "subtle"|"accent"|"elevated", mold, dataFile?, defaultSize?, homeFeatured?, description?, initialData? }> (1..12 cards).'),
         enableImmediately: z
           .unknown()
           .optional()
-          .describe('boolean (default true) - Whether to enable the new pack in layout.json immediately.')
+          .describe('boolean (default true) - Whether to enable the new pack in layout.json immediately.'),
+        autoPlaceOnBento: z
+          .unknown()
+          .optional()
+          .describe('boolean (default true) - Whether to auto-place featured cards cleanly on the Bento home grid with balanced geometry.')
       }
     },
     async (args) => {
@@ -277,13 +289,13 @@ export function registerWorkbenchTools(
     {
       title: 'List Workbench Catalog',
       description:
-        'List the 8 standard mold schemas/examples, available core/official/installed/custom packs, available themes, and available data connectors (masked).',
+        'List the 8 standard mold schemas/examples, unified moduleDesignSpec, available core/official/installed/custom packs, available themes, and available data connectors (masked).',
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: {
         section: z
           .unknown()
           .optional()
-          .describe('"all" | "molds" | "packs" | "themes" | "connectors" (default "all").')
+          .describe('"all" | "molds" | "packs" | "themes" | "connectors" | "design-spec" (default "all").')
       }
     },
     async (args) => {
@@ -437,6 +449,76 @@ export function registerWorkbenchTools(
     async (args) => {
       try {
         const result = await syncConnectorData(context, args);
+        return formatToolSuccess(result);
+      } catch (err) {
+        return formatToolError(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    'connector_discover',
+    {
+      title: 'Discover Local Knowledge & External Feed Sources',
+      description:
+        'Safely discover local Obsidian vaults, local docs/notes folders, local AI Agent conversation log directories (Codex/Claude Code/OpenCode/Antigravity/Cursor), and curated starter external RSS presets. Strictly read-only with zero secret access.',
+      annotations: READ_ONLY_ANNOTATIONS,
+      inputSchema: {
+        includeExternalPresets: z
+          .unknown()
+          .optional()
+          .describe('boolean (default true) - Include curated starter external RSS/industry radar presets.')
+      }
+    },
+    async (args) => {
+      try {
+        const result = await discoverLocalSources(context, args);
+        return formatToolSuccess(result);
+      } catch (err) {
+        return formatToolError(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    'connector_configure',
+    {
+      title: 'Configure Non-Secret Connector Settings',
+      description:
+        'Validate and save non-secret connector settings (such as local-docs directories, agent-logs sources/directories, industry-radar keywords/rssUrls, enabled, intervalMinutes). Strictly rejects any password, auth code, token, or secret fields.',
+      annotations: WRITE_NON_DESTRUCTIVE_ANNOTATIONS,
+      inputSchema: z
+        .object({
+          connectorId: z
+            .unknown()
+            .optional()
+            .describe(
+              'string (required, safeId) - Target connector ID (e.g. "local-docs", "agent-logs", "industry-radar").'
+            ),
+          enabled: z
+            .unknown()
+            .optional()
+            .describe('boolean - Whether to enable scheduled/incremental sync for this connector.'),
+          intervalMinutes: z
+            .unknown()
+            .optional()
+            .describe('number (0..43200) - Optional sync interval in minutes.'),
+          settings: z
+            .unknown()
+            .optional()
+            .describe(
+              'Record<string, unknown> - Non-secret settings matching the connector manifest wizard fields. Secret fields are strictly forbidden.'
+            ),
+          testAfterSave: z
+            .unknown()
+            .optional()
+            .describe('boolean (default false) - Run read-only testConnection immediately after saving.')
+        })
+        .passthrough()
+    },
+    async (args) => {
+      try {
+        const result = await configureConnectorNonSecret(context, args);
         return formatToolSuccess(result);
       } catch (err) {
         return formatToolError(err);

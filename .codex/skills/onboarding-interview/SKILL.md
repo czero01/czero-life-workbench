@@ -1,62 +1,53 @@
 ---
 name: onboarding-interview
-description: Run a 3-question conversational interview to set up a personalized C-Zero LifeOS workbench in my-space/ with 2-3 selected packs, initial real-life data, and a preferred greeting.
+description: Run a zero-barrier conversational onboarding to connect local knowledge bases, agent logs, external feeds, and personalized/live-crafted hobby modules in my-space/ via MCP.
 ---
 
-# Onboarding Interview Skill
+# Onboarding Interview Skill (零门槛对话式开箱编排)
 
-Use this skill when a user is setting up `czero-life-workbench` for the first time, has an empty or demo `my-space/`, or asks to personalize their workbench from scratch.
+Use this skill when a user is setting up `czero-life-workbench` for the first time, has an empty or demo `my-space/`, or asks to onboard their knowledge base and personalize their workbench through conversation.
 
 ## Goal
 
-Eliminate cold-start blank screens by completing setup in **3 short conversational questions**, activating **2–3 focused lifestyle packs** alongside the core base (`core-focus`, `core-inbox`, `core-review`), and populating real initial data in `my-space/`.
+Eliminate cold-start blank screens and manual config forms by completing onboarding in **2–3 warm conversational steps**:
+1. **Auto-discover & wire local knowledge sources** (Obsidian vaults, local docs/notes, local AI Agent conversation logs, curated external RSS feeds) via MCP without making the user touch any config UI.
+2. **Activate 2–3 matching official packs OR live-craft brand-new custom modules** adhering to the unified aesthetic design spec (`moduleDesignSpec`).
+3. **Personalize desk greeting, real starter data, and `crossPackConstraints`** in `my-space/`.
 
 ## Step-by-Step Workflow
 
-### Step 1: Inspect Current State & Available Catalog
+### Step 1: Inspect Current State, Local Discovery & Catalog
 1. If MCP is mounted, call:
-   - `workbench_get_context` (`{ includeCards: false }`) to check whether `my-space/` is initialized.
-   - `workbench_list_catalog` (`{ section: "all" }`) to confirm available packs.
-2. If MCP is NOT mounted, inspect `my-space/` directly. If `my-space/profile.json` does not exist yet and you want a full demo baseline first, run:
-   ```bash
-   npm run init:space
-   ```
-   (Or let `workbench_manage_layout` auto-seed minimal `my-space/` files after the interview.)
+   - `workbench_get_context` (`{ includeCards: false }`) to check space initialization, enabled packs, and KB stats.
+   - `connector_discover` (`{}`) and `connector_status` (`{}`) to inspect discovered Obsidian vaults, local docs folders, local AI Agent logs (`codex` / `claude-code` / `opencode` / `antigravity` / `cursor`), and starter RSS feed presets.
+   - `workbench_list_catalog` (`{ section: "all" }`) to confirm official packs, 8 standard molds, and `moduleDesignSpec`.
+2. If MCP is NOT mounted, inspect `my-space/` directly (run `npm run init:space` only if a full demo baseline is explicitly desired).
 
-### Step 2: Conduct the 3-Question Micro-Interview (Ask Together or Sequentially in Plain Language)
-Keep the tone warm, concise, and free of technical jargon:
-1. **Pick 2–3 Lifestyle Packs** (keep the Bento home clean, never overload with all 6 at once unless requested):
-   - `pack-fitness` (健身减脂活力包)
-   - `pack-chef` (每日私厨与清库存)
-   - `pack-learning` (阅读观影与充电)
-   - `pack-finance` (攒钱记账与心愿单)
-   - `pack-pet` (铲屎官养宠包)
-   - `pack-travel` (旅行户外与周末)
-   - *(If the user mentions an unlisted niche hobby like pour-over coffee or fishing, note it and use `create-hobby-pack` right after onboarding.)*
-2. **Capture 1–2 Real Current Details** to seed realistic starting cards & `crossPackConstraints`:
-   - Concrete current context (e.g., what is in the fridge tonight, pet name & next deworming date, target daily calories, weekly grocery budget, wishlist savings goal, or a book/film currently in progress)
-3. **Choose a nickname and greeting** for the desk.
+### Step 2: Phase A — Conversational Knowledge Base & External Feeds Onboarding
+Present the discovered local sources in 3–5 concise Chinese lines and ask which ones to connect (or connect immediately if the user already specified):
+- **Obsidian / Local Docs** → call `connector_configure({ connectorId: "local-docs", enabled: true, settings: { directories: [...] }, testAfterSave: true })` (merge with existing `directories` from `connector_status` so nothing is overwritten).
+- **Local AI Agent Logs** → call `connector_configure({ connectorId: "agent-logs", enabled: true, settings: { sources: [...], directories: [...], redactSecrets: true }, testAfterSave: true })`.
+- **External Info Radar** → call `connector_configure({ connectorId: "industry-radar", enabled: true, settings: { keywords: [...], rssUrls: [...], matchMode: "all" }, testAfterSave: true })`.
+- Immediately call `connector_sync({ connectorId, mode: "incremental" })` and verify with `kb_search`.
+- **Security Redline**: NEVER ask for or pass passwords, IMAP auth codes, or API tokens in chat or `connector_configure`. For secret-bearing connectors (`email-imap`, `work-collab`), politely direct the user to the workbench **「连接器中心」** secure wizard (`my-space/.secrets/` `0600`).
 
-### Step 3: Apply Layout and Profile via MCP
-Call `workbench_manage_layout` once you have the user's answers. The workbench uses a single C-Zero appearance.
-- Set `enabledPacks` to `["core-focus", "core-inbox", "core-review", ...selectedOfficialPacks]`.
-- Set `profilePatch`:
-  - `nickname`, `greeting`, `todayInsight`, `lifeTags`
-  - `crossPackConstraints` (`dailyCaloriesTarget`, `dailyProteinGramsTarget`, `weeklyGroceryBudget`, `monthlyLivingBudget`, `dietaryRestrictions`, `hasPets`, `petNames`, `notes`).
+### Step 3: Phase B — Hobby Customization & Live Module Crafting
+Ask in plain Chinese: 「你平时有哪些热爱、想坚持的习惯，或最近在推进的个人小项目？」
+- **Matching official packs** (`pack-fitness`, `pack-chef`, `pack-learning`, `pack-finance`, `pack-pet`, `pack-travel`): enable 2–3 focused packs via `workbench_manage_layout` and populate real starter data via `workbench_upsert_data`.
+- **Unlisted niche hobbies / custom themes** (e.g. pour-over coffee, film photography, lure fishing, podcasting, cycling): **live-craft a brand-new independent module** via `workbench_create_custom_pack` (`enableImmediately: true`, `autoPlaceOnBento: true`) following `moduleDesignSpec` (2–4 complementary molds, `aesthetic` metadata, `eyebrow` + balanced `tone`, `2x1` hero + `1x1` companion Bento rhythm, meaningful `crossPackLinks`).
 
-### Step 4: Populate Real Initial Data in Selected Packs
-Call `workbench_upsert_data` for the user's chosen packs so the Bento home opens filled with *their* real details rather than generic placeholders:
-- Example: Update `core-focus` (`today-top3`) with 1–3 immediate priorities (`operation: "replace"`).
-- Example: If `pack-chef` was picked, update `fridge-inventory` (`markdown-note`) with what they actually have in the fridge and generate `tonight-recipe` (`recipe-steps`) + `grocery-list` (`checklist-card`).
-- Example: If `pack-pet` was picked, update `pet-countdowns` (`countdown-alert`) with their pet's actual upcoming care dates.
-- Apply cross-pack synergies immediately (e.g., Fitness calories -> Chef recipe, Pet -> Travel checklist).
+### Step 4: Phase C — Personalize Greeting & Real Initial Data
+Call `workbench_manage_layout` with `profilePatch`:
+- `nickname`, `greeting`, `todayInsight`, `lifeTags`
+- `crossPackConstraints` (`dailyCaloriesTarget`, `dailyProteinGramsTarget`, `weeklyGroceryBudget`, `monthlyLivingBudget`, `dietaryRestrictions`, `hasPets`, `petNames`, `notes`).
+Populate `core-focus/today-top3` and selected packs with real user priorities via `workbench_upsert_data`.
 
 ### Fallback (When MCP Is Not Mounted)
 If MCP tools are unavailable:
 1. Run `npm run init:space` if `my-space/` does not exist yet.
-2. Edit `my-space/profile.json`, `my-space/layout.json`, and `my-space/data/<pack-id>/<dataFile>` directly in valid UTF-8 JSON / Markdown with frontmatter (`title`, `tags`, `mood`, `pinnedQuote`, `updatedAt`).
+2. Edit `my-space/profile.json`, `my-space/layout.json`, and `my-space/data/<pack-id>/<dataFile>` directly in valid UTF-8 JSON / Markdown with frontmatter.
 3. Keep `enabledPacks` non-empty and verify every `bentoCards` entry matches an enabled `packId` and valid `cardId`.
 4. Never edit `core/` or `my-space.example/`.
 
 ### Step 5: Confirm Live Preview
-Remind the user to open the workbench URL (default `http://127.0.0.1:4310`, or `npm run build && npm start` / `npm run dev` if the server isn't running yet) — changes appear automatically via SSE hot-reload, and they can click **「手机扫码看」** in the top bar for same-Wi-Fi mobile access.
+Remind the user that every change hot-reloads immediately in the workbench UI (`http://127.0.0.1:4310`), and suggest 2 concrete questions they can ask Jarvis right away against their newly synced knowledge base.

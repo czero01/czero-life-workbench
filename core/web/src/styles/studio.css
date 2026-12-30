@@ -726,3 +726,275 @@ button svg { flex-shrink: 0; }
   box-shadow: 0 12px 32px rgba(20, 18, 15, 0.24);
   animation: cz-fade-in 160ms ease-out;
 }
+
+/* =========================================================
+   Unified Custom Module Aesthetic System (Light & Dark Modes)
+   Matches C-Zero Editorial Studio across all 8 molds & 5 styles
+   ========================================================= */
+.bento-card.is-custom-module {
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.bento-card-accent-bar.is-custom-bar {
+  height: 3px;
+  width: 100%;
+  flex-shrink: 0;
+  background: linear-gradient(
+    90deg,
+    var(--cz-card-accent, var(--cz-accent-primary)) 0%,
+    color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 46%, transparent) 72%,
+    transparent 100%
+  );
+  opacity: 0.88;
+}
+
+.bento-card.is-custom-module .bento-card-inner {
+  padding-top: 17px;
+  gap: 15px;
+}
+
+.bento-card-header.is-custom-header {
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.pack-icon.is-custom-emblem {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  font-size: 17px;
+  line-height: 1;
+  margin-top: 1px;
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 12%, var(--cz-bg-surface-muted));
+  border: 1px solid color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 22%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.cz-explore-link .pack-icon.is-custom-emblem {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  font-size: 15px;
+  margin-top: 0;
+}
+
+.bento-card-subtitle.is-custom-subtitle {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--cz-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Card Elevation & Tone Variants */
+.bento-card.is-custom-module[data-card-tone="subtle"] {
+  background: var(--cz-bg-surface);
+  border-color: var(--cz-border-subtle);
+}
+
+.bento-card.is-custom-module[data-card-tone="accent"] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 5.5%, var(--cz-bg-surface)) 0%,
+    var(--cz-bg-surface) 96px
+  );
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 24%, var(--cz-border-subtle));
+}
+
+.bento-card.is-custom-module[data-card-tone="elevated"] {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 20%, var(--cz-border-subtle));
+  box-shadow:
+    0 1px 2px rgba(20, 18, 15, 0.05),
+    0 14px 32px -18px color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 24%, rgba(20, 18, 15, 0.22));
+}
+
+/* Aesthetic Style Grammar (editorial / atelier / minimal / ledger / studio) */
+.bento-card.is-custom-module[data-aesthetic-style="editorial"] .bento-card-title {
+  font-family: var(--cz-font-serif);
+  letter-spacing: -0.02em;
+}
+
+.bento-card.is-custom-module[data-aesthetic-style="editorial"] .bento-card-eyebrow {
+  letter-spacing: 0.05em;
+}
+
+.bento-card.is-custom-module[data-aesthetic-style="atelier"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 72% 110px at 92% 0%,
+    color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 9%, transparent),
+    transparent 74%
+  );
+}
+
+.bento-card.is-custom-module[data-aesthetic-style="ledger"] .bento-card-accent-bar.is-custom-bar {
+  height: 2.5px;
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 82%, transparent);
+}
+
+.bento-card.is-custom-module[data-aesthetic-style="ledger"] .bento-card-header.is-custom-header {
+  padding-bottom: 11px;
+  border-bottom: 1px solid color-mix(in srgb, var(--cz-border-subtle) 82%, transparent);
+}
+
+.bento-card.is-custom-module[data-aesthetic-style="ledger"] .bento-card-eyebrow,
+.bento-card.is-custom-module[data-aesthetic-style="ledger"] .bento-card-mold-pill {
+  font-family: var(--cz-font-mono);
+}
+
+.bento-card.is-custom-module[data-aesthetic-style="minimal"] .bento-card-accent-bar.is-custom-bar {
+  height: 1.5px;
+  opacity: 0.36;
+}
+
+.bento-card.is-custom-module[data-aesthetic-style="minimal"] .bento-card-eyebrow {
+  color: var(--cz-text-muted);
+  font-weight: 600;
+}
+
+.bento-card.is-custom-module[data-aesthetic-style="minimal"] .pack-icon.is-custom-emblem {
+  background: var(--cz-bg-surface-muted);
+  border-color: var(--cz-border-subtle);
+  box-shadow: none;
+}
+
+.bento-card.is-custom-module[data-aesthetic-style="minimal"] .bento-card-mold-pill {
+  background: transparent;
+  border-color: var(--cz-border-subtle);
+  color: var(--cz-text-muted);
+}
+
+/* Harmonized 8-Mold Interior Visual Hierarchy Inside Custom Modules */
+.bento-card.is-custom-module .cz-mold {
+  gap: 13px;
+}
+
+.bento-card.is-custom-module .cz-recipe-hud-cell,
+.bento-card.is-custom-module .cz-progress-caption,
+.bento-card.is-custom-module .cz-md-pinned-quote {
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 4.5%, var(--cz-bg-surface-muted));
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 78%, transparent);
+}
+
+.bento-card.is-custom-module .cz-md-pinned-quote {
+  border-left: 3px solid var(--cz-card-accent, var(--cz-accent-primary));
+}
+
+.bento-card.is-custom-module .cz-md-tag {
+  color: var(--cz-card-accent, var(--cz-accent-primary));
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 10%, var(--cz-bg-surface-muted));
+}
+
+.bento-card.is-custom-module .cz-md-mood {
+  color: var(--cz-text-secondary);
+  background: var(--cz-bg-surface-muted);
+}
+
+.bento-card.is-custom-module .cz-md-content {
+  color: var(--cz-text-secondary);
+}
+
+.bento-card.is-custom-module .cz-splitflap-face {
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 88%, var(--cz-bg-canvas));
+  color: var(--cz-text-primary);
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 85%, transparent);
+}
+
+.bento-card.is-custom-module .cz-splitflap-tile.is-urgent .cz-splitflap-face {
+  background: color-mix(in srgb, var(--cz-accent-primary) 14%, var(--cz-bg-surface));
+  color: var(--cz-accent-primary);
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 34%, transparent);
+}
+
+.bento-card.is-custom-module .activity-stats > div,
+.bento-card.is-custom-module .activity-stats b {
+  color: var(--cz-text-secondary);
+}
+
+.bento-card.is-custom-module .activity-stats strong {
+  color: var(--cz-text-primary);
+}
+
+.bento-card.is-custom-module .activity-day i {
+  background: color-mix(in srgb, var(--cz-border-subtle) 72%, var(--cz-bg-surface-muted));
+}
+
+/* Narrow-card container reflow for custom module headers */
+@container (max-width: 340px) {
+  .bento-card.is-custom-module .bento-card-eyebrow-sep,
+  .bento-card.is-custom-module .bento-card-pack-chip,
+  .bento-card.is-custom-module .bento-card-custom-badge {
+    display: none;
+  }
+
+  .bento-card.is-custom-module .pack-icon.is-custom-emblem {
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
+  }
+}
+
+/* Dark Mode Adaptive Polish for Custom Modules & Molds */
+:root[data-color-mode="dark"] .bento-card.is-custom-module {
+  border-color: color-mix(in srgb, var(--cz-border-subtle) 88%, rgba(255, 255, 255, 0.14));
+}
+
+:root[data-color-mode="dark"] .bento-card.is-custom-module[data-card-tone="accent"] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 12%, var(--cz-bg-surface)) 0%,
+    var(--cz-bg-surface) 104px
+  );
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 38%, var(--cz-border-subtle));
+}
+
+:root[data-color-mode="dark"] .bento-card.is-custom-module[data-card-tone="elevated"] {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 32%, var(--cz-border-subtle));
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.28),
+    0 18px 36px -18px rgba(0, 0, 0, 0.56);
+}
+
+:root[data-color-mode="dark"] .pack-icon.is-custom-emblem {
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 20%, var(--cz-bg-surface-muted));
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 36%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+:root[data-color-mode="dark"] .bento-card.is-custom-module .bento-card-mold-pill {
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 16%, var(--cz-bg-surface-muted));
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 32%, var(--cz-border-subtle));
+  color: var(--cz-text-primary);
+}
+
+:root[data-color-mode="dark"] .bento-card.is-custom-module .cz-priority-tag.is-high {
+  background: color-mix(in srgb, var(--cz-accent-primary) 18%, var(--cz-bg-surface-muted));
+  color: var(--cz-accent-primary);
+}
+
+:root[data-color-mode="dark"] .bento-card.is-custom-module .cz-checkbox-box {
+  border-color: color-mix(in srgb, var(--cz-text-muted) 55%, var(--cz-border-subtle));
+}
+
+:root[data-color-mode="dark"] .bento-card.is-custom-module .bento-card-open-hint {
+  color: var(--cz-text-muted);
+}
+
+@media (max-width: 720px) {
+  .bento-card.is-custom-module .bento-card-inner {
+    padding: 16px 16px 18px;
+    gap: 13px;
+  }
+
+  .bento-card.is-custom-module.mold-checklist-card .bento-card-inner {
+    padding-left: 16px;
+  }
+}

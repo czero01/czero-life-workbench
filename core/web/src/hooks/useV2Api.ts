@@ -1,5 +1,6 @@
 import type {
   AgentStreamEvent,
+  AgentsStatusResponse,
   AttachedKbSnippet,
   AutopilotBriefingConfig,
   BriefingTriggerMode,
@@ -23,12 +24,18 @@ import type {
   KbReindexResponse,
   KbSearchResult,
   KbStats,
+  LinkAgentRequest,
+  LinkAgentResponse,
   ManualChatIngestResponse,
+  OnboardingDiscoveryResponse,
+  OnboardingPromptsResponse,
   SchedulerState,
   SchedulerStateResponse,
   SpaceResetOptions,
   SpaceResetResponse,
-  StoredDocument
+  StoredDocument,
+  UpdateAgentPreferencesRequest,
+  UpdateAgentPreferencesResponse
 } from '../types/v2.js';
 
 const inFlightGets = new Map<string, Promise<unknown>>();
@@ -376,6 +383,69 @@ export async function fetchLocalClis(customCommand?: string): Promise<CliDetecti
   return fetchJson<CliDetectionReport>(`/api/chat/clis${qs}`, undefined, '探测本机 CLI 失败');
 }
 
+export async function fetchAgentsStatus(): Promise<AgentsStatusResponse> {
+  return dedupeInFlight('GET:/api/agents/status', () =>
+    fetchJson<AgentsStatusResponse>(
+      '/api/agents/status',
+      undefined,
+      '探测本机 AI 智能体状态失败'
+    )
+  );
+}
+
+export async function linkLocalAgent(payload: LinkAgentRequest): Promise<LinkAgentResponse> {
+  return fetchJson<LinkAgentResponse>(
+    '/api/agents/link',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    },
+    '一键关联本地智能体失败'
+  );
+}
+
+export async function updateAgentPreferences(
+  payload: UpdateAgentPreferencesRequest
+): Promise<UpdateAgentPreferencesResponse> {
+  return fetchJson<UpdateAgentPreferencesResponse>(
+    '/api/agents/preferences',
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    },
+    '保存默认模型与智能体偏好失败'
+  );
+}
+
+export async function fetchOnboardingDiscovery(): Promise<OnboardingDiscoveryResponse> {
+  return dedupeInFlight('GET:/api/onboarding/discovery', () =>
+    fetchJson<OnboardingDiscoveryResponse>(
+      '/api/onboarding/discovery',
+      undefined,
+      '探测本地知识源与模块目录失败'
+    )
+  );
+}
+
+export async function fetchOnboardingPrompts(params?: {
+  hobby?: string;
+  intent?: string;
+  agentName?: string;
+  mode?: 'cli' | 'gui';
+}): Promise<OnboardingPromptsResponse> {
+  const qs = new URLSearchParams();
+  if (params?.hobby?.trim()) qs.set('hobby', params.hobby.trim());
+  if (params?.intent?.trim()) qs.set('intent', params.intent.trim());
+  if (params?.agentName?.trim()) qs.set('agentName', params.agentName.trim());
+  if (params?.mode) qs.set('mode', params.mode);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return fetchJson<OnboardingPromptsResponse>(
+    `/api/onboarding/prompts${suffix}`,
+    undefined,
+    '加载引导提示词模板失败'
+  );
+}
+
 export async function fetchChatSessions(): Promise<ChatSession[]> {
   const data = await fetchJson<{ ok: boolean; sessions: ChatSession[] }>(
     '/api/chat/sessions',
@@ -413,6 +483,7 @@ export interface StreamChatTurnParams {
   sessionId?: string;
   adapterId: CliAdapterId;
   message: string;
+  model?: string;
   attachedContext?: AttachedKbSnippet[];
   customCommand?: string;
   signal?: AbortSignal;
@@ -433,6 +504,7 @@ export async function streamChatTurn(params: StreamChatTurnParams): Promise<void
       sessionId: params.sessionId,
       adapterId: params.adapterId,
       message: params.message,
+      ...(params.model?.trim() ? { model: params.model.trim() } : {}),
       systemPromptHint: params.systemPromptHint,
       attachedContext: params.attachedContext,
       customCommand: params.customCommand

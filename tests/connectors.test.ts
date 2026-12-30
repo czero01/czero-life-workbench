@@ -381,8 +381,8 @@ describe('1. Secrets Vault & Security Isolation', () => {
   });
 });
 
-describe('2. Registry & All 7 Official Connector Manifests', () => {
-  it('loads and validates all 7 official connector manifests with rich Chinese onboarding wizards', async () => {
+describe('2. Registry & All 8 Official Connector Manifests', () => {
+  it('loads and validates all 8 official connector manifests with rich Chinese onboarding wizards', async () => {
     const registry = new ConnectorRegistry();
     const manifests = await registry.listManifests();
     const warnings = await registry.getWarnings();
@@ -1189,7 +1189,8 @@ describe('10. Demo Sandbox Seeder & Health/Scheduler Helpers', () => {
     const seeded = await manager.seedDemoData(ingest);
     expect(seeded.seededCount).toBe(demoDocs.length);
     expect(seeded.result.added).toBe(demoDocs.length);
-    expect(seeded.connectorsCovered.sort()).toEqual([...OFFICIAL_CONNECTOR_IDS].sort());
+    const demoConnectorIds = OFFICIAL_CONNECTOR_IDS.filter((id) => id !== 'agent-logs');
+    expect(seeded.connectorsCovered.sort()).toEqual([...demoConnectorIds].sort());
     expect(docs.size).toBe(demoDocs.length);
 
     // Health summary & due connectors helper
@@ -1199,7 +1200,7 @@ describe('10. Demo Sandbox Seeder & Health/Scheduler Helpers', () => {
       settings: { directories: [spaceDir] }
     });
     const health = await manager.getHealthSummary();
-    expect(health.totalConnectors).toBe(7);
+    expect(health.totalConnectors).toBe(OFFICIAL_CONNECTOR_IDS.length);
     expect(health.enabledCount).toBe(1);
 
     const due = await manager.getDueConnectors();

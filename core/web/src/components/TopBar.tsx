@@ -27,6 +27,7 @@ export interface TopBarProps {
   onChangeCabin?: (cabin: CabinId, source?: HTMLElement) => void;
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
   onOpenHobbyStudio?: () => void;
+  onOpenZeroBarrierOnboarding?: (step?: 1 | 2 | 3) => void;
   onOpenFirstRunTour?: () => void;
   onOpenJarvisChat?: () => void;
   onOpenLanQr: () => void;
@@ -45,7 +46,7 @@ const tabs = [
 export const TopBar: React.FC<TopBarProps> = ({
   profile, mobile = false, isDemoFallback, liveConnected, packs = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, attachedCount,
-  onChangeCabin, onSelectPack, onOpenHobbyStudio, onOpenFirstRunTour,
+  onChangeCabin, onSelectPack, onOpenHobbyStudio, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
   onOpenProfileAppearance, onOpenCleanStart
 }) => {
@@ -168,6 +169,11 @@ export const TopBar: React.FC<TopBarProps> = ({
           {(profile.bio || profile.todayInsight) && <p>{profile.bio || profile.todayInsight}</p>}
           {onOpenProfileAppearance && (
             <button type="button" onClick={onOpenProfileAppearance}><UserRoundPen />个人资料与主题外观</button>
+          )}
+          {onOpenZeroBarrierOnboarding && (
+            <button type="button" onClick={() => onOpenZeroBarrierOnboarding(1)}>
+              <Sparkles />AI 零门槛开箱引导
+            </button>
           )}
           <button type="button" onClick={onOpenPackManager}><Layers3 />板块管理</button>
           <button type="button" onClick={onOpenHobbyStudio}><Palette />定制爱好看板</button>

@@ -61,6 +61,15 @@ const SYNC_INTERVAL_OPTIONS = [
   { value: 1440, label: '每天一次' }
 ];
 
+const AGENT_LOG_SOURCE_PRESETS: ReadonlyArray<{ id: string; label: string; pathHint: string }> = [
+  { id: 'codex', label: 'Codex', pathHint: '~/.codex/sessions' },
+  { id: 'claude-code', label: 'Claude Code', pathHint: '~/.claude/projects' },
+  { id: 'antigravity', label: 'Antigravity', pathHint: '~/.gemini/antigravity/brain' },
+  { id: 'opencode', label: 'OpenCode', pathHint: '~/.local/share/opencode' },
+  { id: 'cursor', label: 'Cursor', pathHint: '~/.cursor' },
+  { id: 'gemini-cli', label: 'Gemini CLI', pathHint: '~/.gemini/tmp' }
+];
+
 type RenderStep =
   | { kind: 'guide'; id: string; guide: EntryGuideStep }
   | { kind: 'config'; id: string; config: EntryConfigStep }
@@ -636,6 +645,31 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     clearFieldError('directories');
   };
 
+  const handleToggleAgentLogSource = (sourceId: string) => {
+    setSettingsValues((prev) => {
+      const existing = Array.isArray(prev.sources) ? (prev.sources as string[]) : [];
+      const exists = existing.includes(sourceId);
+      return {
+        ...prev,
+        sources: exists ? existing.filter((s) => s !== sourceId) : [...existing, sourceId]
+      };
+    });
+    clearFieldError('sources');
+  };
+
+  const handleAddAgentLogDirPreset = (dirPath: string) => {
+    setSettingsValues((prev) => {
+      const existing = Array.isArray(prev.directories) ? (prev.directories as string[]) : [];
+      if (existing.includes(dirPath)) return prev;
+      return {
+        ...prev,
+        directories: [...existing, dirPath]
+      };
+    });
+    clearFieldError('directories');
+    verifyDirectoryPath(dirPath);
+  };
+
   const handleRemoveTag = (fieldKey: string, tag: string) => {
     setSettingsValues((prev) => {
       const existing = Array.isArray(prev[fieldKey]) ? (prev[fieldKey] as string[]) : [];
@@ -785,7 +819,60 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
             </div>
           )}
 
-          {isDirField && commonDirs.length > 0 && (
+          {connector.id === 'agent-logs' && field.key === 'sources' && (
+            <div className="cz-common-dirs-wrap" aria-label="快捷切换本机 AI 智能体来源">
+              <span className="cz-common-dirs-label">
+                <Sparkles size={13} aria-hidden="true" />
+                常见本机智能体（点按勾选或取消）：
+              </span>
+              <div className="cz-common-dirs-list">
+                {AGENT_LOG_SOURCE_PRESETS.map((preset) => {
+                  const selected = tags.includes(preset.id);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={selected}
+                      className={`cz-common-dir-chip${selected ? ' is-added' : ''}`}
+                      onClick={() => handleToggleAgentLogSource(preset.id)}
+                    >
+                      {selected && <Check size={12} aria-hidden="true" />}
+                      <span>{preset.label}</span>
+                      <span className="cz-common-dir-path cz-mono-num">{preset.pathHint}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {isDirField && connector.id === 'agent-logs' && (
+            <div className="cz-common-dirs-wrap" aria-label="常见 Agent 日志目录快捷填入">
+              <span className="cz-common-dirs-label">
+                <FolderOpen size={13} aria-hidden="true" />
+                常见会话目录（点击填入并校验）：
+              </span>
+              <div className="cz-common-dirs-list">
+                {AGENT_LOG_SOURCE_PRESETS.map((preset) => {
+                  const added = tags.includes(preset.pathHint);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`cz-common-dir-chip${added ? ' is-added' : ''}`}
+                      onClick={() => handleAddAgentLogDirPreset(preset.pathHint)}
+                    >
+                      {added && <Check size={12} aria-hidden="true" />}
+                      <span>{preset.label}</span>
+                      <span className="cz-common-dir-path cz-mono-num">{preset.pathHint}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {isDirField && connector.id !== 'agent-logs' && commonDirs.length > 0 && (
             <div className="cz-common-dirs-wrap" aria-label="常用本地目录快捷选择">
               <span className="cz-common-dirs-label">
                 <FolderOpen size={13} aria-hidden="true" />
@@ -1377,7 +1464,11 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
           {!isPickerMode && (
             <div className="cz-wiz-footnote">
               <ShieldCheck size={14} aria-hidden="true" />
-              <span>只读接入 · 密钥仅以 0600 权限保存在本机 .secrets/</span>
+              <span>
+                {connector.id === 'agent-logs'
+                  ? '完全离线只读扫描 · 自动剔除工具噪声与敏感令牌（零密钥、零上传）'
+                  : '只读接入 · 密钥仅以 0600 权限保存在本机 .secrets/'}
+              </span>
             </div>
           )}
         </div>

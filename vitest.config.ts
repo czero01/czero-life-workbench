@@ -16,6 +16,9 @@ export default defineConfig({
             'tests/kb.test.ts',
             'tests/connectors.test.ts',
             'tests/agent-bridge.test.ts',
+            'tests/agent-linker.test.ts',
+            'tests/prompts-and-discovery.test.ts',
+            'tests/agent-logs-connector.test.ts',
             'tests/scheduler.test.ts',
             'tests/setup-doctor.test.ts',
             'tests/v2-integration.test.ts',
@@ -35,7 +38,9 @@ export default defineConfig({
             'tests/voice.test.ts',
             'tests/mold-editors.test.tsx',
             'tests/desk-shell-ux.test.tsx',
-            'tests/packs-cabin-synergy.test.tsx'
+            'tests/packs-cabin-synergy.test.tsx',
+            'tests/custom-module-aesthetics.test.tsx',
+            'tests/onboarding-flow.test.tsx'
           ]
         }
       }

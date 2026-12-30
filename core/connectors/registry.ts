@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { agentLogsAdapter } from '../../connectors/agent-logs/index.js';
 import { calendarBillsAdapter } from '../../connectors/calendar-bills/index.js';
 import { chatStreamAdapter } from '../../connectors/chat-stream/index.js';
 import { creatorAccountsAdapter } from '../../connectors/creator-accounts/index.js';
@@ -20,6 +21,7 @@ import {
 export const OFFICIAL_CONNECTOR_IDS = [
   'email-imap',
   'local-docs',
+  'agent-logs',
   'industry-radar',
   'creator-accounts',
   'work-collab',
@@ -32,6 +34,7 @@ export type OfficialConnectorId = (typeof OFFICIAL_CONNECTOR_IDS)[number];
 const BUILTIN_ADAPTERS: Record<string, ConnectorAdapter> = {
   'email-imap': emailImapAdapter,
   'local-docs': localDocsAdapter,
+  'agent-logs': agentLogsAdapter,
   'industry-radar': industryRadarAdapter,
   'creator-accounts': creatorAccountsAdapter,
   'work-collab': workCollabAdapter,

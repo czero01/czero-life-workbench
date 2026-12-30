@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "agent-logs",
+  "name": "本地 AI 对话记录",
+  "icon": "🤖",
+  "category": "knowledge",
+  "phase": "P1",
+  "tagline": "只读解析 Codex / Claude Code / OpenCode / Antigravity / Cursor 本地会话日志并自动脱敏入库",
+  "description": "100% 本机离线只读扫描你与本地 AI 智能体的历史对话（JSONL / JSON / Markdown），自动剔除冗长工具调用与敏感令牌片段，将有价值的决策、代码思路与排错复盘沉淀到本地 FTS5 知识库。",
+  "complianceNote": "完全离线只读扫描，硬编码排除 .secrets/、auth.json、API Key、环境变量与凭据文件，并在入库前自动执行多层敏感令牌脱敏。",
+  "defaultIntervalMinutes": 60,
+  "supportsWebhook": false,
+  "supportsFileImport": false,
+  "wizard": {
+    "intro": "把散落在 Codex、Claude Code、OpenCode、Antigravity、Cursor 等本机工具里的精彩问答与排错记录自动沉淀成可搜索的私人经验库，全程零密钥、零上传。",
+    "steps": [
+      {
+        "id": "select-agent-sources",
+        "title": "第 1 步 · 选择本机 AI 智能体对话来源",
+        "description": "系统会自动识别常见本地 Agent 会话目录，并仅提取可读的人机问答摘要，自动剥离工具噪声与密钥片段。",
+        "tips": [
+          "支持自动发现：Codex (~/.codex/sessions)、Claude Code (~/.claude/projects)、OpenCode、Antigravity (~/.gemini/antigravity/brain)、Cursor 与 Gemini CLI。",
+          "如果把对话导出到了自定义文件夹，也可以直接在下方补充目录路径（支持 ~ 主目录简写）。",
+          "安全保障：所有 API Key、Bearer Token、JWT 与私钥片段在入库前都会被替换为 [REDACTED]。"
+        ],
+        "fields": []
+      },
+      {
+        "id": "configure-agent-logs",
+        "title": "第 2 步 · 配置扫描来源与增量策略",
+        "description": "勾选或填写想同步的 Agent 来源与自定义目录，点击「测试连接」即可预览扫描到的会话数。",
+        "fields": [
+          {
+            "key": "sources",
+            "label": "自动发现的 Agent 来源",
+            "type": "tags",
+            "required": false,
+            "defaultValue": ["codex", "claude-code", "opencode", "antigravity", "cursor"],
+            "placeholder": "codex, claude-code, opencode, antigravity, cursor, gemini-cli",
+            "helpText": "当未手动指定目录时，自动从上述已安装的本机 Agent 默认会话目录读取。"
+          },
+          {
+            "key": "directories",
+            "label": "自定义对话日志目录（可选）",
+            "type": "tags",
+            "required": false,
+            "placeholder": "例如：~/.codex/sessions 或 ~/.claude/projects",
+            "helpText": "可额外添加或覆盖扫描目录，支持 ~ 开头路径。"
+          },
+          {
+            "key": "lookbackDays",
+            "label": "回溯天数（0 表示全部）",
+            "type": "number",
+            "defaultValue": 90,
+            "helpText": "仅同步最近 N 天内修改过的会话文件，保持知识库新鲜高效。"
+          },
+          {
+            "key": "maxSessionsPerSync",
+            "label": "单次最多解析会话数",
+            "type": "number",
+            "defaultValue": 80,
+            "helpText": "按最近修改时间优先增量解析。"
+          },
+          {
+            "key": "maxFileSizeMb",
+            "label": "单文件最大体积 (MB)",
+            "type": "number",
+            "defaultValue": 10,
+            "helpText": "跳过超大日志以维持极低内存占用。"
+          },
+          {
+            "key": "redactSecrets",
+            "label": "入库前自动脱敏 API Key 与令牌（强烈建议开启）",
+            "type": "checkbox",
+            "defaultValue": true
+          }
+        ]
+      }
+    ]
+  }
+}

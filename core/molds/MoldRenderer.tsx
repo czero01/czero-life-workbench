@@ -10,6 +10,7 @@ import type {
   ProgressRingPayload,
   RecipeStepsPayload
 } from '../schema/molds.js';
+import type { CardTone, PackAestheticStyle, PackManifest } from '../schema/pack.js';
 import type { ResolvedCard } from '../schema/workbench.js';
 import { ChecklistCardMold, type MoldToggleHandler } from './ChecklistCardMold.js';
 import { CountdownAlertMold } from './CountdownAlertMold.js';
@@ -19,11 +20,20 @@ import { MarkdownNoteMold } from './MarkdownNoteMold.js';
 import { MetricTrendMold } from './MetricTrendMold.js';
 import { ProgressRingMold } from './ProgressRingMold.js';
 import { RecipeStepsMold } from './RecipeStepsMold.js';
-import type { MoldActionContext, MoldMutationHandler } from './types.js';
+import {
+  buildMoldSurfaceAttributes,
+  type MoldActionContext,
+  type MoldAestheticContext,
+  type MoldMutationHandler
+} from './types.js';
 import '../web/src/styles/mold-editors.css';
 
 export interface MoldRendererProps {
   packId?: string;
+  packCategory?: PackManifest['category'];
+  aestheticStyle?: PackAestheticStyle;
+  cardTone?: CardTone;
+  aestheticContext?: MoldAestheticContext;
   card: ResolvedCard;
   compact?: boolean;
   cardSize?: CardSize;
@@ -34,6 +44,10 @@ export interface MoldRendererProps {
 
 export const MoldRenderer: React.FC<MoldRendererProps> = ({
   packId,
+  packCategory,
+  aestheticStyle,
+  cardTone,
+  aestheticContext,
   card,
   compact = false,
   cardSize,
@@ -41,9 +55,24 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
   onMutateCard,
   actionContext
 }) => {
+  const effectivePackId =
+    packId ?? (card as ResolvedCard & { packId?: string }).packId ?? '';
+
+  const effectiveAesthetic: MoldAestheticContext | undefined =
+    aestheticContext || packCategory || aestheticStyle || cardTone
+      ? {
+          ...aestheticContext,
+          ...(packCategory !== undefined ? { packCategory } : {}),
+          ...(aestheticStyle !== undefined ? { aestheticStyle } : {}),
+          ...(cardTone !== undefined ? { cardTone } : {})
+        }
+      : undefined;
+
+  const surfaceAttrs = buildMoldSurfaceAttributes(effectiveAesthetic, effectivePackId);
+
   if (card.error) {
     return (
-      <div className="cz-card-error" role="alert">
+      <div className="cz-card-error" role="alert" {...surfaceAttrs}>
         <strong>数据校验异常：</strong>
         <span>{card.error}</span>
       </div>
@@ -51,11 +80,12 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
   }
 
   if (!card.data) {
-    return <div className="cz-empty-state">暂无卡片数据</div>;
+    return (
+      <div className="cz-empty-state" {...surfaceAttrs}>
+        暂无卡片数据
+      </div>
+    );
   }
-
-  const effectivePackId =
-    packId ?? (card as ResolvedCard & { packId?: string }).packId ?? '';
 
   switch (card.mold) {
     case 'checklist-card':
@@ -63,8 +93,10 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
         <ChecklistCardMold
           packId={effectivePackId}
           cardId={card.id}
+          cardTitle={card.title}
           data={card.data as ChecklistPayload}
           compact={compact}
+          aestheticContext={effectiveAesthetic}
           onToggleItem={onToggleItem}
           onMutateCard={onMutateCard}
           actionContext={actionContext}
@@ -75,9 +107,11 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
         <HeatmapStreakMold
           packId={effectivePackId}
           cardId={card.id}
+          cardTitle={card.title}
           data={card.data as HeatmapStreakPayload}
           compact={compact}
           cardSize={cardSize}
+          aestheticContext={effectiveAesthetic}
           onMutateCard={onMutateCard}
         />
       );
@@ -86,9 +120,11 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
         <ProgressRingMold
           packId={effectivePackId}
           cardId={card.id}
+          cardTitle={card.title}
           data={card.data as ProgressRingPayload}
           compact={compact}
           cardSize={cardSize}
+          aestheticContext={effectiveAesthetic}
           onMutateCard={onMutateCard}
         />
       );
@@ -97,8 +133,10 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
         <RecipeStepsMold
           packId={effectivePackId}
           cardId={card.id}
+          cardTitle={card.title}
           data={card.data as RecipeStepsPayload}
           compact={compact}
+          aestheticContext={effectiveAesthetic}
           onMutateCard={onMutateCard}
           actionContext={actionContext}
         />
@@ -108,9 +146,11 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
         <MetricTrendMold
           packId={effectivePackId}
           cardId={card.id}
+          cardTitle={card.title}
           data={card.data as MetricTrendPayload}
           compact={compact}
           cardSize={cardSize}
+          aestheticContext={effectiveAesthetic}
           onMutateCard={onMutateCard}
           actionContext={actionContext}
         />
@@ -120,8 +160,10 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
         <GalleryShelfMold
           packId={effectivePackId}
           cardId={card.id}
+          cardTitle={card.title}
           data={card.data as GalleryShelfPayload}
           compact={compact}
+          aestheticContext={effectiveAesthetic}
           onMutateCard={onMutateCard}
           actionContext={actionContext}
         />
@@ -131,8 +173,10 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
         <CountdownAlertMold
           packId={effectivePackId}
           cardId={card.id}
+          cardTitle={card.title}
           data={card.data as CountdownAlertPayload}
           compact={compact}
+          aestheticContext={effectiveAesthetic}
           onMutateCard={onMutateCard}
         />
       );
@@ -144,11 +188,16 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
           cardTitle={card.title}
           data={card.data as MarkdownNotePayload}
           compact={compact}
+          aestheticContext={effectiveAesthetic}
           onMutateCard={onMutateCard}
           actionContext={actionContext}
         />
       );
     default:
-      return <div className="cz-empty-state">不支持的卡片模具类型</div>;
+      return (
+        <div className="cz-empty-state" {...surfaceAttrs}>
+          不支持的卡片模具类型
+        </div>
+      );
   }
 };

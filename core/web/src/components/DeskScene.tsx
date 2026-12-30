@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CheckCircle2, Circle, Plug, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Bot, Check, CheckCircle2, Circle, Plug, Sparkles, X } from 'lucide-react';
 import type { ChecklistPayload, MarkdownNotePayload } from '../../../schema/molds.js';
 import type { Profile } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
+import { fetchAgentsStatus } from '../hooks/useV2Api.js';
+import type { AgentsStatusResponse } from '../types/v2.js';
 import type { Studio } from './studio.js';
 
 const characters = [
@@ -72,6 +74,7 @@ export interface BeginnerQuickStartStripProps {
   configuredConnectorsCount: number;
   onFocusCardInput: (packId: string, cardId: string) => void;
   onOpenConnectors: () => void;
+  onOpenZeroBarrierOnboarding?: (step?: 1 | 2 | 3) => void;
   onDismiss: (payload: { completed: boolean; completedSteps: string[] }) => Promise<void>;
 }
 
@@ -93,10 +96,29 @@ export const BeginnerQuickStartStrip: React.FC<BeginnerQuickStartStripProps> = (
   configuredConnectorsCount,
   onFocusCardInput,
   onOpenConnectors,
+  onOpenZeroBarrierOnboarding,
   onDismiss
 }) => {
   const [localDismissed, setLocalDismissed] = useState(false);
   const [dismissing, setDismissing] = useState(false);
+  const [agentStatus, setAgentStatus] = useState<AgentsStatusResponse | null>(null);
+
+  useEffect(() => {
+    if (!onOpenZeroBarrierOnboarding) return;
+    let cancelled = false;
+    void fetchAgentsStatus()
+      .then((res) => {
+        if (!cancelled && res && Array.isArray(res.agents)) {
+          setAgentStatus(res);
+        }
+      })
+      .catch(() => {
+        // Gracefully ignore in minimal mocks or offline boot
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [onOpenZeroBarrierOnboarding]);
 
   const steps = useMemo(() => {
     const focusCard = packs
@@ -137,6 +159,17 @@ export const BeginnerQuickStartStrip: React.FC<BeginnerQuickStartStripProps> = (
       }
     ];
   }, [packs, configuredConnectorsCount, onFocusCardInput, onOpenConnectors]);
+
+  const detectedAgents = useMemo(
+    () => (agentStatus?.agents ?? []).filter((a) => a.available),
+    [agentStatus]
+  );
+  const hasLinkedAgent = useMemo(
+    () =>
+      detectedAgents.some((a) => a.mcpLinked) ||
+      (agentStatus?.agentPreferences?.linkedAgents?.length ?? 0) > 0,
+    [detectedAgents, agentStatus]
+  );
 
   const completedSteps = steps.filter((s) => s.done).map((s) => s.id);
   const doneCount = completedSteps.length;
@@ -210,6 +243,73 @@ export const BeginnerQuickStartStrip: React.FC<BeginnerQuickStartStripProps> = (
         <span>{allDone ? '收起' : '不再提示'}</span>
         <X size={13} aria-hidden="true" />
       </button>
+
+      {onOpenZeroBarrierOnboarding && (
+        <div className="cz-quickstart-agent-row" aria-label="本地 AI 智能体一键开箱引导">
+          <span className="cz-quickstart-agent-label">
+            <Bot size={14} aria-hidden="true" />
+            <span>
+              {detectedAgents.length > 0
+                ? `已自动发现本机 AI：${detectedAgents.length} 个`
+                : 'AI 零门槛开箱：'}
+            </span>
+          </span>
+
+          {detectedAgents.length > 0 && (
+            <div className="cz-quickstart-agent-pills">
+              {detectedAgents.slice(0, 5).map((agent) => (
+                <span
+                  key={agent.id}
+                  className={`cz-quickstart-agent-pill${agent.mcpLinked ? ' is-linked' : ''}`}
+                >
+                  <span>{agent.name}</span>
+                  {agent.mcpLinked && <small>✓ MCP</small>}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="cz-quickstart-ai-actions">
+            {hasLinkedAgent ? (
+              <>
+                <button
+                  type="button"
+                  className="cz-quickstart-ai-btn"
+                  onClick={() => onOpenZeroBarrierOnboarding(2)}
+                >
+                  <Sparkles size={13} aria-hidden="true" />
+                  <span>AI 对话接入知识库</span>
+                  <ArrowRight size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="cz-quickstart-ai-subbtn"
+                  onClick={() => onOpenZeroBarrierOnboarding(3)}
+                >
+                  现场定制爱好模块
+                </button>
+                <button
+                  type="button"
+                  className="cz-quickstart-ai-subbtn"
+                  onClick={() => onOpenZeroBarrierOnboarding(1)}
+                >
+                  管理 Agent 关联
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="cz-quickstart-ai-btn"
+                onClick={() => onOpenZeroBarrierOnboarding(1)}
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>一键关联并开启 AI 零门槛编排</span>
+                <ArrowRight size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 };

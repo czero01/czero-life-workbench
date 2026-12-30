@@ -1,6 +1,6 @@
 # AGENTS.md — C-Zero LifeOS v2.0 Workbench Operating Manual
 
-This repository is **`czero-life-workbench`** (C-Zero LifeOS v2.0 · 千人千面个人 AI 工作台 & 个人版贾维斯指挥舱). Any local AI Agent (Codex, Claude Code, OpenCode, Cursor, WorkBuddy, DeepSeek Harness, etc.) operating in or connected to this workspace MUST follow the contracts below so user data and credentials stay safe, hot-reload works instantaneously, and future kernel upgrades remain 100% lossless.
+This repository is **`czero-life-workbench`** (C-Zero LifeOS v2.0 · 千人千面个人 AI 工作台 & 个人版贾维斯指挥舱). Any local AI Agent (Antigravity, Codex, Claude Code, OpenCode, Cursor, WorkBuddy, Gemini CLI, DeepSeek Harness, etc.) operating in or connected to this workspace MUST follow the contracts below so user data and credentials stay safe, hot-reload works instantaneously, and future kernel upgrades remain 100% lossless.
 
 For beginner 3-minute setup and double-click OS launchers, see [GETTING-STARTED.md](GETTING-STARTED.md).
 
@@ -10,8 +10,8 @@ For beginner 3-minute setup and double-click OS launchers, see [GETTING-STARTED.
 
 | Layer | Directory | Ownership & Mutability Rule |
 |---|---|---|
-| **Layer 1 · Stable Kernel** | `core/` (`schema`, `migrator`, `kb`, `connectors`, `agent-bridge`, `scheduler`, `mcp-server`, `server`, `molds`, `theme-runtime`, `web`) | **READ-ONLY for daily user operations.** NEVER edit `core/` when storing user data, configuring connectors/layout, changing themes, or creating a hobby pack. |
-| **Layer 2 · Hot-Pluggable Assets** | `packs/`, `themes/`, `connectors/` (plus gitignored `packs/installed/`, `themes/installed/`, `connectors/installed/`) | Official packs (including `core-jarvis`), themes (including `jarvis-hud`), and 7 official read-only connectors live here. External/community plugins go ONLY in `packs/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
+| **Layer 1 · Stable Kernel** | `core/` (`schema`, `migrator`, `kb`, `connectors`, `prompts`, `agent-bridge`, `scheduler`, `mcp-server`, `server`, `molds`, `theme-runtime`, `web`) | **READ-ONLY for daily user operations.** NEVER edit `core/` when storing user data, configuring connectors/layout, changing themes, or creating a hobby pack. |
+| **Layer 2 · Hot-Pluggable Assets** | `packs/`, `themes/`, `connectors/` (plus gitignored `packs/installed/`, `themes/installed/`, `connectors/installed/`) | Official packs (including `core-jarvis`), themes (including `jarvis-hud`), and **8 official read-only connectors** (including `agent-logs` for local AI Agent transcripts) live here. External/community plugins go ONLY in `packs/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
 | **Layer 3 · Private User Space** | `my-space/` (gitignored; seeded from `my-space.example/`) | All user profile, layout, custom hobby packs, personal data, KB sources/index, connector configs/cursors, chat sessions, scheduler state, `.secrets/`, and `.backups/` live here. |
 
 **Hard Rules:**
@@ -31,9 +31,9 @@ Every time an AI session modifies repository code, scripts, tests, or tracked do
 
 ---
 
-## 2. Converged 9-Tool MCP Server (Primary Integration Mode)
+## 2. Converged 11-Tool MCP Server & 4 Native Prompts (Primary Integration Mode)
 
-When the `czero-workbench` MCP server is mounted (`npm run mcp:config` generates copy-pasteable configs for Codex, Claude Code, Cursor, WorkBuddy, OpenCode, and DeepSeek Harness), prefer calling its **9 protocol-level tools** instead of raw file edits. All 9 tools perform strict Zod validation before touching disk and trigger automatic browser SSE hot-reload:
+When the `czero-workbench` MCP server is mounted (via the workbench's **one-click Agent Linker** in the Zero-Barrier Onboarding Studio / Settings, or `npm run mcp:config` for Antigravity, Codex, Claude Code, Cursor, WorkBuddy, OpenCode, and DeepSeek Harness), prefer calling its **11 protocol-level tools** instead of raw file edits. All 11 tools perform strict Zod validation before touching disk and trigger automatic browser SSE hot-reload:
 
 1. **`workbench_get_context`** (`{ includeCards?: boolean, packIds?: string[] }`)
    - Reads `profile.json`, `layout.json`, active theme, enabled packs, compact card summaries, `crossPackSynergyHints`, `kbStats`, and `connectorHealthSummary`. Call **first** before planning briefings, meals, workouts, trips, budgets, or focus tasks.
@@ -41,19 +41,30 @@ When the `czero-workbench` MCP server is mounted (`npm run mcp:config` generates
    - Writes validated data to `my-space/data/<packId>/<card.dataFile>` (JSON or `.md` with frontmatter).
    - `append` works on `checklist-card`, `heatmap-streak`, `metric-trend`, `gallery-shelf`, `countdown-alert`, and `markdown-note` (`progress-ring` & `recipe-steps` require `replace` or `merge`); `toggle` works on `checklist-card` only.
 3. **`workbench_manage_layout`** (`{ activeTheme?, colorMode?, enablePacks?, disablePacks?, bentoCards?, updateCard?, profilePatch? }`)
-   - Switches themes (`czero-editorial`, `cozy-journal`, `obsidian-glass`, `teenage-synth`, `jarvis-hud`, or installed themes), `colorMode` (`light` | `dark` | `system`), enables/disables packs (`>= 1` pack must remain enabled), arranges Bento cards (`1x1` | `2x1` | `2x2`), or patches `profile.json`. Automatically seeds missing `data/<packId>/` defaults.
-4. **`workbench_create_custom_pack`** (`{ id, name, icon, accentToken?, description, crossPackLinks?, cards, enableImmediately? }`)
-   - Dynamically registers a niche hobby pack into `my-space/custom-packs/<id>.json` + `my-space/data/<id>/*` using ONLY the 8 standard molds — **zero React code changes required**.
-5. **`workbench_list_catalog`** (`{ section?: 'all' | 'molds' | 'packs' | 'themes' | 'connectors' }`)
-   - Lists schemas & example payloads for all 8 molds, all available packs, themes, and connectors (secrets strictly masked).
+   - Switches themes (`czero-editorial`, `cozy-journal`, `obsidian-glass`, `teenage-synth`, `jarvis-hud`, or installed themes), `colorMode` (`light` | `dark` | `system`), enables/disables packs (`>= 1` pack must remain enabled), arranges Bento cards (`1x1` | `2x1` | `2x2`), or patches `profile.json` (including `agentPreferences`). Automatically seeds missing `data/<packId>/` defaults.
+4. **`workbench_create_custom_pack`** (`{ id, name, icon?, accentToken?, description, aesthetic?, crossPackLinks?, cards, enableImmediately?, autoPlaceOnBento? }`)
+   - Dynamically registers an aesthetically unified niche hobby module into `my-space/custom-packs/<id>.json` + `my-space/data/<id>/*` using ONLY the 8 standard molds — **zero React code changes required**. Harmonizes `aesthetic` (`style`: `editorial` | `atelier` | `minimal` | `ledger` | `studio`, `badgeLabel`, `headerSubtitle`, `layoutPreset`), per-card `eyebrow` / `tone`, and balanced Bento home placement (`autoPlaceOnBento: true`).
+5. **`workbench_list_catalog`** (`{ section?: 'all' | 'molds' | 'packs' | 'themes' | 'connectors' | 'design-spec' }`)
+   - Lists schemas & example payloads for all 8 molds, the canonical `moduleDesignSpec`, all available packs, themes, and connectors (secrets strictly masked).
 6. **`kb_search`** (`{ query, connectorIds?, sourceTypes?, author?, dateFrom?, dateTo?, tags?, tagMatch?, limit?, offset?, maxChunksPerDoc? }`)
-   - Searches the local `node:sqlite` FTS5 knowledge base (CJK unigram+bigram + BM25) across synced emails, local docs, industry radar, creator stats, collab notes, chat streams, and bills.
+   - Searches the local `node:sqlite` FTS5 knowledge base (CJK unigram+bigram + BM25) across synced emails, local docs, local AI Agent conversation logs, industry radar, creator stats, collab notes, chat streams, and bills.
 7. **`kb_get_doc`** (`{ docId, chunkRange?, includeContent? }`)
    - Retrieves full canonical Markdown content, metadata, and chunks for source verification.
 8. **`connector_status`** (`{ connectorId? }`)
    - Inspects configured state, sync schedules, last sync timestamps/stats, errors, and masked secret indicators (**never** plaintext secrets).
 9. **`connector_sync`** (`{ connectorId, mode?: 'incremental' | 'full' }`)
    - Runs a read-only incremental or full sync for a configured connector and ingests fetched documents into the local SQLite FTS5 knowledge base (0 AI tokens).
+10. **`connector_discover`** (`{ includeExternalPresets?: boolean }`)
+    - Strictly read-only local discovery of Obsidian vaults (`obsidian.json` + iCloud + Documents), local docs/notes folders, local AI Agent conversation log directories (`codex`, `claude-code`, `opencode`, `antigravity`, `cursor`, `gemini-cli`), and curated zero-key external RSS feed presets (**zero** secret access).
+11. **`connector_configure`** (`{ connectorId, enabled?, intervalMinutes?, settings, testAfterSave? }`)
+    - Validates and saves **non-secret** connector settings (`local-docs` paths, `agent-logs` sources/paths, `industry-radar` keywords/feeds, etc.) and optionally runs a read-only connection test. **Explicitly rejects any secret/password/token field (`SECRET_FIELD_FORBIDDEN`)** so credentials remain strictly isolated inside the UI wizard & `my-space/.secrets/`.
+
+**Native MCP Prompts (`listPrompts` / `getPrompt`)**:
+The server also exposes 4 context-hydrated Chinese playbook prompts directly to MCP clients (Antigravity, Codex, Claude Code, Cursor, WorkBuddy, OpenCode):
+- `knowledge-onboarding` — Conversational onboarding of Obsidian, local docs, local Agent logs (`agent-logs`), and external RSS radar.
+- `hobby-crafting` — Conversational hobby setup (enabling official packs + live-crafting aesthetically unified custom modules).
+- `full-zero-barrier-setup` — End-to-end zero-barrier onboarding combining knowledge ingestion, module crafting, and profile setup.
+- `craft-single-module` — Focused live creation of a single custom module following `moduleDesignSpec`.
 
 ---
 
@@ -71,10 +82,11 @@ If the user's client does not have the MCP server mounted, the live web server (
    - If `my-space/` is not initialized yet, run `npm run setup` or `npm run init:space` first.
    - Keep `layout.json` `enabledPacks` non-empty (`>= 1`) and ensure every entry in `bentoCards` references an existing `packId` and `cardId`.
 4. **Custom Packs (`my-space/custom-packs/<pack-id>.json`)**:
-   - Must have `"category": "custom"`, `1..12` cards, valid `accentToken` (`coral | sage | amber | indigo | plum | teal | slate`), and every card's `mold` in the 8 standard molds.
-5. **Knowledge Base & Connectors (`my-space/kb/`, `my-space/connectors/`, `my-space/.secrets/`)**:
+   - Must have `"category": "custom"`, `1..12` cards, valid `accentToken` (`coral | sage | amber | indigo | plum | teal | slate`), optional unified `aesthetic` (`style`, `badgeLabel`, `headerSubtitle`, `layoutPreset`), optional card `eyebrow` / `tone` (`subtle | accent | elevated`), and every card's `mold` in the 8 standard molds.
+5. **Knowledge Base, Connectors & Agent Preferences (`my-space/kb/`, `my-space/connectors/`, `my-space/.secrets/`)**:
    - Canonical Markdown documents live in `my-space/kb/sources/<connectorId>/<YYYY-MM>/<docId>.md`; `my-space/kb/index.sqlite` is fully rebuildable via `npm run kb:reindex`.
-   - Secrets live exclusively in `my-space/.secrets/<connectorId>.json` (`0600`) and are NEVER read into prompts or indexes.
+   - Local AI Agent preferences (`defaultAdapter`, `defaultModels`, `linkedAgents`) live in `my-space/profile.json` under optional `agentPreferences`.
+   - Secrets live exclusively in `my-space/.secrets/<connectorId>.json` (`0600`) and are NEVER read into prompts, `agent-logs`, or indexes.
 
 ---
 
@@ -118,5 +130,6 @@ Always inspect `crossPackConstraints`, enabled packs, and KB freshness (via `wor
 - `npm run build` — Build server (`dist/server/`) and frontend (`dist/web/`)
 - `npm run dev` — Run live backend (`core/server/index.ts`) + Vite dev server concurrently
 - `npm start` — Run production server (`dist/server/core/server/index.js`)
-- `npm run mcp:config` — Print copy-pasteable MCP configs for Codex, Claude Code, Cursor, WorkBuddy, OpenCode, and DeepSeek Harness
+- `npm run mcp:config` — Print copy-pasteable MCP configs for Antigravity, Codex, Claude Code, Cursor, WorkBuddy, OpenCode, and DeepSeek Harness
+- **Zero-Barrier Onboarding Studio (`#onboarding` in Web UI)**: Auto-detects local CLI + GUI Agents, one-click links MCP + default model, and drives conversational KB onboarding & live custom-module crafting without manual config files.
 - `npm run typecheck` & `npm test` — Verify TypeScript and full Vitest suite
