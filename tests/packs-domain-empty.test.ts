@@ -28,15 +28,31 @@ import {
   syncTodayActivityHeatmap
 } from '../core/server/local-review.js';
 
-const SEVEN_PACK_IDS = [
-  'core-review',
-  'pack-chef',
-  'pack-finance',
-  'pack-fitness',
-  'pack-learning',
-  'pack-pet',
-  'pack-travel'
-] as const;
+const CORE_PACK_IDS = ['core-focus', 'core-inbox', 'core-jarvis'] as const;
+
+const DOMAIN_CARD_FIXTURES: Array<{ packId: string; card: PackCardDef }> = [
+  { packId: 'core-review', card: { id: 'activity-heatmap', title: '近期活跃足迹', mold: 'heatmap-streak', dataFile: 'activity-heatmap.json', defaultSize: '2x1', homeFeatured: true } },
+  { packId: 'core-review', card: { id: 'weekly-review', title: '本周复盘信', mold: 'markdown-note', dataFile: 'weekly-review.md', defaultSize: '2x1', homeFeatured: false } },
+  { packId: 'pack-chef', card: { id: 'tonight-recipe', title: '今晚主菜', mold: 'recipe-steps', dataFile: 'tonight-recipe.json', defaultSize: '2x2', homeFeatured: true } },
+  { packId: 'pack-chef', card: { id: 'grocery-list', title: '顺路买菜清单', mold: 'checklist-card', dataFile: 'grocery-list.json', defaultSize: '1x1', homeFeatured: true } },
+  { packId: 'pack-chef', card: { id: 'fridge-inventory', title: '冰箱余粮池', mold: 'markdown-note', dataFile: 'fridge-inventory.md', defaultSize: '1x1', homeFeatured: false } },
+  { packId: 'pack-finance', card: { id: 'wishlist-saving', title: '心愿蓄力条', mold: 'progress-ring', dataFile: 'wishlist-saving.json', defaultSize: '1x1', homeFeatured: true } },
+  { packId: 'pack-finance', card: { id: 'monthly-budget', title: '月度预算水位', mold: 'metric-trend', dataFile: 'monthly-budget.json', defaultSize: '2x1', homeFeatured: false } },
+  { packId: 'pack-finance', card: { id: 'expense-notes', title: '流水快记', mold: 'markdown-note', dataFile: 'expense-notes.md', defaultSize: '1x1', homeFeatured: false } },
+  { packId: 'pack-fitness', card: { id: 'weight-trend', title: '体重趋势', mold: 'metric-trend', dataFile: 'weight-trend.json', defaultSize: '2x1', homeFeatured: true } },
+  { packId: 'pack-fitness', card: { id: 'workout-streak', title: '训练热力图', mold: 'heatmap-streak', dataFile: 'workout-streak.json', defaultSize: '1x1', homeFeatured: true } },
+  { packId: 'pack-fitness', card: { id: 'split-plan', title: '分化训练计划', mold: 'recipe-steps', dataFile: 'split-plan.json', defaultSize: '1x1', homeFeatured: false } },
+  { packId: 'pack-fitness', card: { id: 'fat-loss-goal', title: '减脂进度环', mold: 'progress-ring', dataFile: 'fat-loss-goal.json', defaultSize: '1x1', homeFeatured: false } },
+  { packId: 'pack-learning', card: { id: 'media-shelf', title: '书影架', mold: 'gallery-shelf', dataFile: 'media-shelf.json', defaultSize: '2x1', homeFeatured: true } },
+  { packId: 'pack-learning', card: { id: 'study-progress', title: '学习进度', mold: 'progress-ring', dataFile: 'study-progress.json', defaultSize: '1x1', homeFeatured: false } },
+  { packId: 'pack-learning', card: { id: 'reading-quotes', title: '读书金句', mold: 'markdown-note', dataFile: 'reading-quotes.md', defaultSize: '1x1', homeFeatured: false } },
+  { packId: 'pack-pet', card: { id: 'pet-countdowns', title: '健康倒计时', mold: 'countdown-alert', dataFile: 'pet-countdowns.json', defaultSize: '1x1', homeFeatured: true } },
+  { packId: 'pack-pet', card: { id: 'pet-weight', title: '毛孩子体重', mold: 'metric-trend', dataFile: 'pet-weight.json', defaultSize: '2x1', homeFeatured: false } },
+  { packId: 'pack-pet', card: { id: 'pet-care-checklist', title: '照料清单', mold: 'checklist-card', dataFile: 'pet-care-checklist.json', defaultSize: '1x1', homeFeatured: false } },
+  { packId: 'pack-travel', card: { id: 'trip-countdown', title: '出发倒计时', mold: 'countdown-alert', dataFile: 'trip-countdown.json', defaultSize: '1x1', homeFeatured: true } },
+  { packId: 'pack-travel', card: { id: 'packing-checklist', title: '打包清单', mold: 'checklist-card', dataFile: 'packing-checklist.json', defaultSize: '2x1', homeFeatured: false } },
+  { packId: 'pack-travel', card: { id: 'weekend-spots', title: '周末好去处', mold: 'gallery-shelf', dataFile: 'weekend-spots.json', defaultSize: '2x1', homeFeatured: false } }
+];
 
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -165,19 +181,15 @@ async function loadManifest(repoRoot: string, packId: string): Promise<PackManif
   return PackManifestSchema.parse(JSON.parse(raw));
 }
 
-describe('Official pack manifests: zero demo persona leakage', () => {
-  it('validates all 7 manifests and confirms zero persona/jargon leakage in cleaned manifests', async () => {
+describe('Core pack manifests: zero demo persona leakage', () => {
+  it('validates all 3 core manifests and confirms zero persona/jargon leakage', async () => {
     const repoRoot = resolveRepoRoot();
-    const cleanedPackIds = ['pack-pet', 'pack-finance', 'pack-chef', 'pack-travel'] as const;
-    const forbiddenTokens = ['煤球', '富士 35mm', '跟 Agent', '跨年短途计划', '18 分钟'];
+    const forbiddenTokens = ['煤球', '富士 35mm', '跨年短途计划', '18 分钟'];
 
-    for (const packId of SEVEN_PACK_IDS) {
+    for (const packId of CORE_PACK_IDS) {
       const manifest = await loadManifest(repoRoot, packId);
       expect(manifest.id).toBe(packId);
       expect(manifest.cards.length).toBeGreaterThanOrEqual(2);
-    }
-
-    for (const packId of cleanedPackIds) {
       const raw = await fs.readFile(
         path.join(repoRoot, 'packs', packId, 'manifest.json'),
         'utf-8'
@@ -187,51 +199,30 @@ describe('Official pack manifests: zero demo persona leakage', () => {
           token
         );
       }
+      // Every crossPackLink in shipped core packs must target an existing core pack
+      for (const link of manifest.crossPackLinks) {
+        expect(CORE_PACK_IDS).toContain(link.targetPackId);
+      }
     }
-
-    const petManifest = await loadManifest(repoRoot, 'pack-pet');
-    const petWeightCard = petManifest.cards.find((c) => c.id === 'pet-weight');
-    const petCountdownCard = petManifest.cards.find((c) => c.id === 'pet-countdowns');
-    expect(petWeightCard?.title).toBe('毛孩子体重成长曲线');
-    expect(petCountdownCard?.subtitle).toContain('主粮');
-    expect(petCountdownCard?.subtitle).not.toContain('猫粮');
-
-    const financeManifest = await loadManifest(repoRoot, 'pack-finance');
-    const wishlistCard = financeManifest.cards.find((c) => c.id === 'wishlist-saving');
-    const expenseCard = financeManifest.cards.find((c) => c.id === 'expense-notes');
-    expect(wishlistCard?.subtitle).not.toContain('富士');
-    expect(expenseCard?.subtitle).not.toContain('Agent');
-
-    const chefManifest = await loadManifest(repoRoot, 'pack-chef');
-    const recipeCard = chefManifest.cards.find((c) => c.id === 'tonight-recipe');
-    expect(recipeCard?.subtitle).not.toContain('18 分钟');
-
-    const travelManifest = await loadManifest(repoRoot, 'pack-travel');
-    const tripCard = travelManifest.cards.find((c) => c.id === 'trip-countdown');
-    expect(tripCard?.subtitle).not.toContain('跨年短途计划');
   });
 });
 
 describe('Domain-accurate buildEmptyMoldPayload() across all 21 official cards', () => {
   it('produces valid, domain-accurate empty payloads for all 21 official cards (both 2-arg and 1-arg)', async () => {
-    const repoRoot = resolveRepoRoot();
     const cardsByKey = new Map<string, { packId: string; card: PackCardDef }>();
 
-    for (const packId of SEVEN_PACK_IDS) {
-      const manifest = await loadManifest(repoRoot, packId);
-      for (const card of manifest.cards) {
-        const payload2Arg = buildEmptyMoldPayload(card, packId);
-        const payload1Arg = buildEmptyMoldPayload(card);
-        expect(payload1Arg).toEqual(payload2Arg);
+    for (const { packId, card } of DOMAIN_CARD_FIXTURES) {
+      const payload2Arg = buildEmptyMoldPayload(card, packId);
+      const payload1Arg = buildEmptyMoldPayload(card);
+      expect(payload1Arg).toEqual(payload2Arg);
 
-        const validated = validateMoldPayload(card.mold, payload2Arg);
-        expect(
-          validated.success,
-          `Empty payload for ${packId}/${card.id} (${card.mold}) must pass Zod validation`
-        ).toBe(true);
+      const validated = validateMoldPayload(card.mold, payload2Arg);
+      expect(
+        validated.success,
+        `Empty payload for ${packId}/${card.id} (${card.mold}) must pass Zod validation`
+      ).toBe(true);
 
-        cardsByKey.set(`${packId}/${card.id}`, { packId, card });
-      }
+      cardsByKey.set(`${packId}/${card.id}`, { packId, card });
     }
 
     expect(cardsByKey.size).toBe(21);
@@ -449,13 +440,13 @@ describe('Domain-accurate buildEmptyMoldPayload() across all 21 official cards',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         mode: 'clean-start',
-        keepPacks: ['core-focus', ...SEVEN_PACK_IDS]
+        keepPacks: [...CORE_PACK_IDS]
       })
     });
     expect(resetRes.status).toBe(200);
 
     // Delete one card file to verify workbench-loader fallback also passes packId
-    await fs.rm(path.join(spaceDir, 'data', 'pack-finance', 'wishlist-saving.json'));
+    await fs.rm(path.join(spaceDir, 'data', 'core-jarvis', 'kb-pulse.json'));
 
     const wb = (await (await fetch(`${baseUrl}/api/workbench`)).json()) as {
       warnings: string[];
@@ -471,35 +462,18 @@ describe('Domain-accurate buildEmptyMoldPayload() across all 21 official cards',
         .find((p) => p.manifest.id === packId)
         ?.cards.find((c) => c.id === cardId)?.data;
 
-    expect(findCardData('pack-finance', 'wishlist-saving')).toMatchObject({
-      label: '我的心愿基金',
-      target: 3000,
-      unit: '元',
-      variant: 'bar',
-      current: 0
-    });
-    expect(findCardData('pack-finance', 'monthly-budget')).toMatchObject({
-      metricName: '每周可变消费支出',
-      unit: '元',
+    expect(findCardData('core-jarvis', 'kb-pulse')).toMatchObject({
+      metricName: '每日新增文档',
+      unit: '篇',
       chartType: 'bar',
       points: []
     });
-    expect(findCardData('pack-fitness', 'weight-trend')).toMatchObject({
-      metricName: '晨起空腹体重',
-      unit: 'kg',
-      chartType: 'line',
-      points: []
+    expect(findCardData('core-focus', 'today-top3')).toMatchObject({
+      groups: [{ id: 'default', label: '今日待办', items: [] }]
     });
-    expect(findCardData('pack-pet', 'pet-weight')).toMatchObject({
-      metricName: '毛孩子体重',
-      unit: 'kg',
-      chartType: 'line',
-      points: []
-    });
-    expect(findCardData('core-review', 'activity-heatmap')).toMatchObject({
-      unitLabel: '次联动打卡',
-      targetPerDay: 2,
-      entries: []
+    expect(findCardData('core-inbox', 'quick-inbox')).toMatchObject({
+      content: '',
+      tags: []
     });
   });
 });
@@ -526,7 +500,7 @@ describe('Zero-token weekly review synthesizer & POST /api/review/weekly-draft',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         mode: 'clean-start',
-        keepPacks: ['core-focus', 'core-inbox', 'core-review']
+        keepPacks: ['core-focus', 'core-inbox', 'core-jarvis']
       })
     });
 

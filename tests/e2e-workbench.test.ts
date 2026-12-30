@@ -18,13 +18,7 @@ import { buildMcpConfigs, runMcpConfigCli } from '../scripts/generate-mcp-config
 const EXPECTED_PACK_IDS = [
   'core-focus',
   'core-inbox',
-  'core-review',
-  'pack-fitness',
-  'pack-chef',
-  'pack-learning',
-  'pack-finance',
-  'pack-pet',
-  'pack-travel'
+  'core-jarvis'
 ] as const;
 
 const tempDirs: string[] = [];
@@ -289,7 +283,7 @@ async function connectMcp(repoRoot: string, spaceDir: string) {
 }
 
 describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
-  it('E2E 1: loads my-space.example (demo fallback & seeded), renders all 9 packs, all 8 molds, and DeepCabinDrawer', async () => {
+  it('E2E 1: loads my-space.example (demo fallback & seeded), renders the 3 core packs and DeepCabinDrawer', async () => {
     const repoRoot = resolveRepoRoot();
     const spaceDir = await makeTempSpaceDir('czero-e2e-1-');
 
@@ -312,15 +306,12 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     });
     expect(screen.getByText(/my-space\.example/)).toBeTruthy();
 
-    // Confirm all 8 standard molds render on Bento home
-    for (const moldId of MOLD_IDS) {
-      expect(
-        appDemo.container.querySelector(`[data-mold="${moldId}"]`),
-        `Expected mold ${moldId} to render on BentoGrid`
-      ).not.toBeNull();
-    }
+    // Confirm core molds render on Bento home
+    expect(appDemo.container.querySelector('[data-mold="checklist-card"]')).not.toBeNull();
+    expect(appDemo.container.querySelector('[data-mold="markdown-note"]')).not.toBeNull();
+    expect(MOLD_IDS.length).toBe(8);
 
-    // Confirm all 9 packs are present via /api/workbench & represented on Bento home
+    // Confirm all 3 core packs are present via /api/workbench & represented on Bento home
     const wbRes = await fetch(`${baseUrl}/api/workbench`);
     expect(wbRes.status).toBe(200);
     const wb = (await wbRes.json()) as {
@@ -335,47 +326,41 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     const renderedCards = Array.from(
       appDemo.container.querySelectorAll('.bento-card')
     ).map((el) => el.getAttribute('aria-label') ?? '');
-    expect(renderedCards.length).toBeGreaterThanOrEqual(9);
+    expect(renderedCards.length).toBeGreaterThanOrEqual(4);
     expect(renderedCards.some((l) => l.includes('今日主焦'))).toBe(true);
     expect(renderedCards.some((l) => l.includes('灵感速记收件箱'))).toBe(true);
-    expect(renderedCards.some((l) => l.includes('活跃足迹与复盘'))).toBe(true);
-    expect(renderedCards.some((l) => l.includes('健身减脂活力包'))).toBe(true);
-    expect(renderedCards.some((l) => l.includes('每日私厨与清库存'))).toBe(true);
-    expect(renderedCards.some((l) => l.includes('阅读观影与充电'))).toBe(true);
-    expect(renderedCards.some((l) => l.includes('攒钱记账与心愿单'))).toBe(true);
-    expect(renderedCards.some((l) => l.includes('铲屎官养宠包'))).toBe(true);
-    expect(renderedCards.some((l) => l.includes('旅行户外与周末'))).toBe(true);
+    expect(renderedCards.some((l) => l.includes('贾维斯情报舱'))).toBe(true);
 
     // Click a Bento card to open DeepCabinDrawer and verify full cards + cross-pack links
-    const chefCardBtn = screen.getByRole('button', {
-      name: '每日私厨与清库存 - 今晚快手主菜方案，点击进入深度分舱'
+    const jarvisCardBtn = screen.getByRole('button', {
+      name: '贾维斯情报舱 - 今日跨源晨报，点击进入深度分舱'
     });
-    fireEvent.click(chefCardBtn);
+    fireEvent.click(jarvisCardBtn);
 
-    const dialog = await screen.findByRole('dialog', { name: /每日私厨与清库存深度分舱/ });
-    expect(within(dialog).getByText('今晚快手主菜方案')).toBeTruthy();
-    expect(within(dialog).getByText('顺路买菜采购单')).toBeTruthy();
-    expect(within(dialog).getByText('冰箱实时余粮池')).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', { name: /贾维斯情报舱深度分舱/ });
+    expect(within(dialog).getByText('今日跨源晨报')).toBeTruthy();
+    expect(within(dialog).getByText('跨源待办与跟进')).toBeTruthy();
+    expect(within(dialog).getByText('知识库入库脉搏')).toBeTruthy();
     expect(within(dialog).getByText('跨板块联动')).toBeTruthy();
 
-    // Follow cross-pack link into pack-fitness inside drawer
-    const fitnessLink = within(dialog).getByRole('button', { name: /健身减脂活力包/ });
-    fireEvent.click(fitnessLink);
+    // Follow cross-pack link into core-inbox inside drawer
+    const inboxLink = within(dialog).getByRole('button', { name: /灵感速记收件箱/ });
+    fireEvent.click(inboxLink);
     await waitFor(() => {
       expect(
-        screen.getByRole('dialog', { name: /健身减脂活力包深度分舱/ })
+        screen.getByRole('dialog', { name: /灵感速记收件箱深度分舱/ })
       ).toBeTruthy();
     });
 
     const switcher = within(dialog).getByRole('button', { name: '切换板块' });
     fireEvent.click(switcher);
     const options = within(dialog).getByRole('navigation', { name: '切换分舱' });
-    expect(options.querySelector('[aria-current]')?.textContent).toContain('健身减脂活力包');
+    expect(options.querySelector('[aria-current]')?.textContent).toContain('灵感速记收件箱');
     fireEvent.keyDown(switcher, { key: 'Escape' });
     expect(switcher.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(switcher);
     const search = within(dialog).getByRole('searchbox');
-    fireEvent.change(search, { target: { value: '体重' } });
+    fireEvent.change(search, { target: { value: '灵感' } });
     fireEvent.click(switcher);
     const menu = within(dialog).getByRole('navigation', { name: '切换分舱' });
     fireEvent.click(within(menu).getByRole('button', { name: /今日主焦/ }));
@@ -389,7 +374,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
 
     // 1B. Seeded space mode via real initSpace + migrateSpace
     const initRes = await initSpace(spaceDir, { repoRoot });
-    expect(initRes.fileCount).toBeGreaterThan(10);
+    expect(initRes.fileCount).toBeGreaterThanOrEqual(8);
     const migrateRes = await migrateSpace(spaceDir);
     expect(migrateRes.status).toBe('up-to-date');
     expect(migrateRes.backupDir).toBeTruthy();

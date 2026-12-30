@@ -949,7 +949,7 @@ export async function seedPackDefaultsIfMissing(
   return seededFiles;
 }
 
-const DEFAULT_CORE_PACKS = ['core-focus', 'core-inbox', 'core-review'] as const;
+const DEFAULT_CORE_PACKS = ['core-focus', 'core-inbox', 'core-jarvis'] as const;
 
 export function createMinimalProfile(overrides?: Partial<Profile>): Profile {
   const nickname = overrides?.nickname?.trim() || '工作台主人';

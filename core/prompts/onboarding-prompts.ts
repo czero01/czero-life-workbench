@@ -57,14 +57,7 @@ export interface PromptPlaybookMetadata {
   recommendedTools: string[];
 }
 
-const DEFAULT_OFFICIAL_PACKS: readonly OfficialPackHint[] = [
-  { id: 'pack-fitness', name: '健身减脂活力包', icon: 'fitness', description: '体重趋势、训练打卡与减脂目标' },
-  { id: 'pack-chef', name: '每日私厨与清库存', icon: 'cooking', description: '冰箱库存、今晚食谱与买菜清单' },
-  { id: 'pack-learning', name: '阅读观影与充电', icon: 'reading', description: '书影架、学习进度与读书金句' },
-  { id: 'pack-finance', name: '攒钱记账与心愿单', icon: 'finance', description: '月度预算、心愿基金与账单随记' },
-  { id: 'pack-pet', name: '铲屎官养宠包', icon: 'pets', description: '驱虫疫苗倒计时、体重与护理清单' },
-  { id: 'pack-travel', name: '旅行户外与周末', icon: 'travel', description: '行程倒计时、打包清单与灵感手记' }
-];
+const DEFAULT_OFFICIAL_PACKS: readonly OfficialPackHint[] = [];
 
 const PROMPT_METADATA: Record<OnboardingPromptId, PromptPlaybookMetadata> = {
   'knowledge-onboarding': {
@@ -280,7 +273,7 @@ function buildHobbyCraftingSections(context: PromptPlaybookContext): {
     '1. **盘点现有状态**：先调用 `workbench_get_context({ includeCards: false })` 和 `workbench_list_catalog({ section: "all" })` 确认已启用的模块、官方包清单、8 种标准模具与 `moduleDesignSpec`。',
     '2. **轻松发问或直接响应**：若用户还没说明爱好，用 1–2 句温暖自然的中文问：「你平时有哪些热爱、想坚持的习惯，或最近在推进的个人小项目？」（绝不一次丢长问卷）。若用户已经说出爱好，直接进入编排！',
     '3. **智能匹配两类路径**：',
-    '   - **路径 A · 命中官方模块**：如果对应兴趣已被官方包覆盖（健身 `pack-fitness`、私厨 `pack-chef`、阅读充电 `pack-learning`、财务 `pack-finance`、养宠 `pack-pet`、旅行 `pack-travel`），调用 `workbench_manage_layout({ enablePacks: [...] })` 开启，并顺手用 `workbench_upsert_data` 填入用户的真实起点数据（例如目标体重、在读书单、毛孩子名字、预算约束等）。',
+    '   - **路径 A · 启用已有扩展模块**：若当前工作台已安装对应扩展包或已有自定义模块，调用 `workbench_manage_layout({ enablePacks: [...] })` 开启，并顺手用 `workbench_upsert_data` 填入用户的真实起点数据。',
     '   - **路径 B · 官方未覆盖的小众兴趣 / 独立主题**：**直接现场捏造全新独立模块！** 调用 `workbench_create_custom_pack`，设置 `enableImmediately: true` 和 `autoPlaceOnBento: true`，严格遵循下方统一视觉与结构规范，确保新模块一上桌就和官方出版风工作台浑然一体。',
     '4. **确认交付与微调邀请**：用简洁清晰的中文展示你开启/新建的模块名、卡片组成与桌面排布，并邀请用户随时说「把某张卡改成……」或「帮我记一条新数据」。',
     '',

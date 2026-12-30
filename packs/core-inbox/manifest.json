@@ -8,8 +8,8 @@
   "description": "随口丢给 AI 的碎片想法、想看电影与待买好物先落在这里，定期自动分发归档。",
   "crossPackLinks": [
     {
-      "targetPackId": "core-review",
-      "relation": "每周复盘时汇总未归档灵感并分发到各生活板块"
+      "targetPackId": "core-focus",
+      "relation": "将收件箱中成熟的想法直接转化为今日三件要事"
     }
   ],
   "cards": [

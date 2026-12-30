@@ -27,13 +27,7 @@ import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.
 const EXPECTED_PACK_IDS = [
   'core-focus',
   'core-inbox',
-  'core-review',
-  'pack-fitness',
-  'pack-chef',
-  'pack-learning',
-  'pack-finance',
-  'pack-pet',
-  'pack-travel'
+  'core-jarvis'
 ] as const;
 
 const EXPECTED_THEME_IDS = ['czero-editorial'] as const;
@@ -50,7 +44,7 @@ afterEach(() => {
 });
 
 describe('Layer 2 packs, themes, and my-space.example validation', () => {
-  it('validates all 9 pack manifests and their defaults/ payloads', async () => {
+  it('validates all 3 core pack manifests and their defaults/ payloads', async () => {
     const repoRoot = resolveRepoRoot();
     for (const packId of EXPECTED_PACK_IDS) {
       const packDir = path.join(repoRoot, 'packs', packId);
@@ -97,7 +91,7 @@ describe('Layer 2 packs, themes, and my-space.example validation', () => {
     }
   });
 
-  it('validates my-space.example covers all 9 packs and all 8 standard molds on Bento home', async () => {
+  it('validates my-space.example covers the 3 core packs cleanly on Bento home', async () => {
     const repoRoot = resolveRepoRoot();
     const exampleDir = path.join(repoRoot, 'my-space.example');
 
@@ -110,9 +104,7 @@ describe('Layer 2 packs, themes, and my-space.example validation', () => {
     expect(layoutParsed.success).toBe(true);
     if (!layoutParsed.success) return;
 
-    for (const packId of EXPECTED_PACK_IDS) {
-      expect(layoutParsed.data.enabledPacks).toContain(packId);
-    }
+    expect(layoutParsed.data.enabledPacks).toEqual([...EXPECTED_PACK_IDS]);
 
     const featuredMolds = new Set<string>();
     for (const packId of EXPECTED_PACK_IDS) {
@@ -140,9 +132,9 @@ describe('Layer 2 packs, themes, and my-space.example validation', () => {
       }
     }
 
-    for (const moldId of MOLD_IDS) {
-      expect(featuredMolds.has(moldId), `Missing mold on home grid: ${moldId}`).toBe(true);
-    }
+    expect(featuredMolds.has('checklist-card')).toBe(true);
+    expect(featuredMolds.has('markdown-note')).toBe(true);
+    expect(MOLD_IDS.length).toBe(8);
   });
 });
 

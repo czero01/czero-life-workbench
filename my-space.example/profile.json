@@ -1,10 +1,10 @@
 {
-  "schemaVersion": "1.1.0",
+  "schemaVersion": "2.0.0",
   "nickname": "阿泽",
-  "greeting": "早安，阿泽 · 今天也把热爱留给生活",
-  "todayInsight": "昨晚练背消耗不错，今晚冰箱的牛腩和番茄正好凑一顿 520 kcal 高蛋白快手餐，买菜预算还剩 ¥88。",
-  "bio": "白天认真写代码，下班喜欢撸铁、清冰箱做饭、撸猫和周末轻徒步的长期主义生活家。",
-  "lifeTags": ["三分化撸铁", "15分钟私厨", "煤球铲屎官", "周末徒步", "理性攒钱"],
+  "greeting": "早安，阿泽 · 今天想先推进哪三件事",
+  "todayInsight": "聚焦今日三件要事，随时把灵感丢进收件箱，其他垂直工作台按需以插件接入。",
+  "bio": "保持精简高效的个人 AI 指挥台：核心只留每日必用板块，垂直场景全部插件化扩展。",
+  "lifeTags": ["今日待办", "灵感速记", "跨源晨报"],
   "preferences": {
     "currency": "CNY",
     "currencySymbol": "¥",
@@ -12,14 +12,14 @@
     "locale": "zh-CN"
   },
   "crossPackConstraints": {
-    "dailyCaloriesTarget": 1850,
-    "dailyProteinGramsTarget": 130,
-    "weeklyGroceryBudget": 150,
-    "monthlyLivingBudget": 2800,
-    "dietaryRestrictions": ["少油少糖", "不放香菜"],
-    "hasPets": true,
-    "petNames": ["煤球"],
-    "notes": "工作日尽量 20 分钟内开饭；外出超过 2 天必须提前检查煤球自动喂食器和猫砂盆。"
+    "dailyCaloriesTarget": null,
+    "dailyProteinGramsTarget": null,
+    "weeklyGroceryBudget": null,
+    "monthlyLivingBudget": null,
+    "dietaryRestrictions": [],
+    "hasPets": false,
+    "petNames": [],
+    "notes": ""
   },
-  "updatedAt": "2026-12-17T09:00:00.000Z"
+  "updatedAt": "2026-12-30T09:00:00.000Z"
 }

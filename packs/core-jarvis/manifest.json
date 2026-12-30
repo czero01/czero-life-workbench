@@ -12,8 +12,8 @@
       "relation": "将跨源识别出的最高优先级跟进事项自动升格为今日主焦 Top 3"
     },
     {
-      "targetPackId": "pack-learning",
-      "relation": "将行业雷达热点与阅读摘录沉淀进长期专题充电清单"
+      "targetPackId": "core-inbox",
+      "relation": "将零散灵感与跨源线索汇总沉淀进每日晨报"
     }
   ],
   "cards": [

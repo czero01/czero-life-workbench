@@ -329,11 +329,12 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
             </div>
           )}
 
-          {/* Section 1: Official Life Hobbies */}
+          {/* Section 1: Official Life Hobbies (hidden when core-only slim mode is active) */}
+          {OFFICIAL_HOBBY_OPTIONS.length > 0 && (
           <section className="cz-hobby-section">
             <div className="cz-hobby-section-head">
               <h3>生活场景热爱</h3>
-              <span className="cz-muted-text">支持跨板块 AI 联动（如撸铁 × 私厨、出行 × 养宠）</span>
+              <span className="cz-muted-text">支持跨板块 AI 联动</span>
             </div>
             <div className="cz-hobby-grid">
               {OFFICIAL_HOBBY_OPTIONS.map((hobby) => {
@@ -375,6 +376,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
               })}
             </div>
           </section>
+          )}
 
           {/* Section 2: Niche Hobbies + Custom Input */}
           <section className="cz-hobby-section">

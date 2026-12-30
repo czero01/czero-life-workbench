@@ -130,19 +130,20 @@ describe('concurrency lost-update regression checks', () => {
   it('preserves all concurrent applyLayoutUpdate enablePacks mutations', async () => {
     const spaceDir = await makeTempDir('czero-reg-layout-race-');
     const repoRoot = resolveRepoRoot();
-    await applyLayoutUpdate(repoRoot, spaceDir, { enablePacks: ['core-focus'] });
+    await applyLayoutUpdate(repoRoot, spaceDir, { enabledPacks: ['core-focus'] });
 
     const [, finalCandidate] = await Promise.all([
-      applyLayoutUpdate(repoRoot, spaceDir, { enablePacks: ['pack-fitness'] }),
-      applyLayoutUpdate(repoRoot, spaceDir, { enablePacks: ['pack-chef'] })
+      applyLayoutUpdate(repoRoot, spaceDir, { enablePacks: ['core-inbox'] }),
+      applyLayoutUpdate(repoRoot, spaceDir, { enablePacks: ['core-jarvis'] })
     ]);
-    expect(finalCandidate.layout.enabledPacks.length).toBeGreaterThanOrEqual(4);
+    expect(finalCandidate.layout.enabledPacks.length).toBeGreaterThanOrEqual(3);
 
     const ctx = createMcpStoreContext({ spaceDir, repoRoot });
     const context = (await getWorkbenchContext(ctx, {})) as {
       layout: { enabledPacks: string[] };
     };
-    expect(context.layout.enabledPacks).toContain('pack-fitness');
-    expect(context.layout.enabledPacks).toContain('pack-chef');
+    expect(context.layout.enabledPacks).toContain('core-focus');
+    expect(context.layout.enabledPacks).toContain('core-inbox');
+    expect(context.layout.enabledPacks).toContain('core-jarvis');
   });
 });

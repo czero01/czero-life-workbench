@@ -8,8 +8,12 @@
   "description": "聚焦今天最重要的 3 件事与日程节奏，防止待办列表无限膨胀。",
   "crossPackLinks": [
     {
-      "targetPackId": "pack-learning",
-      "relation": "将长期阅读或考证目标拆解成每日 25 分钟无压力焦点任务"
+      "targetPackId": "core-jarvis",
+      "relation": "将跨源晨报提炼的紧急事项直接聚焦为今日三件要事"
+    },
+    {
+      "targetPackId": "core-inbox",
+      "relation": "从灵感收件箱挑选今天值得推进的一项加入待办"
     }
   ],
   "cards": [

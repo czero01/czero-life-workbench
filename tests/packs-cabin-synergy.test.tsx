@@ -48,7 +48,118 @@ class MockEventSource {
   }
 }
 
+const OPTIONAL_PACK_MANIFEST_FIXTURES: Record<string, unknown> = {
+  'core-review': {
+    schemaVersion: '1.0.0',
+    id: 'core-review',
+    name: '活跃足迹与复盘',
+    category: 'core',
+    icon: '📊',
+    accentToken: 'slate',
+    description: '聚合各板块生活足迹热力图与周期复盘。',
+    crossPackLinks: [{ targetPackId: 'core-focus', relation: '基于本周完成情况微调下周主焦节奏' }],
+    cards: [
+      { id: 'activity-heatmap', title: '近期生活活跃足迹', mold: 'heatmap-streak', dataFile: 'activity-heatmap.json', defaultSize: '2x1', homeFeatured: true },
+      { id: 'weekly-review', title: '本周生活与热爱复盘信', mold: 'markdown-note', dataFile: 'weekly-review.md', defaultSize: '2x1', homeFeatured: false }
+    ]
+  },
+  'pack-finance': {
+    schemaVersion: '1.0.0',
+    id: 'pack-finance',
+    name: '攒钱记账与心愿单',
+    category: 'official',
+    icon: '💰',
+    accentToken: 'amber',
+    description: '心愿单攒钱蓄力条、月度预算水位与一句话流水快记。',
+    crossPackLinks: [{ targetPackId: 'pack-chef', relation: '预算与买菜联动' }],
+    cards: [
+      { id: 'wishlist-saving', title: '心愿单攒钱蓄力条', mold: 'progress-ring', dataFile: 'wishlist-saving.json', defaultSize: '1x1', homeFeatured: true },
+      { id: 'monthly-budget', title: '本月日常预算水位', mold: 'metric-trend', dataFile: 'monthly-budget.json', defaultSize: '2x1', homeFeatured: false },
+      { id: 'expense-notes', title: '一句话流水快记', mold: 'markdown-note', dataFile: 'expense-notes.md', defaultSize: '1x1', homeFeatured: false }
+    ]
+  },
+  'pack-fitness': {
+    schemaVersion: '1.0.0',
+    id: 'pack-fitness',
+    name: '健身减脂活力包',
+    category: 'official',
+    icon: '💪',
+    accentToken: 'coral',
+    description: '体重趋势、训练热力图与分化训练计划联动。',
+    crossPackLinks: [{ targetPackId: 'pack-chef', relation: '训练强度联动高蛋白食谱' }],
+    cards: [
+      { id: 'weight-trend', title: '体重变化趋势', mold: 'metric-trend', dataFile: 'weight-trend.json', defaultSize: '2x1', homeFeatured: true },
+      { id: 'workout-streak', title: '训练出勤热力图', mold: 'heatmap-streak', dataFile: 'workout-streak.json', defaultSize: '1x1', homeFeatured: true },
+      { id: 'split-plan', title: '本周分化训练计划', mold: 'recipe-steps', dataFile: 'split-plan.json', defaultSize: '1x1', homeFeatured: false },
+      { id: 'fat-loss-goal', title: '减脂阶段目标', mold: 'progress-ring', dataFile: 'fat-loss-goal.json', defaultSize: '1x1', homeFeatured: false }
+    ]
+  },
+  'pack-chef': {
+    schemaVersion: '1.0.0',
+    id: 'pack-chef',
+    name: '每日私厨与清库存',
+    category: 'official',
+    icon: '🍳',
+    accentToken: 'sage',
+    description: '冰箱清库存与买菜清单联动。',
+    crossPackLinks: [{ targetPackId: 'pack-fitness', relation: '营养约束联动' }],
+    cards: [
+      { id: 'tonight-recipe', title: '今晚快手主菜方案', mold: 'recipe-steps', dataFile: 'tonight-recipe.json', defaultSize: '2x2', homeFeatured: true },
+      { id: 'grocery-list', title: '顺路买菜采购单', mold: 'checklist-card', dataFile: 'grocery-list.json', defaultSize: '1x1', homeFeatured: true },
+      { id: 'fridge-inventory', title: '冰箱实时余粮池', mold: 'markdown-note', dataFile: 'fridge-inventory.md', defaultSize: '1x1', homeFeatured: false }
+    ]
+  },
+  'pack-learning': {
+    schemaVersion: '1.0.0',
+    id: 'pack-learning',
+    name: '阅读观影与充电',
+    category: 'official',
+    icon: '📚',
+    accentToken: 'plum',
+    description: '书影橱窗、技能进度与灵感金句。',
+    crossPackLinks: [{ targetPackId: 'core-focus', relation: '25分钟专注联动' }],
+    cards: [
+      { id: 'media-shelf', title: '近期书影与播客架', mold: 'gallery-shelf', dataFile: 'media-shelf.json', defaultSize: '2x1', homeFeatured: true },
+      { id: 'study-progress', title: '充电进度', mold: 'progress-ring', dataFile: 'study-progress.json', defaultSize: '1x1', homeFeatured: false },
+      { id: 'reading-quotes', title: '阅读金句与灵感', mold: 'markdown-note', dataFile: 'reading-quotes.md', defaultSize: '1x1', homeFeatured: false }
+    ]
+  },
+  'pack-pet': {
+    schemaVersion: '1.0.0',
+    id: 'pack-pet',
+    name: '铲屎官养宠包',
+    category: 'official',
+    icon: '🐱',
+    accentToken: 'teal',
+    description: '毛孩子健康倒计时、体重趋势与护理清单。',
+    crossPackLinks: [{ targetPackId: 'pack-travel', relation: '出行宠物照料联动' }],
+    cards: [
+      { id: 'pet-countdowns', title: '健康与补货倒计时', mold: 'countdown-alert', dataFile: 'pet-countdowns.json', defaultSize: '1x1', homeFeatured: true },
+      { id: 'pet-weight', title: '毛孩子体重成长曲线', mold: 'metric-trend', dataFile: 'pet-weight.json', defaultSize: '2x1', homeFeatured: false },
+      { id: 'pet-care-checklist', title: '日常照料清单', mold: 'checklist-card', dataFile: 'pet-care-checklist.json', defaultSize: '1x1', homeFeatured: false }
+    ]
+  },
+  'pack-travel': {
+    schemaVersion: '1.0.0',
+    id: 'pack-travel',
+    name: '旅行户外与周末',
+    category: 'official',
+    icon: '🧭',
+    accentToken: 'indigo',
+    description: '出发倒计时与装备检查单。',
+    crossPackLinks: [{ targetPackId: 'pack-pet', relation: '携宠与留守确认' }],
+    cards: [
+      { id: 'trip-countdown', title: '下次出发倒计时', mold: 'countdown-alert', dataFile: 'trip-countdown.json', defaultSize: '1x1', homeFeatured: true },
+      { id: 'packing-checklist', title: '出行打包清单', mold: 'checklist-card', dataFile: 'packing-checklist.json', defaultSize: '2x1', homeFeatured: false },
+      { id: 'weekend-spots', title: '周末好去处清单', mold: 'gallery-shelf', dataFile: 'weekend-spots.json', defaultSize: '2x1', homeFeatured: false }
+    ]
+  }
+};
+
 async function loadOfficialManifest(packId: string) {
+  if (OPTIONAL_PACK_MANIFEST_FIXTURES[packId]) {
+    return PackManifestSchema.parse(OPTIONAL_PACK_MANIFEST_FIXTURES[packId]);
+  }
   const raw = await fs.readFile(
     path.join(REPO_ROOT, 'packs', packId, 'manifest.json'),
     'utf-8'

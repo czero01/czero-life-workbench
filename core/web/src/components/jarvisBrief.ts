@@ -107,7 +107,7 @@ function packItem(pack: ResolvedPack): BriefItem {
 }
 
 export function jarvisBrief(packs: ResolvedPack[], count?: number): BriefItem[] {
-  const order = ['core-focus', 'core-review', 'core-inbox'];
+  const order = ['core-focus', 'core-inbox', 'core-jarvis'];
   const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
   const items = [...packs]
     .sort((a, b) => rank(a.manifest.id) - rank(b.manifest.id))

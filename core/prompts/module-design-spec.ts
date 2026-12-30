@@ -323,10 +323,9 @@ export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
     forbiddenPlaceholders: ['test', 'todo 1', 'item 1', '示例数据', 'Lorem ipsum', 'foo/bar']
   },
   crossPackSynergyGuidelines: [
-    '涉及装备、耗材、买豆、胶卷等开销的爱好 → 添加 crossPackLinks 指向 pack-finance（预算联动）。',
-    '需要每日/每周固定练习的习惯或备考 → 添加 crossPackLinks 指向 core-focus（行动拆解联动）。',
-    '户外、露营、骑行、垂钓、旅拍类爱好 → 添加 crossPackLinks 指向 pack-travel（行前准备联动）。',
-    '饮食、茶饮、咖啡、减脂相关模块 → 可联动 pack-chef 或 pack-fitness。'
+    '需要每日/每周固定推进的习惯、项目或发布计划 → 添加 crossPackLinks 指向 core-focus（行动拆解联动）。',
+    '容易产生碎片创意、选题或临时记录的领域 → 添加 crossPackLinks 指向 core-inbox（灵感沉淀联动）。',
+    '需要汇总外部情报、复盘与跨源待办的垂直工作台 → 添加 crossPackLinks 指向 core-jarvis（晨报联动）。'
   ]
 };
 
@@ -366,7 +365,7 @@ export function formatModuleDesignSpecForPrompt(): string {
     `   - 所有 \`id\` / \`packId\` / \`cardId\` / \`item.id\` 必须是小写字母+数字+中划线（\`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$\`），且不与官方包 ID 冲突（推荐前缀 \`hobby-\` 或 \`custom-\`）。`,
     `   - \`.md\` 后缀仅允许用于 \`markdown-note\`，其余 7 种模具必须用 \`.json\`。`,
     `   - 优先填入用户真实信息；若用户未给细节，预置 1–3 条自然贴切、可立即使用的中文起步项，严禁出现 \`test\` / \`todo 1\` / \`示例数据\` 等敷衍占位符。`,
-    `   - 合理补充 \`crossPackLinks\`（如装备花费→\`pack-finance\`、日常练习→\`core-focus\`、户外出行→\`pack-travel\`）。`,
+    `   - 合理补充 \`crossPackLinks\`（如日常推进→\`core-focus\`、灵感沉淀→\`core-inbox\`、晨报联动→\`core-jarvis\`）。`,
     '7. **8 种标准模具速查**：',
     moldLines
   ].join('\n');

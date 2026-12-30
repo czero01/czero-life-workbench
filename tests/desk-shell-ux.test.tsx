@@ -608,13 +608,8 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
 
     cleanup();
 
-    // Verify unified official pack names in hobbyPresets
-    const labels = OFFICIAL_HOBBY_OPTIONS.map((h) => h.label);
-    expect(labels).toContain('每日私厨与清库存');
-    expect(labels).toContain('健身减脂活力包');
-    expect(labels).toContain('铲屎官养宠包');
-    expect(labels).toContain('攒钱记账与心愿单');
-    expect(labels).toContain('旅行户外与周末');
+    // Verify slimmed core-only official hobby preset list (vertical domains added via custom packs or plugins)
+    expect(OFFICIAL_HOBBY_OPTIONS).toEqual([]);
 
     // Verify clean empty defaults by default & opt-in starter examples
     const emptyCoffee = NICHE_HOBBY_OPTIONS.find((h) => h.id === 'pourover')!.customBlueprint!();
@@ -646,19 +641,20 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     );
 
     expect(screen.queryByPlaceholderText('输入你的昵称')).toBeNull();
-    // Official packs are NOT pre-selected when none are enabled
+    // Niche hobby cards are NOT pre-selected when none are enabled
     expect(
-      screen.getByRole('button', { name: /健身减脂活力包/ }).getAttribute('aria-pressed')
+      screen.getByRole('button', { name: /精品手冲咖啡/ }).getAttribute('aria-pressed')
     ).toBe('false');
-    fireEvent.click(screen.getByRole('button', { name: /每日私厨与清库存/ }));
+    fireEvent.click(screen.getByRole('button', { name: /精品手冲咖啡/ }));
     fireEvent.click(screen.getByRole('button', { name: /生成我的专属看板/ }));
 
     await waitFor(() => {
       expect(onApplyLayout).toHaveBeenCalledTimes(1);
     });
+    expect(onCreateCustomPack).toHaveBeenCalledTimes(1);
     const appliedPatch = onApplyLayout.mock.calls[0][0];
     expect(appliedPatch.enabledPacks).toContain('core-jarvis');
-    expect(appliedPatch.enabledPacks).toContain('pack-chef');
+    expect(appliedPatch.enabledPacks).toContain('hobby-pourover');
     expect(appliedPatch.seedMode).toBe('empty');
     expect(appliedPatch.profilePatch).not.toHaveProperty('nickname');
   });

@@ -32,14 +32,7 @@ export const RESERVED_PLUGIN_IDS = new Set<string>([
   'tour',
   'core-focus',
   'core-inbox',
-  'core-jarvis',
-  'core-review',
-  'pack-chef',
-  'pack-finance',
-  'pack-fitness',
-  'pack-learning',
-  'pack-pet',
-  'pack-travel'
+  'core-jarvis'
 ]);
 
 export const PLUGIN_WORKSPACE_KINDS = [

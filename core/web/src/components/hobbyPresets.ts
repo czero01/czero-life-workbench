@@ -36,79 +36,11 @@ export const CORE_RHYTHM_OPTIONS: Array<{
 }> = [
   { packId: 'core-focus', label: '今日主焦', icon: 'calendar', desc: '今日三件要事' },
   { packId: 'core-inbox', label: '灵感速记收件箱', icon: 'collection', desc: '随手记录想法' },
-  { packId: 'core-jarvis', label: '贾维斯情报舱', icon: 'coding', desc: '跨源晨报与跟进' },
-  { packId: 'core-review', label: '活跃足迹与复盘', icon: 'analytics', desc: '打卡与周期复盘' }
+  { packId: 'core-jarvis', label: '贾维斯情报舱', icon: 'coding', desc: '跨源晨报与跟进' }
 ];
 
-// Pack labels strictly match official packs/*/manifest.json names
-export const OFFICIAL_HOBBY_OPTIONS: HobbyOption[] = [
-  {
-    id: 'fitness',
-    packId: 'pack-fitness',
-    label: '健身减脂活力包',
-    tagline: '体重曲线、出勤热力与训练计划联动',
-    icon: 'fitness',
-    accent: 'coral',
-    lifeTag: '健身减脂',
-    kind: 'official',
-    previewBoards: ['绘图趋势仪 · 体重曲线', '打孔打卡板 · 训练出勤']
-  },
-  {
-    id: 'chef',
-    packId: 'pack-chef',
-    label: '每日私厨与清库存',
-    tagline: '清冰箱食谱票与顺路买菜清单',
-    icon: 'cooking',
-    accent: 'sage',
-    lifeTag: '每日私厨',
-    kind: 'official',
-    previewBoards: ['厨房食谱票 · 今晚主菜', '活页任务单 · 买菜清单']
-  },
-  {
-    id: 'learning',
-    packId: 'pack-learning',
-    label: '阅读观影与充电',
-    tagline: '实体书影陈列架与阶段读书进度',
-    icon: 'reading',
-    accent: 'plum',
-    lifeTag: '深度阅读',
-    kind: 'official',
-    previewBoards: ['书影陈列架 · 在读观影', '精密刻度仪 · 充电进度']
-  },
-  {
-    id: 'finance',
-    packId: 'pack-finance',
-    label: '攒钱记账与心愿单',
-    tagline: '心愿蓄力刻度仪与月度预算追踪',
-    icon: 'finance',
-    accent: 'amber',
-    lifeTag: '理性攒钱',
-    kind: 'official',
-    previewBoards: ['精密刻度仪 · 心愿蓄力', '月度预算与记账']
-  },
-  {
-    id: 'pet',
-    packId: 'pack-pet',
-    label: '铲屎官养宠包',
-    tagline: '驱虫疫苗翻页倒计时与口粮补货',
-    icon: 'pets',
-    accent: 'teal',
-    lifeTag: '铲屎官',
-    kind: 'official',
-    previewBoards: ['翻页倒计时 · 驱虫补货', '日常照料清单']
-  },
-  {
-    id: 'travel',
-    packId: 'pack-travel',
-    label: '旅行户外与周末',
-    tagline: '出发翻页倒计时与轻徒步装备单',
-    icon: 'travel',
-    accent: 'indigo',
-    lifeTag: '旅行户外',
-    kind: 'official',
-    previewBoards: ['翻页倒计时 · 下次出发', '周末好去处']
-  }
-];
+// Core workbench ships with only the 3 universal packs; vertical domains are added via custom packs or plugins.
+export const OFFICIAL_HOBBY_OPTIONS: HobbyOption[] = [];
 
 export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
   {

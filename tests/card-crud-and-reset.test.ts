@@ -304,18 +304,62 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         mode: 'clean-start',
-        keepPacks: [
-          'core-focus',
-          'core-inbox',
-          'core-jarvis',
-          'pack-fitness',
-          'pack-chef',
-          'pack-learning',
-          'pack-pet'
-        ]
+        keepPacks: ['core-focus', 'core-inbox', 'core-jarvis']
       })
     });
     expect(resetRes.status).toBe(200);
+
+    // Create a custom pack covering the remaining 6 molds so all 8 molds are exercised via /api/cards/upsert
+    const customMoldPackRes = await fetch(`${baseUrl}/api/custom-packs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: 'custom-all-molds',
+        name: '全模具验证包',
+        icon: 'craft',
+        accentToken: 'teal',
+        description: '验证 8 种标准模具的读写与热更新',
+        cards: [
+          {
+            id: 'workout-streak',
+            title: '打卡热力图',
+            mold: 'heatmap-streak',
+            initialData: { unitLabel: '次', currentStreak: 0, entries: [] }
+          },
+          {
+            id: 'fat-loss-goal',
+            title: '目标刻度',
+            mold: 'progress-ring',
+            initialData: { label: '阶段目标', current: 0, target: 4, unit: '次' }
+          },
+          {
+            id: 'tonight-recipe',
+            title: '步骤卡',
+            mold: 'recipe-steps',
+            initialData: { prepTimeMinutes: 0, ingredients: [], steps: [] }
+          },
+          {
+            id: 'weight-trend',
+            title: '趋势图',
+            mold: 'metric-trend',
+            initialData: { metricName: '指标', unit: 'kg', points: [] }
+          },
+          {
+            id: 'media-shelf',
+            title: '陈列架',
+            mold: 'gallery-shelf',
+            initialData: { columns: 2, items: [] }
+          },
+          {
+            id: 'pet-countdowns',
+            title: '倒计时',
+            mold: 'countdown-alert',
+            initialData: { events: [] }
+          }
+        ]
+      })
+    });
+    expect(customMoldPackRes.status).toBe(200);
 
     const sse = await openSse(`${baseUrl}/api/events`);
     cleanups.push(() => sse.close());
@@ -402,7 +446,7 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        packId: 'pack-fitness',
+        packId: 'custom-all-molds',
         cardId: 'workout-streak',
         operation: 'append',
         payload: {
@@ -418,7 +462,7 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        packId: 'pack-fitness',
+        packId: 'custom-all-molds',
         cardId: 'fat-loss-goal',
         operation: 'merge',
         payload: { current: 2, target: 4, unit: '次' }
@@ -429,7 +473,7 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        packId: 'pack-fitness',
+        packId: 'custom-all-molds',
         cardId: 'fat-loss-goal',
         operation: 'append',
         payload: { current: 3 }
@@ -442,7 +486,7 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        packId: 'pack-chef',
+        packId: 'custom-all-molds',
         cardId: 'tonight-recipe',
         operation: 'replace',
         payload: { title: '今晚菜单', prepTimeMinutes: 0, ingredients: [], steps: [] }
@@ -455,7 +499,7 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        packId: 'pack-fitness',
+        packId: 'custom-all-molds',
         cardId: 'weight-trend',
         operation: 'append',
         payload: { points: [{ date: '12-29', value: 65.2 }] }
@@ -468,7 +512,7 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        packId: 'pack-learning',
+        packId: 'custom-all-molds',
         cardId: 'media-shelf',
         operation: 'append',
         payload: { items: [{ id: 'book-1', title: '深入理解计算机系统', status: '在读' }] }
@@ -481,7 +525,7 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        packId: 'pack-pet',
+        packId: 'custom-all-molds',
         cardId: 'pet-countdowns',
         operation: 'replace',
         payload: { title: '养宠倒计时', events: [] }
@@ -493,7 +537,7 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        packId: 'pack-pet',
+        packId: 'custom-all-molds',
         cardId: 'pet-countdowns',
         operation: 'append',
         payload: {
@@ -692,12 +736,13 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
     expect((briefingCard?.data as { content: string }).content).toBe('');
     expect((kbPulseCard?.data as { points: unknown[] }).points).toEqual([]);
 
-    // ANTI-RESURRECTION: enable pack-fitness & pack-chef -> MUST seed empty payloads, NOT fake defaults!
+    // ANTI-RESURRECTION: disable & re-enable core-jarvis after deleting its data -> MUST seed empty payloads, NOT fake defaults!
+    await fs.rm(path.join(spaceDir, 'data', 'core-jarvis'), { recursive: true, force: true });
     const enableRes = await fetch(`${baseUrl}/api/layout`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        enablePacks: ['pack-fitness', 'pack-chef'],
+        enablePacks: ['core-jarvis'],
         profilePatch: {
           onboarding: {
             completedSteps: ['clean-start', 'enable-pack']
@@ -715,19 +760,19 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
       'enable-pack'
     ]);
 
-    const weightRaw = JSON.parse(
-      await fs.readFile(path.join(spaceDir, 'data', 'pack-fitness', 'weight-trend.json'), 'utf-8')
+    const pulseRaw = JSON.parse(
+      await fs.readFile(path.join(spaceDir, 'data', 'core-jarvis', 'kb-pulse.json'), 'utf-8')
     ) as { points: unknown[] };
-    expect(weightRaw.points).toEqual([]);
+    expect(pulseRaw.points).toEqual([]);
 
-    const recipeRaw = JSON.parse(
-      await fs.readFile(path.join(spaceDir, 'data', 'pack-chef', 'tonight-recipe.json'), 'utf-8')
-    ) as { ingredients: unknown[]; steps: unknown[] };
-    expect(recipeRaw.ingredients).toEqual([]);
-    expect(recipeRaw.steps).toEqual([]);
+    const briefingRaw = await fs.readFile(
+      path.join(spaceDir, 'data', 'core-jarvis', 'daily-briefing.md'),
+      'utf-8'
+    );
+    expect(parseMarkdownNoteFile(briefingRaw).content).toBe('');
 
     // Deleting a card file on disk in clean-start space MUST NOT resurrect fake defaults on GET /api/workbench
-    await fs.rm(path.join(spaceDir, 'data', 'pack-fitness', 'weight-trend.json'));
+    await fs.rm(path.join(spaceDir, 'data', 'core-jarvis', 'kb-pulse.json'));
     const wbAfterDelete = (await (await fetch(`${baseUrl}/api/workbench`)).json()) as {
       warnings: string[];
       packs: Array<{
@@ -736,10 +781,10 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
       }>;
     };
     expect(wbAfterDelete.warnings).toEqual([]);
-    const weightCard = wbAfterDelete.packs
-      .find((p) => p.manifest.id === 'pack-fitness')
-      ?.cards.find((c) => c.id === 'weight-trend');
-    expect(weightCard?.data.points).toEqual([]);
+    const pulseCard = wbAfterDelete.packs
+      .find((p) => p.manifest.id === 'core-jarvis')
+      ?.cards.find((c) => c.id === 'kb-pulse');
+    expect(pulseCard?.data.points).toEqual([]);
 
     // Test clear-kb mode preserves profile/cards while clearing KB
     await fetch(`${baseUrl}/api/connectors/chat-stream/manual`, {

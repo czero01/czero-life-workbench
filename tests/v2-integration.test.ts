@@ -862,7 +862,8 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect(discJson.discovery.externalFeedPresets.length).toBeGreaterThanOrEqual(4);
     expect(discJson.kbStats.totalDocuments).toBe(0);
     expect(discJson.connectorHealth.totalConnectors).toBe(8);
-    expect(discJson.packs.officialPacks.some((p) => p.id === 'pack-fitness')).toBe(true);
+    expect(Array.isArray(discJson.packs.officialPacks)).toBe(true);
+    expect(Array.isArray(discJson.packs.enabledPacks)).toBe(true);
     expect(await fs.readdir(spaceDir)).toEqual([]);
 
     const promptsRes = await fetch(
