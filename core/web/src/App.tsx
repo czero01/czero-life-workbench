@@ -695,9 +695,9 @@ export const App: React.FC = () => {
     if (!activePluginId || !snapshot) return null;
     return snapshot.packs.find((p) => p.manifest.id === activePluginId) ?? null;
   }, [snapshot, activePluginId]);
-  // The primary navigation already identifies the active external workspace.
-  const pluginToolsId = activePlugin?.enabled && activePlugin.effectiveNav === 'primary' &&
-    activePlugin.effectiveWorkspace?.kind === 'remote-url' && activePlugin.workspaceSrc
+  // Full-page remote workspaces use the same layout regardless of their navigation slot.
+  const pluginToolsId = activePlugin?.enabled && activePlugin.workspaceSrc &&
+    activePlugin.effectiveWorkspace?.kind === 'remote-url'
     ? `plugin-tools-${activePlugin.id}`
     : undefined;
 

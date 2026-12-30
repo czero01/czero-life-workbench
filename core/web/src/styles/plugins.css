@@ -149,7 +149,7 @@
   border-radius: 16px;
 }
 
-/* Primary remote workspaces share the desk's navigation and footer. */
+/* Full-page remote workspaces share the desk's navigation and footer. */
 .cz-plugin-host.is-embedded {
   min-height: calc(100dvh - 56px);
   padding: 20px 0 0;
