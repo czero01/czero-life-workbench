@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Bot,
+  ArrowLeft,
   Check,
   Copy,
   Loader2,
@@ -25,6 +25,7 @@ export type AddBoardMode = 'agent' | 'remote-url';
 
 export interface PluginManagerPanelProps {
   formOpen: boolean;
+  creationPrompt: ReturnType<typeof usePluginCreationPrompt>;
   initialMode?: AddBoardMode;
   onCloseForm: () => void;
   revealedToken: {
@@ -104,8 +105,31 @@ export function navSlotLabel(slot: PluginNavSlot): string {
   return '仅首页卡片';
 }
 
+// Start the clipboard write in the opening click, while the browser grants user activation.
+export function usePluginCreationPrompt() {
+  const [draft, setDraft] = useState('');
+  const [status, setStatus] = useState<'idle' | 'copying' | 'copied' | 'manual'>('idle');
+  const attempt = useRef(0);
+
+  const copy = async () => {
+    const id = ++attempt.current;
+    setStatus('copying');
+    const copied = await copyTextToClipboard(buildPackCreationPrompt(draft));
+    if (id === attempt.current) setStatus(copied ? 'copied' : 'manual');
+  };
+
+  const edit = (value: string) => {
+    attempt.current++;
+    setDraft(value);
+    setStatus('idle');
+  };
+
+  return { draft, status, copy, edit };
+}
+
 export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
   formOpen,
+  creationPrompt,
   initialMode = 'agent',
   onCloseForm,
   revealedToken,
@@ -117,9 +141,8 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
   children
 }) => {
   const [mode, setMode] = useState<AddBoardMode>(initialMode);
-  const [agentDraft, setAgentDraft] = useState('');
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
-  const [lastPromptText, setLastPromptText] = useState(() => buildPackCreationPrompt());
+  const { draft, status, copy, edit } = creationPrompt;
+  const pasteKey = /Mac/.test(navigator.platform) ? '⌘ V' : 'Ctrl + V';
 
   const [submitting, setSubmitting] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -145,17 +168,8 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
   }, [revealedToken]);
 
   useEffect(() => {
-    if (formOpen) {
-      setMode(initialMode);
-      setCopyState('idle');
-    }
+    if (formOpen) setMode(initialMode);
   }, [formOpen, initialMode]);
-
-  useEffect(() => {
-    if (copyState !== 'copied') return;
-    const timer = window.setTimeout(() => setCopyState('idle'), 5000);
-    return () => window.clearTimeout(timer);
-  }, [copyState]);
 
   const copyText = async (key: string, text: string) => {
     if (await copyTextToClipboard(text)) {
@@ -166,13 +180,6 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
     } else {
       onError?.('复制失败，请手动选中复制');
     }
-  };
-
-  const handleCopyAgentPrompt = async () => {
-    const prompt = buildPackCreationPrompt(agentDraft);
-    setLastPromptText(prompt);
-    const copied = await copyTextToClipboard(prompt);
-    setCopyState(copied ? 'copied' : 'manual');
   };
 
   const applyCreatorPreset = () => {
@@ -294,83 +301,75 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
       )}
 
       {formOpen && (
-        <div className="cz-plugin-form" aria-label="添加新板块">
-          <div className="cz-plugin-form-head">
-            <h3>添加新板块（统一插件规范）</h3>
-            <div className="cz-plugin-mode-switch" role="group" aria-label="添加方式">
-              <button
-                type="button"
-                className={`cz-btn cz-btn-compact${mode === 'agent' ? ' is-active' : ''}`}
-                aria-pressed={mode === 'agent'}
-                onClick={() => setMode('agent')}
-              >
-                <Bot size={13} aria-hidden="true" />
-                <span>AI Agent 创建</span>
-              </button>
-              <button
-                type="button"
-                className={`cz-btn cz-btn-compact${mode === 'remote-url' ? ' is-active' : ''}`}
-                aria-pressed={mode === 'remote-url'}
-                onClick={() => setMode('remote-url')}
-              >
-                <Plug size={13} aria-hidden="true" />
-                <span>挂载外部系统 URL</span>
-              </button>
-            </div>
-          </div>
-
+        <div className="cz-plugin-form">
           {mode === 'agent' ? (
-            <div className="cz-plugin-agent-box">
-              <label className="cz-plugin-form-field is-full">
-                <span>想添加什么板块？（选填，留空则由 Agent 先询问你）</span>
-                <input
-                  type="text"
-                  placeholder="例如：手冲咖啡豆单、阅读进度看板，或接入本地端口的外部服务…"
-                  value={agentDraft}
-                  onChange={(e) => setAgentDraft(e.target.value)}
-                />
-              </label>
-
-              <div className="cz-pack-creation-actions">
-                <button
-                  type="button"
-                  className="cz-btn cz-btn-compact is-primary"
-                  title="复制新建板块插件提示词"
-                  onClick={() => void handleCopyAgentPrompt()}
-                >
-                  {copyState === 'copied' ? <Check size={15} /> : <Copy size={15} />}
-                  <span>{copyState === 'copied' ? '提示词已复制' : '让 Agent 添加板块'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="cz-btn cz-btn-compact"
-                  onClick={onCloseForm}
-                >
-                  收起
-                </button>
+            <section className="cz-plugin-agent-box" aria-label="AI创造插件指引">
+              <div className={`cz-plugin-copy-status is-${status}`} role="status">
+                {status === 'copying' && '正在复制提示词…'}
+                {status === 'copied' && <><Check size={17} aria-hidden />提示词已复制</>}
+                {status === 'idle' && '想法已更新，请重新复制提示词。'}
+                {status === 'manual' && '自动复制失败。点击下方文字全选，再手动复制。'}
               </div>
-
-              <p className="cz-plugin-agent-hint" role="status">
-                {copyState === 'manual'
-                  ? '自动复制失败，请手动复制下方提示词。'
-                  : copyState === 'copied'
-                    ? '粘贴到 WorkBuddy / Claude Code / Codex 等本地 Agent，将自动在 my-space/plugins/ 下生成标准板块插件并上桌。'
-                    : '无论日常卡片记录板块还是打通外部系统，Agent 均按同一套 Plugin v2 规范生成，数据独立保存在 my-space/data/ 中。'}
-              </p>
-
-              {copyState === 'manual' && (
+              {status === 'manual' && (
                 <textarea
                   className="cz-plugin-prompt-fallback"
-                  aria-label="新建板块提示词"
+                  aria-label="AI创造插件提示词"
                   readOnly
-                  rows={4}
-                  value={lastPromptText}
-                  onFocus={(event) => event.currentTarget.select()}
+                  rows={5}
+                  value={buildPackCreationPrompt(draft)}
+                  onFocus={event => event.currentTarget.select()}
+                  onClick={event => event.currentTarget.select()}
                 />
               )}
-            </div>
+
+              <ol className="cz-agent-steps" aria-label="创建步骤">
+                <li>
+                  <strong>把提示词发给 AI 助手</strong>
+                  <p>在本机打开 Codex、Claude Code 或 WorkBuddy，新建对话，按 <kbd>{pasteKey}</kbd> 粘贴并发送。</p>
+                </li>
+                <li>
+                  <strong>告诉 AI 你想做什么</strong>
+                  <p>比如「做一个阅读插件，记录每本书的进度，在首页显示正在读的书」。</p>
+                </li>
+                <li>
+                  <strong>回到工作台查看插件</strong>
+                  <p>等 AI 创建完成，在「插件管理」里找到新插件，选择要在首页展示的卡片。</p>
+                </li>
+              </ol>
+
+              <div className="cz-plugin-prompt-edit">
+                <label className="cz-plugin-form-field">
+                  <span>把你的想法写进提示词（选填）</span>
+                  <input
+                    type="text"
+                    placeholder="例如，记录每周跑步里程和配速"
+                    value={draft}
+                    onChange={event => edit(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="cz-btn is-primary"
+                  disabled={status === 'copying'}
+                  onClick={() => void copy()}
+                >
+                  <Copy size={15} aria-hidden />
+                  {status === 'copied' ? '重新复制提示词' : '一键复制提示词'}
+                </button>
+              </div>
+              <button type="button" className="cz-btn cz-btn-compact cz-plugin-manual-link"
+                onClick={() => setMode('remote-url')}>
+                <Plug size={14} aria-hidden />
+                手动接入已有网页应用
+              </button>
+            </section>
           ) : (
             <form className="cz-plugin-remote-subform" onSubmit={(e) => void handleRegisterSubmit(e)}>
+              <button type="button" className="cz-btn cz-btn-compact cz-plugin-manual-link"
+                onClick={() => setMode('agent')}>
+                <ArrowLeft size={14} aria-hidden />
+                返回 AI 创造指引
+              </button>
               <div className="cz-plugin-subform-toolbar">
                 <span className="cz-muted-text">
                   直接将本机或远程 Web 系统挂载为板块插件，并开通卡片与知识库推送通道。

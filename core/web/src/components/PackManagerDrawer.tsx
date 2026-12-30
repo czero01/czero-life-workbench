@@ -6,7 +6,7 @@ import {
   ExternalLink,
   KeyRound,
   Loader2,
-  Plus,
+  Sparkles,
   Trash2
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -30,7 +30,7 @@ import {
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
 import type { LayoutPatchPayload } from '../hooks/useWorkbench.js';
 import { PackMark } from './PackMark.js';
-import { PluginManagerPanel, navSlotLabel } from './PluginManagerPanel.js';
+import { PluginManagerPanel, navSlotLabel, usePluginCreationPrompt } from './PluginManagerPanel.js';
 import { SheetHandle } from './SheetHandle.js';
 
 export interface PackManagerDrawerProps {
@@ -129,6 +129,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   onPackIconUploaded
 }) => {
   const [formOpen, setFormOpen] = useState(false);
+  const creationPrompt = usePluginCreationPrompt();
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
@@ -550,11 +551,12 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                     if (!formOpen && bodyRef.current) {
                       bodyRef.current.scrollTop = 0;
                     }
+                    if (!formOpen) void creationPrompt.copy();
                     setFormOpen(!formOpen);
                   }}
                 >
-                  {formOpen ? <ChevronUp size={15} /> : <Plus size={15} />}
-                  <span>{formOpen ? '收起添加面板' : '添加板块'}</span>
+                  {formOpen ? <ChevronUp size={15} /> : <Sparkles size={15} aria-hidden />}
+                  <span>{formOpen ? '收起指引' : 'AI创造插件'}</span>
                 </button>
               </div>
             </div>
@@ -584,6 +586,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
 
           <PluginManagerPanel
             formOpen={formOpen}
+            creationPrompt={creationPrompt}
             onCloseForm={() => setFormOpen(false)}
             revealedToken={revealedToken}
             onRevealToken={setRevealedToken}

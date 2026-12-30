@@ -397,38 +397,46 @@
   border: 1px solid var(--cz-border-strong, #dad6ce);
 }
 
-.cz-plugin-form-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.cz-plugin-form-head h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 650;
-}
-
-.cz-plugin-mode-switch {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .cz-plugin-agent-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
 }
 
-.cz-plugin-agent-hint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--cz-text-muted, #686d76);
+.cz-plugin-copy-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cz-text-secondary);
 }
+
+.cz-plugin-copy-status.is-copied svg { color: var(--cz-pack-sage); }
+.cz-plugin-copy-status.is-manual { color: var(--cz-accent-primary); }
+
+.cz-plugin-prompt-edit {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--cz-border-subtle);
+}
+
+.cz-plugin-prompt-edit label { flex: 1 1 240px; min-width: 0; }
+.cz-plugin-prompt-edit .cz-btn { min-height: 40px; flex: 1 0 auto; }
+.cz-plugin-form .cz-plugin-manual-link {
+  justify-self: start;
+  align-self: start;
+  color: var(--cz-text-secondary);
+  min-height: 32px;
+  padding: 4px 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+}
+.cz-plugin-form .cz-plugin-manual-link:hover { color: var(--cz-accent-primary); }
 
 .cz-plugin-prompt-fallback {
   display: block;
