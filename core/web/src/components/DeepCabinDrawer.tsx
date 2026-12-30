@@ -10,7 +10,7 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight, CalendarDays, ChartNoAxesCombined, ChartPie, Check, ChevronDown,
-  Coffee, CookingPot, Dumbbell, GalleryHorizontalEnd, LayoutGrid, ListChecks, NotebookPen,
+  Coffee, CookingPot, Dumbbell, Ellipsis, GalleryHorizontalEnd, LayoutGrid, ListChecks, Maximize2, NotebookPen,
   Search, SearchX, Timer, X
 } from 'lucide-react';
 import {
@@ -113,6 +113,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const pluginToolsId = React.useId();
   const isOpen = !!pack;
   const onClose = () => transitionCabin(origin, 'close', dismiss);
   const currentIndex = allPacks.findIndex(item => item.manifest.id === pack?.manifest.id);
@@ -198,6 +199,8 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             activeEl.isContentEditable)
       );
       if (event.key === 'Escape') {
+        // Let the native popover close before handling Escape in the drawer.
+        if (panel.querySelector('.cz-plugin-tools')?.matches(':popover-open')) return;
         event.preventDefault();
         if (inInlineInput && activeEl) {
           activeEl.blur();
@@ -222,9 +225,9 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
         event.preventDefault();
         search.current?.focus();
       } else if (event.key === 'Tab') {
-        const controls = panel.querySelectorAll<HTMLElement>(
+        const controls = Array.from(panel.querySelectorAll<HTMLElement>(
           'button:enabled, input:enabled, textarea:enabled, select:enabled, a[href], [tabindex="0"]'
-        );
+        )).filter(el => !el.closest('[hidden], [popover]:not(:popover-open)'));
         const first = controls[0];
         const last = controls[controls.length - 1];
         const atStart = document.activeElement === first || document.activeElement === panel;
@@ -252,6 +255,15 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   if (!pack) return null;
 
   const packTitle = pack.customTitle || pack.manifest.name;
+  const workspace = plugin?.workspaceSrc && plugin.effectiveWorkspace?.kind !== 'molds'
+    ? plugin
+    : null;
+  const workspaceTitle = workspace && (
+    <>
+      {renderCabinPackMark(pack)}
+      <span className="cabin-workspace-title">{packTitle}</span>
+    </>
+  );
   const isKanbanCabin =
     pack.manifest.id === 'core-focus' &&
     pack.cards.length === 1 &&
@@ -287,6 +299,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
         data-pack-category={pack.manifest.category}
         data-aesthetic-style={resolvedPackAesthetic.style}
         data-kanban-cabin={isKanbanCabin ? 'true' : undefined}
+        data-workspace={workspace ? 'true' : undefined}
         style={packColor(pack)}
         tabIndex={-1}
         onClick={event => event.stopPropagation()}
@@ -296,7 +309,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
       >
         <SheetHandle onClose={dismiss} />
         <header className="cabin-tools">
-          {allPacks.length > 1 && (
+          {allPacks.length > 1 ? (
             <div
               ref={switcher}
               className="cabin-switcher"
@@ -312,7 +325,8 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                 aria-expanded={choosing}
                 onClick={() => setChoosing(!choosing)}
               >
-                <LayoutGrid size={16} /><span>切换板块</span><ChevronDown size={14} />
+                {workspaceTitle ?? <><LayoutGrid size={16} /><span>切换板块</span></>}
+                <ChevronDown size={14} />
               </button>
               {choosing && (
                 <nav className="cabin-options" aria-label="切换分舱">
@@ -335,7 +349,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                 </nav>
               )}
             </div>
-          )}
+          ) : workspace && <div className="cabin-workspace-label">{workspaceTitle}</div>}
 
           <div className="cabin-search">
             <Search size={17} aria-hidden="true" />
@@ -354,37 +368,68 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               <kbd aria-hidden="true">/</kbd>
             )}
           </div>
+          {workspace && !query && (
+            <>
+              {onOpenPluginCabin && (
+                <button
+                  type="button"
+                  className="cabin-workspace-action"
+                  title="全屏打开"
+                  aria-label="全屏打开"
+                  onClick={() => {
+                    dismiss();
+                    onOpenPluginCabin(workspace.id);
+                  }}
+                >
+                  <Maximize2 size={16} aria-hidden="true" /><span>全屏打开</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="cabin-workspace-action"
+                title="插件操作"
+                aria-label="插件操作"
+                popoverTarget={pluginToolsId}
+              >
+                <Ellipsis size={19} aria-hidden="true" />
+              </button>
+            </>
+          )}
           <button type="button" className="cabin-close" aria-label="关闭分舱" onClick={onClose}>
             <X size={19} />
           </button>
         </header>
 
         <div className="cz-panel-body cabin-content" ref={content} key={pack.manifest.id} {...swipe}>
-          <div className={`cabin-intro${query ? ' is-searching' : ''}`}>
-            <div>
-              {pack.source === 'custom' && (
-                <div className="cabin-intro-kicker">
-                  <small>AI 自造板块</small>
-                  {customCabinBadge && (
-                    <span className="cabin-custom-badge-pill">{customCabinBadge}</span>
-                  )}
+          {workspace ? (
+            query && <p className="cabin-workspace-results" role="status">找到 {filteredCards.length} 张卡片</p>
+          ) : (
+            <div className={`cabin-intro${query ? ' is-searching' : ''}`}>
+              <div>
+                {pack.source === 'custom' && (
+                  <div className="cabin-intro-kicker">
+                    <small>AI 自造板块</small>
+                    {customCabinBadge && (
+                      <span className="cabin-custom-badge-pill">{customCabinBadge}</span>
+                    )}
+                  </div>
+                )}
+                {pack.source === 'installed' && <small>扩展包</small>}
+                {pack.source === 'plugin' && <small>外部板块</small>}
+                <h2><span className={!initialCardId ? 'cabin-subject' : undefined}>{packTitle}</span></h2>
+                {query
+                  ? <p role="status">找到 {filteredCards.length} 张卡片</p>
+                  : <p>{isCustomPack ? resolvedPackAesthetic.headerSubtitle : pack.manifest.description}</p>}
+              </div>
+              {!query && !isKanbanCabin && (
+                <div className="cabin-art" aria-hidden="true">
+                  {portrait
+                    ? <img src={portrait} alt="" width="420" height="250" />
+                    : renderCabinPackMark(pack, 'hero')}
                 </div>
               )}
-              {pack.source === 'installed' && <small>扩展包</small>}
-              {pack.source === 'plugin' && <small>外部板块</small>}
-              <h2><span className={!initialCardId ? 'cabin-subject' : undefined}>{packTitle}</span></h2>
-              {query
-                ? <p role="status">找到 {filteredCards.length} 张卡片</p>
-                : <p>{isCustomPack ? resolvedPackAesthetic.headerSubtitle : pack.manifest.description}</p>}
             </div>
-          {!query && !isKanbanCabin && (
-              <div className="cabin-art" aria-hidden="true">
-                {portrait
-                  ? <img src={portrait} alt="" width="420" height="250" />
-                  : renderCabinPackMark(pack, 'hero')}
-              </div>
-            )}
-          </div>
+          )}
 
           {showDomainActionStrip && (
             <PackCabinActionStrip
@@ -403,27 +448,28 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             />
           )}
 
-          {!query &&
-            plugin &&
-            plugin.workspaceSrc &&
-            plugin.effectiveWorkspace?.kind !== 'molds' && (
+          {workspace && (
+            <div className="cabin-workspace-frame" hidden={!!query}>
               <PluginWorkspaceHost
-                plugin={plugin}
+                plugin={workspace}
                 pack={pack}
                 variant="drawer"
+                toolsPopoverId={pluginToolsId}
                 onOpenPluginManager={onOpenPluginManager}
-                onOpenFullCabin={
-                  onOpenPluginCabin
-                    ? (pid) => {
-                        dismiss();
-                        onOpenPluginCabin(pid);
-                      }
-                    : undefined
-                }
               />
-            )}
+            </div>
+          )}
+          {workspace && !query && pack.cards.length > 0 && (
+            <button
+              type="button"
+              className="cabin-summary-link"
+              onClick={() => content.current?.querySelector('.cabin-cards')?.scrollIntoView({ block: 'start' })}
+            >
+              摘要卡片 · {pack.cards.length} <ChevronDown size={14} aria-hidden="true" />
+            </button>
+          )}
 
-          {filteredCards.length === 0 && (
+          {filteredCards.length === 0 && (!workspace || query) && (
             <div className="cabin-empty">
               <SearchX size={28} />
               <strong>没有找到匹配的卡片</strong>

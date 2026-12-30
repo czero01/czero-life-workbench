@@ -14,10 +14,6 @@
   padding: 18px 0 8px;
 }
 
-.cz-plugin-host.is-drawer {
-  margin-bottom: 18px;
-}
-
 .cz-plugin-host-header {
   display: flex;
   flex-wrap: wrap;
@@ -29,11 +25,6 @@
   background: var(--cz-bg-surface, #ffffff);
   border: 1px solid var(--cz-border-subtle, #e7e5e0);
   box-shadow: var(--cz-shadow-card, 0 4px 14px -8px rgba(32, 29, 24, 0.12));
-}
-
-.cz-plugin-host.is-drawer .cz-plugin-host-header {
-  padding: 10px 14px;
-  border-radius: 16px;
 }
 
 .cz-plugin-host-identity {
@@ -143,11 +134,12 @@
   box-shadow: var(--cz-shadow-card, 0 8px 26px -14px rgba(24, 30, 40, 0.16));
 }
 
+.cz-plugin-host.is-drawer { height: 100%; }
 .cz-plugin-host.is-drawer .cz-plugin-stage {
-  min-height: 440px;
-  height: min(56dvh, 520px);
+  min-height: 0;
   border-radius: 16px;
 }
+.cz-plugin-host.is-drawer .cz-plugin-stage:has(.cz-plugin-offline-card) { overflow: auto; }
 
 /* Full-page remote workspaces share the desk's navigation and footer. */
 .cz-plugin-host.is-embedded {
@@ -206,6 +198,10 @@
     inset: auto;
     margin: 0 0 4px;
   }
+  .is-drawer .cz-plugin-tools {
+    position-area: bottom span-left;
+    margin: 6px 0 0;
+  }
 }
 
 .cz-plugin-back { align-self: flex-start; }
@@ -227,6 +223,11 @@
 }
 
 @media (max-width: 720px) {
+  .is-drawer .cz-plugin-tools {
+    position-area: none;
+    inset: 0;
+    margin: auto;
+  }
   .cz-plugin-host.is-embedded {
     min-height: calc(100dvh - var(--dock-clearance) - 128px - env(safe-area-inset-top));
     padding-top: 4px;

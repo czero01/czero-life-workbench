@@ -32,7 +32,6 @@ export interface PluginWorkspaceHostProps {
   variant?: 'cabin' | 'drawer';
   toolsPopoverId?: string;
   onOpenPluginManager?: () => void;
-  onOpenFullCabin?: (pluginId: string) => void;
   onToggleItem?: MoldToggleHandler;
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
@@ -88,7 +87,6 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   variant = 'cabin',
   toolsPopoverId,
   onOpenPluginManager,
-  onOpenFullCabin,
   onToggleItem,
   onMutateCard,
   actionContext
@@ -156,7 +154,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
 
   return (
     <section
-      className={`cz-plugin-host is-${variant}${toolsPopoverId ? ' is-embedded' : ''}`}
+      className={`cz-plugin-host is-${variant}${toolsPopoverId && variant === 'cabin' ? ' is-embedded' : ''}`}
       style={accentStyle}
       aria-label={`${plugin.manifest.name}板块工作区`}
     >
@@ -220,7 +218,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
                 )}
               </span>
             </div>
-            {variant === 'cabin' && (
+            {(variant === 'cabin' || toolsPopoverId) && (
               <p className="cz-plugin-host-desc">
                 {plugin.manifest.description}
                 {plugin.lastIngestAt && (
@@ -271,16 +269,6 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
             >
               <RefreshCw size={13} className={checking ? 'cz-spin' : undefined} aria-hidden="true" />
               <span>刷新</span>
-            </button>
-          )}
-
-          {variant === 'drawer' && onOpenFullCabin && (
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact is-primary"
-              onClick={() => onOpenFullCabin(plugin.id)}
-            >
-              <span>全屏打开</span>
             </button>
           )}
 

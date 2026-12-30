@@ -7,6 +7,7 @@ import type { Layout } from '../core/schema/layout.js';
 import type { ResolvedPlugin } from '../core/schema/plugin.js';
 import type { Profile } from '../core/schema/profile.js';
 import type { ResolvedPack } from '../core/schema/workbench.js';
+import { DeepCabinDrawer } from '../core/web/src/components/DeepCabinDrawer.js';
 import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.js';
 import { PluginWorkspaceHost } from '../core/web/src/components/PluginWorkspaceHost.js';
 import { TopBar } from '../core/web/src/components/TopBar.js';
@@ -244,6 +245,40 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     expect(sidebarPackPluginBtn).toBeInTheDocument();
     fireEvent.click(sidebarPackPluginBtn);
     expect(onSelectPlugin).toHaveBeenCalledWith('local-clipper', expect.anything());
+  });
+
+  it('shares the drawer toolbar and keeps the embedded app mounted during card searches', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      ok: true, online: true, latencyMs: 12
+    })));
+    const plugin = makeRemotePlugin({ effectiveNav: 'pack' });
+    const pack: ResolvedPack = {
+      ...SAMPLE_PACK,
+      source: 'plugin',
+      manifest: { ...SAMPLE_PACK.manifest, id: plugin.id, name: plugin.manifest.name }
+    };
+    const close = vi.fn();
+    const open = vi.fn();
+    const { container } = render(
+      <DeepCabinDrawer pack={pack} plugin={plugin} allPacks={[pack, SAMPLE_PACK]}
+        onClose={close} onSwitchPack={vi.fn()} onOpenPluginCabin={open} onToggleItem={vi.fn()} />
+    );
+    await waitFor(() => expect(container.querySelector('.cz-plugin-tools')).toHaveTextContent('在线 · 12ms'));
+    expect(container.querySelector('.cabin-intro, .cz-plugin-host-header')).toBeNull();
+    expect(screen.getByRole('button', { name: '切换板块' })).toHaveTextContent(plugin.manifest.name);
+    expect(screen.getByRole('button', { name: '插件操作' })).toHaveAttribute(
+      'popovertarget', container.querySelector('.cz-plugin-tools')!.id
+    );
+    const frame = screen.getByTitle('自媒体运营台 外部工作区');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: pack.cards[0].title } });
+    expect(screen.getByText('找到 1 张卡片')).toBeVisible();
+    expect(frame).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '清空搜索' }));
+    expect(screen.getByTitle('自媒体运营台 外部工作区')).toBe(frame);
+    expect(frame).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '全屏打开' }));
+    expect(close).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledWith(plugin.id);
   });
 
   it('keeps the workspace header out of the layout when the footer hosts plugin actions', async () => {

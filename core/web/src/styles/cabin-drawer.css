@@ -162,6 +162,71 @@ html:has(.cabin-overlay) { overflow: hidden; }
   overflow-wrap: anywhere;
 }
 .cabin-content > * { flex: none; }
+
+/* External apps share the drawer toolbar. Leave a short jump to the cards below. */
+.cz-backdrop.cabin-overlay > .cz-drawer.cz-cabin-drawer[data-workspace] {
+  --inset: clamp(10px, 1vw, 16px);
+  background: var(--cabin-paper);
+}
+[data-workspace] .cabin-tools { gap: 6px; padding-block: 10px; }
+[data-workspace] .cabin-switcher { min-width: 0; }
+[data-workspace] .cabin-switch-trigger, .cabin-workspace-label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 8px;
+}
+.cabin-workspace-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--cz-text-primary);
+}
+.cabin-tools .cabin-workspace-action {
+  flex: none;
+  justify-content: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 9px;
+  border-radius: 10px;
+  gap: 7px;
+  font-weight: 550;
+}
+[data-workspace] .cabin-search { flex-shrink: 0; }
+.cz-cabin-drawer[data-workspace] .cabin-content {
+  gap: 10px;
+  padding-bottom: var(--inset);
+  scrollbar-gutter: auto;
+}
+.cabin-workspace-frame { height: 100%; min-height: 300px; }
+.cabin-workspace-frame:has(+ .cabin-summary-link) { height: calc(100% - 32px); }
+.cabin-summary-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+  min-height: 28px;
+  padding: 0 12px;
+  border: none;
+  background: none;
+  color: var(--soft-ink);
+  cursor: pointer;
+  font-size: 12px;
+}
+.cabin-summary-link:hover { color: var(--cz-text-primary); }
+.cabin-workspace-results { margin: 0 6px; font-size: 13px; color: var(--soft-ink); }
+@media (max-width: 720px) {
+  [data-workspace] .cabin-tools { padding-block: 0 6px; gap: 3px; }
+  [data-workspace] .cabin-workspace-action span { display: none; }
+  [data-workspace] .cabin-workspace-title { font-size: 14px; }
+  [data-workspace] .cabin-tools:has(input:focus, input:not(:placeholder-shown)) .cabin-workspace-title {
+    display: none;
+  }
+}
+
 .cabin-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; align-items: start; }
 .cabin-cards:empty { display: none; }
 .cabin-intro {
@@ -781,7 +846,7 @@ html:has(.cabin-overlay) { overflow: hidden; }
   .cabin-search input::placeholder { color: transparent; }
   .cabin-search input:focus::placeholder { color: var(--cz-text-muted); }
   .cabin-search input:focus, .cabin-search input:not(:placeholder-shown) { padding: 0 34px; cursor: text; }
-  .cabin-tools:has(.cabin-search :is(input:focus, input:not(:placeholder-shown))) .cabin-switch-trigger span {
+  .cabin-tools:has(.cabin-search :is(input:focus, input:not(:placeholder-shown))) .cabin-switch-trigger > span:not(.pack-icon, .buddy) {
     display: none;
   }
   .cabin-search:focus-within, .cabin-search:has(input:not(:placeholder-shown)) { flex: 1; }
