@@ -142,10 +142,11 @@ button svg { flex-shrink: 0; }
 .board-action { gap:7px; border-radius:10px; height:35px; padding:0 11px; font-size:13px; font-weight:500; color:#5d5e59; transition:background .2s, transform var(--spring); }
 .board-action:hover, .board-action[aria-expanded=true] { background:#eaeae7; color:#191918; }
 .board-action[aria-pressed=true] { background:#232322; color:white; }
+.board-action.board-arrange { height:31px; padding:0 9px; gap:6px; font-size:12px; }
 .board-action b { font-size:11px; font-weight:600; }
 .board-action.add-pack { background:white; color:#31312f; border:1px solid #dededb; box-shadow:0 2px 3px #1111; padding:0 13px; }
 .board-action.add-pack:hover { transform:translateY(-1px); border-color:#babbb8; }
-.cz-bento-grid, .cz-grid-blueprint-overlay { gap:16px; }
+.cz-bento-grid { gap:16px; }
 .bento-card { min-height:240px; container-type:inline-size; }
 .bento-card-inner { padding:20px 22px 20px; gap:18px; }
 .bento-card-header, .cz-explore-header { gap:12px; align-items:center; }
@@ -154,8 +155,8 @@ button svg { flex-shrink: 0; }
 .bento-card-drag-grip { opacity:0; display:flex; align-items:center; touch-action:none; }
 .bento-card:hover .bento-card-drag-grip { color:#a5a5a0; opacity:1; }
 .bento-card:not(.is-editable):hover { border-color:color-mix(in srgb,var(--cz-card-accent) 34%,#ddd); box-shadow:var(--cz-shadow-hover); transform:translateY(-3px); }
-.bento-card:active:not(:has(button:active)) { transform:scale(.995); }
-.bento-card.is-editable .bento-card-header { touch-action:none; }
+.bento-card:not(.is-editable):active:not(:has(button:active)) { transform:scale(.995); }
+.bento-card.is-editable .bento-card-title { min-width:0; overflow-wrap:anywhere; }
 .bento-card-accent-bar { height:3px; background:var(--cz-card-accent); }
 .cz-bento-explore-tile { background:#efefec; padding:20px 22px; border:1px solid #e6e6e2; gap:16px; }
 .cz-explore-header { padding:0; min-height:30px; }
@@ -375,21 +376,13 @@ button svg { flex-shrink: 0; }
   box-shadow:0 8px 19px #2319061f,0 2px 3px #23190610;
 }
 .check-flight .buddy { zoom:.75; }
-.cz-card-grid-toolbar { background:#f9f9f7; border-bottom:1px solid var(--cz-border-subtle); padding:10px 12px; }
-.cz-grid-drag-badge { touch-action:none; color:var(--cz-text-secondary); cursor:grab; }
-.cz-grid-size-btn.is-active { background:#252523; }
 .cz-grid-toast { animation:cz-fade-in 150ms ease-out; }
-.bento-card.is-editable { border-color:#d6d6d1; }
-.bento-card.is-editable .bento-card-inner { touch-action:pan-y; }
 .cz-mcp-pre { max-width:100%; overflow:auto; }
 .cz-v2-panel code { overflow-wrap:anywhere; }
-@container (max-width:325px) {
-  .cz-grid-drag-badge { font-size:0; }
-  .cz-grid-drag-badge span { font-size:14px; }
-}
 @media (pointer:coarse) {
   .bento-card-drag-grip { opacity:1; display:flex; min-width:28px; height:28px; }
-  .cz-grid-mini-btn { min-height:30px; min-width:28px; }
+  .cz-grid-mini-btn { height:38px; }
+  .cz-grid-size-btn { min-height:32px; }
 }
 .cz-ticket-perforation .cz-ticket-perf-label { padding:0; border:0; font:550 13px var(--cz-font-body); letter-spacing:0; }
 .cz-recipe-mold, .cz-progress-mold, .cz-countdown-mold, .cz-gallery-mold { gap:14px; }

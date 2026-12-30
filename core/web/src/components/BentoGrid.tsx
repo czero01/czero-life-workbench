@@ -19,7 +19,7 @@ import {
   resolveCardAesthetic,
   resolvePackAesthetic
 } from '../../../schema/pack.js';
-import { ArrowUpRight, Check, GripVertical, LayoutDashboard, Layers, Lightbulb, Puzzle, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, EyeOff, GripVertical, LayoutDashboard, Layers, Puzzle, Sparkles } from 'lucide-react';
 import { defaultHomeCards } from './homePlacements.js';
 import { PackMark } from './PackMark.js';
 import type {
@@ -54,9 +54,6 @@ interface BentoRenderItem {
 interface ActivePointerDrag {
   key: string;
   width: number;
-  height: number;
-  offsetX: number;
-  offsetY: number;
   initialX: number;
   initialY: number;
 }
@@ -112,7 +109,6 @@ function isInteractiveDescendant(target: EventTarget | null, boundary: HTMLEleme
 export const BentoGrid: React.FC<BentoGridProps> = ({
   layout,
   packs,
-  synergyHints,
   onSelectPack,
   onToggleItem,
   onMutateCard,
@@ -123,8 +119,9 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
   attachedCount
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
-  const [synergyExpanded, setSynergyExpanded] = useState(false);
   const [editMode, setEditMode] = useState(false);
+  // Moving keyed nodes can restart their staggered fade, briefly hiding entire rows.
+  const [animateEntry, setAnimateEntry] = useState(true);
 
   // Tactile pointer drag-and-drop state
   const [dragSession, setDragSession] = useState<ActivePointerDrag | null>(null);
@@ -137,20 +134,16 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
   const flipRectsRef = useRef<Map<string, DOMRect> | null>(null);
   const dragSessionRef = useRef<ActivePointerDrag | null>(null);
   const dragOrderRef = useRef<string[] | null>(null);
+  const cancelDragRef = useRef<(() => void) | null>(null);
+  const finishButtonRef = useRef<HTMLButtonElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
   const lastSwapRef = useRef<{ key: string; at: number } | null>(null);
   const justDraggedRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    dragSessionRef.current = dragSession;
-  }, [dragSession]);
-
-  useEffect(() => {
-    dragOrderRef.current = dragOrderKeys;
-  }, [dragOrderKeys]);
-
-  useEffect(() => {
     return () => {
+      cancelDragRef.current?.();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -302,42 +295,19 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
     }
 
     const activeDragKey = dragSessionRef.current?.key ?? null;
-    const movedEls: HTMLElement[] = [];
-
-    for (const [k, el] of cardElsRef.current.entries()) {
-      if (!el || k === activeDragKey) continue;
+    const animations: Animation[] = [];
+    for (const [k, el] of cardElsRef.current) {
       const prev = prevRects.get(k);
-      if (!prev) continue;
+      if (!prev || k === activeDragKey || !el.animate) continue;
       const next = el.getBoundingClientRect();
       const dx = prev.left - next.left;
       const dy = prev.top - next.top;
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
-      el.style.transition = 'none';
-      el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-      movedEls.push(el);
+      animations.push(el.animate([
+        { transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }
+      ], { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' }));
     }
-
-    if (movedEls.length === 0) return;
-
-    // Force layout flush then smoothly glide into final grid cell
-    void document.body.offsetHeight;
-    const rafId = window.requestAnimationFrame(() => {
-      for (const el of movedEls) {
-        el.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)';
-        el.style.transform = '';
-      }
-    });
-
-    const cleanupTimer = window.setTimeout(() => {
-      for (const el of movedEls) {
-        el.style.transition = '';
-      }
-    }, 280);
-
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(cleanupTimer);
-    };
+    return () => animations.forEach(animation => animation.cancel());
   }, [dragOrderKeys, baseItems, categoryFilter]);
 
   const persistBentoPlacements = useCallback(
@@ -378,17 +348,32 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
         });
       }
 
-      await onUpdateLayout({ bentoCards: nextPlacements });
+      try {
+        await onUpdateLayout({ bentoCards: nextPlacements });
+        if (!editMode) showToast('看板顺序已保存');
+      } catch {
+        showToast('布局保存失败，请重试');
+      }
     },
-    [baseItems, layout.bentoCards, onUpdateLayout]
+    [baseItems, layout.bentoCards, onUpdateLayout, editMode, showToast]
   );
 
-  // Move activeKey to targetKey index with FLIP snapshot & anti-oscillation guard
+  // Only reorder visible slots so a filtered move never displaces another category.
+  const visibleKeys = useMemo(() => new Set(visibleItems.map(item => item.key)), [visibleItems]);
+  const moveVisible = useCallback((order: string[], from: number, to: number) => {
+    const visible = order.filter(key => visibleKeys.has(key));
+    const [moved] = visible.splice(from, 1);
+    visible.splice(to, 0, moved);
+    let index = 0;
+    return order.map(key => visibleKeys.has(key) ? visible[index++] : key);
+  }, [visibleKeys]);
+
   const reorderLive = useCallback(
     (activeKey: string, targetKey: string, allowMoveToEnd = false) => {
       const current = dragOrderRef.current ?? baseItems.map((i) => i.key);
-      const fromIdx = current.indexOf(activeKey);
-      const toIdx = allowMoveToEnd ? current.length - 1 : current.indexOf(targetKey);
+      const visible = current.filter(key => visibleKeys.has(key));
+      const fromIdx = visible.indexOf(activeKey);
+      const toIdx = allowMoveToEnd ? visible.length - 1 : visible.indexOf(targetKey);
       if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
 
       const now = Date.now();
@@ -401,34 +386,33 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
       }
 
       captureFlipRects();
-      const next = [...current];
-      const [moved] = next.splice(fromIdx, 1);
-      next.splice(toIdx, 0, moved);
+      const next = moveVisible(current, fromIdx, toIdx);
       lastSwapRef.current = { key: targetKey, at: now };
       dragOrderRef.current = next;
       setDragOrderKeys(next);
     },
-    [baseItems, captureFlipRects]
+    [baseItems, captureFlipRects, moveVisible, visibleKeys]
   );
 
-  // Tactile Pointer Drag-and-Drop (zero translucent browser ghost, 60fps floating preview)
   const handleCardPointerDown = (e: React.PointerEvent<HTMLElement>, key: string) => {
-    if (!onUpdateLayout) return;
-    if (e.button !== 0) return;
-
+    if (!onUpdateLayout || e.button !== 0 || e.isPrimary === false || cancelDragRef.current) return;
     const cardEl = e.currentTarget;
     if (isInteractiveDescendant(e.target, cardEl)) return;
-    // Leave ordinary one-finger scrolling alone outside edit mode.
-    if (e.pointerType === 'touch' && !editMode &&
-      !(e.target instanceof Element && e.target.closest('[data-drag-handle]'))) return;
+    // Keep vertical swipes native, including over the card title and edit controls.
+    const touch = e.pointerType === 'touch';
+    if (touch && !(e.target instanceof Element && e.target.closest('[data-drag-handle]'))) return;
 
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const rect = cardEl.getBoundingClientRect();
-    const offsetX = startX - rect.left;
-    const offsetY = startY - rect.top;
-
+    const { clientX: startX, clientY: startY, pointerId } = e;
+    const width = Math.min(268, cardEl.getBoundingClientRect().width, window.innerWidth - 24);
+    let x = startX;
+    let y = startY;
     let dragActive = false;
+    let scrollFrame = 0;
+    const previewBottom = finishButtonRef.current?.getBoundingClientRect().top || window.innerHeight;
+    const previewPosition = () => ({
+      initialX: Math.max(12, Math.min(x - width / 2, window.innerWidth - width - 12)),
+      initialY: Math.max(8, Math.min(y - (touch ? 80 : 28), previewBottom - 68))
+    });
 
     const updateHoverTarget = (clientX: number, clientY: number) => {
       const current = dragOrderRef.current ?? baseItems.map((i) => i.key);
@@ -450,7 +434,11 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
         }
       }
 
-      // Check every other rendered card with directional threshold to prevent size-swap flicker
+      // Ignore cards still animating through the pointer after a move.
+      const activeRect = cardElsRef.current.get(key)?.getBoundingClientRect();
+      if (activeRect && clientX >= activeRect.left && clientX <= activeRect.right &&
+          clientY >= activeRect.top && clientY <= activeRect.bottom) return;
+
       for (const [candidateKey, el] of cardElsRef.current.entries()) {
         if (candidateKey === key || !el) continue;
         const cRect = el.getBoundingClientRect();
@@ -468,8 +456,6 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
 
         // Directional penetration check (avoids back-and-forth flicker when 1x1 swaps with 2x1)
         const movingForward = fromIdx < toIdx;
-        const activeEl = cardElsRef.current.get(key);
-        const activeRect = activeEl?.getBoundingClientRect();
         const sameRow = activeRect
           ? Math.abs(activeRect.top - cRect.top) < Math.min(activeRect.height, cRect.height) * 0.5
           : false;
@@ -489,42 +475,52 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
       }
     };
 
-    const handlePointerMove = (moveEvent: PointerEvent) => {
-      const dx = moveEvent.clientX - startX;
-      const dy = moveEvent.clientY - startY;
+    // Continue sorting with a stationary finger near either edge. The phone dock
+    // covers part of the viewport, so scrolling starts above it.
+    const grid = cardEl.parentElement;
+    const scrollEdge = () => {
+      scrollFrame = 0;
+      const bottom = finishButtonRef.current?.getBoundingClientRect().bottom || window.innerHeight;
+      const edge = Math.min(80, bottom / 4);
+      const speed = Math.min(1, Math.max(0, (y - bottom + edge) / edge))
+        - Math.min(1, Math.max(0, (edge - y) / edge));
+      if (!speed || (speed < 0 && grid && grid.getBoundingClientRect().top >= 0)) return;
+      const before = window.scrollY;
+      window.scrollBy({ top: Math.sign(speed) * Math.ceil(13 * speed ** 2), behavior: 'instant' });
+      if (before === window.scrollY) return;
+      updateHoverTarget(x, Math.min(y, bottom - 1));
+      scrollFrame = window.requestAnimationFrame(scrollEdge);
+    };
 
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      x = moveEvent.clientX;
+      y = moveEvent.clientY;
       if (!dragActive) {
-        if (Math.hypot(dx, dy) < DRAG_ACTIVATION_PX) return;
+        if (Math.hypot(x - startX, y - startY) < DRAG_ACTIVATION_PX) return;
         dragActive = true;
-        const initialOrder = baseItems.map((i) => i.key);
+        setAnimateEntry(false);
+        const initialOrder = baseItems.map(i => i.key);
         dragOrderRef.current = initialOrder;
         setDragOrderKeys(initialOrder);
         lastSwapRef.current = null;
         document.body.classList.add('cz-is-dragging-card');
-
-        const session: ActivePointerDrag = {
-          key,
-          width: rect.width,
-          height: rect.height,
-          offsetX,
-          offsetY,
-          initialX: moveEvent.clientX - offsetX,
-          initialY: moveEvent.clientY - offsetY
-        };
+        const session = { key, width, ...previewPosition() };
         dragSessionRef.current = session;
         setDragSession(session);
       }
-
       if (floatingPreviewRef.current) {
-        const tx = moveEvent.clientX - offsetX;
-        const ty = moveEvent.clientY - offsetY;
-        floatingPreviewRef.current.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(1.02) rotate(-2deg)`;
+        const { initialX, initialY } = previewPosition();
+        floatingPreviewRef.current.style.transform = `translate3d(${initialX}px, ${initialY}px, 0)`;
       }
-
-      updateHoverTarget(moveEvent.clientX, moveEvent.clientY);
+      updateHoverTarget(x, y);
+      if (!scrollFrame) scrollFrame = window.requestAnimationFrame(scrollEdge);
     };
 
     const cleanupListeners = () => {
+      cancelDragRef.current = null;
+      window.cancelAnimationFrame(scrollFrame);
+      window.removeEventListener('blur', cancelDrag);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerCancel);
@@ -543,7 +539,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
         finalOrder.length === originalOrder.length &&
         finalOrder.some((k, idx) => k !== originalOrder[idx]);
 
-      if (!cancelled && floatingPreviewRef.current) settleCard(cardEl, floatingPreviewRef.current);
+      if (!cancelled) settleCard(cardEl);
       dragSessionRef.current = null;
       setDragSession(null);
       setDragOrderKeys(null);
@@ -557,24 +553,22 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
 
       if (changed) {
         await persistBentoPlacements(finalOrder);
-        showToast('✓ 看板网格位置已保存');
       }
     };
 
-    const handlePointerUp = () => {
-      void finishPointerDrag(false);
+    const cancelDrag = () => void finishPointerDrag(true);
+    const handlePointerUp = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) void finishPointerDrag(false);
+    };
+    const handlePointerCancel = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) cancelDrag();
+    };
+    const handleKeyCancel = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') cancelDrag();
     };
 
-    const handlePointerCancel = () => {
-      void finishPointerDrag(true);
-    };
-
-    const handleKeyCancel = (keyEv: KeyboardEvent) => {
-      if (keyEv.key === 'Escape') {
-        void finishPointerDrag(true);
-      }
-    };
-
+    cancelDragRef.current = cancelDrag;
+    window.addEventListener('blur', cancelDrag);
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerup', handlePointerUp);
     window.addEventListener('pointercancel', handlePointerCancel);
@@ -583,35 +577,28 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
 
   const handleStepMove = async (key: string, delta: -1 | 1) => {
     const current = baseItems.map((i) => i.key);
-    const idx = current.indexOf(key);
+    const idx = visibleItems.findIndex(item => item.key === key);
     const nextIdx = idx + delta;
-    if (idx === -1 || nextIdx < 0 || nextIdx >= current.length) return;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= visibleItems.length) return;
     captureFlipRects();
-    const next = [...current];
-    const [moved] = next.splice(idx, 1);
-    next.splice(nextIdx, 0, moved);
-    await persistBentoPlacements(next);
-    showToast('✓ 已调整看板顺位');
+    await persistBentoPlacements(moveVisible(current, idx, nextIdx));
   };
 
   const handleResizeCard = async (key: string, nextSize: CardSize) => {
     captureFlipRects();
     const current = baseItems.map((i) => i.key);
     await persistBentoPlacements(current, { resize: { key, size: nextSize } });
-    showToast(`✓ 已切换为 ${nextSize.replace('x', '×')} 网格尺寸`);
   };
 
   const handleHideCard = async (key: string) => {
     captureFlipRects();
     const current = baseItems.map((i) => i.key);
     await persistBentoPlacements(current, { hideKey: key });
-    showToast('✓ 已收进深度分舱');
   };
 
-  // True 3-Column Modular Grid Packer:
-  // 1x1 => 1 col x 1 row | 2x1 => 2 cols x 1 row | 2x2 => 2 cols x 2 rows.
-  // Zero 5/6 orphan holes: 1+2=3, 2+1=3, 1+1+1=3, 2x2 + 1x1 + 1x1 = exact 3x2 block!
-  const packedLayout = useMemo(() => {
+  // A spare desktop cell can host shortcuts in normal mode.
+  const exploreSpanCols = useMemo(() => {
+    if (editMode || dragSession || categoryFilter !== 'all') return 0;
     const COLS = 3;
     const grid: boolean[][] = [];
     const ensureRow = (r: number) => {
@@ -636,14 +623,6 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
       }
     };
 
-    const placed: Array<{
-      item: BentoRenderItem;
-      row: number;
-      col: number;
-      spanCols: number;
-      spanRows: number;
-    }> = [];
-
     for (const item of visibleItems) {
       const w = item.size === '1x1' ? 1 : 2;
       const h = item.size === '2x2' ? 2 : 1;
@@ -662,10 +641,8 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
         }
       }
       occupy(placedRow, placedCol, w, h);
-      placed.push({ item, row: placedRow, col: placedCol, spanCols: w, spanRows: h });
     }
 
-    const totalRows = Math.max(grid.length, 1);
     const lastRowIdx = grid.length - 1;
     let trailingOpenCols = 0;
     if (lastRowIdx >= 0) {
@@ -677,10 +654,8 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
       }
     }
 
-    return { placed, totalRows, trailingOpenCols };
-  }, [visibleItems]);
-
-  const exploreSpanCols = packedLayout.trailingOpenCols;
+    return trailingOpenCols;
+  }, [visibleItems, editMode, dragSession, categoryFilter]);
 
   const showExploreTile =
     !editMode &&
@@ -690,42 +665,35 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
     exploreSpanCols >= 1 &&
     hiddenCabinCards.length > 0;
 
-  const showTrailingSlot =
-    (Boolean(dragSession) ||
-      (Boolean(onOpenPackManager) &&
-        (editMode || (!showExploreTile && exploreSpanCols >= 1)))) &&
-    categoryFilter === 'all' &&
-    (exploreSpanCols >= 1 || Boolean(dragSession));
+  const showTrailingSlot = dragSession
+    ? visibleItems.at(-1)?.key !== dragSession.key
+    : onOpenPackManager && !showExploreTile && exploreSpanCols > 0;
 
-  const trailingSlotSpan = exploreSpanCols >= 1 ? exploreSpanCols : 1;
-
-  const prioritizedSynergyHints = useMemo(() => {
-    const warnings = synergyHints.filter((h) => h.severity === 'warning');
-    const infos = synergyHints.filter((h) => h.severity !== 'warning');
-    return [...warnings, ...infos];
-  }, [synergyHints]);
-
-
-  const isGridBlueprintVisible = editMode || Boolean(dragSession);
   const draggingItem = useMemo(
     () => (dragSession ? items.find((i) => i.key === dragSession.key) ?? null : null),
     [dragSession, items]
   );
 
-  // Build 2D blueprint cells matching the exact active 3-column grid rows
-  const blueprintCells = useMemo(() => {
-    const rows = Math.max(packedLayout.totalRows, 2);
-    const cells: Array<{ id: string; row: number; col: number }> = [];
-    for (let r = 1; r <= rows; r += 1) {
-      for (let c = 1; c <= 3; c += 1) {
-        cells.push({ id: `r${r}-c${c}`, row: r, col: c });
+  const toggleEditing = () => {
+    cancelDragRef.current?.();
+    // Compact phone cards expand on exit. Keep the first visible title in place.
+    const anchor = editMode && window.matchMedia?.('(max-width: 720px)').matches
+      ? visibleItems.map(item => cardElsRef.current.get(item.key))
+          .find(el => el && el.getBoundingClientRect().top >= 0)
+      : undefined;
+    const top = anchor?.getBoundingClientRect().top;
+    setAnimateEntry(false);
+    setEditMode(!editMode);
+    window.requestAnimationFrame(() => {
+      if (anchor?.isConnected && top !== undefined && top < 140) {
+        window.scrollBy({ top: anchor.getBoundingClientRect().top - top, behavior: 'instant' });
       }
-    }
-    return { rows, cells };
-  }, [packedLayout.totalRows]);
+      (editMode ? editButtonRef : finishButtonRef).current?.focus({ preventScroll: true });
+    });
+  };
 
   return (
-    <main className="cz-main">
+    <main className={`cz-main${editMode ? ' is-arranging' : ''}`}>
       {/* Board filters and layout */}
       {(hasCoreAndLife || onUpdateLayout || onAskJarvis || onOpenPackManager) && (
         <div className="cz-desk-subbar">
@@ -762,11 +730,11 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                   {!!attachedCount && <b>{attachedCount}</b>}
                 </button>
               )}
-              {onUpdateLayout && (
-                <button type="button" className="board-action" data-tour="layout" aria-pressed={editMode}
-                  onClick={() => setEditMode(v => !v)}>
-                  {editMode ? <Check size={16} /> : <LayoutDashboard size={16} />}
-                  <span>{editMode ? '完成编排' : '网格编排'}</span>
+              {onUpdateLayout && !editMode && (
+                <button type="button" className="board-action board-arrange" data-tour="layout"
+                  ref={editButtonRef} onClick={toggleEditing}>
+                  <LayoutDashboard size={15} />
+                  <span>网格编排</span>
                 </button>
               )}
               {onOpenPackManager && (
@@ -779,9 +747,8 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
 
           {editMode && (
             <div className="cz-grid-edit-banner" role="status">
-              <div className="cz-grid-edit-banner-text">
-                <strong>网格编排模式</strong>　拖动卡片调整顺序，或用箭头移动。修改会自动保存。
-              </div>
+              <GripVertical size={16} aria-hidden="true" />
+              拖动手柄或用箭头调整顺序，修改自动保存
             </div>
           )}
         </div>
@@ -792,37 +759,14 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
           打开「插件管理」启用插件，或选择要在首页展示的卡片。
         </div>
       ) : (
-        <div
-          className={`cz-bento-grid-stage${isGridBlueprintVisible ? ' is-grid-active' : ''}`}
-        >
-          {/* Match the grid footprint without moving cards during a drag. */}
-          {isGridBlueprintVisible && (
-            <div
-              className="cz-grid-blueprint-overlay"
-              style={
-                {
-                  '--cz-blueprint-rows': blueprintCells.rows
-                } as React.CSSProperties
-              }
-              aria-hidden="true"
-            >
-              {blueprintCells.cells.map((cell) => (
-                <div key={cell.id} className="cz-grid-blueprint-cell">
-                  <span className="cz-grid-blueprint-label cz-mono-num">
-                    R{cell.row} · C{cell.col}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-
+        <div className="cz-bento-grid-stage">
           <section
             className={`cz-bento-grid${editMode ? ' is-edit-mode' : ''}${
               dragSession ? ' is-dragging-active' : ''
             }`}
             aria-label="Bento 生活总览"
           >
-            {packedLayout.placed.map(({ item }, index) => {
+            {visibleItems.map((item, index) => {
               const { pack, card, size, key } = item;
               const accentToken = pack.accentOverride ?? pack.manifest.accentToken;
               const packTitle = pack.customTitle || pack.manifest.name;
@@ -863,7 +807,8 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
 
               const cardStyle = {
                 '--cz-card-accent': `var(--cz-pack-${accentToken})`,
-                '--cz-stagger-index': index
+                '--cz-stagger-index': index,
+                animation: animateEntry ? undefined : 'none'
               } as React.CSSProperties;
 
               return (
@@ -890,12 +835,12 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                   data-card-tone={resolvedCardAesthetic.tone}
                   data-card-key={key}
                   style={cardStyle}
-                  tabIndex={0}
-                  role="button"
-                  aria-label={`${packTitle} - ${card.title}，点击进入深度分舱`}
+                  tabIndex={editMode ? undefined : 0}
+                  role={editMode ? 'group' : 'button'}
+                  aria-label={editMode ? card.title : `${packTitle} - ${card.title}，点击进入深度分舱`}
                   onPointerDown={(e) => handleCardPointerDown(e, key)}
                   onClickCapture={(e) => {
-                    if (card.mold !== 'checklist-card' || !card.data) return;
+                    if (editMode || card.mold !== 'checklist-card' || !card.data) return;
                     const tasks = (card.data as ChecklistPayload).groups.flatMap(group => group.items);
                     if (tasks.length) {
                       const progress = (tasks.filter(item => item.checked).length + 1) / tasks.length;
@@ -917,74 +862,10 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                 >
                   {isDropSlot && (
                     <div className="cz-drop-slot-indicator" aria-hidden="true">
-                      <span className="cz-drop-slot-badge">松手放置到此网格位置</span>
+                      <span className="cz-drop-slot-badge">松开放在这里</span>
                       <span className="cz-drop-slot-size cz-mono-num">
                         {size.replace('x', ' × ')}
                       </span>
-                    </div>
-                  )}
-
-                  {/* Inline Grid Control Bar when in Edit Mode */}
-                  {editMode && onUpdateLayout && (
-                    <div
-                      className="cz-card-grid-toolbar"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <span
-                        className="cz-grid-drag-badge"
-                        data-drag-handle="true"
-                        title="按住整张卡片拖动即可换位"
-                      >
-                        <span aria-hidden="true">⠿</span> 拖拽换位
-                      </span>
-
-                      <div className="cz-grid-toolbar-controls">
-                        <button
-                          type="button"
-                          className="cz-grid-mini-btn"
-                          disabled={index === 0}
-                          aria-label={`前移 ${card.title}`}
-                          title="向前移动一格"
-                          onClick={() => void handleStepMove(key, -1)}
-                        >
-                          ←
-                        </button>
-                        <button
-                          type="button"
-                          className="cz-grid-mini-btn"
-                          disabled={index === packedLayout.placed.length - 1}
-                          aria-label={`后移 ${card.title}`}
-                          title="向后移动一格"
-                          onClick={() => void handleStepMove(key, 1)}
-                        >
-                          →
-                        </button>
-
-                        <div className="cz-grid-size-pills" role="group" aria-label="调整占格尺寸">
-                          {CARD_SIZES.map((sz) => (
-                            <button
-                              key={sz.value}
-                              type="button"
-                              className={`cz-grid-size-btn cz-mono-num${
-                                size === sz.value ? ' is-active' : ''
-                              }`}
-                              onClick={() => void handleResizeCard(key, sz.value)}
-                            >
-                              {sz.label}
-                            </button>
-                          ))}
-                        </div>
-
-                        <button
-                          type="button"
-                          className="cz-grid-mini-btn is-hide"
-                          aria-label={`将 ${card.title} 移至分舱`}
-                          title="移至深度分舱"
-                          onClick={() => void handleHideCard(key)}
-                        >
-                          ×
-                        </button>
-                      </div>
                     </div>
                   )}
 
@@ -993,7 +874,16 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                   )}
 
                   <div className="bento-card-inner">
-                    {isCustomPack ? (
+                    {editMode ? (
+                      <div className="bento-card-header">
+                        {renderPackMark(pack)}
+                        <h2 className="bento-card-title">{card.title}</h2>
+                        <span className="cz-grid-drag-badge" data-drag-handle="true"
+                          title="按住拖动换位" aria-hidden="true">
+                          <GripVertical size={21} />
+                        </span>
+                      </div>
+                    ) : isCustomPack ? (
                       <div className="bento-card-header is-custom-header">
                         {renderPackMark(pack)}
                         <div className="bento-card-header-stack">
@@ -1023,26 +913,55 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                             </p>
                           )}
                         </div>
-                        {canDrag && !editMode && (
+                        {canDrag && (
                           <span className="bento-card-drag-grip" data-drag-handle="true" title="拖拽换位" aria-hidden="true">
                             <GripVertical size={17} />
                           </span>
                         )}
-                        {!editMode && <span className="bento-card-open-hint" aria-hidden="true"><ArrowUpRight size={18} /></span>}
+                        <span className="bento-card-open-hint" aria-hidden="true"><ArrowUpRight size={18} /></span>
                       </div>
                     ) : (
                       <div className="bento-card-header">
                         {renderPackMark(pack)}
                         <h2 className="bento-card-title"><span>{card.title}</span></h2>
-                        {canDrag && !editMode && (
+                        {canDrag && (
                           <span className="bento-card-drag-grip" data-drag-handle="true" title="拖拽换位" aria-hidden="true">
                             <GripVertical size={17} />
                           </span>
                         )}
-                        {!editMode && <span className="bento-card-open-hint" aria-hidden="true"><ArrowUpRight size={18} /></span>}
+                        <span className="bento-card-open-hint" aria-hidden="true"><ArrowUpRight size={18} /></span>
                       </div>
                     )}
-                    <div className="bento-card-body">
+                    {editMode && (
+                      <div className="cz-card-grid-toolbar">
+                        <div className="cz-grid-size-pills" role="group" aria-label="调整占格尺寸">
+                          {CARD_SIZES.map(sz => (
+                            <button key={sz.value} type="button"
+                              className={`cz-grid-size-btn cz-mono-num${size === sz.value ? ' is-active' : ''}`}
+                              aria-pressed={size === sz.value}
+                              onClick={() => size !== sz.value && void handleResizeCard(key, sz.value)}>
+                              {sz.label}
+                            </button>
+                          ))}
+                        </div>
+                        <button type="button" className="cz-grid-mini-btn" disabled={index === 0}
+                          aria-label={`前移 ${card.title}`} title="向前移动一格"
+                          onClick={() => void handleStepMove(key, -1)}>
+                          <ArrowLeft size={16} />
+                        </button>
+                        <button type="button" className="cz-grid-mini-btn" disabled={index === visibleItems.length - 1}
+                          aria-label={`后移 ${card.title}`} title="向后移动一格"
+                          onClick={() => void handleStepMove(key, 1)}>
+                          <ArrowRight size={16} />
+                        </button>
+                        <button type="button" className="cz-grid-mini-btn is-hide"
+                          aria-label={`将 ${card.title} 移至分舱`} title="从看板隐藏，保留在分舱"
+                          onClick={() => void handleHideCard(key)}>
+                          <EyeOff size={16} />
+                        </button>
+                      </div>
+                    )}
+                    <div className="bento-card-body" inert={editMode}>
                       <MoldRenderer
                         packId={pack.manifest.id}
                         card={card}
@@ -1115,9 +1034,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
             {showTrailingSlot && (
               <div
                 ref={trailingSlotElRef}
-                className={`cz-grid-trailing-slot span-${trailingSlotSpan}${
-                  dragSession ? ' is-drop-target' : ''
-                }`}
+                className={`cz-grid-trailing-slot ${dragSession ? 'is-drop-target' : `span-${exploreSpanCols}`}`}
               >
                 {dragSession ? (
                   <div className="cz-trailing-drop-copy">
@@ -1133,7 +1050,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                       ＋
                     </span>
                     <strong>添加插件或更多看板</strong>
-                    <span>前往「插件管理」启用卡片，或点击「网格编排」调整尺寸</span>
+                    <span>前往「插件管理」选择要展示的卡片</span>
                   </button>
                 ) : null}
               </div>
@@ -1142,46 +1059,24 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
         </div>
       )}
 
-      {/* Floating Tactile Drag Preview (60fps pointer tracking, zero blurry HTML5 ghost) */}
+      {editMode && (
+        <div className="cz-grid-finish-anchor">
+          <button type="button" className="cz-grid-finish" ref={finishButtonRef} onClick={toggleEditing}>
+            <Check size={17} strokeWidth={2.5} /> 完成编排
+          </button>
+        </div>
+      )}
+
       {dragSession && draggingItem && (
-        <div
-          ref={floatingPreviewRef}
-          className={`cz-drag-floating-card mold-${draggingItem.card.mold}`}
-          style={
-            {
-              width: `${dragSession.width}px`,
-              maxHeight: `${Math.min(dragSession.height, 440)}px`,
-              transform: `translate3d(${dragSession.initialX}px, ${dragSession.initialY}px, 0) scale(1.02) rotate(-2deg)`,
-              '--cz-card-accent': `var(--cz-pack-${
-                draggingItem.pack.accentOverride ?? draggingItem.pack.manifest.accentToken
-              })`
-            } as React.CSSProperties
-          }
-          aria-hidden="true"
-        >
-          <div className="bento-card-accent-bar" />
-          <div className="cz-drag-floating-inner">
-            <div className="cz-drag-floating-eyebrow">
-              {renderPackMark(draggingItem.pack)}
-              <span>{draggingItem.pack.customTitle || draggingItem.pack.manifest.name}</span>
-              <span className="cz-drag-floating-pill cz-mono-num">
-                {draggingItem.size.replace('x', '×')} · 移动中
-              </span>
-            </div>
-            <h2 className="bento-card-title">{draggingItem.card.title}</h2>
-            {draggingItem.card.subtitle && (
-              <p className="bento-card-subtitle">{draggingItem.card.subtitle}</p>
-            )}
-            <div className="cz-drag-floating-body">
-              <MoldRenderer
-                packId={draggingItem.pack.manifest.id}
-                card={draggingItem.card}
-                compact
-                cardSize={draggingItem.size}
-                onToggleItem={async () => {}}
-              />
-            </div>
-          </div>
+        <div ref={floatingPreviewRef} className="cz-drag-floating-card" aria-hidden="true"
+          style={{
+            width: dragSession.width,
+            transform: `translate3d(${dragSession.initialX}px, ${dragSession.initialY}px, 0)`,
+            '--cz-card-accent': `var(--cz-pack-${draggingItem.pack.accentOverride ?? draggingItem.pack.manifest.accentToken})`
+          } as React.CSSProperties}>
+          {renderPackMark(draggingItem.pack)}
+          <strong>{draggingItem.card.title}</strong>
+          <GripVertical size={18} />
         </div>
       )}
 

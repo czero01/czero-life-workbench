@@ -262,27 +262,47 @@ input:focus-visible,
 
 .cz-grid-edit-banner {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-radius: clamp(8px, var(--cz-radius-sm), 12px);
-  border: 1px dashed color-mix(in srgb, var(--cz-accent-primary) 50%, var(--cz-border-subtle));
-  background: color-mix(in srgb, var(--cz-accent-primary) 7%, var(--cz-bg-surface));
-  font-size: 0.9rem;
+  gap: 6px;
   color: var(--cz-text-secondary);
+  font-size: 13px;
 }
 
-.cz-grid-edit-banner-text code {
-  font-family: var(--cz-font-mono);
-  font-size: 0.84em;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--cz-bg-surface);
-  border: 1px solid var(--cz-border-subtle);
-  color: var(--cz-text-primary);
+.cz-grid-edit-banner svg { color: var(--cz-text-muted); flex-shrink: 0; }
+
+/* Fixed children use their flex parent's static horizontal position, even as
+   the sidebar changes width. Keep room to scroll the last card clear. */
+.cz-main.is-arranging {
+  --finish-inset: var(--dock-clearance, calc(24px + env(safe-area-inset-bottom)));
+  padding-bottom: 84px;
 }
+
+.cz-grid-finish-anchor { display: flex; justify-content: center; }
+
+.cz-grid-finish {
+  position: fixed;
+  bottom: var(--finish-inset);
+  z-index: 16;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 44px;
+  padding: 0 20px 0 17px;
+  border: 1px solid #ffffff26;
+  border-radius: 999px;
+  background: var(--cz-text-primary);
+  color: var(--cz-bg-surface);
+  box-shadow: inset 0 1px #ffffff1a, 0 3px 8px #2016061a, 0 9px 24px -5px #26180940;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: box-shadow var(--cz-transition), scale var(--cz-transition);
+}
+
+.cz-grid-finish:hover { box-shadow: 0 4px 10px #20160624, 0 10px 28px -6px #26180952; }
+.cz-grid-finish:active { scale: .97; }
+.is-arranging .cz-grid-toast { bottom: calc(var(--finish-inset) + 54px); }
 
 .cz-editorial-tabs {
   display: inline-flex;
@@ -423,37 +443,6 @@ body.cz-is-dragging-card * {
   position: relative;
 }
 
-/* True 2D Cell Blueprint Backdrop — Zero Vertical Layout Shift on Drag */
-.cz-grid-blueprint-overlay {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: repeat(var(--cz-blueprint-rows, 2), minmax(260px, 1fr));
-  gap: 24px;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.cz-grid-blueprint-cell {
-  position: relative;
-  border-radius: var(--cz-card-radius);
-  border: 1.5px dashed color-mix(in srgb, var(--cz-accent-primary) 26%, var(--cz-border-subtle));
-  background: color-mix(in srgb, var(--cz-accent-primary) 3%, transparent);
-  display: flex;
-  justify-content: flex-end;
-  align-items: flex-start;
-  padding: 10px 12px;
-}
-
-.cz-grid-blueprint-label {
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: color-mix(in srgb, var(--cz-accent-primary) 55%, var(--cz-text-muted));
-  opacity: 0.8;
-}
-
 .cz-bento-grid {
   position: relative;
   z-index: 1;
@@ -483,26 +472,24 @@ body.cz-is-dragging-card * {
 
 .bento-card.is-editable {
   cursor: grab;
-  border-color: color-mix(in srgb, var(--cz-accent-primary) 38%, var(--cz-border-subtle));
+  user-select: none;
+  -webkit-user-select: none;
+  overflow-anchor: none;
 }
 
-.bento-card.is-editable:active {
-  cursor: grabbing;
-}
+.cz-bento-grid.is-dragging-active { overflow-anchor: none; }
+.cz-bento-grid .bento-card.is-editable:hover { transform: none; }
 
-/* Clean Architectural Drop Slot Placeholder (Replaces Blurry Double-Vision Ghost!) */
 .bento-card.is-drop-slot {
   background: color-mix(in srgb, var(--cz-accent-primary) 7%, var(--cz-bg-canvas)) !important;
-  border: 2px dashed var(--cz-accent-primary) !important;
+  border-color: var(--cz-accent-primary) !important;
+  border-style: dashed !important;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cz-accent-primary) 16%, transparent) !important;
   transform: none !important;
-  animation: none !important;
   pointer-events: none;
 }
 
-.bento-card.is-drop-slot .bento-card-inner,
-.bento-card.is-drop-slot .bento-card-surface,
-.bento-card.is-drop-slot .cz-card-grid-toolbar {
+.bento-card.is-drop-slot .bento-card-inner {
   opacity: 0;
   pointer-events: none;
 }
@@ -536,56 +523,32 @@ body.cz-is-dragging-card * {
   color: var(--cz-text-muted);
 }
 
-/* Floating 60fps Tactile Drag Preview Card */
+/* Keep the preview small enough to see the destination under the pointer. */
 .cz-drag-floating-card {
   position: fixed;
-  top: 0;
-  left: 0;
+  inset: 0 auto auto 0;
   z-index: 95;
-  pointer-events: none;
-  border-radius: var(--cz-card-radius);
-  border: 2px solid var(--cz-card-accent, var(--cz-accent-primary));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 14px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--cz-card-accent) 40%, var(--cz-border-subtle));
   background: var(--cz-bg-surface);
-  box-shadow:
-    0 28px 60px -16px rgba(0, 0, 0, 0.34),
-    0 0 0 4px color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 16%, transparent);
-  overflow: hidden;
+  box-shadow: 0 10px 32px -6px #20160636, 0 2px 6px #20160612;
+  pointer-events: none;
   will-change: transform;
 }
 
-.cz-drag-floating-inner {
-  padding: 20px 24px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.cz-drag-floating-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.84rem;
-  font-weight: 700;
-  color: var(--cz-text-secondary);
-}
-
-.cz-drag-floating-pill {
-  margin-left: auto;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 14%, var(--cz-bg-surface-muted));
-  color: var(--cz-card-accent, var(--cz-accent-primary));
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-
-.cz-drag-floating-body {
-  position: relative;
-  max-height: 260px;
+.cz-drag-floating-card strong {
+  flex: 1;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 72%, transparent 100%);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
 }
+.cz-drag-floating-card > svg { color: var(--cz-text-muted); }
 
 .bento-card-drag-grip {
   font-size: 0.95rem;
@@ -602,95 +565,78 @@ body.cz-is-dragging-card * {
   color: var(--cz-card-accent, var(--cz-accent-primary));
 }
 
-/* Inline Grid Edit Toolbar on Each Card */
+/* Inline grid controls */
 .cz-card-grid-toolbar {
-  position: relative;
-  z-index: 5;
   display: flex;
-  flex-wrap: nowrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 8px 12px;
-  border-bottom: 1px dashed var(--cz-border-subtle);
-  background: color-mix(in srgb, var(--cz-accent-primary) 7%, var(--cz-bg-surface-muted));
-  border-radius: var(--cz-card-radius) var(--cz-card-radius) 0 0;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cz-grid-drag-badge,
+.cz-grid-mini-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--cz-text-secondary);
+  cursor: pointer;
 }
 
 .cz-grid-drag-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--cz-accent-primary);
+  height: 40px;
+  width: 44px;
+  margin: -4px -8px -4px 0;
+  color: var(--cz-text-muted);
+  touch-action: none;
+  -webkit-touch-callout: none;
   cursor: grab;
-  white-space: nowrap;
 }
 
-.cz-grid-toolbar-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.cz-grid-mini-btn {
-  min-width: 24px;
-  height: 24px;
-  padding: 0 4px;
-  border-radius: 6px;
-  border: 1px solid var(--cz-border-subtle);
-  background: var(--cz-bg-surface);
-  color: var(--cz-text-primary);
-  font-size: 0.8rem;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: border-color var(--cz-transition), background-color var(--cz-transition);
-}
-
-.cz-grid-mini-btn:hover:not(:disabled) {
-  border-color: var(--cz-accent-primary);
-  color: var(--cz-accent-primary);
-}
-
-.cz-grid-mini-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.cz-grid-mini-btn.is-hide:hover {
-  border-color: var(--cz-accent-primary);
-  background: color-mix(in srgb, var(--cz-accent-primary) 12%, var(--cz-bg-surface));
-}
+.cz-grid-mini-btn:hover:not(:disabled),
+.cz-grid-drag-badge:hover { background: var(--cz-bg-surface-muted); color: var(--cz-text-primary); }
+.cz-grid-mini-btn:disabled { opacity: .3; cursor: default; }
+.cz-grid-mini-btn.is-hide { color: var(--cz-text-muted); }
+.cz-grid-mini-btn.is-hide:hover { color: var(--cz-accent-primary); }
 
 .cz-grid-size-pills {
   display: inline-flex;
-  padding: 2px;
+  margin-right: auto;
+  padding: 3px;
   gap: 2px;
-  border-radius: 7px;
-  border: 1px solid var(--cz-border-subtle);
-  background: var(--cz-bg-surface);
+  border-radius: 11px;
+  background: var(--cz-bg-surface-muted);
 }
 
 .cz-grid-size-btn {
   border: 0;
   background: transparent;
-  padding: 2px 6px;
-  border-radius: 5px;
-  font-size: 0.73rem;
-  font-weight: 600;
-  color: var(--cz-text-muted);
+  padding: 0 8px;
+  min-height: 28px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--cz-text-secondary);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .cz-grid-size-btn.is-active {
-  background: var(--cz-accent-primary);
-  color: var(--cz-accent-contrast);
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  box-shadow: 0 1px 4px #20160621;
+}
+
+@container (max-width: 310px) {
+  .cz-card-grid-toolbar { gap: 2px; }
+  .cz-grid-size-btn { padding: 0 6px; }
+  .cz-grid-mini-btn { width: 32px; }
 }
 
 .cz-grid-toast {
@@ -2373,6 +2319,8 @@ body.cz-is-dragging-card * {
 .cz-grid-trailing-slot.span-2 { grid-column: span 2; }
 
 .cz-grid-trailing-slot.is-drop-target {
+  grid-column: 1 / -1;
+  min-height: 64px;
   border-color: var(--cz-accent-primary);
   background: color-mix(in srgb, var(--cz-accent-primary) 6%, var(--cz-bg-surface));
   align-items: center;
@@ -2380,7 +2328,7 @@ body.cz-is-dragging-card * {
 }
 
 .cz-trailing-drop-copy {
-  padding: 20px;
+  padding: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2807,10 +2755,6 @@ body.cz-is-dragging-card * {
    Responsive Breakpoints
    ========================================================= */
 @media (max-width: 960px) {
-  .cz-grid-blueprint-overlay {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .cz-bento-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2880,10 +2824,6 @@ body.cz-is-dragging-card * {
   .cz-grid-trailing-slot.span-2 {
     grid-column: span 1;
     grid-row: span 1;
-  }
-
-  .cz-grid-blueprint-overlay {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .cz-explore-grid {

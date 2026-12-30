@@ -32,7 +32,7 @@
 
 /* Base the column count on usable space after the sidebar has taken its share. */
 @container desk (max-width: 900px) {
-  .cz-bento-grid, .cz-grid-blueprint-overlay { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cz-bento-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bento-card.size-2x2 { grid-row: span 1; }
   .cz-bento-explore-tile.span-3 { grid-column: span 2; }
   .cz-explore-grid.is-single-col { grid-template-columns: minmax(0, 1fr); }

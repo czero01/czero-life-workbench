@@ -672,7 +672,7 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
 
     const onUpdateLayout = vi.fn().mockResolvedValue(undefined);
 
-    const { container } = render(
+    const { container, rerender } = render(
       React.createElement(BentoGrid, {
         layout,
         packs: [packA, packB],
@@ -740,9 +740,32 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
     expect(reordered[1]).toMatchObject({ packId: 'core-focus', cardId: 'card-a', order: 1 });
 
     // Enter Grid Edit Mode and resize card-a from 1x1 to 2x1
-    fireEvent.click(screen.getByText(/网格编排/));
-    expect(container.querySelector('.cz-grid-blueprint-overlay')).not.toBeNull();
-    expect(screen.getByText('网格编排模式')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '网格编排' }));
+    const finish = screen.getByRole('button', { name: '完成编排' });
+    expect(finish.closest('.cz-desk-subbar')).toBeNull();
+    expect(container.querySelector('.cz-grid-blueprint-overlay')).toBeNull();
+    expect(screen.getByText(/修改自动保存/)).toBeTruthy();
+    expect(cards[0].querySelector('.bento-card-body')?.hasAttribute('inert')).toBe(true);
+
+    const touch = (type: string, x: number, pointerId = 1) => Object.assign(
+      new MouseEvent(type, { bubbles: true, clientX: x, clientY: 80 }),
+      { pointerType: 'touch', pointerId }
+    );
+    // Swiping the title should scroll normally. Only a grip starts a touch drag.
+    fireEvent(cards[0].querySelector('h2')!, touch('pointerdown', 100));
+    fireEvent(window, touch('pointermove', 700));
+    expect(container.querySelector('.cz-drag-floating-card')).toBeNull();
+    fireEvent(window, touch('pointerup', 700));
+
+    fireEvent(cards[0].querySelector('[data-drag-handle]')!, touch('pointerdown', 100));
+    fireEvent(window, touch('pointermove', 700));
+    expect(container.querySelector('.is-drop-slot')).toBe(cards[0]);
+    fireEvent(window, touch('pointerup', 700, 2));
+    expect(container.querySelector('.is-drop-slot')).toBe(cards[0]);
+    fireEvent(window, touch('pointercancel', 700));
+    expect(container.querySelector('.is-drop-slot')).toBeNull();
+    expect(document.body.classList.contains('cz-is-dragging-card')).toBe(false);
+    expect(onUpdateLayout).toHaveBeenCalledTimes(1);
 
     const firstCardToolbar = within(cards[0] as HTMLElement);
     fireEvent.click(firstCardToolbar.getByRole('button', { name: '2×1' }));
@@ -755,6 +778,29 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
       cardId: 'card-a',
       size: '2x1'
     });
+
+    fireEvent.click(finish);
+    expect(screen.queryByRole('button', { name: '完成编排' })).toBeNull();
+    expect(screen.getByRole('button', { name: '网格编排' })).toBeTruthy();
+    expect(container.querySelector('.cz-card-grid-toolbar')).toBeNull();
+    expect(cards[0].querySelector('.bento-card-body')?.hasAttribute('inert')).toBe(false);
+
+    // A filtered step skips the other category and leaves its slot unchanged.
+    const thirdCard = { ...packA.cards[0], id: 'card-c', title: '第三张卡片' };
+    rerender(React.createElement(BentoGrid, {
+      layout: { ...layout, bentoCards: [
+        ...layout.bentoCards,
+        { ...layout.bentoCards[0], cardId: thirdCard.id, order: 2 }
+      ] },
+      packs: [{ ...packA, cards: [...packA.cards, thirdCard] }, packB],
+      synergyHints: [], onSelectPack: vi.fn(), onToggleItem: vi.fn(), onUpdateLayout
+    }));
+    fireEvent.click(screen.getByRole('tab', { name: '专注' }));
+    fireEvent.click(screen.getByRole('button', { name: '网格编排' }));
+    fireEvent.click(screen.getByRole('button', { name: '后移 第一张卡片' }));
+    expect(onUpdateLayout.mock.calls[2][0].bentoCards).toMatchObject([
+      { cardId: 'card-c' }, { cardId: 'card-b' }, { cardId: 'card-a' }
+    ]);
   });
 
   it('applies unified studio aesthetic grammar to custom packs in BentoGrid without regressing official packs', () => {

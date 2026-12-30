@@ -32,15 +32,12 @@ export function carryCheck(card: HTMLElement, target: EventTarget, progress: num
   animation.onfinish = animation.oncancel = () => flight.remove();
 }
 
-export function settleCard(card: HTMLElement, preview: HTMLElement) {
+// The compact drag label has a different footprint. Settle the real card in
+// its grid cell without translating a full-size panel across its neighbours.
+export function settleCard(card: HTMLElement) {
   if (!motionAllowed(card)) return;
-  const from = preview.getBoundingClientRect();
-  const to = card.getBoundingClientRect();
-  const dx = from.x - to.x + (from.width - to.width) / 2;
-  const dy = from.y - to.y + (from.height - to.height) / 2;
   card.animate([
-    { transform: `translate(${dx}px,${dy}px) scale(1.02) rotate(-2deg)`, zIndex: 3 },
-    { transform: 'translate(0,0) scale(.99) rotate(.25deg)', zIndex: 3, offset: .77 },
-    { transform: 'none', zIndex: 3 }
-  ], { duration: 360, easing: 'cubic-bezier(.2,.82,.28,1)' });
+    { transform: 'scale(.98)', opacity: .75 },
+    { transform: 'none', opacity: 1 }
+  ], { duration: 190, easing: 'ease-out' });
 }
