@@ -531,6 +531,13 @@ function installOnboardingMockNetwork(
     if (urlStr === '/api/connectors' && method === 'GET') {
       return json({ ok: true, connectors: [], healthSummary: discovery.connectorHealth });
     }
+    if (urlStr.startsWith('/api/agents/models?') && method === 'GET') {
+      const params = new URL(urlStr, 'http://localhost').searchParams;
+      const agentId = params.get('agentId');
+      const models = agentsStatus.agents.find((agent) => agent.id === agentId)?.recommendedModels ?? [];
+      return json({ ok: true, agentId, status: models.length ? 'ready' : 'unsupported',
+        models: params.has('refresh') ? [...models, { id: 'new-option', label: 'New option' }] : models });
+    }
     if (urlStr === '/api/agents/status' && method === 'GET') {
       if (options?.agentsStatus404) {
         return json(
@@ -788,12 +795,17 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     expect(await ui.findByText('本机已发现 3 个助手')).toBeTruthy();
     expect(ui.getAllByRole('radio')).toHaveLength(3);
     expect(ui.getByText('模型与连接设置').closest('details')?.open).toBe(false);
+    fireEvent.click(ui.getByText('模型与连接设置'));
     fireEvent.click(ui.getByRole('radio', { name: /Antigravity/ }));
-    expect(ui.getByText('Gemini 2.5 Pro')).toBeTruthy();
+    expect(await ui.findByText('Gemini 2.5 Pro')).toBeTruthy();
+    expect(ui.getByText('模型与连接设置').closest('details')?.open).toBe(true);
     expect(ui.queryByText('o4-mini')).toBeNull();
     expect(net.calls.some((call) => call.url === '/api/agents/link')).toBe(false);
     fireEvent.click(ui.getByRole('radio', { name: /Codex/ }));
-    fireEvent.click(ui.getByText('模型与连接设置'));
+    await ui.findByText('o4-mini');
+    fireEvent.click(ui.getByRole('button', {name: '刷新模型'}));
+    expect(await ui.findByText('New option')).toBeTruthy();
+    expect(net.calls.some((call) => call.url === '/api/agents/preferences')).toBe(false);
     fireEvent.change(ui.getByLabelText('默认模型'), { target: { value: 'o4-mini' } });
     await waitFor(() => {
       const prefCall = net.calls.find(
@@ -848,6 +860,34 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
         systemPromptHint: 'SYSTEM_PLAYBOOK_HOBBY_CRAFTING_V2'
       });
     });
+  });
+
+  it('keeps a saved model distinct from discovered choices when listing is unsupported', async () => {
+    const snap = await buildOnboardingSnapshot();
+    const status = createMockAgentsStatus();
+    const agent = status.agents.find((item) => item.id === 'codex')!;
+    agent.recommendedModels = [];
+    status.agentPreferences.defaultModels.codex = 'private-model';
+    const net = installOnboardingMockNetwork(snap, status, createMockDiscovery(), createMockPrompts());
+    restoreNet = net.restore;
+    render(
+      <ZeroBarrierOnboardingModal
+        open
+        packs={snap.packs}
+        enabledPackIds={['core-focus']}
+        kbDocCount={0}
+        connectorsConfiguredCount={0}
+        onClose={vi.fn()}
+        onWorkbenchMutated={vi.fn()}
+      />
+    );
+    const ui = within(screen.getByRole('dialog'));
+    fireEvent.click(await ui.findByText('模型与连接设置'));
+    expect(await ui.findByText('此助手未提供模型列表。')).toBeTruthy();
+    expect(ui.getByText('private-model（已保存，未验证）')).toBeTruthy();
+    expect(ui.getByText('跟随官方默认')).toBeTruthy();
+    expect(ui.getByLabelText('自定义模型名称')).toBeTruthy();
+    expect(net.calls.some((call) => call.url === '/api/agents/preferences')).toBe(false);
   });
 
   it('keeps manual connection instructions available and previews quick requests before sending', async () => {

@@ -126,8 +126,9 @@ describe('core/agent-bridge comprehensive CLI + GUI/IDE detection', () => {
     expect(byId.codex.mcpLinked).toBe(false);
     expect(byId.codex.mcpLinkStatus).toBe('not-linked');
     expect(byId.codex.version).toContain('0.154.0-test');
-    expect(byId.codex.recommendedModels.length).toBeGreaterThanOrEqual(2);
-    expect(byId.codex.defaultModelHint).toBeTruthy();
+    // Version detection alone must not invent model options or a default.
+    expect(byId.codex.recommendedModels).toEqual([]);
+    expect(byId.codex.defaultModelHint).toBeNull();
 
     // Antigravity (hybrid, binary + live linked MCP)
     expect(byId.antigravity.available).toBe(true);

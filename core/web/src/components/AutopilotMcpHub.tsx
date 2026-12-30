@@ -1,5 +1,6 @@
+import { AgentModelPicker } from './AgentModelPicker.js';
 import { PackMark } from './PackMark.js';
-import { Bot, Cpu, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, User } from 'lucide-react';
+import { Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, User } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   copyTextToClipboard,
@@ -1097,32 +1098,13 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                           <div className="cz-cli-path cz-mono-num">{agent.resolvedPath}</div>
                         )}
 
-                        {agent.available && agent.recommendedModels.length > 0 && (
-                          <div className="cz-agent-model-inline">
-                            <label htmlFor={`hub-model-${agent.id}`}>
-                              <Cpu size={12} style={{ verticalAlign: '-1px', marginRight: 4 }} aria-hidden="true" />
-                              默认模型
-                            </label>
-                            <select
-                              id={`hub-model-${agent.id}`}
-                              className="cz-select cz-select-compact"
-                              value={savedModel}
-                              onChange={(e) =>
-                                void handleChangeAgentModelFromHub(agent.id, e.target.value)
-                              }
-                            >
-                              <option value="">跟随官方默认</option>
-                              {agent.recommendedModels.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.label}
-                                </option>
-                              ))}
-                              {savedModel &&
-                                !agent.recommendedModels.some((m) => m.id === savedModel) && (
-                                  <option value={savedModel}>{savedModel}</option>
-                                )}
-                            </select>
-                          </div>
+                        {agent.available && (
+                          <AgentModelPicker
+                            agentId={agent.id}
+                            value={savedModel}
+                            variant="settings"
+                            onChange={(value) => void handleChangeAgentModelFromHub(agent.id, value)}
+                          />
                         )}
 
                         <div className="cz-cli-card-foot" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

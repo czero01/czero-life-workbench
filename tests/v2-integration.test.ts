@@ -888,6 +888,13 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     );
     expect(statusJson.agentPreferences.linkedAgents).toEqual([]);
 
+    const invalidAgent = await fetch(`${baseUrl}/api/agents/models?agentId=unknown`);
+    expect(invalidAgent.status).toBe(400);
+    const desktopModels = await fetch(`${baseUrl}/api/agents/models?agentId=workbuddy`);
+    expect(await desktopModels.json()).toEqual({
+      ok: true, agentId: 'workbuddy', status: 'unsupported', models: []
+    });
+
     const aliasClisRes = await fetch(`${baseUrl}/api/agent/clis`);
     expect(aliasClisRes.status).toBe(200);
     const aliasClisJson = (await aliasClisRes.json()) as {

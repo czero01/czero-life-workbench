@@ -381,6 +381,12 @@ export interface RecommendedModelOption {
   recommended?: boolean;
 }
 
+export interface AgentModelsResponse {
+  agentId: LocalAgentId;
+  models: RecommendedModelOption[];
+  status: 'ready' | 'unavailable' | 'unsupported';
+}
+
 export interface DetectedAgentInfo {
   id: LocalAgentId;
   name: string;

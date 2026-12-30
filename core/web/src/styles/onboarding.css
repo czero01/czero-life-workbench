@@ -518,3 +518,31 @@
 .cz-agent-model-inline input {
   max-width: 210px;
 }
+
+.cz-guide-models label, .cz-agent-model-inline label, .cz-model-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cz-guide-models label, .cz-guide-models .cz-model-feedback { justify-content: space-between; }
+.cz-guide-models select { width: 72%; min-width: 0; text-overflow: ellipsis; }
+.cz-model-feedback {
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--guide-soft, var(--cz-text-muted));
+}
+.cz-guide-models .cz-model-feedback { margin-top: 6px; }
+.cz-model-feedback .cz-model-refresh {
+  display: inline-flex;
+  align-items: center;
+  color: var(--cz-text-secondary);
+  font-size: 12px;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  gap: 4px;
+  cursor: pointer;
+}
+.cz-model-refresh:hover { color: var(--cz-accent-primary); }
+.j-model-pill span { max-width: 18ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

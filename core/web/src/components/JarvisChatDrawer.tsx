@@ -1,3 +1,4 @@
+import { AgentModelPicker } from './AgentModelPicker.js';
 import {
   ArrowUp,
   ArrowUpRight,
@@ -6,7 +7,6 @@ import {
   BriefcaseBusiness,
   ChevronDown,
   Compass,
-  Cpu,
   FileText,
   History,
   Lightbulb,
@@ -41,7 +41,6 @@ import {
 } from '../hooks/useV2Api.js';
 import type {
   AgentPreferences,
-  AgentsStatusResponse,
   AttachedKbSnippet,
   ChatMessage,
   ChatSession,
@@ -163,7 +162,6 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   onWorkbenchMutated
 }) => {
   const [cliReport, setCliReport] = useState<CliDetectionReport | null>(null);
-  const [agentsStatus, setAgentsStatus] = useState<AgentsStatusResponse | null>(null);
   const [agentPreferences, setAgentPreferences] = useState<AgentPreferences>({
     defaultModels: {},
     linkedAgents: []
@@ -214,9 +212,6 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
             ? clisRes.value.agentPreferences
             : undefined;
 
-      if (agentsRes.status === 'fulfilled') {
-        setAgentsStatus(agentsRes.value);
-      }
       if (resolvedPrefs) {
         setAgentPreferences(resolvedPrefs);
       }
@@ -794,12 +789,6 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
     custom: '自定义 CLI'
   };
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
-  const currentAgentInfo =
-    agentsStatus?.agents.find((a) => a.id === selectedAdapter || a.cliAdapterId === selectedAdapter) ??
-    cliReport?.agents?.find((a) => a.id === selectedAdapter || a.cliAdapterId === selectedAdapter) ??
-    null;
-  const modelOptions = currentAgentInfo?.recommendedModels ?? [];
-
   const handleModelChange = async (nextModel: string) => {
     setSelectedModel(nextModel);
     try {
@@ -1181,32 +1170,15 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                     )}
                   </select>
                 </label>
-                {(modelOptions.length > 0 || selectedModel) && (
-                  <label className="j-model-pill" title="切换当前引擎的默认模型">
-                    <Cpu size={13} aria-hidden="true" />
-                    <span>
-                      {selectedModel
-                        ? modelOptions.find((m) => m.id === selectedModel)?.label ?? selectedModel
-                        : '默认模型'}
-                    </span>
-                    <ChevronDown size={12} aria-hidden="true" />
-                    <select
-                      aria-label="选择对话模型"
-                      value={selectedModel}
-                      disabled={streaming}
-                      onChange={(e) => void handleModelChange(e.target.value)}
-                    >
-                      <option value="">默认模型</option>
-                      {modelOptions.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.label}
-                        </option>
-                      ))}
-                      {selectedModel && !modelOptions.some((m) => m.id === selectedModel) && (
-                        <option value={selectedModel}>{selectedModel}</option>
-                      )}
-                    </select>
-                  </label>
+                {(selectedAvailable || selectedModel) && (
+                  <AgentModelPicker
+                    key={selectedAdapter}
+                    agentId={selectedAdapter}
+                    value={selectedModel}
+                    variant="chat"
+                    disabled={streaming}
+                    onChange={(value) => void handleModelChange(value)}
+                  />
                 )}
                 {kbDocCount === 0 && (onOpenConnectors || onOpenKnowledge) ? (
                   <button

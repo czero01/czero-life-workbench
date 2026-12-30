@@ -1,3 +1,4 @@
+import { AgentModelPicker } from './AgentModelPicker.js';
 import {
   ArrowLeft,
   ArrowRight,
@@ -771,7 +772,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     const save = (value: string) =>
       void handleSaveModelPreference(agent.id, value, agent.canDirectChat && !agentPrefs.defaultAdapter);
     return (
-      <details key={agent.id} className="cz-onboard-settings"
+      <details className="cz-onboard-settings"
         onToggle={(e) => {
           if (e.currentTarget.open) e.currentTarget.scrollIntoView?.({ block: 'nearest' });
         }}
@@ -782,30 +783,24 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
         </summary>
         <div className="cz-onboard-settings-content">
           <strong>{agent.name} {agent.version}</strong>
-          {(agent.recommendedModels.length > 0 || agent.supportsFreeformModel) && (
+          {(agent.available || agent.supportsFreeformModel) && (
             <>
-              <label className="cz-onboard-field">
-                默认模型
-                <select
-                  className="cz-select cz-select-compact"
-                  aria-label="默认模型"
+              {agent.available && (
+                <AgentModelPicker
+                  key={agent.id}
+                  agentId={agent.id}
                   value={savedModel}
+                  onChange={save}
                   disabled={busy}
-                  onChange={(e) => save(e.target.value)}
-                >
-                  <option value="">跟随官方默认</option>
-                  {agent.recommendedModels.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                  {savedModel && !agent.recommendedModels.some((m) => m.id === savedModel) && (
-                    <option value={savedModel}>{savedModel}</option>
-                  )}
-                </select>
-              </label>
+                  variant="guide"
+                />
+              )}
               {agent.supportsFreeformModel && (
                 <div className="cz-onboard-field">
                   <input
                     className="cz-input cz-input-compact"
                     aria-label="自定义模型名称"
-                    placeholder={`自定义模型名称${agent.defaultModelHint ? `，如 ${agent.defaultModelHint}` : ''}`}
+                    placeholder="自定义模型名称"
                     value={draft}
                     disabled={busy}
                     onChange={(e) => setModelDrafts((prev) => ({ ...prev, [agent.id]: e.target.value }))}

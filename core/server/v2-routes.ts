@@ -11,6 +11,7 @@ import {
   deleteChatSession,
   detectLocalAgents,
   detectLocalClis,
+  discoverAgentModels,
   getChatSession,
   linkAgentMcp,
   listChatSessions,
@@ -954,6 +955,17 @@ export async function handleV2ApiRequest(
   // =========================================================================
   // 4. Local Agents Detection, One-Click MCP Linking & Chat Endpoints
   // =========================================================================
+  if (method === 'GET' && pathname === '/api/agents/models') {
+    const parsed = LocalAgentIdSchema.safeParse(searchParams.get('agentId'));
+    if (!parsed.success) {
+      sendError(res, 400, 'INVALID_AGENT_ID', '请选择已支持的 AI 助手。');
+      return true;
+    }
+    const catalog = await discoverAgentModels(parsed.data, { refresh: searchParams.get('refresh') === '1' });
+    sendJson(res, 200, { ok: true, agentId: parsed.data, ...catalog });
+    return true;
+  }
+
   if (method === 'GET' && pathname === '/api/agents/status') {
     const customCommand = searchParams.get('customCommand') ?? undefined;
     const [report, savedPrefs] = await Promise.all([

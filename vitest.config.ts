@@ -17,6 +17,7 @@ export default defineConfig({
             'tests/connectors.test.ts',
             'tests/agent-bridge.test.ts',
             'tests/agent-linker.test.ts',
+            'tests/model-catalog.test.ts',
             'tests/prompts-and-discovery.test.ts',
             'tests/agent-logs-connector.test.ts',
             'tests/scheduler.test.ts',

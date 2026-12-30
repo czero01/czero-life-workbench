@@ -1,6 +1,8 @@
 import type {
   AgentStreamEvent,
+  AgentModelsResponse,
   AgentsStatusResponse,
+  LocalAgentId,
   AttachedKbSnippet,
   AutopilotBriefingConfig,
   BriefingTriggerMode,
@@ -402,6 +404,11 @@ export async function reindexKb(): Promise<KbReindexResponse> {
 export async function fetchLocalClis(customCommand?: string): Promise<CliDetectionReport> {
   const qs = customCommand ? `?customCommand=${encodeURIComponent(customCommand)}` : '';
   return fetchJson<CliDetectionReport>(`/api/chat/clis${qs}`, undefined, '探测本机 CLI 失败');
+}
+
+export function fetchAgentModels(agentId: LocalAgentId, refresh = false): Promise<AgentModelsResponse> {
+  const url = `/api/agents/models?agentId=${encodeURIComponent(agentId)}${refresh ? '&refresh=1' : ''}`;
+  return dedupeInFlight(url, () => fetchJson<AgentModelsResponse>(url, { cache: 'no-store' }, '获取模型失败'));
 }
 
 export async function fetchAgentsStatus(): Promise<AgentsStatusResponse> {

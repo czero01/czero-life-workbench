@@ -4,6 +4,7 @@ import { constants as fsConstants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { cachedModels, queryModelCatalog, type AgentModelCatalog } from './model-catalog.js';
 import { resolveMcpEntrypoint } from './adapters.js';
 import { buildAgentMcpSnippet, inspectAgentMcpStatus } from './linker.js';
 import type {
@@ -37,8 +38,6 @@ interface AgentCatalogSpec {
   winRelPaths?: readonly string[];
   linuxRelPaths?: readonly string[];
   configDirs?: (homeDir: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv) => string[];
-  recommendedModels: readonly RecommendedModelOption[];
-  defaultModelHint: string | null;
   installHint: string;
 }
 
@@ -53,25 +52,6 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
     supportsSessionResume: true,
-    recommendedModels: [
-      {
-        id: 'gpt-5.4',
-        label: 'GPT-5.4',
-        description: '综合推理、工具调用与跨源整理主力',
-        recommended: true
-      },
-      {
-        id: 'gpt-5.3-codex',
-        label: 'GPT-5.3 Codex',
-        description: '工程编排与批量结构化任务优化'
-      },
-      {
-        id: 'o4-mini',
-        label: 'o4-mini',
-        description: '轻快低延迟，适合高频日常记录'
-      }
-    ],
-    defaultModelHint: 'gpt-5.4',
     installHint: '安装：npm install -g @openai/codex 并执行 codex login'
   },
   {
@@ -90,25 +70,6 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     ],
     linuxRelPaths: [path.join('antigravity', 'antigravity')],
     configDirs: (homeDir) => [path.join(homeDir, '.gemini', 'antigravity')],
-    recommendedModels: [
-      {
-        id: 'gemini-2.5-pro',
-        label: 'Gemini 2.5 Pro',
-        description: '长上下文知识库整理与跨源洞察主力',
-        recommended: true
-      },
-      {
-        id: 'claude-sonnet-4-5',
-        label: 'Claude Sonnet 4.5',
-        description: '细腻中文表达与专属模块编排'
-      },
-      {
-        id: 'gemini-2.5-flash',
-        label: 'Gemini 2.5 Flash',
-        description: '极速日常记录与快速检索'
-      }
-    ],
-    defaultModelHint: 'gemini-2.5-pro',
     installHint: '安装 Antigravity 客户端后支持一键写入 ~/.gemini/antigravity/mcp_config.json'
   },
   {
@@ -121,25 +82,6 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
     supportsSessionResume: true,
-    recommendedModels: [
-      {
-        id: 'claude-sonnet-4-5',
-        label: 'Claude Sonnet 4.5',
-        description: '日常对话、总结与 MCP 工具调用平衡之选',
-        recommended: true
-      },
-      {
-        id: 'claude-opus-4-1',
-        label: 'Claude Opus 4.1',
-        description: '复杂规划与跨源深度研究主力'
-      },
-      {
-        id: 'claude-haiku-4-5',
-        label: 'Claude Haiku 4.5',
-        description: '轻量高频任务与快速响应'
-      }
-    ],
-    defaultModelHint: 'claude-sonnet-4-5',
     installHint: '安装：npm install -g @anthropic-ai/claude-code 并登录账号'
   },
   {
@@ -152,25 +94,6 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
     supportsSessionResume: true,
-    recommendedModels: [
-      {
-        id: 'openai/gpt-5.4',
-        label: 'OpenAI GPT-5.4',
-        description: '通用推理与多工具协同',
-        recommended: true
-      },
-      {
-        id: 'anthropic/claude-sonnet-4-5',
-        label: 'Claude Sonnet 4.5',
-        description: '长文梳理与内容生成'
-      },
-      {
-        id: 'deepseek/deepseek-reasoner',
-        label: 'DeepSeek Reasoner',
-        description: '高性价比中文深度推理'
-      }
-    ],
-    defaultModelHint: 'openai/gpt-5.4',
     installHint: '安装：curl -fsSL https://opencode.ai/install | bash'
   },
   {
@@ -183,20 +106,6 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
     supportsSessionResume: false,
-    recommendedModels: [
-      {
-        id: 'gemini-2.5-pro',
-        label: 'Gemini 2.5 Pro',
-        description: '长上下文知识分析与 MCP 协同',
-        recommended: true
-      },
-      {
-        id: 'gemini-2.5-flash',
-        label: 'Gemini 2.5 Flash',
-        description: '高速日常记录与信息整理'
-      }
-    ],
-    defaultModelHint: 'gemini-2.5-pro',
     installHint: '安装：npm install -g @google/gemini-cli 并完成 Google 账号登录'
   },
   {
@@ -212,25 +121,6 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     winRelPaths: [path.join('cursor', 'Cursor.exe')],
     linuxRelPaths: [path.join('cursor', 'cursor')],
     configDirs: (homeDir) => [path.join(homeDir, '.cursor')],
-    recommendedModels: [
-      {
-        id: 'claude-sonnet-4-5',
-        label: 'Claude Sonnet 4.5',
-        description: 'Cursor Agent 默认主力',
-        recommended: true
-      },
-      {
-        id: 'gpt-5.4',
-        label: 'GPT-5.4',
-        description: '复杂推理与模块编排'
-      },
-      {
-        id: 'auto',
-        label: 'Auto（Cursor 智能路由）',
-        description: '由 Cursor 按任务自动选择模型'
-      }
-    ],
-    defaultModelHint: 'claude-sonnet-4-5',
     installHint: '安装 Cursor IDE 后可一键写入 ~/.cursor/mcp.json 自动启用 MCP'
   },
   {
@@ -254,25 +144,6 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
       }
       return dirs;
     },
-    recommendedModels: [
-      {
-        id: 'hunyuan-turbos',
-        label: '混元 TurboS',
-        description: 'WorkBuddy 常用中文主力模型',
-        recommended: true
-      },
-      {
-        id: 'deepseek-r1',
-        label: 'DeepSeek R1',
-        description: '深度推理与跨源分析'
-      },
-      {
-        id: 'deepseek-v3',
-        label: 'DeepSeek V3',
-        description: '高效日常对话与整理'
-      }
-    ],
-    defaultModelHint: 'hunyuan-turbos',
     installHint: '安装 WorkBuddy 桌面端，在「设置 → MCP 服务 → 导入 JSON」中粘贴配置即可连接'
   },
   {
@@ -298,20 +169,6 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
         path.join(env.XDG_CONFIG_HOME || path.join(homeDir, '.config'), 'Claude')
       ];
     },
-    recommendedModels: [
-      {
-        id: 'claude-sonnet-4-5',
-        label: 'Claude Sonnet 4.5',
-        description: '日常对话与知识库协作主力',
-        recommended: true
-      },
-      {
-        id: 'claude-opus-4-1',
-        label: 'Claude Opus 4.1',
-        description: '深度研究与长文梳理'
-      }
-    ],
-    defaultModelHint: 'claude-sonnet-4-5',
     installHint: '安装 Claude Desktop 后可一键写入 claude_desktop_config.json 自动启用 MCP'
   },
   {
@@ -326,20 +183,6 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     macAppNames: ['DeepSeek Harness.app', 'DeepSeek.app'],
     winRelPaths: [path.join('DeepSeek Harness', 'DeepSeek Harness.exe')],
     configDirs: (homeDir) => [path.join(homeDir, '.deepseek-harness')],
-    recommendedModels: [
-      {
-        id: 'deepseek-reasoner',
-        label: 'DeepSeek Reasoner (R1)',
-        description: '深度思考与复杂任务推理',
-        recommended: true
-      },
-      {
-        id: 'deepseek-chat',
-        label: 'DeepSeek Chat (V3)',
-        description: '高速日常记录与信息整理'
-      }
-    ],
-    defaultModelHint: 'deepseek-reasoner',
     installHint: '打开 DeepSeek Harness → MCP 工具配置，粘贴工作台生成的 mcpServers JSON 即可启用'
   }
 ];
@@ -351,11 +194,31 @@ const BUILTIN_CLI_ORDER: readonly Exclude<CliAdapterId, 'custom'>[] = [
   'gemini'
 ];
 
+function catalogKey(id: LocalAgentId, options?: DetectLocalAgentsOptions): string {
+  const env = options?.env ?? process.env;
+  return JSON.stringify([id, options?.homeDir ?? os.homedir(), env.CODEX_HOME, env.PATH, options?.extraSearchDirs]);
+}
+
+// Status checks are also used by the scheduler. Do not start a model provider on every poll.
 export function getRecommendedModelsForAgent(
-  agentId: LocalAgentId
+  agentId: LocalAgentId,
+  options?: DetectLocalAgentsOptions
 ): RecommendedModelOption[] {
-  const spec = BUILTIN_AGENT_SPECS.find((item) => item.id === agentId);
-  return spec ? spec.recommendedModels.map((m) => ({ ...m })) : [];
+  return cachedModels(catalogKey(agentId, options)).map((model) => ({ ...model }));
+}
+
+export async function discoverAgentModels(
+  id: LocalAgentId,
+  options?: DetectLocalAgentsOptions & { refresh?: boolean }
+): Promise<AgentModelCatalog> {
+  const spec = BUILTIN_AGENT_SPECS.find((item) => item.id === id);
+  // The cursor editor launcher does not understand the Agent CLI's listing command.
+  const binary = id === 'cursor' ? 'cursor-agent' : spec?.binary;
+  if (!binary || id === 'deepseek-harness') return { models: [], status: 'unsupported' };
+  const env = options?.env ?? process.env;
+  const resolved = await findExecutableInDirs(binary, collectSearchDirectories(options), options?.platform, env);
+  if (!resolved) return { models: [], status: 'unavailable' };
+  return queryModelCatalog(id, resolved, catalogKey(id, options), env, options?.refresh ?? false);
 }
 
 export function collectSearchDirectories(
@@ -703,6 +566,7 @@ export async function detectLocalAgents(
           : null;
 
       const { fallbackCommand } = buildAgentMcpSnippet(spec.id, repoRoot, spaceDir);
+      const recommendedModels = resolvedPath ? getRecommendedModelsForAgent(spec.id, options) : [];
 
       return {
         id: spec.id,
@@ -719,8 +583,8 @@ export async function detectLocalAgents(
         resolvedPath,
         detectionSource,
         version,
-        recommendedModels: spec.recommendedModels.map((m) => ({ ...m })),
-        defaultModelHint: spec.defaultModelHint,
+        recommendedModels,
+        defaultModelHint: recommendedModels.find((model) => model.recommended)?.id ?? null,
         supportsFreeformModel: true,
         installHint: spec.installHint,
         mcpSetupCommand: fallbackCommand,
