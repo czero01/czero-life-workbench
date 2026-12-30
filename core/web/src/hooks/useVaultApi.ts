@@ -26,12 +26,22 @@ export interface VaultStatusResponse {
   autoLockMinutes: number;
   expiresAt: string | null;
   remainingSeconds: number;
-  loopbackOnly: true;
+  loopbackOnly: boolean;
+  allowLanAccess?: boolean;
+  accessMode?: 'loopback' | 'lan';
   aiIsolated: true;
   entryCount?: number;
   billsCount?: number;
   billsAllowAiRead?: boolean;
   lockedReason?: string;
+}
+
+export interface VaultLanPolicyResponse {
+  ok: true;
+  allowLanAccess: boolean;
+  updatedAt: string | null;
+  isLoopback: boolean;
+  isLan: boolean;
 }
 
 export type VaultBillProvider = 'wechat-pay' | 'alipay' | 'generic';
@@ -254,6 +264,19 @@ async function vaultFetchJson<T>(
 
 export function fetchVaultStatus(token?: string | null): Promise<VaultStatusResponse> {
   return vaultFetchJson<VaultStatusResponse>('/api/vault/status', { token });
+}
+
+export function fetchVaultLanPolicy(): Promise<VaultLanPolicyResponse> {
+  return vaultFetchJson<VaultLanPolicyResponse>('/api/vault/lan-policy');
+}
+
+export function updateVaultLanPolicy(
+  allowLanAccess: boolean
+): Promise<VaultLanPolicyResponse> {
+  return vaultFetchJson<VaultLanPolicyResponse>('/api/vault/lan-policy', {
+    method: 'PATCH',
+    body: { allowLanAccess }
+  });
 }
 
 export function initVault(payload: {

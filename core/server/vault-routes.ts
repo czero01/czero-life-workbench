@@ -11,6 +11,7 @@ import {
   type VaultSessionManager
 } from '../vault/index.js';
 import {
+  assertLocalOrLanRequest,
   assertLoopbackRequest,
   readJsonBody
 } from './http-utils.js';
@@ -18,6 +19,8 @@ import {
 export const VAULT_SESSION_HEADER = 'x-czero-vault-token';
 const MAX_VAULT_BACKUP_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_VAULT_BILLS_IMPORT_BODY_BYTES = 20 * 1024 * 1024;
+
+export type VaultChangeKind = 'changed' | 'locked' | 'policy-changed';
 
 export interface HandleVaultApiRequestParams {
   req: IncomingMessage;
@@ -27,6 +30,7 @@ export interface HandleVaultApiRequestParams {
   searchParams?: URLSearchParams;
   vaultManager: VaultSessionManager;
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
+  onVaultChanged?: (kind: VaultChangeKind) => void;
 }
 
 const InitVaultBodySchema = z.object({
@@ -79,6 +83,10 @@ const ImportBillsBodySchema = z.object({
 
 const UpdateBillsAiPolicyBodySchema = z.object({
   allowAiRead: z.boolean()
+});
+
+const UpdateLanPolicyBodySchema = z.object({
+  allowLanAccess: z.boolean()
 });
 
 function sendVaultJson(
@@ -155,12 +163,12 @@ export async function handleVaultApiRequest(
     }
   }
 
-  // Mandatory loopback + anti-CSRF enforcement on EVERY /api/vault/* endpoint
-  const loopback = assertLoopbackRequest(req, {
+  // Mandatory loopback-or-private-LAN + anti-CSRF enforcement on EVERY /api/vault/* endpoint
+  const access = assertLocalOrLanRequest(req, {
     resolveRemoteAddress: params.resolveRemoteAddress
   });
-  if (!loopback.ok) {
-    sendVaultError(res, loopback.status, loopback.code, loopback.message);
+  if (!access.ok) {
+    sendVaultError(res, access.status, access.code, access.message);
     return true;
   }
 
@@ -177,12 +185,78 @@ export async function handleVaultApiRequest(
     return true;
   }
 
+  // GET / PATCH /api/vault/lan-policy (desktop-controlled toggle for LAN Vault access)
+  if (pathname === '/api/vault/lan-policy') {
+    if (method === 'GET') {
+      const policy = await vaultManager.getLanAccessPolicy();
+      sendVaultJson(res, 200, {
+        ok: true,
+        allowLanAccess: policy.allowLanAccess,
+        updatedAt: policy.updatedAt ?? null,
+        isLoopback: access.isLoopback,
+        isLan: access.isLan
+      });
+      return true;
+    }
+    if (method === 'PATCH') {
+      const loopback = assertLoopbackRequest(req, {
+        resolveRemoteAddress: params.resolveRemoteAddress
+      });
+      if (!loopback.ok) {
+        sendVaultError(
+          res,
+          403,
+          'LOOPBACK_ONLY',
+          '为确保安全，局域网密钥库访问开关仅允许在电脑本机浏览器（127.0.0.1 / localhost）修改。'
+        );
+        return true;
+      }
+      const body = await readJsonBody(req);
+      const parsed = UpdateLanPolicyBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendVaultError(
+          res,
+          400,
+          'VALIDATION_ERROR',
+          '请提供有效的局域网密钥库开关布尔值（allowLanAccess）。',
+          { issues: parsed.error.issues }
+        );
+        return true;
+      }
+      const policy = await vaultManager.setLanAccessPolicy(parsed.data.allowLanAccess);
+      params.onVaultChanged?.('policy-changed');
+      sendVaultJson(res, 200, {
+        ok: true,
+        allowLanAccess: policy.allowLanAccess,
+        updatedAt: policy.updatedAt ?? null,
+        isLoopback: true,
+        isLan: false
+      });
+      return true;
+    }
+  }
+
+  const lanPolicy = await vaultManager.getLanAccessPolicy();
+  if (access.isLan && !lanPolicy.allowLanAccess) {
+    sendVaultError(
+      res,
+      403,
+      'VAULT_LAN_DISABLED',
+      '电脑端已关闭局域网密钥库访问。如需在手机查看或同步密钥库，请在电脑浏览器打开工作台（「密钥库」或「设置」页面）开启「允许局域网访问密钥库」。'
+    );
+    return true;
+  }
+
+  const sessionScope = access.isLan ? 'lan' : 'loopback';
   const token = extractVaultToken(req);
 
   try {
     // GET /api/vault/status
     if (method === 'GET' && pathname === '/api/vault/status') {
-      const status = await vaultManager.getStatus(token);
+      const status = await vaultManager.getStatus(token, {
+        accessMode: sessionScope,
+        allowLanAccess: lanPolicy.allowLanAccess
+      });
       sendVaultJson(res, 200, {
         ok: true,
         ...status
@@ -204,7 +278,8 @@ export async function handleVaultApiRequest(
         );
         return true;
       }
-      const result = await vaultManager.initialize(parsed.data);
+      const result = await vaultManager.initialize(parsed.data, { scope: sessionScope });
+      params.onVaultChanged?.('changed');
       sendVaultJson(res, 200, {
         ok: true,
         ...result
@@ -222,7 +297,9 @@ export async function handleVaultApiRequest(
         });
         return true;
       }
-      const result = await vaultManager.unlock(parsed.data.masterPassword);
+      const result = await vaultManager.unlock(parsed.data.masterPassword, {
+        scope: sessionScope
+      });
       sendVaultJson(res, 200, {
         ok: true,
         ...result
@@ -233,6 +310,7 @@ export async function handleVaultApiRequest(
     // POST /api/vault/lock
     if (method === 'POST' && pathname === '/api/vault/lock') {
       vaultManager.lock('manual');
+      params.onVaultChanged?.('locked');
       sendVaultJson(res, 200, {
         ok: true,
         unlocked: false
@@ -273,6 +351,7 @@ export async function handleVaultApiRequest(
     if (method === 'POST' && pathname === '/api/vault/entries') {
       const body = await readJsonBody(req);
       const result = await vaultManager.createEntry(token, body);
+      params.onVaultChanged?.('changed');
       sendVaultJson(res, 201, {
         ok: true,
         entry: result.entry,
@@ -300,6 +379,7 @@ export async function handleVaultApiRequest(
       if (method === 'PATCH') {
         const body = await readJsonBody(req);
         const result = await vaultManager.updateEntry(token, entryId, body);
+        params.onVaultChanged?.('changed');
         sendVaultJson(res, 200, {
           ok: true,
           entry: result.entry,
@@ -309,6 +389,7 @@ export async function handleVaultApiRequest(
       }
       if (method === 'DELETE') {
         const result = await vaultManager.deleteEntry(token, entryId);
+        params.onVaultChanged?.('changed');
         sendVaultJson(res, 200, {
           ok: true,
           deletedId: result.deletedId,
@@ -333,6 +414,7 @@ export async function handleVaultApiRequest(
         return true;
       }
       const result = await vaultManager.updateSettings(token, parsed.data);
+      params.onVaultChanged?.('changed');
       sendVaultJson(res, 200, {
         ok: true,
         ...result
@@ -354,7 +436,10 @@ export async function handleVaultApiRequest(
         );
         return true;
       }
-      const result = await vaultManager.changeMasterPassword(token, parsed.data);
+      const result = await vaultManager.changeMasterPassword(token, parsed.data, {
+        scope: sessionScope
+      });
+      params.onVaultChanged?.('changed');
       sendVaultJson(res, 200, {
         ok: true,
         ...result
@@ -412,11 +497,15 @@ export async function handleVaultApiRequest(
         sendVaultError(res, 400, 'VALIDATION_ERROR', '请提供有效的加密备份信封内容（envelope）。');
         return true;
       }
-      const result = await vaultManager.restoreEncryptedBackup({
-        envelope: parsed.data.envelope,
-        masterPassword: parsed.data.masterPassword,
-        overwriteExisting: parsed.data.overwriteExisting
-      });
+      const result = await vaultManager.restoreEncryptedBackup(
+        {
+          envelope: parsed.data.envelope,
+          masterPassword: parsed.data.masterPassword,
+          overwriteExisting: parsed.data.overwriteExisting
+        },
+        { scope: sessionScope }
+      );
+      params.onVaultChanged?.('changed');
       sendVaultJson(res, 200, {
         ok: true,
         ...result
@@ -484,6 +573,7 @@ export async function handleVaultApiRequest(
         return true;
       }
       const result = await vaultManager.importBillFiles(token, files);
+      params.onVaultChanged?.('changed');
       sendVaultJson(res, 200, { ok: true, ...result });
       return true;
     }
@@ -512,6 +602,7 @@ export async function handleVaultApiRequest(
       }));
 
       const result = await vaultManager.importBillFiles(token, files);
+      params.onVaultChanged?.('changed');
       sendVaultJson(res, 200, {
         ok: true,
         ...result
@@ -534,6 +625,7 @@ export async function handleVaultApiRequest(
         return true;
       }
       const result = await vaultManager.updateBillsAiPolicy(token, parsed.data.allowAiRead);
+      params.onVaultChanged?.('changed');
       sendVaultJson(res, 200, {
         ok: true,
         ...result
@@ -545,6 +637,7 @@ export async function handleVaultApiRequest(
     const billBatchMatch = /^\/api\/vault\/bills\/imports\/([^/]+)$/.exec(pathname);
     if (method === 'DELETE' && billBatchMatch) {
       const result = await vaultManager.deleteBillImportBatch(token, billBatchMatch[1]);
+      params.onVaultChanged?.('changed');
       sendVaultJson(res, 200, {
         ok: true,
         ...result
@@ -555,6 +648,7 @@ export async function handleVaultApiRequest(
     // DELETE /api/vault/bills
     if (method === 'DELETE' && pathname === '/api/vault/bills') {
       const result = await vaultManager.clearAllBills(token);
+      params.onVaultChanged?.('changed');
       sendVaultJson(res, 200, {
         ok: true,
         ...result

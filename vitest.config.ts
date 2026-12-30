@@ -28,6 +28,7 @@ export default defineConfig({
             'tests/vault.test.ts',
             'tests/vault-bills.test.ts',
             'tests/privacy-isolation.test.ts',
+            'tests/lan-sync.test.ts',
             'tests/plugins.test.ts',
             'tests/feishu-sync.test.ts'
           ]

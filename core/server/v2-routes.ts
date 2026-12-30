@@ -72,8 +72,8 @@ import {
 } from '../../scripts/generate-mcp-config.js';
 import {
   MAX_IMPORT_BODY_BYTES,
-  assertLoopbackRequest,
-  isLoopbackRemoteAddress,
+  assertLocalOrLanRequest,
+  isLocalOrLanRemoteAddress,
   parseListQueryParam,
   parseOptionalIntQueryParam,
   readJsonBody,
@@ -371,7 +371,7 @@ function enforceLoopback(
   req: IncomingMessage,
   res: ServerResponse
 ): boolean {
-  const check = assertLoopbackRequest(req, {
+  const check = assertLocalOrLanRequest(req, {
     resolveRemoteAddress: ctx.resolveRemoteAddress
   });
   if (!check.ok) {
@@ -688,12 +688,12 @@ export async function handleV2ApiRequest(
     const remoteAddress = ctx.resolveRemoteAddress
       ? ctx.resolveRemoteAddress(req)
       : req.socket?.remoteAddress;
-    if (!isLoopbackRemoteAddress(remoteAddress)) {
+    if (!isLocalOrLanRemoteAddress(remoteAddress)) {
       sendError(
         res,
         403,
-        'LOOPBACK_ONLY',
-        'Local chat-stream webhook only accepts loopback requests (127.0.0.1 / ::1).'
+        'LAN_ONLY',
+        'Local chat-stream webhook only accepts loopback or private LAN requests.'
       );
       return true;
     }
@@ -1477,6 +1477,11 @@ export async function handleV2ApiRequest(
       return true;
     }
     const session = await createChatSession(ctx.spaceDir, parsed.data);
+    ctx.broadcastEvent('chat-updated', {
+      reason: 'session-created',
+      sessionId: session.id,
+      timestamp: new Date().toISOString()
+    });
     sendJson(res, 200, {
       ok: true,
       session
@@ -1514,6 +1519,11 @@ export async function handleV2ApiRequest(
         sendError(res, 404, 'SESSION_NOT_FOUND', `Chat session "${sessionId}" not found.`);
         return true;
       }
+      ctx.broadcastEvent('chat-updated', {
+        reason: 'session-deleted',
+        sessionId,
+        timestamp: new Date().toISOString()
+      });
       sendJson(res, 200, {
         ok: true,
         deleted: true,
@@ -1614,6 +1624,11 @@ export async function handleV2ApiRequest(
       if (!res.writableEnded) {
         res.end();
       }
+      ctx.broadcastEvent('chat-updated', {
+        reason: 'turn-completed',
+        sessionId: parsed.data.sessionId ?? null,
+        timestamp: new Date().toISOString()
+      });
     }
     return true;
   }

@@ -118,6 +118,7 @@ async function parseErrorMessage(res: Response, fallback: string): Promise<strin
 
 async function fetchJson<T>(url: string, init?: RequestInit, fallbackError = '请求失败'): Promise<T> {
   const res = await fetch(url, {
+    cache: 'no-store',
     ...init,
     headers: {
       Accept: 'application/json',

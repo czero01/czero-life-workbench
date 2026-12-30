@@ -134,13 +134,22 @@ function callbackForBrowser(uri: string) {
 interface SetupProps {
   status: FeishuSyncStatusSnapshot;
   busy: boolean;
+  isLanClient?: boolean;
   onSave: (id: string, secret: string) => Promise<boolean>;
   onAuthorize: () => void;
   onNavigate: () => void;
   children: React.ReactNode;
 }
 
-export function FeishuSetup({ status, busy, onSave, onAuthorize, onNavigate, children }: SetupProps) {
+export function FeishuSetup({
+  status,
+  busy,
+  isLanClient = false,
+  onSave,
+  onAuthorize,
+  onNavigate,
+  children
+}: SetupProps) {
   const [step, setStep] = useState(() => {
     if (status.authorized) return 1;
     if (status.configured && appIdPattern.test(status.config.appId)) return 2;
@@ -396,6 +405,12 @@ export function FeishuSetup({ status, busy, onSave, onAuthorize, onNavigate, chi
               <FolderSync size={16} aria-hidden />
               应用 {status.config.appId} · 请确认应用已发布，且你在可用范围内。
             </div>
+            {isLanClient && (
+              <div className="fs-tip" role="note">
+                <LockKeyhole size={16} aria-hidden />
+                当前正在局域网手机端访问：飞书首次 OAuth 授权回调固定指向电脑本机 127.0.0.1，请在电脑浏览器点击下方按钮完成首次授权；授权完成后，手机端可直接查看状态并执行推送/拉取/智能同步。
+              </div>
+            )}
             {children}
             <details className="fs-help">
               <summary>
@@ -409,8 +424,17 @@ export function FeishuSetup({ status, busy, onSave, onAuthorize, onNavigate, chi
             </details>
             <div className="fs-footer">
               {back}
-              <button className="fs-action" type="submit" disabled={!ready || busy}>
-                {busy ? '正在连接…' : '保存并授权飞书'}
+              <button
+                className="fs-action"
+                type="submit"
+                disabled={!ready || busy || isLanClient}
+                title={isLanClient ? '请在电脑浏览器（127.0.0.1 / localhost）完成首次飞书 OAuth 授权' : undefined}
+              >
+                {busy
+                  ? '正在连接…'
+                  : isLanClient
+                    ? '请在电脑端完成首次授权'
+                    : '保存并授权飞书'}
                 <ArrowUpRight size={17} aria-hidden />
               </button>
             </div>

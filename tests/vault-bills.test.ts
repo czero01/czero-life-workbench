@@ -562,10 +562,20 @@ describe('2. Shared-Master-Password Encrypted Bills Vault & AI Read Authorizatio
     expect(clearAll.status).toBe(200);
     expect(clearAll.json.clearedTransactions).toBe(3);
 
-    // 10. Non-loopback requests are strictly blocked
+    // 10. Private LAN works when enabled, blocked when LAN policy disabled, public IP always blocked
     simulatedRemoteAddr = '192.168.1.88';
-    const lanBlocked = await api('/api/vault/bills', { token });
-    expect(lanBlocked.status).toBe(403);
+    const lanAllowed = await api('/api/vault/bills', { token });
+    expect(lanAllowed.status).toBe(200);
+
+    await vaultManager.setLanAccessPolicy(false);
+    const lanDisabled = await api('/api/vault/bills', { token });
+    expect(lanDisabled.status).toBe(403);
+    expect((lanDisabled.json.error as { code?: string })?.code).toBe('VAULT_LAN_DISABLED');
+    await vaultManager.setLanAccessPolicy(true);
+
+    simulatedRemoteAddr = '203.0.113.88';
+    const publicBlocked = await api('/api/vault/bills', { token });
+    expect(publicBlocked.status).toBe(403);
     simulatedRemoteAddr = '127.0.0.1';
 
     vaultManager.lockAndZero('test-done');

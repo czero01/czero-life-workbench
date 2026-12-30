@@ -330,6 +330,8 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect(list.connectors.find((c: { id: string }) => c.id === 'agent-logs'))
       .toMatchObject({ configured: false, totalSyncedDocs: 0 });
     remote = '192.168.1.50';
+    expect((await download()).status).toBe(200);
+    remote = '203.0.113.50';
     expect((await download()).status).toBe(403);
   });
 
@@ -509,8 +511,8 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       })
     });
 
-    // Non-loopback IP -> 403 LOOPBACK_ONLY
-    simulatedRemoteIp = '192.168.1.50';
+    // Public/external IP -> 403 LAN_ONLY (private LAN with valid token is allowed)
+    simulatedRemoteIp = '203.0.113.50';
     const remoteBlockedRes = await fetch(`${baseUrl}/api/connectors/chat-stream/webhook`, {
       method: 'POST',
       headers: {
@@ -524,7 +526,7 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     });
     expect(remoteBlockedRes.status).toBe(403);
     const remoteBlockedJson = (await remoteBlockedRes.json()) as { error: { code: string } };
-    expect(remoteBlockedJson.error.code).toBe('LOOPBACK_ONLY');
+    expect(remoteBlockedJson.error.code).toBe('LAN_ONLY');
     simulatedRemoteIp = undefined;
 
     // Loopback with wrong token -> 403

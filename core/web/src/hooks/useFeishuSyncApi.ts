@@ -39,6 +39,7 @@ async function parseSyncError(res: Response, fallback: string): Promise<string> 
 
 export async function fetchFeishuSyncStatus(): Promise<FeishuSyncStatusSnapshot> {
   const res = await fetch('/api/sync/feishu/status', {
+    cache: 'no-store',
     headers: { Accept: 'application/json' }
   });
   if (!res.ok) {

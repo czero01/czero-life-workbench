@@ -367,6 +367,10 @@ export interface FeishuSyncStatusSnapshot {
     isDirty: boolean;
   };
   storage: FeishuStorageSummary;
+  requestAccess?: {
+    isLoopback: boolean;
+    isLan: boolean;
+  };
 }
 
 export interface FeishuSyncActionResult {

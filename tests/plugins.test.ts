@@ -118,9 +118,9 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     });
     expect(reservedRes.status).toBe(409);
 
-    // 2. Reject non-loopback registration
-    simulatedRemoteIp = '192.168.1.50';
-    const lanRegisterRes = await fetch(`${baseUrl}/api/plugins`, {
+    // 2. Reject public/external IP registration while private LAN is permitted
+    simulatedRemoteIp = '203.0.113.50';
+    const publicRegisterRes = await fetch(`${baseUrl}/api/plugins`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -133,7 +133,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
         }
       })
     });
-    expect(lanRegisterRes.status).toBe(403);
+    expect(publicRegisterRes.status).toBe(403);
     simulatedRemoteIp = '127.0.0.1';
 
     // 3. Register creator-studio external system plugin with primary nav + 2 Bento summary cards
@@ -426,8 +426,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     };
     expect(afterDel.plugins.map((p) => p.id)).toEqual([
       'core-focus',
-      'core-inbox',
-      'core-jarvis'
+      'core-inbox'
     ]);
     expect(afterDel.plugins.every((p) => p.source === 'official' && !p.editable)).toBe(true);
     await expect(
@@ -438,7 +437,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     ).rejects.toThrow();
   });
 
-  it('treats core-focus/core-inbox/core-jarvis and Agent-created boards as unified Plugin v2 plugins with physical data isolation', async () => {
+  it('treats core-focus/core-inbox and Agent-created boards as unified Plugin v2 plugins with physical data isolation', async () => {
     const spaceDir = await makeTempDir('czero-unified-plugin-');
     const server = createWorkbenchServer({
       port: 0,
@@ -458,8 +457,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     };
     expect(initialPlugins.plugins.map((p) => p.id)).toEqual([
       'core-focus',
-      'core-inbox',
-      'core-jarvis'
+      'core-inbox'
     ]);
     const nonRemovable = await fetch(`${baseUrl}/api/plugins/core-focus`, {
       method: 'DELETE'
@@ -537,7 +535,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     expect(stateOnDisk.states['hobby-tea']?.settings?.waterTempC).toBe(95);
 
     // 4. Built-in core plugins can be toggled off cleanly while keeping >=1 enabled board
-    for (const coreId of ['core-jarvis', 'core-inbox', 'core-focus']) {
+    for (const coreId of ['core-inbox', 'core-focus']) {
       const offRes = await fetch(`${baseUrl}/api/plugins/${coreId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },

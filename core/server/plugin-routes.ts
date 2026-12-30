@@ -4,7 +4,7 @@ import type { PluginManager } from '../plugins/index.js';
 import { SpaceOperationError, safeIdSchema } from '../schema/index.js';
 import {
   MAX_IMPORT_BODY_BYTES,
-  assertLoopbackRequest,
+  assertLocalOrLanRequest,
   isLoopbackHostname,
   readJsonBody,
   sendError,
@@ -169,11 +169,11 @@ export async function handlePluginApiRequest(
     return true;
   }
 
-  // POST /api/plugins (loopback only)
+  // POST /api/plugins (loopback or private LAN)
   if (method === 'POST' && pathname === '/api/plugins') {
-    const loopback = assertLoopbackRequest(req, { resolveRemoteAddress });
-    if (!loopback.ok) {
-      sendError(res, loopback.status, loopback.code, loopback.message);
+    const access = assertLocalOrLanRequest(req, { resolveRemoteAddress });
+    if (!access.ok) {
+      sendError(res, access.status, access.code, access.message);
       return true;
     }
     const body = await readJsonBody(req);
@@ -224,11 +224,11 @@ export async function handlePluginApiRequest(
     return true;
   }
 
-  // PATCH /api/plugins/:id (loopback only)
+  // PATCH /api/plugins/:id (loopback or private LAN)
   if (method === 'PATCH' && tail === '') {
-    const loopback = assertLoopbackRequest(req, { resolveRemoteAddress });
-    if (!loopback.ok) {
-      sendError(res, loopback.status, loopback.code, loopback.message);
+    const access = assertLocalOrLanRequest(req, { resolveRemoteAddress });
+    if (!access.ok) {
+      sendError(res, access.status, access.code, access.message);
       return true;
     }
     const body = await readJsonBody(req);
@@ -250,11 +250,11 @@ export async function handlePluginApiRequest(
     return true;
   }
 
-  // DELETE /api/plugins/:id (loopback only)
+  // DELETE /api/plugins/:id (loopback or private LAN)
   if (method === 'DELETE' && tail === '') {
-    const loopback = assertLoopbackRequest(req, { resolveRemoteAddress });
-    if (!loopback.ok) {
-      sendError(res, loopback.status, loopback.code, loopback.message);
+    const access = assertLocalOrLanRequest(req, { resolveRemoteAddress });
+    if (!access.ok) {
+      sendError(res, access.status, access.code, access.message);
       return true;
     }
     const outcome = await pluginManager.unregisterPlugin(pluginId);
@@ -269,11 +269,11 @@ export async function handlePluginApiRequest(
     return true;
   }
 
-  // POST /api/plugins/:id/token/rotate (loopback only)
+  // POST /api/plugins/:id/token/rotate (loopback or private LAN)
   if (method === 'POST' && tail === 'token/rotate') {
-    const loopback = assertLoopbackRequest(req, { resolveRemoteAddress });
-    if (!loopback.ok) {
-      sendError(res, loopback.status, loopback.code, loopback.message);
+    const access = assertLocalOrLanRequest(req, { resolveRemoteAddress });
+    if (!access.ok) {
+      sendError(res, access.status, access.code, access.message);
       return true;
     }
     const outcome = await pluginManager.rotateIngestToken(pluginId);

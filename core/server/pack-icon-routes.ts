@@ -22,7 +22,7 @@ import {
   withSpaceLock
 } from '../schema/index.js';
 import {
-  isLoopbackRemoteAddress,
+  assertLocalOrLanRequest,
   readJsonBody,
   sendError,
   sendJson
@@ -288,33 +288,13 @@ export async function handlePackIconRequest(
     return true;
   }
 
-  // 2. POST /api/pack-icons/:packId (strictly loopback-only raster upload)
+  // 2. POST /api/pack-icons/:packId (loopback or private LAN raster upload)
   if (method === 'POST') {
-    const remoteAddress = options.resolveRemoteAddress
-      ? options.resolveRemoteAddress(req)
-      : req.socket?.remoteAddress;
-    if (!isLoopbackRemoteAddress(remoteAddress)) {
-      sendError(
-        res,
-        403,
-        'LOOPBACK_ONLY',
-        'Uploading pack icons is restricted to loopback requests (127.0.0.1 / ::1).'
-      );
-      return true;
-    }
-
-    const secFetchSite = req.headers['sec-fetch-site'];
-    if (
-      (typeof secFetchSite === 'string' && secFetchSite.toLowerCase() === 'cross-site') ||
-      (Array.isArray(secFetchSite) &&
-        secFetchSite.some((v) => v.toLowerCase() === 'cross-site'))
-    ) {
-      sendError(
-        res,
-        403,
-        'CROSS_SITE_FORBIDDEN',
-        'Cross-site requests to upload pack icons are forbidden.'
-      );
+    const access = assertLocalOrLanRequest(req, {
+      resolveRemoteAddress: options.resolveRemoteAddress
+    });
+    if (!access.ok) {
+      sendError(res, access.status, access.code, access.message);
       return true;
     }
 

@@ -1,5 +1,5 @@
 import { studioLayout } from '../../../schema/appearance.js';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MoldMutationHandler, MoldOperation } from '../../../molds/types.js';
 import type { AccentToken } from '../../../schema/ids.js';
 import type { BentoCardPlacement, CardSize, ColorMode } from '../../../schema/layout.js';
@@ -153,12 +153,18 @@ export function useWorkbench(): UseWorkbenchResult {
     kb: 0,
     scheduler: 0,
     plugins: 0,
-    sync: 0
+    sync: 0,
+    chat: 0,
+    vault: 0,
+    agents: 0
   });
+  const liveConnectedRef = useRef<boolean>(false);
+  const lastResyncAtRef = useRef<number>(0);
 
   const refresh = useCallback(async () => {
     try {
       const res = await fetch('/api/workbench', {
+        cache: 'no-store',
         headers: { Accept: 'application/json' }
       });
       if (!res.ok) {
@@ -179,6 +185,25 @@ export function useWorkbench(): UseWorkbenchResult {
     }
   }, []);
 
+  const triggerFullResync = useCallback(() => {
+    const now = Date.now();
+    if (now - lastResyncAtRef.current < 1200) {
+      return;
+    }
+    lastResyncAtRef.current = now;
+    void refresh();
+    setV2Events((prev) => ({
+      connectors: prev.connectors + 1,
+      kb: prev.kb + 1,
+      scheduler: prev.scheduler + 1,
+      plugins: (prev.plugins ?? 0) + 1,
+      sync: (prev.sync ?? 0) + 1,
+      chat: (prev.chat ?? 0) + 1,
+      vault: (prev.vault ?? 0) + 1,
+      agents: (prev.agents ?? 0) + 1
+    }));
+  }, [refresh]);
+
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -188,17 +213,25 @@ export function useWorkbench(): UseWorkbenchResult {
       return;
     }
 
-    const eventSource = new EventSource('/api/events');
-    eventSource.onopen = () => setLiveConnected(true);
-    eventSource.onerror = () => setLiveConnected(false);
+    let disposed = false;
+    let hasOpenedOnce = false;
+    let lastActivityAt = Date.now();
+    let eventSource: EventSource | null = null;
+
+    const markActivity = () => {
+      lastActivityAt = Date.now();
+    };
 
     const handleUpdate = () => {
+      markActivity();
       void refresh();
     };
     const handleConnectorUpdated = () => {
+      markActivity();
       setV2Events((prev) => ({ ...prev, connectors: prev.connectors + 1 }));
     };
     const handleConnectorSynced = () => {
+      markActivity();
       setV2Events((prev) => ({
         ...prev,
         connectors: prev.connectors + 1,
@@ -206,9 +239,11 @@ export function useWorkbench(): UseWorkbenchResult {
       }));
     };
     const handleKbUpdated = () => {
+      markActivity();
       setV2Events((prev) => ({ ...prev, kb: prev.kb + 1 }));
     };
     const handleSchedulerEvent = () => {
+      markActivity();
       setV2Events((prev) => ({
         ...prev,
         scheduler: prev.scheduler + 1,
@@ -216,6 +251,7 @@ export function useWorkbench(): UseWorkbenchResult {
       }));
     };
     const handlePluginUpdated = () => {
+      markActivity();
       setV2Events((prev) => ({
         ...prev,
         plugins: (prev.plugins ?? 0) + 1
@@ -223,21 +259,43 @@ export function useWorkbench(): UseWorkbenchResult {
       void refresh();
     };
     const handleFeishuSyncUpdated = () => {
+      markActivity();
       setV2Events((prev) => ({
         ...prev,
         sync: (prev.sync ?? 0) + 1
       }));
     };
+    const handleChatUpdated = () => {
+      markActivity();
+      setV2Events((prev) => ({
+        ...prev,
+        chat: (prev.chat ?? 0) + 1
+      }));
+    };
+    const handleVaultUpdated = () => {
+      markActivity();
+      setV2Events((prev) => ({
+        ...prev,
+        vault: (prev.vault ?? 0) + 1
+      }));
+    };
+    const handleAgentUpdated = () => {
+      markActivity();
+      setV2Events((prev) => ({
+        ...prev,
+        agents: (prev.agents ?? 0) + 1
+      }));
+    };
+    const handleHeartbeat = () => {
+      markActivity();
+      if (!liveConnectedRef.current) {
+        liveConnectedRef.current = true;
+        setLiveConnected(true);
+      }
+    };
 
-    eventSource.addEventListener('workbench-update', handleUpdate);
-    eventSource.addEventListener('connector-updated', handleConnectorUpdated);
-    eventSource.addEventListener('connector-synced', handleConnectorSynced);
-    eventSource.addEventListener('kb-updated', handleKbUpdated);
-    eventSource.addEventListener('scheduler-event', handleSchedulerEvent);
-    eventSource.addEventListener('plugin-updated', handlePluginUpdated);
-    eventSource.addEventListener('feishu-sync-updated', handleFeishuSyncUpdated);
-
-    return () => {
+    const closeStream = () => {
+      if (!eventSource) return;
       eventSource.removeEventListener('workbench-update', handleUpdate);
       eventSource.removeEventListener('connector-updated', handleConnectorUpdated);
       eventSource.removeEventListener('connector-synced', handleConnectorSynced);
@@ -245,10 +303,92 @@ export function useWorkbench(): UseWorkbenchResult {
       eventSource.removeEventListener('scheduler-event', handleSchedulerEvent);
       eventSource.removeEventListener('plugin-updated', handlePluginUpdated);
       eventSource.removeEventListener('feishu-sync-updated', handleFeishuSyncUpdated);
+      eventSource.removeEventListener('chat-updated', handleChatUpdated);
+      eventSource.removeEventListener('vault-updated', handleVaultUpdated);
+      eventSource.removeEventListener('agent-updated', handleAgentUpdated);
+      eventSource.removeEventListener('heartbeat', handleHeartbeat);
       eventSource.close();
+      eventSource = null;
+    };
+
+    const connectStream = () => {
+      if (disposed) return;
+      closeStream();
+      const next = new EventSource('/api/events');
+      eventSource = next;
+      next.onopen = () => {
+        markActivity();
+        liveConnectedRef.current = true;
+        setLiveConnected(true);
+        if (hasOpenedOnce) {
+          // Reconnected after mobile sleep or Wi-Fi drop: catch up any missed updates
+          triggerFullResync();
+        }
+        hasOpenedOnce = true;
+      };
+      next.onerror = () => {
+        liveConnectedRef.current = false;
+        setLiveConnected(false);
+      };
+      next.addEventListener('workbench-update', handleUpdate);
+      next.addEventListener('connector-updated', handleConnectorUpdated);
+      next.addEventListener('connector-synced', handleConnectorSynced);
+      next.addEventListener('kb-updated', handleKbUpdated);
+      next.addEventListener('scheduler-event', handleSchedulerEvent);
+      next.addEventListener('plugin-updated', handlePluginUpdated);
+      next.addEventListener('feishu-sync-updated', handleFeishuSyncUpdated);
+      next.addEventListener('chat-updated', handleChatUpdated);
+      next.addEventListener('vault-updated', handleVaultUpdated);
+      next.addEventListener('agent-updated', handleAgentUpdated);
+      next.addEventListener('heartbeat', handleHeartbeat);
+    };
+
+    connectStream();
+
+    const handleResumeSync = () => {
+      if (disposed) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      triggerFullResync();
+      // iOS Safari / WeChat WebView can leave backgrounded EventSource sockets half-open
+      const isClosed = !eventSource || eventSource.readyState === 2;
+      const isStale = Date.now() - lastActivityAt > 40_000;
+      if (isClosed || isStale) {
+        connectStream();
+      }
+    };
+
+    const handleOnline = () => {
+      if (disposed) return;
+      triggerFullResync();
+      connectStream();
+    };
+
+    document.addEventListener('visibilitychange', handleResumeSync);
+    window.addEventListener('focus', handleResumeSync);
+    window.addEventListener('pageshow', handleResumeSync);
+    window.addEventListener('online', handleOnline);
+
+    // Gentle fallback sync only while SSE is disconnected and tab is visible
+    const fallbackTimer = window.setInterval(() => {
+      if (disposed || liveConnectedRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      triggerFullResync();
+    }, 8_000);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(fallbackTimer);
+      document.removeEventListener('visibilitychange', handleResumeSync);
+      window.removeEventListener('focus', handleResumeSync);
+      window.removeEventListener('pageshow', handleResumeSync);
+      window.removeEventListener('online', handleOnline);
+      closeStream();
+      liveConnectedRef.current = false;
       setLiveConnected(false);
     };
-  }, [refresh]);
+  }, [refresh, triggerFullResync]);
 
   const toggleChecklistItem = useCallback(
     async (packId: string, cardId: string, itemId: string, checked?: boolean) => {
@@ -419,6 +559,7 @@ export function useWorkbench(): UseWorkbenchResult {
 
   const fetchLanInfo = useCallback(async (): Promise<LanInfoResponse> => {
     const res = await fetch('/api/lan-info', {
+      cache: 'no-store',
       headers: { Accept: 'application/json' }
     });
     if (!res.ok) {

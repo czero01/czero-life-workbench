@@ -642,7 +642,7 @@ describe('Feishu Cloud Sync: OAuth, Token Auto-Refresh, Storage Stats, Encryptio
     expect(forceData.snapshot.sync.conflict).toBeNull();
   });
 
-  it('enforces strict loopback-only and anti-cross-site security boundaries on /api/sync/feishu/*', async () => {
+  it('allows private LAN on sync status/actions while keeping OAuth start/callback loopback-only and blocking public/cross-site requests', async () => {
     const spaceDir = await makeTempSpace();
     let remoteIp = '192.168.1.77';
 
@@ -659,7 +659,33 @@ describe('Feishu Cloud Sync: OAuth, Token Auto-Refresh, Storage Stats, Encryptio
     const port = await server.start();
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // LAN client blocked on every sync endpoint including callback
+    // 1. Private LAN client can inspect sync status & requestAccess indicates LAN
+    const lanStatusRes = await fetch(`${baseUrl}/api/sync/feishu/status`);
+    expect(lanStatusRes.status).toBe(200);
+    const lanStatusJson = (await lanStatusRes.json()) as {
+      ok: boolean;
+      requestAccess?: { isLoopback: boolean; isLan: boolean };
+    };
+    expect(lanStatusJson.ok).toBe(true);
+    expect(lanStatusJson.requestAccess).toEqual({ isLoopback: false, isLan: true });
+
+    // 2. Feishu OAuth start & callback remain strictly loopback-only on LAN
+    for (const [method, ep] of [
+      ['POST', '/api/sync/feishu/oauth/start'],
+      ['GET', '/api/sync/feishu/oauth/callback?code=x&state=y']
+    ] as const) {
+      const res = await fetch(`${baseUrl}${ep}`, {
+        method,
+        headers: method === 'GET' ? undefined : { 'Content-Type': 'application/json' },
+        body: method === 'GET' ? undefined : '{}'
+      });
+      expect(res.status, `${method} ${ep} must stay loopback-only on LAN`).toBe(403);
+      const json = (await res.json()) as { error?: { code?: string } };
+      expect(json.error?.code).toBe('LOOPBACK_ONLY');
+    }
+
+    // 3. Public/external IP is rejected on every sync endpoint
+    remoteIp = '203.0.113.77';
     for (const [method, ep] of [
       ['GET', '/api/sync/feishu/status'],
       ['PUT', '/api/sync/feishu/config'],
@@ -672,12 +698,12 @@ describe('Feishu Cloud Sync: OAuth, Token Auto-Refresh, Storage Stats, Encryptio
         headers: method === 'GET' ? undefined : { 'Content-Type': 'application/json' },
         body: method === 'GET' ? undefined : '{}'
       });
-      expect(res.status, `${method} ${ep} must reject LAN client`).toBe(403);
+      expect(res.status, `${method} ${ep} must reject public IP`).toBe(403);
       const json = (await res.json()) as { error?: { code?: string } };
-      expect(json.error?.code).toBe('LOOPBACK_ONLY');
+      expect(['LAN_ONLY', 'LOOPBACK_ONLY']).toContain(json.error?.code);
     }
 
-    // Loopback client sending Sec-Fetch-Site: cross-site to JSON endpoint is blocked
+    // 4. Loopback client sending Sec-Fetch-Site: cross-site to JSON endpoint is blocked
     remoteIp = '127.0.0.1';
     const crossSiteRes = await fetch(`${baseUrl}/api/sync/feishu/status`, {
       headers: { 'Sec-Fetch-Site': 'cross-site' }

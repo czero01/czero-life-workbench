@@ -70,7 +70,7 @@ import {
   createVaultSessionManager
 } from '../vault/index.js';
 import {
-  assertLoopbackRequest,
+  assertLocalOrLanRequest,
   readJsonBody,
   sendError,
   sendJson
@@ -235,6 +235,14 @@ export function createWorkbenchServer(
     },
     onSpaceMutated: (reason) => {
       watcher?.scheduleBroadcast(reason, null);
+      broadcastEvent('vault-updated', {
+        action: 'changed',
+        timestamp: new Date().toISOString()
+      });
+      broadcastEvent('chat-updated', {
+        reason: 'feishu-sync-pull',
+        timestamp: new Date().toISOString()
+      });
     }
   });
 
@@ -405,12 +413,18 @@ export function createWorkbenchServer(
     if (pathname === '/api/voice') return handleVoice(req, res);
 
     if (method === 'GET' && pathname === '/api/health') {
+      const access = assertLocalOrLanRequest(req, {
+        resolveRemoteAddress: options.resolveRemoteAddress
+      });
       sendJson(res, 200, {
         ok: true,
         version: '2.0.0',
         port: boundPort,
         spaceDir,
         isDemoFallback: !hasInitializedSpace(spaceDir),
+        requestAccess: access.ok
+          ? { isLoopback: access.isLoopback, isLan: access.isLan }
+          : { isLoopback: false, isLan: false },
         timestamp: new Date().toISOString()
       });
       return;
@@ -861,11 +875,11 @@ export function createWorkbenchServer(
     }
 
     if (method === 'POST' && pathname === '/api/space/reset') {
-      const loopback = assertLoopbackRequest(req, {
+      const access = assertLocalOrLanRequest(req, {
         resolveRemoteAddress: options.resolveRemoteAddress
       });
-      if (!loopback.ok) {
-        sendError(res, loopback.status, loopback.code, loopback.message);
+      if (!access.ok) {
+        sendError(res, access.status, access.code, access.message);
         return;
       }
       const body = await readJsonBody(req);
@@ -917,7 +931,14 @@ export function createWorkbenchServer(
         method,
         searchParams,
         vaultManager,
-        resolveRemoteAddress: options.resolveRemoteAddress
+        resolveRemoteAddress: options.resolveRemoteAddress,
+        onVaultChanged: (action) => {
+          // Strictly metadata-only signal: zero secrets, zero titles, zero filenames
+          broadcastEvent('vault-updated', {
+            action,
+            timestamp: new Date().toISOString()
+          });
+        }
       });
       if (handledVault) {
         if (
@@ -1162,9 +1183,10 @@ export function createWorkbenchServer(
     }
 
     keepaliveTimer = setInterval(() => {
+      const frame = `event: heartbeat\ndata: ${JSON.stringify({ timestamp: new Date().toISOString() })}\n\n`;
       for (const client of sseClients) {
         if (!client.writableEnded) {
-          client.write(': keepalive\n\n');
+          client.write(frame);
         }
       }
     }, 25_000);

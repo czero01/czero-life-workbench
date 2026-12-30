@@ -8,7 +8,8 @@ export function sendJson(res: ServerResponse, statusCode: number, data: unknown)
   const body = JSON.stringify(data);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-cache',
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    Pragma: 'no-cache',
     ...(statusCode === 413 ? { Connection: 'close' } : {})
   });
   res.end(body);
@@ -123,12 +124,94 @@ export function isLoopbackHostname(rawHostname?: string | null): boolean {
   );
 }
 
+function stripBracketsAndZone(raw: string): string {
+  let normalized = raw.trim().toLowerCase();
+  if (normalized.startsWith('[') && normalized.endsWith(']')) {
+    normalized = normalized.slice(1, -1);
+  }
+  const zoneIdx = normalized.indexOf('%');
+  if (zoneIdx >= 0) {
+    normalized = normalized.slice(0, zoneIdx);
+  }
+  return normalized;
+}
+
+export function isPrivateLanIpv4(rawIpv4?: string | null): boolean {
+  if (!rawIpv4 || typeof rawIpv4 !== 'string') return false;
+  const parts = rawIpv4.trim().split('.');
+  if (parts.length !== 4) return false;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return false;
+    if (part.length > 1 && part.startsWith('0')) return false;
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return false;
+    octets.push(n);
+  }
+  const [a, b] = octets;
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  return false;
+}
+
+export function isPrivateLanRemoteAddress(remoteAddress?: string | null): boolean {
+  if (!remoteAddress || typeof remoteAddress !== 'string') {
+    return false;
+  }
+  const normalized = stripBracketsAndZone(remoteAddress);
+  if (!normalized) return false;
+  if (isPrivateLanIpv4(normalized)) return true;
+  if (normalized.startsWith('::ffff:')) {
+    return isPrivateLanIpv4(normalized.slice('::ffff:'.length));
+  }
+  // IPv6 Unique Local Address (fc00::/7) and Link-Local (fe80::/10)
+  if (/^f[cd][0-9a-f]{2}:[0-9a-f:]+$/i.test(normalized)) {
+    return true;
+  }
+  if (/^fe[89ab][0-9a-f]:[0-9a-f:]+$/i.test(normalized)) {
+    return true;
+  }
+  return false;
+}
+
+export function isLocalOrLanRemoteAddress(remoteAddress?: string | null): boolean {
+  return isLoopbackRemoteAddress(remoteAddress) || isPrivateLanRemoteAddress(remoteAddress);
+}
+
+const MDNS_LOCAL_HOSTNAME_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.local$/i;
+
+export function isLocalOrLanHostname(rawHostname?: string | null): boolean {
+  if (!rawHostname || typeof rawHostname !== 'string') {
+    return false;
+  }
+  if (isLoopbackHostname(rawHostname)) {
+    return true;
+  }
+  const normalized = stripBracketsAndZone(rawHostname);
+  if (!normalized) return false;
+  if (isPrivateLanRemoteAddress(normalized)) {
+    return true;
+  }
+  return MDNS_LOCAL_HOSTNAME_RE.test(normalized);
+}
+
 export type LoopbackCheckResult =
   | { ok: true }
   | {
       ok: false;
       status: 403;
       code: 'LOOPBACK_ONLY' | 'CROSS_SITE_FORBIDDEN';
+      message: string;
+    };
+
+export type LocalOrLanCheckResult =
+  | { ok: true; isLoopback: boolean; isLan: boolean }
+  | {
+      ok: false;
+      status: 403;
+      code: 'LAN_ONLY' | 'CROSS_SITE_FORBIDDEN';
       message: string;
     };
 
@@ -231,6 +314,107 @@ export function assertLoopbackRequest(
   }
 
   return { ok: true };
+}
+
+/**
+ * Allows loopback (127.0.0.1 / ::1) AND trusted private LAN subnets
+ * (192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, IPv6 ULA/link-local, .local),
+ * while strictly rejecting public internet IPs, external proxy hops, and
+ * cross-site CSRF / DNS-rebinding requests.
+ */
+export function assertLocalOrLanRequest(
+  req: IncomingMessage,
+  options?: {
+    resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
+  }
+): LocalOrLanCheckResult {
+  const remoteAddress = options?.resolveRemoteAddress
+    ? options.resolveRemoteAddress(req)
+    : req.socket?.remoteAddress;
+
+  if (!isLocalOrLanRemoteAddress(remoteAddress)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'LAN_ONLY',
+      message:
+        '此接口仅允许本机或私有局域网访问（127.0.0.1 / 192.168.x.x / 10.x.x.x / 172.16-31.x.x），已拒绝来自公网或外部网络的请求。'
+    };
+  }
+
+  const xff = firstHeaderValue(req.headers['x-forwarded-for']);
+  let xffAllLoopback = true;
+  if (xff && xff.trim().length > 0) {
+    const hops = xff
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (hops.some((hop) => !isLocalOrLanRemoteAddress(hop))) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'LAN_ONLY',
+        message: '检测到来自公网或非私有局域网的代理转发请求，已拒绝访问。'
+      };
+    }
+    xffAllLoopback = hops.every((hop) => isLoopbackRemoteAddress(hop));
+  }
+
+  const secFetchSite = firstHeaderValue(req.headers['sec-fetch-site'])
+    ?.trim()
+    .toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return {
+      ok: false,
+      status: 403,
+      code: 'CROSS_SITE_FORBIDDEN',
+      message: '已拦截跨站请求（Sec-Fetch-Site: cross-site）。'
+    };
+  }
+
+  const originHeader = firstHeaderValue(req.headers.origin)?.trim();
+  let originHostname: string | null = null;
+  if (originHeader) {
+    try {
+      originHostname = new URL(originHeader).hostname;
+    } catch {
+      originHostname = null;
+    }
+    if (!originHostname || !isLocalOrLanHostname(originHostname)) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'CROSS_SITE_FORBIDDEN',
+        message: '仅允许来自本机或私有局域网来源的请求。'
+      };
+    }
+  }
+
+  const hostHeader = firstHeaderValue(req.headers.host)?.trim();
+  let hostHostname: string | null = null;
+  if (hostHeader) {
+    hostHostname = parseHostnameFromHostHeader(hostHeader);
+    if (!hostHostname || !isLocalOrLanHostname(hostHostname)) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'LAN_ONLY',
+        message: 'Host 头必须是本机或私有局域网地址。'
+      };
+    }
+  }
+
+  const isLoopback =
+    isLoopbackRemoteAddress(remoteAddress) &&
+    xffAllLoopback &&
+    (!originHostname || isLoopbackHostname(originHostname)) &&
+    (!hostHostname || isLoopbackHostname(hostHostname));
+
+  return {
+    ok: true,
+    isLoopback,
+    isLan: !isLoopback
+  };
 }
 
 export function parseListQueryParam(

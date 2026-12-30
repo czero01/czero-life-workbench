@@ -454,6 +454,10 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
   );
 
   const isBusy = busyAction !== null || status.inFlight;
+  const isBrowserLoopback =
+    typeof window === 'undefined' ||
+    ['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname.toLowerCase());
+  const isLanClient = status.requestAccess?.isLan ?? !isBrowserLoopback;
 
   const setup = !status.authorized || showGuide;
   const needsAuth = status.token.state === 'refresh_expired' || status.sync.state === 'token_expired';
@@ -636,6 +640,7 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
         <FeishuSetup
           status={status}
           busy={isBusy}
+          isLanClient={isLanClient}
           onSave={handleSaveCredentials}
           onAuthorize={() => void handleStartOAuth(true)}
           onNavigate={() => setFeedback(null)}
@@ -736,14 +741,22 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
 
           {needsAuth ? (
             <div className="cz-sync-hero-bar">
-              <strong>飞书授权已过期，重新登录后即可继续同步。</strong>
+              <div>
+                <strong>飞书授权已过期，重新登录后即可继续同步。</strong>
+                {isLanClient && (
+                  <p className="cz-muted-text" style={{ margin: '4px 0 0' }}>
+                    飞书 OAuth 授权回调固定指向电脑本机 127.0.0.1，请在电脑浏览器点击重新授权；授权完成后手机端可直接继续同步。
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
                 className="fs-action"
-                disabled={isBusy}
+                disabled={isBusy || isLanClient}
+                title={isLanClient ? '请在电脑浏览器（127.0.0.1 / localhost）完成飞书 OAuth 授权' : undefined}
                 onClick={() => void handleStartOAuth()}
               >
-                重新授权飞书
+                {isLanClient ? '请在电脑端重新授权' : '重新授权飞书'}
               </button>
             </div>
           ) : (

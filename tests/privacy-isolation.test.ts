@@ -133,11 +133,98 @@ describe('Live Server LAN/Loopback Boundary, Vault Isolation & Pack Icons', () =
     expect(wbText).not.toContain('sk-ant-ULTRA-PRIVATE-9999');
     expect(wbText).not.toContain('.vault');
 
-    // 2. Simulate LAN client (192.168.1.99)
+    // 2. Simulate private LAN mobile client (192.168.1.99)
     simulatedRemoteIp = '192.168.1.99';
 
-    // Vault & all sensitive host/local-data routes MUST return 403 LOOPBACK_ONLY
-    const blockedCases: Array<{ method: string; path: string; body?: unknown }> = [
+    // Core workspace, KB, MCP, chat, Feishu status, and Vault MUST work seamlessly on private LAN
+    const allowedLanGetPaths = [
+      '/api/health',
+      '/api/workbench',
+      '/api/vault/status',
+      '/api/vault/lan-policy',
+      '/api/kb/stats',
+      '/api/kb/recent',
+      '/api/kb/search?q=test',
+      '/api/chat/sessions',
+      '/api/mcp-configs',
+      '/api/sync/feishu/status'
+    ];
+    for (const p of allowedLanGetPaths) {
+      const res = await fetch(`${baseUrl}${p}`);
+      expect(res.status, `GET ${p} must work on private LAN`).toBe(200);
+    }
+
+    // Multi-device Vault sync: phone unlocks independently without kicking desktop session off
+    const lanUnlockRes = await fetch(`${baseUrl}/api/vault/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ masterPassword: 'Live-Server-Vault!2026' })
+    });
+    expect(lanUnlockRes.status).toBe(200);
+    const { sessionToken: lanVaultToken } = (await lanUnlockRes.json()) as { sessionToken: string };
+    expect(lanVaultToken).not.toBe(sessionToken);
+
+    const lanEntriesRes = await fetch(`${baseUrl}/api/vault/entries`, {
+      headers: { [VAULT_SESSION_HEADER]: lanVaultToken }
+    });
+    expect(lanEntriesRes.status).toBe(200);
+    const lanEntriesJson = (await lanEntriesRes.json()) as { entries: Array<{ title: string }> };
+    expect(lanEntriesJson.entries.map((e) => e.title)).toContain('Anthropic Prod Key');
+
+    // Desktop's own vault session stays active concurrently
+    simulatedRemoteIp = '127.0.0.1';
+    const desktopEntriesRes = await fetch(`${baseUrl}/api/vault/entries`, {
+      headers: { [VAULT_SESSION_HEADER]: sessionToken }
+    });
+    expect(desktopEntriesRes.status).toBe(200);
+
+    // Desktop disables LAN Vault access -> phone immediately receives 403 VAULT_LAN_DISABLED & cannot re-enable
+    const disableLanVaultRes = await fetch(`${baseUrl}/api/vault/lan-policy`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allowLanAccess: false })
+    });
+    expect(disableLanVaultRes.status).toBe(200);
+
+    simulatedRemoteIp = '192.168.1.99';
+    const blockedLanVaultRes = await fetch(`${baseUrl}/api/vault/status`);
+    expect(blockedLanVaultRes.status).toBe(403);
+    expect(((await blockedLanVaultRes.json()) as { error?: { code?: string } }).error?.code).toBe(
+      'VAULT_LAN_DISABLED'
+    );
+
+    const lanCannotReenable = await fetch(`${baseUrl}/api/vault/lan-policy`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allowLanAccess: true })
+    });
+    expect(lanCannotReenable.status).toBe(403);
+    expect(((await lanCannotReenable.json()) as { error?: { code?: string } }).error?.code).toBe(
+      'LOOPBACK_ONLY'
+    );
+
+    // Desktop's own loopback vault session STILL works even after LAN sessions were revoked
+    simulatedRemoteIp = '127.0.0.1';
+    const desktopStillOk = await fetch(`${baseUrl}/api/vault/entries`, {
+      headers: { [VAULT_SESSION_HEADER]: sessionToken }
+    });
+    expect(desktopStillOk.status).toBe(200);
+
+    // Re-enable LAN Vault access -> previous revoked LAN token stays invalidated (must unlock again)
+    await fetch(`${baseUrl}/api/vault/lan-policy`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allowLanAccess: true })
+    });
+    simulatedRemoteIp = '192.168.1.99';
+    const oldLanTokenRejected = await fetch(`${baseUrl}/api/vault/entries`, {
+      headers: { [VAULT_SESSION_HEADER]: lanVaultToken }
+    });
+    expect(oldLanTokenRejected.status).toBe(401);
+
+    // 3. Public / external internet IP (203.0.113.99) MUST STILL be strictly blocked on all protected routes!
+    simulatedRemoteIp = '203.0.113.99';
+    const publicBlockedCases: Array<{ method: string; path: string; body?: unknown }> = [
       { method: 'GET', path: '/api/vault/status' },
       { method: 'GET', path: '/api/kb/search?q=test' },
       { method: 'GET', path: '/api/kb/stats' },
@@ -152,21 +239,23 @@ describe('Live Server LAN/Loopback Boundary, Vault Isolation & Pack Icons', () =
       { method: 'GET', path: '/api/mcp-configs' },
       { method: 'POST', path: '/api/space/reset', body: { mode: 'clean-start' } },
       { method: 'POST', path: '/api/connectors/local-docs/config', body: { settings: { directories: ['~'] } } },
-      { method: 'POST', path: '/api/connectors/local-docs/sync', body: { mode: 'incremental' } }
+      { method: 'POST', path: '/api/connectors/local-docs/sync', body: { mode: 'incremental' } },
+      { method: 'GET', path: '/api/sync/feishu/status' }
     ];
 
-    for (const tc of blockedCases) {
+    for (const tc of publicBlockedCases) {
       const res = await fetch(`${baseUrl}${tc.path}`, {
         method: tc.method,
         headers: tc.body ? { 'Content-Type': 'application/json' } : undefined,
         body: tc.body ? JSON.stringify(tc.body) : undefined
       });
-      expect(res.status, `${tc.method} ${tc.path} must be 403 on LAN`).toBe(403);
+      expect(res.status, `${tc.method} ${tc.path} must be 403 for public IP`).toBe(403);
       const json = (await res.json()) as { error?: { code?: string } };
-      expect(json.error?.code).toBe('LOOPBACK_ONLY');
+      expect(json.error?.code).toBe('LAN_ONLY');
     }
 
-    // 3. Mobile LAN desk routes MUST continue working seamlessly!
+    // 4. Mobile LAN desk routes MUST continue working seamlessly!
+    simulatedRemoteIp = '192.168.1.99';
     const lanHealth = await fetch(`${baseUrl}/api/health`);
     expect(lanHealth.status).toBe(200);
 

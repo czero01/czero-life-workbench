@@ -7,7 +7,12 @@ import { useTheme } from '../../../theme-runtime/index.js';
 import { PackMark } from './PackMark.js';
 import { FeishuSyncPanel } from './FeishuSyncPanel.js';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
-import { ArrowRight, Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, User } from 'lucide-react';
+import {
+  fetchVaultLanPolicy,
+  updateVaultLanPolicy,
+  type VaultLanPolicyResponse
+} from '../hooks/useVaultApi.js';
+import { ArrowRight, Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, User, Wifi, WifiOff } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   copyTextToClipboard,
@@ -44,6 +49,8 @@ import { formatRelativeTime } from '../utils/safeHighlight.js';
 export interface AutopilotMcpHubProps {
   sseTick: number;
   syncTick?: number;
+  vaultTick?: number;
+  agentTick?: number;
   vaultUnlocked?: boolean;
   onFeishuSyncStatusChange?: (snapshot: FeishuSyncStatusSnapshot) => void;
   onOpenChatWithAdapter?: (adapterId: CliAdapterId) => void;
@@ -105,6 +112,8 @@ const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   sseTick,
   syncTick = 0,
+  vaultTick = 0,
+  agentTick = 0,
   vaultUnlocked = false,
   onFeishuSyncStatusChange,
   onOpenChatWithAdapter,
@@ -131,6 +140,12 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   } | null>(null);
   const [mcpConfigs, setMcpConfigs] = useState<GeneratedMcpConfig | null>(null);
   const [activeMcpClient, setActiveMcpClient] = useState<SingleMcpClient>('codex');
+  const [vaultLanPolicy, setVaultLanPolicy] = useState<VaultLanPolicyResponse | null>(null);
+  const [togglingVaultLan, setTogglingVaultLan] = useState(false);
+  const [vaultLanFeedback, setVaultLanFeedback] = useState<{
+    type: 'ok' | 'error';
+    text: string;
+  } | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -207,7 +222,8 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
       fetchSchedulerState(),
       fetchLocalClis(),
       fetchMcpConfigs('all'),
-      fetchAgentsStatus()
+      fetchAgentsStatus(),
+      fetchVaultLanPolicy()
     ]);
 
     if (results[0].status === 'fulfilled') setDoctor(results[0].value);
@@ -227,6 +243,9 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     }
     if (results[4].status === 'fulfilled') {
       setAgentsStatus(results[4].value);
+    }
+    if (results[5].status === 'fulfilled') {
+      setVaultLanPolicy(results[5].value);
     }
 
     const coreResults = results.slice(0, 4);
@@ -333,6 +352,44 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
       .then((sched) => setSchedulerResp(sched))
       .catch(() => undefined);
   }, [sseTick]);
+
+  useEffect(() => {
+    if (vaultTick === 0) return;
+    void fetchVaultLanPolicy()
+      .then((policy) => setVaultLanPolicy(policy))
+      .catch(() => undefined);
+  }, [vaultTick]);
+
+  useEffect(() => {
+    if (agentTick === 0) return;
+    void fetchAgentsStatus()
+      .then((next) => setAgentsStatus(next))
+      .catch(() => undefined);
+  }, [agentTick]);
+
+  const handleToggleVaultLanPolicy = async () => {
+    if (!vaultLanPolicy || togglingVaultLan || !vaultLanPolicy.isLoopback) return;
+    const nextAllowed = !vaultLanPolicy.allowLanAccess;
+    setTogglingVaultLan(true);
+    setVaultLanFeedback(null);
+    try {
+      const updated = await updateVaultLanPolicy(nextAllowed);
+      setVaultLanPolicy(updated);
+      setVaultLanFeedback({
+        type: 'ok',
+        text: updated.allowLanAccess
+          ? '已开启局域网密钥库访问：同一私密 Wi-Fi 下的手机现可访问和同步密钥库。'
+          : '已关闭局域网密钥库访问：手机端已断开密钥库会话，现仅限本机访问。'
+      });
+    } catch (err) {
+      setVaultLanFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : '更新局域网密钥库权限失败'
+      });
+    } finally {
+      setTogglingVaultLan(false);
+    }
+  };
 
   const handleSaveProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -734,6 +791,77 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                   </div>
                 )}
               </div>
+            </section>
+          )}
+
+          {/* LAN Access & Vault Sync Policy */}
+          {vaultLanPolicy && (
+            <section
+              className="cz-v2-panel cz-panel-span-2"
+              aria-label="局域网访问与实时同步"
+            >
+              <div className="cz-v2-panel-head">
+                <div>
+                  <h3 className="cz-v2-panel-title cz-panel-title-inline">
+                    {vaultLanPolicy.allowLanAccess ? (
+                      <Wifi size={18} aria-hidden="true" />
+                    ) : (
+                      <WifiOff size={18} aria-hidden="true" />
+                    )}
+                    <span>局域网多端同步与密钥库权限</span>
+                  </h3>
+                  <p className="cz-muted-text">
+                    同一私有 Wi-Fi 下的手机浏览器与本机共用同一份工作台数据，修改后自动实时同步（仅私有内网网段可访问，已拦截公网与跨站请求）。
+                  </p>
+                </div>
+                <div className="cz-cabin-head-actions">
+                  {vaultLanPolicy.isLoopback ? (
+                    <button
+                      type="button"
+                      className={`cz-btn cz-btn-compact${
+                        vaultLanPolicy.allowLanAccess ? ' cz-vault-lan-toggle-btn is-lan-on' : ''
+                      }`}
+                      disabled={togglingVaultLan}
+                      onClick={() => void handleToggleVaultLanPolicy()}
+                    >
+                      {vaultLanPolicy.allowLanAccess ? (
+                        <Wifi size={14} aria-hidden="true" />
+                      ) : (
+                        <WifiOff size={14} aria-hidden="true" />
+                      )}
+                      <span>
+                        {togglingVaultLan
+                          ? '切换中...'
+                          : vaultLanPolicy.allowLanAccess
+                            ? '局域网访问密钥库：已开启'
+                            : '局域网访问密钥库：已关闭'}
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="cz-badge">
+                      {vaultLanPolicy.allowLanAccess
+                        ? '局域网密钥库：已开启（需在电脑端切换）'
+                        : '局域网密钥库：已关闭（需在电脑端开启）'}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {vaultLanPolicy.allowLanAccess && (
+                <p className="cz-muted-text" style={{ marginTop: 8 }}>
+                  提示：局域网通过明文 HTTP 通信，仅建议在家庭等可信私密 Wi-Fi 下开启密钥库局域网访问；外出连接公共 Wi-Fi 时建议在电脑端关闭此开关。
+                </p>
+              )}
+              {vaultLanFeedback && (
+                <div
+                  className={`cz-settings-inline-feedback ${
+                    vaultLanFeedback.type === 'ok' ? 'is-ok' : 'is-error'
+                  }`}
+                  style={{ marginTop: 8, display: 'block' }}
+                  role="status"
+                >
+                  {vaultLanFeedback.text}
+                </div>
+              )}
             </section>
           )}
 

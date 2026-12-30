@@ -398,7 +398,7 @@ describe('Track 3: Local HTTP Pack Icon Asset Routes (/api/pack-icons/*)', () =>
       await srv.close();
     }
 
-    // Non-loopback LAN peer blocked on POST
+    // Private LAN peer allowed on POST, public/external IP blocked
     const lanSrv = await startTestIconServer({ spaceDir, remoteAddress: '192.168.1.42' });
     try {
       const lanPost = await fetch(`${lanSrv.baseUrl}/api/pack-icons/hobby-coffee`, {
@@ -408,9 +408,23 @@ describe('Track 3: Local HTTP Pack Icon Asset Routes (/api/pack-icons/*)', () =>
           contentBase64: VALID_PNG_BYTES.toString('base64')
         })
       });
-      expect(lanPost.status).toBe(403);
+      expect(lanPost.status).toBe(200);
     } finally {
       await lanSrv.close();
+    }
+
+    const publicSrv = await startTestIconServer({ spaceDir, remoteAddress: '203.0.113.42' });
+    try {
+      const publicPost = await fetch(`${publicSrv.baseUrl}/api/pack-icons/hobby-coffee`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contentBase64: VALID_PNG_BYTES.toString('base64')
+        })
+      });
+      expect(publicPost.status).toBe(403);
+    } finally {
+      await publicSrv.close();
     }
   });
 });

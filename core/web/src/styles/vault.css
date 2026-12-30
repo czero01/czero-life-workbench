@@ -35,6 +35,43 @@
   border: 1px solid var(--cz-border-subtle);
 }
 
+.cz-vault-lan-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px 15px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, #d97706 38%, var(--cz-border-subtle));
+  background: color-mix(in srgb, #f59e0b 9%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
+.cz-vault-lan-warning svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #d97706;
+}
+
+.cz-vault-lan-warning strong {
+  display: block;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.cz-vault-lan-warning p {
+  margin: 0;
+  color: var(--cz-text-secondary);
+}
+
+.cz-vault-lan-toggle-btn.is-lan-on {
+  border-color: color-mix(in srgb, #16a34a 36%, var(--cz-border-subtle));
+  background: color-mix(in srgb, #16a34a 8%, var(--cz-bg-surface));
+  color: color-mix(in srgb, #15803d 92%, var(--cz-text-primary));
+}
+
 .cz-vault-gate-card {
   max-width: 580px;
   margin: 14px auto 28px;

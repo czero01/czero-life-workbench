@@ -137,7 +137,8 @@ describe('Encrypted Local-Only Vault Cryptography & Storage', () => {
     expect(initialStatus.initialized).toBe(false);
     expect(initialStatus.unlocked).toBe(false);
     expect(initialStatus.aiIsolated).toBe(true);
-    expect(initialStatus.loopbackOnly).toBe(true);
+    expect(initialStatus.allowLanAccess).toBe(true);
+    expect(initialStatus.loopbackOnly).toBe(false);
 
     // Initialize vault
     const initRes = await manager.initialize({
@@ -296,13 +297,22 @@ describe('Vault HTTP Routes, Loopback Enforcement & Anti-CSRF', () => {
     const baseUrl = `http://127.0.0.1:${port}`;
 
     try {
-      // 1. LAN IP rejected with 403 LOOPBACK_ONLY + no-store headers
+      // 1a. Private LAN IP allowed by default with no-store headers & accessMode='lan'
       simulatedRemoteIp = '192.168.1.88';
       const lanRes = await fetch(`${baseUrl}/api/vault/status`);
-      expect(lanRes.status).toBe(403);
+      expect(lanRes.status).toBe(200);
       expect(lanRes.headers.get('cache-control')).toContain('no-store');
-      const lanJson = (await lanRes.json()) as { error: { code: string } };
-      expect(lanJson.error.code).toBe('LOOPBACK_ONLY');
+      const lanJson = (await lanRes.json()) as { accessMode: string; allowLanAccess: boolean };
+      expect(lanJson.accessMode).toBe('lan');
+      expect(lanJson.allowLanAccess).toBe(true);
+
+      // 1b. Public / external IP strictly rejected with 403 LAN_ONLY
+      simulatedRemoteIp = '203.0.113.88';
+      const publicRes = await fetch(`${baseUrl}/api/vault/status`);
+      expect(publicRes.status).toBe(403);
+      expect(publicRes.headers.get('cache-control')).toContain('no-store');
+      const publicJson = (await publicRes.json()) as { error: { code: string } };
+      expect(publicJson.error.code).toBe('LAN_ONLY');
 
       // 2. Cross-site Sec-Fetch-Site rejected even from 127.0.0.1
       simulatedRemoteIp = '127.0.0.1';
@@ -410,9 +420,9 @@ describe('Vault HTTP Routes, Loopback Enforcement & Anti-CSRF', () => {
       expect(wrongPwdExportRes.status).toBe(401);
       expect(wrongPwdExportRes.headers.get('cache-control')).toContain('no-store');
 
-      // Plaintext export blocked on LAN & cross-site
-      simulatedRemoteIp = '192.168.1.50';
-      const lanExportRes = await fetch(`${baseUrl}/api/vault/export-plaintext`, {
+      // Plaintext export blocked for public IP & cross-site, and when LAN Vault toggle is OFF
+      simulatedRemoteIp = '203.0.113.50';
+      const publicExportRes = await fetch(`${baseUrl}/api/vault/export-plaintext`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -424,7 +434,28 @@ describe('Vault HTTP Routes, Loopback Enforcement & Anti-CSRF', () => {
           format: 'json'
         })
       });
-      expect(lanExportRes.status).toBe(403);
+      expect(publicExportRes.status).toBe(403);
+
+      simulatedRemoteIp = '127.0.0.1';
+      await vaultManager.setLanAccessPolicy(false);
+      simulatedRemoteIp = '192.168.1.50';
+      const lanExportDisabledRes = await fetch(`${baseUrl}/api/vault/export-plaintext`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [VAULT_SESSION_HEADER]: sessionToken
+        },
+        body: JSON.stringify({
+          masterPassword: 'Loopback-Vault-Key!2026',
+          acknowledgePlaintextRisk: true,
+          format: 'json'
+        })
+      });
+      expect(lanExportDisabledRes.status).toBe(403);
+      expect(
+        ((await lanExportDisabledRes.json()) as { error: { code: string } }).error.code
+      ).toBe('VAULT_LAN_DISABLED');
+      await vaultManager.setLanAccessPolicy(true);
       simulatedRemoteIp = '127.0.0.1';
 
       // Plaintext export succeeds across txt, csv, and json with valid master password + risk ack
@@ -473,9 +504,9 @@ describe('Vault HTTP Routes, Loopback Enforcement & Anti-CSRF', () => {
         }
       }
 
-      // Server NEVER writes any plaintext file to disk in spaceDir or .vault
-      const vaultDirFiles = await fs.readdir(resolveVaultDir(spaceDir));
-      expect(vaultDirFiles).toEqual(['vault.enc.json']);
+      // Server NEVER writes any plaintext secret file to disk in spaceDir or .vault
+      const vaultDirFiles = (await fs.readdir(resolveVaultDir(spaceDir))).sort();
+      expect(vaultDirFiles).toEqual(['access-policy.json', 'vault.enc.json']);
       const onDiskText = await fs.readFile(resolveVaultFilePath(spaceDir), 'utf-8');
       expect(onDiskText).not.toContain('cf_secret_token_99887766');
 

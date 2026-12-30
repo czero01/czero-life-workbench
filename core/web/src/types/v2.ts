@@ -990,4 +990,7 @@ export interface V2SseCounters {
   scheduler: number;
   plugins?: number;
   sync?: number;
+  chat?: number;
+  vault?: number;
+  agents?: number;
 }

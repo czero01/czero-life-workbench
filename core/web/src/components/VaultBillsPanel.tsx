@@ -21,6 +21,7 @@ import {
 
 export interface VaultBillsPanelProps {
   sessionToken: string;
+  vaultTick?: number;
   onSessionExpiresUpdate: (expiresAt: string) => void;
   onStatusSummarySync?: (summary: { billsCount: number; allowAiRead: boolean }) => void;
   onToast: (msg: string, durationMs?: number) => void;
@@ -61,6 +62,7 @@ function formatMoney(amount: number): string {
 
 export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   sessionToken,
+  vaultTick = 0,
   onSessionExpiresUpdate,
   onStatusSummarySync,
   onToast,
@@ -119,7 +121,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
 
   useEffect(() => {
     void loadBills();
-  }, [loadBills]);
+  }, [loadBills, vaultTick]);
 
   const handleImportFiles = async (fileList: FileList | File[]) => {
     const filesArr = Array.from(fileList);

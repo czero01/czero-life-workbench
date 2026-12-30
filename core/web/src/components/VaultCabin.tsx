@@ -22,6 +22,8 @@ import {
   StickyNote,
   Trash2,
   Upload,
+  Wifi,
+  WifiOff,
   X
 } from 'lucide-react';
 import {
@@ -41,6 +43,7 @@ import {
   revealVaultEntry,
   unlockVault,
   updateVaultEntry,
+  updateVaultLanPolicy,
   updateVaultSettings,
   type VaultCategory,
   type VaultEntrySummary,
@@ -54,6 +57,7 @@ export type VaultCabinSection = 'entries' | 'bills';
 export interface VaultCabinProps {
   /** In-memory only session token owned by App React state (NEVER stored in browser storage). */
   sessionToken: string | null;
+  vaultTick?: number;
   onSessionTokenChange: (token: string | null) => void;
   initialSection?: VaultCabinSection | null;
   onConsumeInitialSection?: () => void;
@@ -133,6 +137,7 @@ function formatDateCompact(iso: string): string {
 
 export const VaultCabin: React.FC<VaultCabinProps> = ({
   sessionToken,
+  vaultTick = 0,
   onSessionTokenChange,
   initialSection,
   onConsumeInitialSection,
@@ -140,6 +145,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
 }) => {
   const [status, setStatus] = useState<VaultStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [togglingLanPolicy, setTogglingLanPolicy] = useState(false);
   const [activeSection, setActiveSection] = useState<VaultCabinSection>(
     initialSection === 'bills' ? 'bills' : 'entries'
   );
@@ -147,7 +153,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     billsCount: 0,
     allowAiRead: false
   });
-  const [loopbackBlockedMsg, setLoopbackBlockedMsg] = useState<string | null>(null);
+  const [blockedInfo, setBlockedInfo] = useState<{ code: string; message: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -261,8 +267,13 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const handleApiError = useCallback(
     (err: unknown) => {
       if (err instanceof VaultApiError) {
-        if (err.code === 'LOOPBACK_ONLY' || err.code === 'CROSS_SITE_FORBIDDEN') {
-          setLoopbackBlockedMsg(err.message);
+        if (
+          err.code === 'LOOPBACK_ONLY' ||
+          err.code === 'LAN_ONLY' ||
+          err.code === 'VAULT_LAN_DISABLED' ||
+          err.code === 'CROSS_SITE_FORBIDDEN'
+        ) {
+          setBlockedInfo({ code: err.code, message: err.message });
           onSessionTokenChange(null);
           setEntries([]);
           clearEphemeralSecrets();
@@ -288,11 +299,13 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   );
 
   const loadVaultState = useCallback(
-    async (tokenOverride?: string | null) => {
+    async (tokenOverride?: string | null, silent = false) => {
       const activeToken = tokenOverride !== undefined ? tokenOverride : sessionToken;
-      setLoading(true);
+      if (!silent) {
+        setLoading(true);
+      }
       setErrorMsg(null);
-      setLoopbackBlockedMsg(null);
+      setBlockedInfo(null);
       try {
         const nextStatus = await fetchVaultStatus(activeToken);
         setStatus(nextStatus);
@@ -321,7 +334,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       } catch (err) {
         handleApiError(err);
       } finally {
-        setLoading(false);
+        if (!silent) {
+          setLoading(false);
+        }
       }
     },
     [sessionToken, onSessionTokenChange, onBillsPolicySync, handleApiError]
@@ -337,6 +352,40 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   useEffect(() => {
     void loadVaultState();
   }, [loadVaultState]);
+
+  useEffect(() => {
+    if (vaultTick === 0) return;
+    void loadVaultState(undefined, true);
+  }, [vaultTick, loadVaultState]);
+
+  const handleToggleLanAccess = async () => {
+    if (togglingLanPolicy) return;
+    const currentAllowed = status?.allowLanAccess !== false;
+    const nextAllowed = !currentAllowed;
+    setTogglingLanPolicy(true);
+    setErrorMsg(null);
+    try {
+      const updated = await updateVaultLanPolicy(nextAllowed);
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              allowLanAccess: updated.allowLanAccess,
+              loopbackOnly: !updated.allowLanAccess
+            }
+          : prev
+      );
+      showToast(
+        updated.allowLanAccess
+          ? '已开启局域网密钥库访问，同一私密 Wi-Fi 下的手机现可解锁并同步密钥库'
+          : '已关闭局域网密钥库访问，手机端已断开密钥库会话，现仅限本机访问'
+      );
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setTogglingLanPolicy(false);
+    }
+  };
 
   // 1-second ticker for session auto-lock countdown, rate-limit countdown & 25s auto-hide
   useEffect(() => {
@@ -430,17 +479,19 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       onSessionTokenChange(res.sessionToken);
       setExpiresAtMs(Date.parse(res.expiresAt));
       setAutoLockMinutes(res.autoLockMinutes);
-      setStatus({
+      setStatus((prev) => ({
         ok: true,
         initialized: true,
         unlocked: true,
         autoLockMinutes: res.autoLockMinutes,
         expiresAt: res.expiresAt,
         remainingSeconds: res.autoLockMinutes * 60,
-        loopbackOnly: true,
+        loopbackOnly: prev?.loopbackOnly ?? false,
+        allowLanAccess: prev?.allowLanAccess ?? true,
+        accessMode: prev?.accessMode,
         aiIsolated: true,
         entryCount: 0
-      });
+      }));
       setEntries([]);
       showToast('本地加密密钥库已创建并解锁');
     } catch (err) {
@@ -464,17 +515,19 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       setAutoLockMinutes(res.autoLockMinutes);
       const list = await listVaultEntries(res.sessionToken);
       setEntries(list.entries);
-      setStatus({
+      setStatus((prev) => ({
         ok: true,
         initialized: true,
         unlocked: true,
         autoLockMinutes: res.autoLockMinutes,
         expiresAt: list.expiresAt,
         remainingSeconds: res.autoLockMinutes * 60,
-        loopbackOnly: true,
+        loopbackOnly: prev?.loopbackOnly ?? false,
+        allowLanAccess: prev?.allowLanAccess ?? true,
+        accessMode: prev?.accessMode,
         aiIsolated: true,
         entryCount: list.entries.length
-      });
+      }));
       showToast('密钥库已解锁');
     } catch (err) {
       handleApiError(err);
@@ -857,17 +910,19 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       setAutoLockMinutes(res.autoLockMinutes);
       const list = await listVaultEntries(res.sessionToken);
       setEntries(list.entries);
-      setStatus({
+      setStatus((prev) => ({
         ok: true,
         initialized: true,
         unlocked: true,
         autoLockMinutes: res.autoLockMinutes,
         expiresAt: list.expiresAt,
         remainingSeconds: res.autoLockMinutes * 60,
-        loopbackOnly: true,
+        loopbackOnly: prev?.loopbackOnly ?? false,
+        allowLanAccess: prev?.allowLanAccess ?? true,
+        accessMode: prev?.accessMode,
         aiIsolated: true,
         entryCount: list.entries.length
-      });
+      }));
       showToast(`已验证解密并恢复 ${list.entries.length} 条加密密钥`);
     } catch (err) {
       handleApiError(err);
@@ -938,6 +993,22 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const initStrength = evaluatePasswordStrength(initPassword);
   const nextPwdStrength = evaluatePasswordStrength(nextPwd);
   const isUnlocked = Boolean(status?.unlocked && sessionToken);
+  const browserHostname =
+    typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '127.0.0.1';
+  const isBrowserLoopback =
+    browserHostname === 'localhost' ||
+    browserHostname === '127.0.0.1' ||
+    browserHostname === '::1' ||
+    browserHostname === '[::1]';
+  const isLanAccess = status?.accessMode === 'lan' || (!status?.accessMode && !isBrowserLoopback);
+  const isLanPlainHttp =
+    isLanAccess && typeof window !== 'undefined' && window.location.protocol !== 'https:';
+  const allowLanAccess = status?.allowLanAccess !== undefined ? status.allowLanAccess : !status?.loopbackOnly;
+  const accessBadgeLabel = isLanAccess
+    ? '局域网同源同步'
+    : allowLanAccess
+      ? '本机 + 私有局域网'
+      : '仅本机 127.0.0.1';
 
   return (
     <main className="cz-main cz-v2-cabin cz-vault-cabin" aria-label="本地加密密钥库">
@@ -949,7 +1020,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               本地加密 · AI 物理隔离不可读
             </span>
             <span className="cz-vault-badge-chip">AES-256-GCM + scrypt</span>
-            <span className="cz-vault-badge-chip">仅本机 127.0.0.1</span>
+            <span className="cz-vault-badge-chip">{accessBadgeLabel}</span>
             <span className="cz-vault-badge-chip">MCP / 知识库 / 快照完全隔离</span>
           </div>
           <h2 className="cz-cabin-page-title">本地加密密钥库</h2>
@@ -958,23 +1029,53 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           </p>
         </div>
 
-        {isUnlocked && (
-          <div className="cz-cabin-head-actions">
-            <button type="button" className="cz-btn is-primary" onClick={openCreateModal}>
-              <Plus size={15} aria-hidden="true" />
-              新增密钥
-            </button>
+        <div className="cz-cabin-head-actions">
+          {!isLanAccess && status && (
             <button
               type="button"
-              className="cz-btn cz-btn-danger"
-              onClick={() => void handleManualLock()}
+              className={`cz-btn cz-vault-lan-toggle-btn${allowLanAccess ? ' is-lan-on' : ''}`}
+              disabled={togglingLanPolicy}
+              onClick={() => void handleToggleLanAccess()}
+              title="控制同一私有局域网下的手机浏览器是否允许访问与解锁本机密钥库"
             >
-              <Lock size={15} aria-hidden="true" />
-              立即锁定
+              {allowLanAccess ? (
+                <Wifi size={15} aria-hidden="true" />
+              ) : (
+                <WifiOff size={15} aria-hidden="true" />
+              )}
+              <span>{allowLanAccess ? '局域网访问：已开启' : '局域网访问：已关闭'}</span>
             </button>
-          </div>
-        )}
+          )}
+          {isUnlocked && (
+            <>
+              <button type="button" className="cz-btn is-primary" onClick={openCreateModal}>
+                <Plus size={15} aria-hidden="true" />
+                新增密钥
+              </button>
+              <button
+                type="button"
+                className="cz-btn cz-btn-danger"
+                onClick={() => void handleManualLock()}
+              >
+                <Lock size={15} aria-hidden="true" />
+                立即锁定
+              </button>
+            </>
+          )}
+        </div>
       </div>
+
+      {isLanPlainHttp && !blockedInfo && (
+        <div className="cz-vault-lan-warning" role="note">
+          <ShieldAlert size={16} aria-hidden="true" />
+          <div>
+            <strong>当前正在通过局域网 HTTP 连接访问密钥库</strong>
+            <p>
+              主密码与查看的明文密钥未经 HTTPS 传输加密，请仅在家庭等可信私密 Wi-Fi 下解锁；如需收紧权限，可随时在电脑端「密钥库」或「设置」关闭局域网密钥库访问。
+            </p>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="cz-inline-toast is-ok" role="status">
@@ -1004,17 +1105,28 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
         </div>
       )}
 
-      {/* State 0: Non-loopback (LAN / Mobile) access strictly blocked */}
-      {loopbackBlockedMsg ? (
+      {/* State 0: LAN Vault disabled by desktop OR non-LAN external network blocked */}
+      {blockedInfo ? (
         <section className="cz-vault-gate-card is-blocked" role="alert">
           <div className="cz-vault-gate-icon is-danger" aria-hidden="true">
             <ShieldAlert size={28} />
           </div>
-          <h3>已阻断非本机访问</h3>
-          <p>{loopbackBlockedMsg}</p>
+          <h3>
+            {blockedInfo.code === 'VAULT_LAN_DISABLED'
+              ? '电脑端已关闭局域网密钥库访问'
+              : '已阻断未授权网络访问'}
+          </h3>
+          <p>{blockedInfo.message}</p>
           <p className="cz-muted-text">
-            为防止局域网窃听与未授权访问，密钥库仅允许在本机浏览器通过{' '}
-            <code>http://127.0.0.1</code> 或 <code>http://localhost</code> 打开。
+            {blockedInfo.code === 'VAULT_LAN_DISABLED' ? (
+              <>
+                如需在手机上查看和同步密钥库，请在电脑浏览器打开工作台（<code>http://127.0.0.1</code>），在「密钥库」顶部或「设置」页面开启「允许局域网访问密钥库」即可自动恢复。
+              </>
+            ) : (
+              <>
+                密钥库仅允许在电脑本机或同一私有局域网内访问，已拒绝来自公网或跨站来源的请求。
+              </>
+            )}
           </p>
         </section>
       ) : loading && !status ? (
@@ -1324,6 +1436,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           {activeSection === 'bills' && sessionToken ? (
             <VaultBillsPanel
               sessionToken={sessionToken}
+              vaultTick={vaultTick}
               onSessionExpiresUpdate={(iso) => setExpiresAtMs(Date.parse(iso))}
               onStatusSummarySync={(summary) => {
                 setBillsSummary(summary);

@@ -6,6 +6,7 @@ import {
   type FeishuSyncManager
 } from '../sync/index.js';
 import {
+  assertLocalOrLanRequest,
   assertLoopbackRequest,
   isLoopbackRemoteAddress,
   readJsonBody
@@ -144,8 +145,16 @@ export async function handleSyncApiRequest(
   }
 
   const isOAuthCallback = method === 'GET' && pathname === '/api/sync/feishu/oauth/callback';
+  const isOAuthStart = method === 'POST' && pathname === '/api/sync/feishu/oauth/start';
 
-  // Loopback-only boundary: LAN clients must never view or trigger cloud sync / OAuth tokens
+  // OAuth callback and OAuth start MUST remain strictly loopback-only because Feishu's
+  // configured redirect URI always points to http://127.0.0.1:<port>/api/sync/feishu/oauth/callback.
+  // All other Feishu sync routes (status, push, pull, sync, config, storage) are available on private LAN.
+  let requestAccess: { isLoopback: boolean; isLan: boolean } = {
+    isLoopback: true,
+    isLan: false
+  };
+
   if (isOAuthCallback) {
     // Top-level OAuth redirect from accounts.feishu.cn legitimately carries Sec-Fetch-Site: cross-site;
     // still enforce strict loopback IP + single-use cryptographic state token validation.
@@ -155,23 +164,37 @@ export async function handleSyncApiRequest(
         res,
         403,
         'LOOPBACK_ONLY',
-        '此接口仅允许本机回环访问（127.0.0.1 / ::1），已拒绝来自局域网或外部网络的请求。'
+        '飞书 OAuth 授权回调仅允许本机回环访问（127.0.0.1 / ::1），请在电脑浏览器完成首次授权。'
+      );
+      return true;
+    }
+  } else if (isOAuthStart) {
+    const loopback = assertLoopbackRequest(req, { resolveRemoteAddress });
+    if (!loopback.ok) {
+      sendSyncError(
+        res,
+        loopback.status,
+        loopback.code,
+        loopback.code === 'LOOPBACK_ONLY'
+          ? '飞书首次 OAuth 授权回调固定指向本机 127.0.0.1，请在电脑浏览器打开工作台完成首次授权；授权完成后手机端可直接查看状态并同步。'
+          : loopback.message
       );
       return true;
     }
   } else {
-    const loopback = assertLoopbackRequest(req, { resolveRemoteAddress });
-    if (!loopback.ok) {
-      sendSyncError(res, loopback.status, loopback.code, loopback.message);
+    const access = assertLocalOrLanRequest(req, { resolveRemoteAddress });
+    if (!access.ok) {
+      sendSyncError(res, access.status, access.code, access.message);
       return true;
     }
+    requestAccess = { isLoopback: access.isLoopback, isLan: access.isLan };
   }
 
   try {
     // GET /api/sync/feishu/status
     if (method === 'GET' && pathname === '/api/sync/feishu/status') {
       const snapshot = await syncManager.getStatus({ includeLocalEstimate: true });
-      sendSyncJson(res, 200, { ok: true, ...snapshot });
+      sendSyncJson(res, 200, { ok: true, ...snapshot, requestAccess });
       return true;
     }
 

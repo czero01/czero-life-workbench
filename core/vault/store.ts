@@ -20,6 +20,7 @@ import {
   DEFAULT_AUTO_LOCK_MINUTES,
   MAX_UNLOCK_FAILURES,
   UNLOCK_LOCKOUT_MS,
+  VAULT_ACCESS_POLICY_FILE_NAME,
   VAULT_BILLS_FILE_NAME,
   VAULT_DIR_MODE,
   VAULT_DIR_NAME,
@@ -31,6 +32,7 @@ import {
   VaultEntryCreateInputSchema,
   VaultEntryPatchInputSchema,
   VaultError,
+  VaultLanAccessPolicySchema,
   VaultMasterPasswordSchema,
   VaultPlaintextExportFormatSchema,
   type VaultBackupResult,
@@ -48,9 +50,11 @@ import {
   type VaultEntry,
   type VaultEntryRevealResult,
   type VaultEntrySummary,
+  type VaultLanAccessPolicy,
   type VaultPlaintextExportFormat,
   type VaultPlaintextExportResult,
   type VaultPlaintextPayload,
+  type VaultSessionScope,
   type VaultStatusSnapshot,
   type VaultUnlockResult
 } from './types.js';
@@ -65,6 +69,57 @@ export function resolveVaultFilePath(spaceDir: string): string {
 
 export function resolveVaultBillsFilePath(spaceDir: string): string {
   return resolveSafeChild(spaceDir, VAULT_DIR_NAME, VAULT_BILLS_FILE_NAME);
+}
+
+export function resolveVaultAccessPolicyPath(spaceDir: string): string {
+  return resolveSafeChild(spaceDir, VAULT_DIR_NAME, VAULT_ACCESS_POLICY_FILE_NAME);
+}
+
+async function readLanAccessPolicyFromDisk(spaceDir: string): Promise<VaultLanAccessPolicy> {
+  const filePath = resolveVaultAccessPolicyPath(spaceDir);
+  try {
+    const raw = await fs.readFile(filePath, 'utf-8');
+    const parsed = VaultLanAccessPolicySchema.safeParse(JSON.parse(raw));
+    if (parsed.success) {
+      return parsed.data;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      // Fall back to safe default if unreadable
+    }
+  }
+  return { allowLanAccess: true };
+}
+
+async function writeLanAccessPolicyAtomic(
+  spaceDir: string,
+  policy: VaultLanAccessPolicy
+): Promise<void> {
+  const dir = await ensureVaultDir(spaceDir);
+  const targetPath = resolveVaultAccessPolicyPath(spaceDir);
+  const tmpName = `.tmp-policy-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  const tmpPath = path.join(dir, tmpName);
+  const serialized = `${JSON.stringify(policy, null, 2)}\n`;
+  try {
+    await fs.writeFile(tmpPath, serialized, {
+      encoding: 'utf-8',
+      mode: VAULT_FILE_MODE
+    });
+    try {
+      await fs.chmod(tmpPath, VAULT_FILE_MODE);
+    } catch {
+      // Ignore on non-POSIX filesystems
+    }
+    await fs.rename(tmpPath, targetPath);
+    try {
+      await fs.chmod(targetPath, VAULT_FILE_MODE);
+    } catch {
+      // Ignore on non-POSIX filesystems
+    }
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
 }
 
 async function ensureVaultDir(spaceDir: string): Promise<string> {
@@ -547,7 +602,7 @@ export class VaultSessionManager {
   private readonly scryptParams?: Partial<ScryptCostParams>;
 
   private opTail: Promise<void> = Promise.resolve();
-  private sessionToken: string | null = null;
+  private sessions = new Map<string, VaultSessionScope>();
   private passwordBuf: Buffer | null = null;
   private vaultId: string | null = null;
   private createdAt: string | null = null;
@@ -608,10 +663,22 @@ export class VaultSessionManager {
     return new Date(nextExpiry).toISOString();
   }
 
+  private findMatchingSessionScope(
+    providedToken: string | null | undefined
+  ): VaultSessionScope | null {
+    if (!providedToken) return null;
+    for (const [candidate, scope] of this.sessions.entries()) {
+      if (timingSafeTokenEqual(providedToken, candidate)) {
+        return scope;
+      }
+    }
+    return null;
+  }
+
   private isSessionActive(): boolean {
     this.checkAndExpireSessionIfNeeded();
     return Boolean(
-      this.sessionToken &&
+      this.sessions.size > 0 &&
         this.passwordBuf &&
         this.payload &&
         this.vaultId &&
@@ -621,14 +688,14 @@ export class VaultSessionManager {
 
   private assertAuthorizedSession(providedToken: string | null | undefined): void {
     this.checkAndExpireSessionIfNeeded();
-    if (!this.isSessionActive() || !this.sessionToken) {
+    if (!this.isSessionActive()) {
       throw new VaultError(
         'VAULT_LOCKED',
         '密钥库当前处于锁定状态，请先输入主密码解锁。',
         401
       );
     }
-    if (!providedToken || !timingSafeTokenEqual(providedToken, this.sessionToken)) {
+    if (!this.findMatchingSessionScope(providedToken)) {
       throw new VaultError(
         'INVALID_SESSION',
         '密钥库会话令牌无效或已过期，请重新解锁。',
@@ -682,12 +749,35 @@ export class VaultSessionManager {
     payload: VaultPlaintextPayload;
     billsPayload?: VaultBillsPlaintextPayload;
     billsCreatedAt?: string | null;
+    scope?: VaultSessionScope;
+    preserveExistingSessions?: boolean;
   }): VaultUnlockResult {
+    const scope: VaultSessionScope = params.scope ?? 'loopback';
+
+    if (params.preserveExistingSessions && this.isSessionActive()) {
+      // Multi-device unlock: keep existing unlocked devices active and issue a fresh token for this device
+      zeroBuffer(params.passwordBuf);
+      const token = generateSessionToken();
+      this.sessions.set(token, scope);
+      this.lastLockedReason = undefined;
+      this.failedUnlockAttempts = 0;
+      this.lockoutUntilMs = 0;
+      const expiresAt = this.scheduleAutoLock(
+        this.payload?.autoLockMinutes ?? params.payload.autoLockMinutes
+      );
+      return {
+        sessionToken: token,
+        expiresAt,
+        autoLockMinutes: this.payload?.autoLockMinutes ?? params.payload.autoLockMinutes,
+        entryCount: this.payload?.entries.length ?? params.payload.entries.length
+      };
+    }
+
     // Zero any previous key material before replacing
     this.lockAndZero();
 
     const token = generateSessionToken();
-    this.sessionToken = token;
+    this.sessions.set(token, scope);
     this.passwordBuf = params.passwordBuf;
     this.vaultId = params.vaultId;
     this.createdAt = params.createdAt;
@@ -714,6 +804,33 @@ export class VaultSessionManager {
     };
   }
 
+  async getLanAccessPolicy(): Promise<VaultLanAccessPolicy> {
+    return readLanAccessPolicyFromDisk(this.spaceDir);
+  }
+
+  async setLanAccessPolicy(allowLanAccess: boolean): Promise<VaultLanAccessPolicy> {
+    return this.runSerialized(async () => {
+      const nextPolicy: VaultLanAccessPolicy = {
+        allowLanAccess: Boolean(allowLanAccess),
+        updatedAt: new Date(this.nowMs()).toISOString()
+      };
+      await writeLanAccessPolicyAtomic(this.spaceDir, nextPolicy);
+      if (!nextPolicy.allowLanAccess) {
+        let removedAny = false;
+        for (const [token, scope] of Array.from(this.sessions.entries())) {
+          if (scope === 'lan') {
+            this.sessions.delete(token);
+            removedAny = true;
+          }
+        }
+        if (removedAny && this.sessions.size === 0) {
+          this.lockAndZero('lan_disabled');
+        }
+      }
+      return nextPolicy;
+    });
+  }
+
   async isInitialized(): Promise<boolean> {
     try {
       const stat = await fs.stat(resolveVaultFilePath(this.spaceDir));
@@ -723,17 +840,19 @@ export class VaultSessionManager {
     }
   }
 
-  async getStatus(providedToken?: string | null): Promise<VaultStatusSnapshot> {
+  async getStatus(
+    providedToken?: string | null,
+    options?: { accessMode?: VaultSessionScope; allowLanAccess?: boolean }
+  ): Promise<VaultStatusSnapshot> {
     this.checkAndExpireSessionIfNeeded();
     const initialized = await this.isInitialized();
+    const allowLanAccess =
+      options?.allowLanAccess !== undefined
+        ? options.allowLanAccess
+        : (await this.getLanAccessPolicy()).allowLanAccess;
     const unlocked = this.isSessionActive();
     const tokenMatches =
-      unlocked &&
-      Boolean(
-        providedToken &&
-          this.sessionToken &&
-          timingSafeTokenEqual(providedToken, this.sessionToken)
-      );
+      unlocked && Boolean(this.findMatchingSessionScope(providedToken));
 
     const remainingSeconds =
       unlocked && this.expiresAtMs !== null
@@ -752,7 +871,9 @@ export class VaultSessionManager {
           ? new Date(this.expiresAtMs).toISOString()
           : null,
       remainingSeconds: tokenMatches ? remainingSeconds : 0,
-      loopbackOnly: true,
+      loopbackOnly: !allowLanAccess,
+      allowLanAccess,
+      ...(options?.accessMode ? { accessMode: options.accessMode } : {}),
       aiIsolated: true,
       ...(tokenMatches && this.payload
         ? {
@@ -767,10 +888,13 @@ export class VaultSessionManager {
     };
   }
 
-  async initialize(input: {
-    masterPassword: string;
-    autoLockMinutes?: number;
-  }): Promise<VaultUnlockResult> {
+  async initialize(
+    input: {
+      masterPassword: string;
+      autoLockMinutes?: number;
+    },
+    options?: { scope?: VaultSessionScope }
+  ): Promise<VaultUnlockResult> {
     return this.runSerialized(async () => {
       if (await this.isInitialized()) {
         throw new VaultError(
@@ -821,12 +945,16 @@ export class VaultSessionManager {
         passwordBuf,
         vaultId,
         createdAt: nowIso,
-        payload
+        payload,
+        scope: options?.scope ?? 'loopback'
       });
     });
   }
 
-  async unlock(masterPassword: string): Promise<VaultUnlockResult> {
+  async unlock(
+    masterPassword: string,
+    options?: { scope?: VaultSessionScope }
+  ): Promise<VaultUnlockResult> {
     return this.runSerialized(async () => {
       const now = this.nowMs();
       if (this.lockoutUntilMs > now) {
@@ -872,7 +1000,9 @@ export class VaultSessionManager {
           createdAt: envelope.createdAt,
           payload,
           billsPayload,
-          billsCreatedAt
+          billsCreatedAt,
+          scope: options?.scope ?? 'loopback',
+          preserveExistingSessions: true
         });
       } catch (err) {
         zeroBuffer(passwordBuf);
@@ -918,7 +1048,7 @@ export class VaultSessionManager {
     }
     this.billsCreatedAt = null;
 
-    this.sessionToken = null;
+    this.sessions.clear();
     this.vaultId = null;
     this.createdAt = null;
     this.expiresAtMs = null;
@@ -1209,7 +1339,8 @@ export class VaultSessionManager {
 
   async changeMasterPassword(
     token: string | null | undefined,
-    input: { currentPassword: string; newPassword: string }
+    input: { currentPassword: string; newPassword: string },
+    options?: { scope?: VaultSessionScope }
   ): Promise<VaultUnlockResult> {
     return this.runSerialized(async () => {
       this.assertAuthorizedSession(token);
@@ -1298,7 +1429,8 @@ export class VaultSessionManager {
         createdAt,
         payload: payloadCopy,
         billsPayload: billsCopy,
-        billsCreatedAt: shouldPersistBills ? billsCreatedAt : null
+        billsCreatedAt: shouldPersistBills ? billsCreatedAt : null,
+        scope: options?.scope ?? this.findMatchingSessionScope(token) ?? 'loopback'
       });
     });
   }
@@ -1422,11 +1554,14 @@ export class VaultSessionManager {
     });
   }
 
-  async restoreEncryptedBackup(input: {
-    envelope: unknown;
-    masterPassword: string;
-    overwriteExisting?: boolean;
-  }): Promise<VaultUnlockResult> {
+  async restoreEncryptedBackup(
+    input: {
+      envelope: unknown;
+      masterPassword: string;
+      overwriteExisting?: boolean;
+    },
+    options?: { scope?: VaultSessionScope }
+  ): Promise<VaultUnlockResult> {
     return this.runSerialized(async () => {
       if (typeof input.masterPassword !== 'string' || !input.masterPassword) {
         throw new VaultError('VALIDATION_ERROR', '请输入备份文件对应的主密码以校验解密。', 400);
@@ -1487,7 +1622,8 @@ export class VaultSessionManager {
         createdAt: verified.envelope.createdAt,
         payload: verified.payload,
         billsPayload,
-        billsCreatedAt
+        billsCreatedAt,
+        scope: options?.scope ?? 'loopback'
       });
     });
   }
@@ -1837,10 +1973,10 @@ export class VaultSessionManager {
     userQuery?: string
   ): string | null {
     this.checkAndExpireSessionIfNeeded();
-    if (!this.isSessionActive() || !this.sessionToken || !providedToken) {
+    if (!this.isSessionActive() || !providedToken) {
       return null;
     }
-    if (!timingSafeTokenEqual(providedToken, this.sessionToken)) {
+    if (!this.findMatchingSessionScope(providedToken)) {
       return null;
     }
     const bills = this.billsPayload;
@@ -1937,7 +2073,7 @@ export class VaultSessionManager {
     fn: (passwordBuf: Buffer) => Promise<T>
   ): Promise<T | null> {
     this.checkAndExpireSessionIfNeeded();
-    if (!this.passwordBuf || !this.sessionToken) {
+    if (!this.passwordBuf || this.sessions.size === 0) {
       return null;
     }
     const copy = Buffer.from(this.passwordBuf);
@@ -1956,7 +2092,7 @@ export class VaultSessionManager {
   async reloadFromDiskIfUnlocked(): Promise<{ reloaded: boolean; lockedDueToMismatch: boolean }> {
     return this.runSerialized(async () => {
       this.checkAndExpireSessionIfNeeded();
-      if (!this.passwordBuf || !this.sessionToken) {
+      if (!this.passwordBuf || this.sessions.size === 0) {
         return { reloaded: false, lockedDueToMismatch: false };
       }
       try {

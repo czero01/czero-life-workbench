@@ -106,6 +106,7 @@ function isMutatingMcpTool(toolName?: string): boolean {
 
 export interface JarvisChatDrawerProps {
   open: boolean;
+  chatTick?: number;
   nickname?: string;
   packs: ResolvedPack[];
   kbDocCount?: number;
@@ -202,6 +203,7 @@ interface StreamingTurnState {
 
 export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   open,
+  chatTick = 0,
   nickname,
   packs,
   kbDocCount,
@@ -374,6 +376,43 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
       stale = true;
     };
   }, [open, loadBootstrap]);
+
+  // Cross-device real-time chat sync via SSE `chat-updated` / foreground resume
+  useEffect(() => {
+    if (!open || chatTick === 0 || streaming) return;
+    let cancelled = false;
+    const revision = sessionRevision.current;
+    void fetchChatSessions()
+      .then((fresh) => {
+        if (cancelled || revision !== sessionRevision.current) return;
+        setSessions(fresh);
+        if (activeSessionId) {
+          const matched = fresh.find((s) => s.id === activeSessionId);
+          if (matched) {
+            setMessages((prev) => {
+              const prevLast = prev[prev.length - 1];
+              const nextLast = matched.messages[matched.messages.length - 1];
+              if (
+                prev.length === matched.messages.length &&
+                prevLast?.id === nextLast?.id &&
+                prevLast?.content === nextLast?.content
+              ) {
+                return prev;
+              }
+              return matched.messages;
+            });
+          } else {
+            loadedSessionIdRef.current = null;
+            setActiveSessionId(null);
+            setMessages([]);
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, chatTick, streaming, activeSessionId]);
 
   useEffect(() => {
     if (preferredAdapterId) {

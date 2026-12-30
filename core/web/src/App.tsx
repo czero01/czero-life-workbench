@@ -894,6 +894,7 @@ export const App: React.FC = () => {
           {activeCabin === 'vault' && (
             <VaultCabin
               sessionToken={vaultSessionToken}
+              vaultTick={v2Events.vault ?? 0}
               onSessionTokenChange={setVaultSessionToken}
               initialSection={vaultInitialSection}
               onConsumeInitialSection={() => setVaultInitialSection(null)}
@@ -906,6 +907,8 @@ export const App: React.FC = () => {
             <AutopilotMcpHub
               sseTick={effectiveSchedulerTick}
               syncTick={v2Events.sync ?? 0}
+              vaultTick={v2Events.vault ?? 0}
+              agentTick={v2Events.agents ?? 0}
               vaultUnlocked={Boolean(vaultSessionToken)}
               onFeishuSyncStatusChange={handleFeishuSyncSnapshot}
               onOpenChatWithAdapter={(adapterId) => {
@@ -1012,6 +1015,7 @@ export const App: React.FC = () => {
         {/* Full-screen Jarvis workspace */}
         <JarvisChatDrawer
           open={chatOpen}
+          chatTick={v2Events.chat ?? 0}
           nickname={snapshot.profile.nickname}
           readerOpen={!!activeKbDocId}
           kbDocCount={kbDocCount}

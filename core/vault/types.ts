@@ -8,8 +8,17 @@ export const VAULT_VERSION = 1 as const;
 export const VAULT_BILLS_FILE_NAME = 'bills.enc.json' as const;
 export const VAULT_BILLS_FORMAT = 'czero-bills-vault-v1' as const;
 export const VAULT_BILLS_VERSION = 1 as const;
+export const VAULT_ACCESS_POLICY_FILE_NAME = 'access-policy.json' as const;
 export const VAULT_DIR_MODE = 0o700;
 export const VAULT_FILE_MODE = 0o600;
+
+export const VaultLanAccessPolicySchema = z.object({
+  allowLanAccess: z.boolean().default(true),
+  updatedAt: z.string().optional()
+});
+
+export type VaultLanAccessPolicy = z.infer<typeof VaultLanAccessPolicySchema>;
+export type VaultSessionScope = 'loopback' | 'lan';
 
 export const DEFAULT_AUTO_LOCK_MINUTES = 10;
 export const MIN_AUTO_LOCK_MINUTES = 1;
@@ -286,7 +295,9 @@ export interface VaultStatusSnapshot {
   autoLockMinutes: number;
   expiresAt: string | null;
   remainingSeconds: number;
-  loopbackOnly: true;
+  loopbackOnly: boolean;
+  allowLanAccess: boolean;
+  accessMode?: VaultSessionScope;
   aiIsolated: true;
   entryCount?: number;
   billsCount?: number;
