@@ -118,50 +118,16 @@ export function buildPackCreationPrompt(draft?: string): string {
   ].join('\n');
 }
 
-export interface BuildLocalKbAgentPromptOptions {
-  nickname?: string;
-  kbDocCount?: number;
-  connectorsConfiguredCount?: number;
-  enabledPackNames?: readonly string[];
-}
-
-/**
- * Browser-safe builder for copying a concise prompt that lets the user drive
- * their local C-Zero LifeOS knowledge base directly from a local AI Agent.
- */
-export function buildLocalKbAgentPrompt(
-  options: BuildLocalKbAgentPromptOptions = {}
-): string {
-  const nickname = options.nickname?.trim();
-  const statsParts: string[] = [];
-  if (typeof options.connectorsConfiguredCount === 'number') {
-    statsParts.push(`已接入 ${options.connectorsConfiguredCount} 个数据源`);
-  }
-  if (typeof options.kbDocCount === 'number') {
-    statsParts.push(`已索引 ${options.kbDocCount} 篇本地文档`);
-  }
-  const packsLine =
-    options.enabledPackNames && options.enabledPackNames.length > 0
-      ? `已开启板块：${options.enabledPackNames.slice(0, 10).join('、')}`
-      : null;
-
+/** A setup request for a local agent that cannot call the workbench tools yet. */
+export function buildMcpInstallPrompt(serverConfig: string, repoRoot: string): string {
   return [
-    `请通过已挂载的 **\`czero-workbench\` MCP Server** 接入并驱动我的 C-Zero LifeOS 本地知识库${nickname ? `（用户：${nickname}）` : ''}。`,
-    statsParts.length > 0 || packsLine
-      ? `> ${[statsParts.join(' · '), packsLine].filter(Boolean).join(' ｜ ')}`
-      : null,
-    '### 你可以直接帮我做这些事',
-    '1. 先调用 `workbench_get_context({ includeCards: false })` 了解工作台概况、知识库统计与数据源状态。',
-    '2. **按需检索知识库**：用 `kb_search` 查询我的本地笔记、文档、邮件与对话记录；核对原文时再调用 `kb_get_doc({ docId, chunkRange })` 局部读取，并在结论句末标注 `[doc:<docId>]`。',
-    '3. **管理数据源与待办**：可用 `connector_status` / `connector_sync` 检查或同步已配置的数据源；如需落盘，通过 `workbench_upsert_data` 更新卡片或追加待办（所有改动会实时热更新到工作台）。',
-    '### 安全边界',
-    '- 严禁读取、列出或探测 `my-space/.vault/`（本地加密密钥库）与 `my-space/.secrets/`。',
-    '- 未经我明确指令，不要扫描无关本地文件或整库倾倒原文。',
-    '',
-    '现在请先用一句话确认已连接知识库，并等我提出具体查询或整理需求。'
-  ]
-    .filter((line): line is string => line !== null)
-    .join('\n');
+    '请帮我在你当前使用的客户端里安装并连接 C-Zero LifeOS 的本地 MCP 服务 czero-workbench。',
+    '下面是这台电脑的标准 MCP 配置。请按当前客户端的格式合并，保留其他设置。Codex 请使用 TOML 的 mcp_servers.czero_workbench。已配置且路径一致时请勿重复添加。',
+    serverConfig,
+    `请先检查 Node.js（22.5 或更高版本）和入口文件。如果入口文件不存在，请在工作台目录 ${JSON.stringify(repoRoot)} 运行 npm run build:server。`,
+    '仅处理这项连接，不要读取密钥或改动工作台数据。若无法直接安装，请告诉我具体要点哪里、粘贴什么。',
+    '安装后请调用 workbench_get_context({ includeCards: false })，只列出已启用的看板名称来验证连接。如果需要重启或新建对话，请告诉我下一步，验证成功前不要声称已连接。'
+  ].join('\n\n');
 }
 
 export function buildExternalAgentHandoffPrompt(

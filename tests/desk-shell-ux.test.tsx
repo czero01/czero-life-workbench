@@ -22,6 +22,8 @@ import { App } from '../core/web/src/App.js';
 import { DeepCabinDrawer } from '../core/web/src/components/DeepCabinDrawer.js';
 import { HobbyOnboardingModal } from '../core/web/src/components/HobbyOnboardingModal.js';
 import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.js';
+import { ExternalAgentConnection } from '../core/web/src/components/ExternalAgentConnection.js';
+import { buildMcpConfigs } from '../scripts/generate-mcp-config.js';
 import { TopBar } from '../core/web/src/components/TopBar.js';
 import {
   NICHE_HOBBY_OPTIONS,
@@ -319,6 +321,59 @@ afterEach(() => {
   restoreNet = null;
 });
 
+describe('External Agent connection guide', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function setup() {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const config = buildMcpConfigs({ client: 'cursor', repoRoot: '/tmp/C Zero', spaceDir: '/tmp/custom-space' });
+    const fetchConfig = vi.fn(async () => Response.json(config));
+    vi.stubGlobal('fetch', fetchConfig);
+    vi.stubGlobal('navigator', { platform: 'MacIntel', clipboard: { writeText } });
+    const { container } = render(<ExternalAgentConnection />);
+    const dialog = container.querySelector('dialog')!;
+    // jsdom models the open attribute but does not implement the modal methods.
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    const open = () => fireEvent.click(screen.getByRole('button', { name: '使用外部 Agent 连接' }));
+    return { open, writeText, config, fetchConfig, dialog };
+  }
+
+  it('copies the local installation request and shows paste, verification and recopy steps', async () => {
+    const { open, writeText, config, fetchConfig, dialog } = setup();
+    open();
+    await screen.findByText('MCP 安装指令已复制');
+    expect(screen.getByRole('dialog', { name: '使用外部 Agent 连接' })).toBe(dialog);
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    expect(screen.getByText('⌘ V')).toBeTruthy();
+    const request = writeText.mock.calls[0][0];
+    expect(request).toContain('安装并连接');
+    expect(request).toContain(config.clients[0].copyContent);
+    expect(request).toContain('workbench_get_context({ includeCards: false })');
+    fireEvent.click(screen.getByRole('button', { name: '重新复制指令' }));
+    await screen.findByText('已重新复制 MCP 安装指令');
+    expect(writeText).toHaveBeenNthCalledWith(2, request);
+    expect(fetchConfig).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '知道了' }));
+    expect(dialog.open).toBe(false);
+  });
+
+  it('retries a missing local config and provides selectable text if automatic copying fails', async () => {
+    const { open, writeText, fetchConfig } = setup();
+    fetchConfig.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    open();
+    await screen.findByText(/无法获取安装配置/);
+    expect(writeText).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    const text = await screen.findByRole('textbox', { name: 'MCP 安装指令' }) as HTMLTextAreaElement;
+    expect(text.value).toBe(writeText.mock.calls[0][0]);
+    fireEvent.click(text);
+    expect(text.selectionEnd - text.selectionStart).toBe(text.value.length);
+    expect(screen.queryByText('MCP 安装指令已复制')).toBeNull();
+  });
+});
+
 describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
   it('renders single-sentence hero greeting cleanly without duplicate question, shows Quick-Start Strip, and wires direct card upsert without opening drawer', async () => {
     const snap = await buildCleanStartSnapshot({ greeting: '你好，今天想推进什么？' });
@@ -338,11 +393,7 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     // Quick-Start Strip is removed from the desk home
     expect(screen.queryByRole('region', { name: '新手快速上手清单' })).toBeNull();
 
-    // Hero shows the Copy Agent Prompt button beside "问问贾维斯"
-    const copyPromptBtn = screen.getByRole('button', {
-      name: '复制在本地 Agent 中驱动本地知识库的提示词'
-    });
-    expect(copyPromptBtn).toBeTruthy();
+    expect(screen.getByRole('button', { name: '使用外部 Agent 连接' })).toBeTruthy();
 
     // Inline quick-add inside 今日三件要事 card saves via POST /api/cards/upsert AND does NOT open DeepCabinDrawer
     const todoInput = screen.getByLabelText('添加待办') as HTMLInputElement;

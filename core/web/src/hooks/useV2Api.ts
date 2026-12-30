@@ -639,12 +639,16 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     textarea.setAttribute('readonly', 'true');
     textarea.style.position = 'fixed';
     textarea.style.left = '-9999px';
-    document.body.appendChild(textarea);
-    textarea.select();
+    // A modal dialog makes the rest of the document inert, including offscreen inputs.
+    const focused = document.activeElement;
+    const dialog = focused?.closest('dialog[open]');
+    (dialog ?? document.body).appendChild(textarea);
     try {
-      return document.execCommand('copy');
+      textarea.select();
+      return document.activeElement === textarea && document.execCommand('copy');
     } finally {
       textarea.remove();
+      if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
     }
   } catch {
     return false;

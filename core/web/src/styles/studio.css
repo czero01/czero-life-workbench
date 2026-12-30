@@ -86,9 +86,30 @@ button svg { flex-shrink: 0; }
   box-shadow:0 6px 14px -8px #211b1526;
 }
 .hero-copy-prompt-btn:active { transform: scale(.98); }
-.hero-copy-prompt-btn.is-copied {
-  background:#edf8f0; border-color:#9ed4ae; color:#1e6e39;
+.agent-connect {
+  width:min(488px, 92vw); max-height:90dvh; padding:0; border:1px solid var(--cz-border-subtle);
+  border-radius:var(--cz-card-radius); background:var(--cz-bg-surface); color:var(--cz-text-primary);
+  box-shadow:0 24px 64px #18171426; overscroll-behavior:contain;
 }
+.agent-connect::backdrop { background:#1a191633; backdrop-filter:blur(5px); }
+.agent-connect-body { display:grid; gap:18px; padding:24px; }
+.agent-connect-heading, .agent-connect .cz-shell-notice { display:flex; align-items:center; gap:8px; }
+.agent-connect-heading { justify-content:space-between; }
+.agent-connect-heading h2 { font-size:21px; margin:0; letter-spacing:-.025em; }
+.agent-connect-heading button { padding:6px; min-height:32px; }
+.agent-connect ol { margin:0; padding:0; display:grid; gap:16px; counter-reset:step; list-style:none; }
+.agent-connect li { position:relative; padding-left:38px; font-size:15px; }
+.agent-connect li::before {
+  counter-increment:step; content:counter(step); position:absolute; left:0; top:0;
+  display:grid; place-items:center; width:26px; height:26px; border-radius:50%; font-size:13px; font-weight:650;
+  color:var(--cz-accent-primary); background:color-mix(in srgb, var(--cz-accent-primary) 10%, transparent);
+}
+.agent-connect li p { margin:3px 0 0; color:var(--cz-text-secondary); font-size:14px; line-height:1.65; }
+.agent-connect kbd { padding:1px 5px; font:600 13px var(--cz-font-body); white-space:nowrap; }
+.agent-connect kbd, .agent-connect textarea {
+  border-radius:6px; border:1px solid var(--cz-border-subtle); background:var(--cz-bg-surface-muted); color:inherit;
+}
+.agent-connect textarea { width:100%; padding:10px; resize:vertical; font:13px/1.5 var(--cz-font-body); }
 .ask-button > svg { color:#ff8653; transition: transform var(--spring); }
 .ask-button:hover { transform:translateY(-2px); background:#101010; box-shadow:0 8px 16px -6px #211b1540; }
 .ask-button:hover > svg { transform:rotate(-15deg) scale(1.15); }

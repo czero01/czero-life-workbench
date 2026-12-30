@@ -779,7 +779,6 @@ export const App: React.FC = () => {
           onOpenPackManager={() => setPackManager({})}
           onOpenProfileAppearance={() => setProfileModalOpen(true)}
           onOpenCleanStart={() => setResetModalOpen(true)}
-          onNotify={showShellToast}
         />
 
         <div className="cz-desk-canvas">
