@@ -3,6 +3,7 @@ import {
   AgentThinkingDepthPicker,
   THINKING_DEPTH_OPTIONS
 } from './AgentModelPicker.js';
+import { useTheme } from '../../../theme-runtime/index.js';
 import { PackMark } from './PackMark.js';
 import { FeishuSyncPanel } from './FeishuSyncPanel.js';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
@@ -151,7 +152,11 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   const [selectedColorMode, setSelectedColorMode] = useState<'light' | 'dark' | 'system'>(
     colorMode ?? 'light'
   );
-  const [themeFeedback, setThemeFeedback] = useState<string | null>(null);
+  const { resolvedColorMode } = useTheme();
+  const [themeFeedback, setThemeFeedback] = useState<{
+    type: 'ok' | 'error';
+    text: string;
+  } | null>(null);
 
   // Autopilot form state
   const [apEnabled, setApEnabled] = useState(false);
@@ -365,8 +370,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     activeTheme?: string;
     colorMode?: 'light' | 'dark' | 'system';
   }) => {
-    if (patch.activeTheme !== undefined) setSelectedThemeId(patch.activeTheme);
-    if (patch.colorMode !== undefined) setSelectedColorMode(patch.colorMode);
     setThemeFeedback(null);
     try {
       if (onChangeTheme) {
@@ -375,9 +378,11 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
         await saveLayoutPatchFallback(patch);
         onWorkbenchMutated?.();
       }
-      setThemeFeedback('✓ 外观设置已生效');
+      if (patch.activeTheme !== undefined) setSelectedThemeId(patch.activeTheme);
+      if (patch.colorMode !== undefined) setSelectedColorMode(patch.colorMode);
+      setThemeFeedback({ type: 'ok', text: '✓ 外观设置已保存' });
     } catch (err) {
-      setThemeFeedback(err instanceof Error ? err.message : String(err));
+      setThemeFeedback({ type: 'error', text: err instanceof Error ? err.message : String(err) });
     }
   };
 
@@ -704,10 +709,14 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                       {(() => {
                         const selectedThemeObj =
                           themes?.find((t) => t.id === selectedThemeId) ?? themes?.[0];
-                        const lacksDark =
-                          selectedColorMode !== 'light' &&
-                          Boolean(selectedThemeObj && !selectedThemeObj.supportsDark);
-                        if (!lacksDark || !selectedThemeObj) return null;
+                        if (selectedColorMode === 'light' || !selectedThemeObj) return null;
+                        if (selectedThemeObj.supportsDark) {
+                          return selectedColorMode === 'system' && (
+                            <p className="cz-muted-text cz-settings-theme-note" role="note">
+                              系统当前使用{resolvedColorMode === 'dark' ? '深色' : '浅色'}模式。
+                            </p>
+                          );
+                        }
                         return (
                           <p className="cz-muted-text cz-settings-theme-note" role="note">
                             当前主题「{selectedThemeObj.name}」暂仅提供浅色配色，将支持深色模式的扩展主题放入{' '}
@@ -718,8 +727,8 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                     </div>
 
                     {themeFeedback && (
-                      <span className="cz-settings-inline-feedback is-ok" role="status">
-                        {themeFeedback}
+                      <span className={`cz-settings-inline-feedback is-${themeFeedback.type}`} role="status">
+                        {themeFeedback.text}
                       </span>
                     )}
                   </div>

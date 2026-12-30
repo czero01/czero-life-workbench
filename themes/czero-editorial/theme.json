@@ -2,7 +2,7 @@
   "schemaVersion": "1.0.0",
   "id": "czero-editorial",
   "name": "C-Zero LifeOS",
-  "description": "暖白桌面、橙色细节与会回应操作的立体小伙伴。",
+  "description": "暖白与深灰两种配色，保留橙色细节和立体小伙伴。",
   "author": "C-Zero",
   "stylesheet": "theme.css",
   "dimensions": {
@@ -30,25 +30,25 @@
         }
       },
       "dark": {
-        "bgCanvas": "#f7f7f5",
-        "bgSurface": "#ffffff",
-        "bgSurfaceMuted": "#f3f3f1",
-        "textPrimary": "#1c1c1b",
-        "textSecondary": "#535451",
-        "textMuted": "#757672",
-        "borderSubtle": "#e5e5e1",
-        "borderStrong": "#222320",
-        "accentPrimary": "#e64d1b",
-        "accentContrast": "#ffffff",
+        "bgCanvas": "#161719",
+        "bgSurface": "#202225",
+        "bgSurfaceMuted": "#292c30",
+        "textPrimary": "#f5f4f1",
+        "textSecondary": "#cdcfce",
+        "textMuted": "#a8abae",
+        "borderSubtle": "#3a3d41",
+        "borderStrong": "#e6e6e3",
+        "accentPrimary": "#ff8759",
+        "accentContrast": "#24170f",
         "backdropPattern": "none",
         "packAccents": {
-          "coral": "#f46532",
-          "sage": "#359463",
-          "amber": "#d58b1a",
-          "indigo": "#8764e9",
-          "plum": "#bc5586",
-          "teal": "#21978f",
-          "slate": "#437fe8"
+          "coral": "#ff9068",
+          "sage": "#76d7a0",
+          "amber": "#f5bc64",
+          "indigo": "#b6a0ff",
+          "plum": "#f394c2",
+          "teal": "#62d4c9",
+          "slate": "#8eb7ff"
         }
       }
     },
@@ -64,7 +64,7 @@
       "borderWidth": "1px",
       "borderStyle": "solid",
       "shadowLight": "0 3px 6px -3px #2927220a, 0 1px 2px #29272206",
-      "shadowDark": "0 3px 6px -3px #2927220a, 0 1px 2px #29272206"
+      "shadowDark": "0 3px 8px -3px #0004, 0 1px 2px #0002"
     },
     "controls": {
       "checkboxStyle": "editorial-square",

@@ -509,17 +509,35 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
       await atomicWriteJson(file, legacy);
       const result = await (await fetch(baseUrl + '/api/workbench')).json();
       expect(result.layout.activeTheme).toBe('czero-editorial');
-      expect(result.layout.colorMode).toBe('light');
+      expect(result.layout.colorMode).toBe('dark');
       expect(result.layout.bentoCards).toEqual(original.bentoCards);
       expect(result.warnings.filter((w: string) => w.includes('activeTheme'))).toEqual([]);
       expect(JSON.parse(await fs.readFile(file, 'utf-8'))).toEqual(legacy);
+    }
+    // An unavailable plugin must not block an appearance change or lose its placements.
+    const enabledPacks = [...original.enabledPacks, 'offline-pack'];
+    const bentoCards = [...original.bentoCards, {
+      packId: 'offline-pack', cardId: 'notes', order: 99, size: '1x1', hidden: false
+    }];
+    await atomicWriteJson(file, { ...original, enabledPacks, bentoCards });
+    for (const colorMode of ['system', 'light', 'dark']) {
+      const response = await fetch(baseUrl + '/api/layout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activeTheme: 'czero-editorial', colorMode })
+      });
+      expect(response.ok).toBe(true);
+      const saved = JSON.parse(await fs.readFile(file, 'utf-8'));
+      expect(saved).toMatchObject({ colorMode, enabledPacks, bentoCards });
+      const snapshot = await (await fetch(baseUrl + '/api/workbench')).json();
+      expect(snapshot.layout.colorMode).toBe(colorMode);
     }
     const root = document.documentElement;
     await mountLiveApp(baseUrl);
     await waitFor(() => expect(root.getAttribute('data-theme')).toBe('czero-editorial'));
     expect(screen.queryByLabelText('切换视觉主题')).toBeNull();
-    expect(root.getAttribute('data-color-mode')).toBe('light');
-    expect(root.style.getPropertyValue('--cz-bg-canvas')).toBe('#f7f7f5');
+    expect(root.getAttribute('data-color-mode')).toBe('dark');
+    expect(root.style.getPropertyValue('--cz-bg-canvas')).toBe('#161719');
     expect(document.head.querySelector('link[data-cz-theme-css]')?.getAttribute('href'))
       .toBe('/api/themes/czero-editorial/stylesheet');
   });

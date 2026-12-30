@@ -1073,6 +1073,20 @@ export async function applyLayoutUpdate(
       }
     }
 
+    // Changing appearance must not validate or re-seed unrelated, possibly offline plugins.
+    const appearanceOnly = (update.activeTheme !== undefined || update.colorMode !== undefined) &&
+      Object.keys(update).every((key) => key === 'activeTheme' || key === 'colorMode');
+    if (appearanceOnly && fsSync.existsSync(layoutPath) && fsSync.existsSync(profilePath)) {
+      const layout = LayoutSchema.parse({
+        ...existingLayout,
+        activeTheme: nextActiveTheme,
+        colorMode: update.colorMode ?? existingLayout.colorMode,
+        updatedAt: new Date().toISOString()
+      });
+      await atomicWriteJson(resolveSafeChild(spaceDir, 'layout.json'), layout);
+      return { layout, profile: existingProfile, seededFiles: [] };
+    }
+
     // Compute next enabledPacks with deduplication
     let nextEnabledPacks = update.enabledPacks
       ? deduplicateStrings(update.enabledPacks)

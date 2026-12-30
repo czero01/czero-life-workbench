@@ -1177,7 +1177,11 @@ describe('v2.0 core-jarvis official plugin and LifeOS theme validation', () => {
     const css = await fs.readFile(path.join(themeDir, manifest.stylesheet), 'utf-8');
     expect(css).toContain('data-theme="czero-editorial"');
     expect(css).toContain('color-scheme: light');
-    expect(manifest.dimensions.palette.dark).toEqual(manifest.dimensions.palette.light);
+    expect(css).toContain('color-scheme: dark');
+    const { light, dark } = manifest.dimensions.palette;
+    expect(dark.bgCanvas).not.toBe(light.bgCanvas);
+    expect(dark.bgSurface).not.toBe(light.bgSurface);
+    expect(dark.textPrimary).not.toBe(light.textPrimary);
     expect(css).toContain('prefers-reduced-motion: reduce');
     expect(SecurityError).toBeDefined();
   });

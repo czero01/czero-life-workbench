@@ -6,3 +6,120 @@
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme="czero-editorial"] { scroll-behavior:auto; }
 }
+
+:root[data-theme="czero-editorial"][data-color-mode="dark"] {
+  color-scheme: dark;
+  --cz-shadow-hover: 0 12px 30px -13px #0009, 0 3px 6px #0003;
+  --cz-editorial-highlight: color-mix(in srgb, var(--cz-text-primary) 12%, var(--cz-bg-surface));
+
+  & ::selection { background: #874428; color: #fff; }
+
+  /* Settings, menus and shared controls */
+  & :is(.menu-sheet, .cz-panel-header, .cz-card-grid-toolbar, .check-flight) {
+    background: var(--cz-bg-surface);
+    border-color: var(--cz-border-subtle);
+  }
+  & :is(.cz-filter-pill, .tool-icon, .profile-trigger) { color: var(--cz-text-secondary); }
+  & :is(.cz-filter-pill:hover, .cz-filter-pill.is-active, .menu-sheet button:hover,
+        .tool-icon:hover, .cz-connector-card .cz-btn:not(.is-primary):hover) {
+    background: var(--cz-editorial-highlight);
+    color: var(--cz-text-primary);
+  }
+  & .cz-color-mode-row .cz-filter-pill.is-active {
+    background: var(--cz-accent-primary);
+    color: var(--cz-accent-contrast);
+  }
+  & .cz-btn.is-primary {
+    color: var(--cz-bg-canvas);
+    background: var(--cz-text-primary);
+    border-color: transparent;
+  }
+  & .cz-btn.is-primary:hover { background: var(--cz-text-secondary); }
+  & :is(.cz-settings-inline-feedback, .cz-status-pill, .cz-sync-pill, .cz-path-hint).is-ok,
+  & .cz-health-stat.is-ok .cz-health-num { color: var(--cz-pack-sage); }
+  & :is(.cz-status-pill, .cz-sync-pill, .cz-topbar-sync-badge):is(.is-warn, .is-idle) {
+    color: var(--cz-pack-amber);
+  }
+  & :is(.cz-settings-inline-feedback, .cz-status-pill, .cz-sync-pill, .cz-topbar-sync-badge).is-error,
+  & :is(.cz-health-stat.is-error .cz-health-num, .cz-wiz-field-error, .cz-connector-error-note) {
+    color: #ff9992;
+  }
+  & .cz-feishu-sync-panel { --fs-blue: #93baff; }
+  & .fs-hero::before { opacity: .65; }
+
+  /* Desktop navigation */
+  & .work-rail {
+    background:
+      radial-gradient(ellipse 95% 240px at 112% 29%, #a758323f, transparent 85%),
+      linear-gradient(165deg, #292b30, #23272e 54%, #202c38);
+    color: var(--cz-text-primary);
+    border-color: #ffffff17;
+    box-shadow: 0 16px 38px -15px #0006;
+  }
+  & .brand img { filter: invert(1) hue-rotate(180deg); }
+  & :is(.brand span, .rail-label, .rail-count, .rail-user small, .rail-copy small,
+        .rail-group small, .rail-tabs small, .rail-pack small) { color: var(--cz-text-muted); }
+  & :is(.rail-ring, .rail-pack, .rail-toggle, .rail-label button, .rail-tide) { color: var(--cz-text-secondary); }
+  & :is(.rail-count b, .rail-tabs button[aria-selected=true]) { color: var(--cz-text-primary); }
+  & .rail-filter-btn.is-active { color: var(--cz-text-primary); }
+  & .rail-tabs::before, & .rail-filter-btn.is-active {
+    background: #ffffff1a;
+    box-shadow: inset 0 1px #ffffff12, 0 3px 8px #0002;
+  }
+  & .work-rail :is(.rail-list, .rail-group, .rail-pack, .rail-label button, .rail-toggle,
+                   .tool-icon, .rail-tabs button[aria-selected=false], .profile-trigger):hover {
+    background: #ffffff10;
+    color: var(--cz-text-primary);
+  }
+  & .rail-progress::after, & .rail-packs::before { background: #ffffff1a; }
+  & .rail-water { background: linear-gradient(#344b60, #294157); }
+  & .rail-water svg { fill: #344b60; stroke: #7191ad; }
+  & :is(.ask-button, .cz-shell-toast) { background: #35373c; box-shadow: inset 0 0 0 1px #ffffff1a; }
+  & .ask-button:hover { background: #42454a; }
+
+  /* Desk and cards */
+  & :is(.hero-date, .hero-copy p, .board-action, .activity, .activity-day, .activity-caption,
+        .bento-card .cz-md-content) { color: var(--cz-text-secondary); }
+  & :is(.hero-copy h1, .activity-stats > div, .activity-stats strong, .activity-stats b) {
+    color: var(--cz-text-primary);
+  }
+  & :is(.cz-desk-subbar, .cz-health-stat, .bento-card.is-editable) { border-color: var(--cz-border-subtle); }
+  & :is(.hero-copy-prompt-btn, .board-action.add-pack, .board-title span, .cz-bento-explore-tile,
+        .cz-briefing-hero-box, .cz-splitflap-face, .bento-card .cz-md-mood) {
+    background: var(--cz-bg-surface-muted);
+    color: var(--cz-text-secondary);
+    border-color: var(--cz-border-subtle);
+  }
+  & :is(.hero-copy-prompt-btn:hover, .board-action:hover, .board-action[aria-expanded=true],
+        .board-action[aria-pressed=true], .cz-grid-size-btn.is-active) {
+    background: var(--cz-editorial-highlight);
+    color: var(--cz-text-primary);
+  }
+  & .activity-day i { background: var(--cz-border-subtle); }
+  & .bento-card .cz-md-tag { background: #39304d; color: var(--cz-pack-indigo); }
+  & .bento-card .cz-priority-tag.is-high { background: #482e25; color: var(--cz-pack-coral); }
+
+  /* The compact layout defines its own light palette on the desk. */
+  @media (max-width: 720px) {
+    & .cz-desk-layout {
+      --paper: var(--cz-bg-canvas);
+      --cz-bg-canvas: inherit;
+      --cz-bg-surface-muted: inherit;
+      --cz-border-subtle: inherit;
+      --cz-text-primary: inherit;
+      --cz-text-muted: inherit;
+      --cz-shadow-card: inherit;
+    }
+    & .desk-hero::before { background: linear-gradient(to top, #513124, #252328 350px); }
+    & :is(.site-tabs, .bar-tools .tool-icon, .cz-editorial-tabs, .cz-subbar-right .board-action:not(.board-jarvis),
+          .sheet-handle + .cz-panel-header .cz-close-btn) {
+      background: var(--cz-bg-surface-muted);
+      color: var(--cz-text-primary);
+      border-color: var(--cz-border-subtle);
+    }
+    & :is(.site-tabs button[aria-selected=false], .cz-editorial-tab) { color: var(--cz-text-secondary); }
+    & .cz-editorial-tab.is-active { background: var(--cz-editorial-highlight); color: var(--cz-text-primary); }
+    & .bento-card { border-color: var(--cz-border-subtle); }
+    & .bento-card .cz-progress-track { background: var(--cz-border-subtle); }
+  }
+}

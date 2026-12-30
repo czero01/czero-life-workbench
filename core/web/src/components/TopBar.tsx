@@ -5,6 +5,7 @@ import {
   Sparkles, Sun, UserRoundPen, X
 } from 'lucide-react';
 import { buildLocalKbAgentPrompt } from '../../../prompts/jarvis-handoff-prompt.js';
+import { useTheme } from '../../../theme-runtime/index.js';
 import type { ColorMode } from '../../../schema/layout.js';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { ResolvedPlugin } from '../../../schema/plugin.js';
@@ -429,6 +430,7 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
   const [greeting, setGreeting] = useState(profile.greeting ?? '');
   const [bio, setBio] = useState(profile.bio ?? '');
   const [savingProfile, setSavingProfile] = useState(false);
+  const { resolvedColorMode } = useTheme();
   const [savingTheme, setSavingTheme] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
@@ -591,7 +593,7 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
             <div className="cz-theme-cards-grid">
               {themes.map((t) => {
                 const isSelected = t.manifest.id === activeTheme;
-                const palette = t.manifest.dimensions.palette.light;
+                const palette = t.manifest.dimensions.palette[resolvedColorMode];
                 return (
                   <button
                     key={t.manifest.id}
@@ -638,7 +640,7 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
               </div>
               {!themeHasDistinctDark && (
                 <p className="cz-shell-hint">
-                  当前内置主题为暖白浅色风格；将支持深色模式的扩展主题放入 <code>themes/installed/</code> 后即可完整切换。
+                  当前主题仅提供浅色配色。选择支持深色的主题后即可切换。
                 </p>
               )}
             </div>

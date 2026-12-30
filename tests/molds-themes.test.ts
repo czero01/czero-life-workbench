@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MoldRenderer } from '../core/molds/index.js';
@@ -420,7 +420,7 @@ describe('8 Standard Molds & Dynamic Custom Pack Rendering', () => {
 });
 
 describe('LifeOS theme runtime', () => {
-  it('keeps one palette when loading legacy color preferences', async () => {
+  it('applies the selected palette and tracks live system changes only in system mode', async () => {
     const repoRoot = resolveRepoRoot();
     const editorial = ThemeManifestSchema.parse(
       JSON.parse(
@@ -447,28 +447,35 @@ describe('LifeOS theme runtime', () => {
       document.head.querySelector('link[data-cz-theme-css]')?.getAttribute('href')
     ).toBe('/api/themes/czero-editorial/stylesheet');
 
-    // Switch to system mode with mocked matchMedia dark=true
     const origMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query.includes('dark'),
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn()
-    }));
-
+    const media = Object.assign(new EventTarget(), { matches: true });
+    window.matchMedia = vi.fn().mockReturnValue(media);
+    const selectMode = (colorMode: 'dark' | 'light' | 'system') => rerender(
+      React.createElement(ThemeProvider, { theme: editorial, colorMode }, 'theme-test')
+    );
+    const setSystemDark = (matches: boolean) => {
+      media.matches = matches;
+      act(() => { media.dispatchEvent(new Event('change')); });
+    };
+    const expectPalette = (mode: 'dark' | 'light') => {
+      const palette = editorial.dimensions.palette[mode];
+      expect(root.getAttribute('data-color-mode')).toBe(mode);
+      expect(root.style.getPropertyValue('--cz-bg-canvas')).toBe(palette.bgCanvas);
+      expect(root.style.getPropertyValue('--cz-text-primary')).toBe(palette.textPrimary);
+    };
     try {
-      rerender(
-        React.createElement(
-          ThemeProvider,
-          { theme: editorial, colorMode: 'system' },
-          React.createElement('div', null, 'theme-test')
-        )
-      );
-      expect(root.getAttribute('data-color-mode')).toBe('dark');
-      expect(root.style.getPropertyValue('--cz-bg-canvas')).toBe('#f7f7f5');
+      selectMode('system');
+      expectPalette('dark');
+      setSystemDark(false);
+      expectPalette('light');
+      selectMode('dark');
+      expectPalette('dark');
+      setSystemDark(true);
+      setSystemDark(false);
+      expectPalette('dark');
+      selectMode('light');
+      setSystemDark(true);
+      expectPalette('light');
     } finally {
       window.matchMedia = origMatchMedia;
     }
