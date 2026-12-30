@@ -106,7 +106,16 @@ function isAllowedCoreRelPath(relPath: string): boolean {
     norm === 'profile.json' ||
     norm === 'layout.json' ||
     norm === 'chat-sessions.json' ||
-    norm === 'connectors/configs.json'
+    norm === 'connectors/configs.json' ||
+    norm === 'plugins/state.json'
+  ) {
+    return true;
+  }
+  if (
+    segs.length === 3 &&
+    segs[0] === 'plugins' &&
+    segs[2] === 'plugin.json' &&
+    /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(segs[1])
   ) {
     return true;
   }
@@ -184,7 +193,12 @@ export async function buildCoreSnapshotBundle(
   let chatSessionCount = 0;
   let totalItemCount = 0;
 
-  const directFiles = ['profile.json', 'layout.json', 'connectors/configs.json'];
+  const directFiles = [
+    'profile.json',
+    'layout.json',
+    'connectors/configs.json',
+    'plugins/state.json'
+  ];
   if (options.includeChatSessions) {
     directFiles.push('chat-sessions.json');
   }
@@ -211,7 +225,28 @@ export async function buildCoreSnapshotBundle(
     }
   }
 
-  // custom-packs/*.json
+  // plugins/<pluginId>/plugin.json (canonical v2 user/Agent plugins)
+  const capturedPluginIds = new Set<string>();
+  const spacePluginsDir = resolveSafeChild(spaceDir, 'plugins');
+  if (fsSync.existsSync(spacePluginsDir)) {
+    const entries = await fs.readdir(spacePluginsDir, { withFileTypes: true });
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) {
+        continue;
+      }
+      const rel = `plugins/${entry.name}/plugin.json`;
+      if (!isAllowedCoreRelPath(rel)) continue;
+      const manifestAbs = path.join(spacePluginsDir, entry.name, 'plugin.json');
+      const content = await readIfFile(manifestAbs);
+      if (content === null) continue;
+      files[rel] = content;
+      capturedPluginIds.add(entry.name);
+      customPackCount += 1;
+      totalItemCount += 1;
+    }
+  }
+
+  // Legacy custom-packs/*.json (only if not yet migrated to plugins/<id>/plugin.json)
   const customPacksDir = resolveSafeChild(spaceDir, 'custom-packs');
   if (fsSync.existsSync(customPacksDir)) {
     const entries = await fs.readdir(customPacksDir, { withFileTypes: true });
@@ -219,6 +254,8 @@ export async function buildCoreSnapshotBundle(
       if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name.startsWith('.')) {
         continue;
       }
+      const idGuess = entry.name.slice(0, -'.json'.length);
+      if (capturedPluginIds.has(idGuess)) continue;
       const rel = `custom-packs/${entry.name}`;
       if (!isAllowedCoreRelPath(rel)) continue;
       const content = await fs.readFile(path.join(customPacksDir, entry.name), 'utf-8');
@@ -670,9 +707,10 @@ export async function estimateLocalSpaceUsage(spaceDir: string): Promise<FeishuL
   for (const rel of ['profile.json', 'layout.json', 'chat-sessions.json', 'connectors/configs.json']) {
     coreBytes += await safeStat(resolveSafeChild(spaceDir, ...rel.split('/')));
   }
+  const userPlugins = await measureDirRecursive(resolveSafeChild(spaceDir, 'plugins'));
   const customPacks = await measureDirRecursive(resolveSafeChild(spaceDir, 'custom-packs'));
   const dataDir = await measureDirRecursive(resolveSafeChild(spaceDir, 'data'));
-  coreBytes += customPacks.bytes + dataDir.bytes;
+  coreBytes += userPlugins.bytes + customPacks.bytes + dataDir.bytes;
 
   const vaultBytes = await safeStat(resolveVaultFilePath(spaceDir));
   const billsBytes = await safeStat(resolveVaultBillsFilePath(spaceDir));

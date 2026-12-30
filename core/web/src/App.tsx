@@ -487,6 +487,11 @@ export const App: React.FC = () => {
 
   const handleFocusCardInput = useCallback(
     (packId: string, cardId: string) => {
+      if (snapshot && !snapshot.layout.enabledPacks.includes(packId)) {
+        setPackManager({ targetId: packId });
+        showShellToast('该板块当前未开启，可在「板块管理」中重新开启');
+        return;
+      }
       const selector = `[data-card-key="${packId}:${cardId}"] .cz-mold-quickinput`;
       const input = document.querySelector<HTMLInputElement>(selector);
       if (input) {
@@ -497,7 +502,7 @@ export const App: React.FC = () => {
       openCabin(packId, cardId);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedCabin]
+    [selectedCabin, snapshot, showShellToast]
   );
 
   const handleDismissQuickStart = useCallback(
@@ -590,7 +595,12 @@ export const App: React.FC = () => {
       };
 
       await upsertCardData('core-focus', 'today-top3', 'replace', nextData);
-      showShellToast(`已将「25 分钟专注：${cleanTitle}」加入今日三件要事`);
+      const focusEnabled = snapshot?.layout.enabledPacks.includes('core-focus') ?? true;
+      showShellToast(
+        focusEnabled
+          ? `已将「25 分钟专注：${cleanTitle}」加入今日三件要事`
+          : `已写入「今日主焦」（可在板块管理中开启该板块查看）`
+      );
     },
     [snapshot?.packs, upsertCardData, showShellToast]
   );

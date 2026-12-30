@@ -11,21 +11,21 @@ For beginner 3-minute setup and double-click OS launchers, see [GETTING-STARTED.
 | Layer | Directory | Ownership & Mutability Rule |
 |---|---|---|
 | **Layer 1 · Stable Kernel** | `core/` (`schema`, `migrator`, `kb`, `connectors`, `prompts`, `agent-bridge`, `scheduler`, `mcp-server`, `server`, `molds`, `theme-runtime`, `web`) | **READ-ONLY for daily user operations.** NEVER edit `core/` when storing user data, configuring connectors/layout, changing themes, or creating a hobby pack. |
-| **Layer 2 · Hot-Pluggable Assets** | `packs/`, `themes/`, `connectors/` (plus gitignored `packs/installed/`, `themes/installed/`, `connectors/installed/`) | Official packs (including `core-jarvis`), themes (including `jarvis-hud`), and **8 official read-only connectors** (including `agent-logs` for local AI Agent transcripts) live here. External/community plugins go ONLY in `packs/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
-| **Layer 3 · Private User Space** | `my-space/` (gitignored; seeded from `my-space.example/`) | All user profile, layout, custom hobby packs, personal data, KB sources/index, connector configs/cursors, chat sessions, scheduler state, `.secrets/`, and `.backups/` live here. |
+| **Layer 2 · Hot-Pluggable Assets** | `plugins/`, `themes/`, `connectors/` (plus gitignored `plugins/installed/`, `themes/installed/`, `connectors/installed/`) | **Unified Plugin Spec v2 (`docs/PLUGIN-SPEC.md`)**: ALL functional boards — including the 3 built-in core plugins (`core-focus`, `core-inbox`, `core-jarvis`) — live in `plugins/<id>/plugin.json`, official themes live in `themes/`, and **8 official read-only KB harvesters** live in `connectors/`. External/community assets go ONLY in `plugins/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
+| **Layer 3 · Private User Space** | `my-space/` (gitignored; seeded from `my-space.example/`) | All user profile, layout, Agent/user-created board plugins (`my-space/plugins/<id>/plugin.json` + `my-space/plugins/state.json`), personal card data (`my-space/data/<id>/`), KB sources/index, connector configs/cursors, chat sessions, scheduler state, `.secrets/`, `.vault/`, and `.backups/` live here. |
 
 **Hard Rules:**
 - **NEVER** modify `core/` or `my-space.example/` to save personal data, credentials, or niche hobbies.
 - **NEVER** leak, index, log, copy into `.backups/`, or return plaintext credentials from `my-space/.secrets/` (`0700` dir / `0600` files).
 - **NEVER** delete or overwrite `my-space/` without first creating a snapshot or running `npm run migrate` (which automatically backs up `my-space/` to `my-space/.backups/<YYYYMMDD-HHmmss>/` while excluding `.secrets/` and `kb/index.sqlite*`).
-- **NEVER** commit `my-space/`, `packs/installed/`, `themes/installed/`, or `connectors/installed/` to Git (all protected by `.gitignore`), and **NEVER** run `git push` unless explicitly instructed by the repository owner.
+- **NEVER** commit `my-space/`, `plugins/installed/`, `themes/installed/`, or `connectors/installed/` to Git (all protected by `.gitignore`), and **NEVER** run `git push` unless explicitly instructed by the repository owner.
 
 ### Git Auto-Commit After Code Changes (Mandatory Workflow)
 
 Every time an AI session modifies repository code, scripts, tests, or tracked documentation, **automatically create one local `git commit` before finishing the turn**:
 
 1. **Scope**: Stage **only** the files changed for the current task (prefer explicit `git add <file...>` over `git add -A`). Do **not** bundle unrelated pre-existing uncommitted changes.
-2. **Safety Check**: Verify with `git status` / `git diff --cached` that `my-space/`, `.secrets/`, `packs/installed/`, `themes/installed/`, `connectors/installed/`, and any credentials or private data are NOT staged.
+2. **Safety Check**: Verify with `git status` / `git diff --cached` that `my-space/`, `.secrets/`, `plugins/installed/`, `themes/installed/`, `connectors/installed/`, and any credentials or private data are NOT staged.
 3. **Commit Message (Chinese, Clear & Specific)**: Write the commit message in **Chinese**, clearly describing what was modified and why (e.g., `修复顶栏折叠状态下主题切换按钮错位问题` or `补充 AI 会话代码改动后自动提交中文 commit 规范`).
 4. **No Empty Commits / No Auto-Push**: Skip committing if the session made no changes to tracked project files. **NEVER** run `git push` unless explicitly instructed by the user.
 
@@ -42,10 +42,10 @@ When the `czero-workbench` MCP server is mounted (via the workbench's **one-clic
    - `append` works on `checklist-card`, `heatmap-streak`, `metric-trend`, `gallery-shelf`, `countdown-alert`, and `markdown-note` (`progress-ring` & `recipe-steps` require `replace` or `merge`); `toggle` works on `checklist-card` only.
 3. **`workbench_manage_layout`** (`{ activeTheme?, colorMode?, enablePacks?, disablePacks?, bentoCards?, updateCard?, profilePatch? }`)
    - Switches themes (`czero-editorial`, `cozy-journal`, `obsidian-glass`, `teenage-synth`, `jarvis-hud`, or installed themes), `colorMode` (`light` | `dark` | `system`), enables/disables packs (`>= 1` pack must remain enabled), arranges Bento cards (`1x1` | `2x1` | `2x2`), or patches `profile.json` (including `agentPreferences`). Automatically seeds missing `data/<packId>/` defaults.
-4. **`workbench_create_custom_pack`** (`{ id, name, icon?, accentToken?, description, aesthetic?, crossPackLinks?, cards, enableImmediately?, autoPlaceOnBento? }`)
-   - Dynamically registers an aesthetically unified niche hobby module into `my-space/custom-packs/<id>.json` + `my-space/data/<id>/*` using ONLY the 8 standard molds — **zero React code changes required**. Harmonizes `aesthetic` (`style`: `editorial` | `atelier` | `minimal` | `ledger` | `studio`, `badgeLabel`, `headerSubtitle`, `layoutPreset`), per-card `eyebrow` / `tone`, and balanced Bento home placement (`autoPlaceOnBento: true`).
-5. **`workbench_list_catalog`** (`{ section?: 'all' | 'molds' | 'packs' | 'themes' | 'connectors' | 'design-spec' }`)
-   - Lists schemas & example payloads for all 8 molds, the canonical `moduleDesignSpec`, all available packs, themes, and connectors (secrets strictly masked).
+4. **`workbench_create_custom_pack`** (`{ id, name, icon?, accentToken?, description, aesthetic?, crossPackLinks?, connectorRefs?, slots?, cards, enableImmediately?, autoPlaceOnBento? }`)
+   - Dynamically registers a **Unified v2 Board Plugin** (`docs/PLUGIN-SPEC.md`) into `my-space/plugins/<id>/plugin.json` + `my-space/plugins/state.json` + `my-space/data/<id>/*` — **zero React code changes required**. Supports pure 8-mold card boards (`slots.workspace.kind = "molds"`) as well as external system integrations (`slots.workspace.kind = "remote-url"`, `slots.kb`, `slots.nav`, `slots.settingsSchema`), harmonizing `aesthetic` and balanced Bento home placement (`autoPlaceOnBento: true`).
+5. **`workbench_list_catalog`** (`{ section?: 'all' | 'molds' | 'packs' | 'plugins' | 'themes' | 'connectors' | 'design-spec' }`)
+   - Lists schemas & example payloads for all 8 molds, the canonical `moduleDesignSpec`, all available unified plugins (`core`, `official`, `installed`, `registered`), projected card packs, themes, and connectors (secrets strictly masked).
 6. **`kb_search`** (`{ query, connectorIds?, sourceTypes?, author?, dateFrom?, dateTo?, tags?, tagMatch?, limit?, offset?, maxChunksPerDoc? }`)
    - Searches the local `node:sqlite` FTS5 knowledge base (CJK unigram+bigram + BM25) across synced emails, local docs, local AI Agent conversation logs, industry radar, creator stats, collab notes, chat streams, and bills.
 7. **`kb_get_doc`** (`{ docId, chunkRange?, includeContent? }`)
@@ -81,8 +81,8 @@ If the user's client does not have the MCP server mounted, the live web server (
 3. **`profile.json` & `layout.json` (`schemaVersion: "2.0.0"`, backward-compatible with `1.0.0` / `1.1.0`)**:
    - If `my-space/` is not initialized yet, run `npm run setup` or `npm run init:space` first.
    - Keep `layout.json` `enabledPacks` non-empty (`>= 1`) and ensure every entry in `bentoCards` references an existing `packId` and `cardId`.
-4. **Custom Packs (`my-space/custom-packs/<pack-id>.json`)**:
-   - Must have `"category": "custom"`, `1..12` cards, valid `accentToken` (`coral | sage | amber | indigo | plum | teal | slate`), optional unified `aesthetic` (`style`, `badgeLabel`, `headerSubtitle`, `layoutPreset`), optional card `eyebrow` / `tone` (`subtle | accent | elevated`), and every card's `mold` in the 8 standard molds.
+4. **User / Agent Board Plugins (`my-space/plugins/<plugin-id>/plugin.json`)**:
+   - Every board is a Unified v2 Plugin (`schemaVersion: "2.0.0"`, see [`docs/PLUGIN-SPEC.md`](docs/PLUGIN-SPEC.md)). Pure card boards use `slots.workspace.kind = "molds"` and `slots.bentoCards` (`1..12` cards in the 8 standard molds); external system integrations configure `slots.workspace.kind = "remote-url"` and optional `slots.kb` / `slots.settingsSchema`. Runtime state lives separately in `my-space/plugins/state.json`. Legacy `my-space/custom-packs/*.json` files are automatically migrated via `npm run migrate`.
 5. **Knowledge Base, Connectors & Agent Preferences (`my-space/kb/`, `my-space/connectors/`, `my-space/.secrets/`)**:
    - Canonical Markdown documents live in `my-space/kb/sources/<connectorId>/<YYYY-MM>/<docId>.md`; `my-space/kb/index.sqlite` is fully rebuildable via `npm run kb:reindex`.
    - Local AI Agent preferences (`defaultAdapter`, `defaultModels`, `linkedAgents`) live in `my-space/profile.json` under optional `agentPreferences`.

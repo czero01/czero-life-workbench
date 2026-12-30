@@ -16,8 +16,14 @@ import {
 import { resolvePackIconId } from './pack-icons.js';
 import { SUPPORTED_MOLD_SCHEMA } from './version.js';
 
-export const PLUGIN_SCHEMA_VERSION = '1.0.0' as const;
+export const PLUGIN_SCHEMA_VERSION = '2.0.0' as const;
+export const SUPPORTED_PLUGIN_SCHEMA_VERSIONS = ['1.0.0', '2.0.0'] as const;
 
+/**
+ * Reserved workbench shell cabin & internal state filenames that cannot be used as a plugin ID.
+ * Built-in functional boards (`core-focus`, `core-inbox`, `core-jarvis`) are now official plugins
+ * under `plugins/<id>/plugin.json`, so their IDs are naturally protected by official plugin precedence.
+ */
 export const RESERVED_PLUGIN_IDS = new Set<string>([
   'desk',
   'connectors',
@@ -30,10 +36,13 @@ export const RESERVED_PLUGIN_IDS = new Set<string>([
   'jarvis',
   'onboarding',
   'tour',
-  'core-focus',
-  'core-inbox',
-  'core-jarvis'
+  'state',
+  'registry'
 ]);
+
+export const PLUGIN_CATEGORIES = ['core', 'official', 'custom', 'plugin'] as const;
+export const PluginCategorySchema = z.enum(PLUGIN_CATEGORIES);
+export type PluginCategory = z.infer<typeof PluginCategorySchema>;
 
 export const PLUGIN_WORKSPACE_KINDS = [
   'remote-url',
@@ -59,6 +68,53 @@ export const PLUGIN_PERMISSIONS = [
 ] as const;
 export const PluginPermissionSchema = z.enum(PLUGIN_PERMISSIONS);
 export type PluginPermission = z.infer<typeof PluginPermissionSchema>;
+
+export const PLUGIN_SETTING_FIELD_TYPES = [
+  'text',
+  'number',
+  'boolean',
+  'select',
+  'url'
+] as const;
+export const PluginSettingFieldTypeSchema = z.enum(PLUGIN_SETTING_FIELD_TYPES);
+export type PluginSettingFieldType = z.infer<typeof PluginSettingFieldTypeSchema>;
+
+/**
+ * Declarative non-secret configuration schema for plugins.
+ * Secret/password fields are strictly prohibited here; tokens and credentials
+ * stay physically isolated inside `my-space/.secrets/` and `my-space/.vault/`.
+ */
+export const PluginSettingFieldSchema = z.object({
+  key: z
+    .string()
+    .regex(
+      /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/,
+      'Setting key must start with a letter and contain only letters, digits, "_" or "-"'
+    ),
+  label: z.string().trim().min(1).max(80),
+  type: PluginSettingFieldTypeSchema,
+  description: z.string().trim().max(240).optional(),
+  defaultValue: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  options: z
+    .array(
+      z.object({
+        value: z.string().trim().min(1).max(120),
+        label: z.string().trim().min(1).max(120)
+      })
+    )
+    .max(32)
+    .optional()
+});
+
+export type PluginSettingField = z.infer<typeof PluginSettingFieldSchema>;
+
+export const PluginSettingValueSchema = z.union([
+  z.string().max(2000),
+  z.number(),
+  z.boolean(),
+  z.null()
+]);
+export type PluginSettingValue = z.infer<typeof PluginSettingValueSchema>;
 
 export function isHttpOrHttpsUrl(raw: string): boolean {
   try {
@@ -152,23 +208,37 @@ export const PluginKbSlotConfigSchema = z.object({
 
 export type PluginKbSlotConfig = z.infer<typeof PluginKbSlotConfigSchema>;
 
-export const PluginSlotsSchema = z.object({
+const RawPluginSlotsSchema = z.object({
   nav: PluginNavSlotSchema.default('pack'),
   navLabel: z.string().trim().min(1).max(24).optional(),
   navOrder: z.number().int().min(0).max(999).default(100),
   workspace: PluginWorkspaceConfigSchema.optional(),
   bentoCards: z.array(PackCardDefSchema).max(12).default([]),
-  kb: PluginKbSlotConfigSchema.optional()
+  kb: PluginKbSlotConfigSchema.optional(),
+  settingsSchema: z.array(PluginSettingFieldSchema).max(24).default([])
 });
 
-export type PluginSlots = z.infer<typeof PluginSlotsSchema>;
+export const PluginSlotsSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return raw;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.bentoCards === undefined && Array.isArray(obj.cards)) {
+    const { cards, ...rest } = obj;
+    return { ...rest, bentoCards: cards };
+  }
+  return raw;
+}, RawPluginSlotsSchema);
 
-export const PluginManifestSchema = z
+export type PluginSlots = z.infer<typeof RawPluginSlotsSchema>;
+
+const RawPluginManifestSchema = z
   .object({
     schemaVersion: z.string().default(PLUGIN_SCHEMA_VERSION),
     id: safeIdSchema,
     name: z.string().trim().min(1).max(50),
     version: z.string().trim().min(1).max(32).default('1.0.0'),
+    category: PluginCategorySchema.optional(),
     icon: z.string().trim().min(1).max(32).default('module'),
     iconAsset: safePackIconAssetSchema.optional(),
     accentToken: AccentTokenSchema.default('indigo'),
@@ -181,6 +251,7 @@ export const PluginManifestSchema = z
       .optional(),
     aesthetic: PackAestheticSchema.optional(),
     crossPackLinks: z.array(CrossPackLinkSchema).default([]),
+    connectorRefs: z.array(safeIdSchema).max(16).default([]),
     slots: PluginSlotsSchema,
     permissions: z
       .array(PluginPermissionSchema)
@@ -208,9 +279,48 @@ export const PluginManifestSchema = z
       }
       seenDataFiles.add(card.dataFile);
     }
+
+    const seenSettingKeys = new Set<string>();
+    for (let i = 0; i < manifest.slots.settingsSchema.length; i += 1) {
+      const field = manifest.slots.settingsSchema[i];
+      if (seenSettingKeys.has(field.key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['slots', 'settingsSchema', i, 'key'],
+          message: `Duplicate settingsSchema key "${field.key}" in plugin "${manifest.id}".`
+        });
+      }
+      seenSettingKeys.add(field.key);
+    }
   });
 
-export type PluginManifest = z.infer<typeof PluginManifestSchema>;
+export const PluginManifestSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return raw;
+  }
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (obj.crossPackLinks === undefined && Array.isArray(obj.synergyLinks)) {
+    obj.crossPackLinks = obj.synergyLinks;
+    delete obj.synergyLinks;
+  }
+  if (Array.isArray(obj.cards)) {
+    const existingSlots =
+      obj.slots && typeof obj.slots === 'object' && !Array.isArray(obj.slots)
+        ? { ...(obj.slots as Record<string, unknown>) }
+        : {};
+    if (existingSlots.bentoCards === undefined && existingSlots.cards === undefined) {
+      existingSlots.bentoCards = obj.cards;
+    }
+    obj.slots = existingSlots;
+    delete obj.cards;
+  }
+  if (obj.slots === undefined) {
+    obj.slots = {};
+  }
+  return obj;
+}, RawPluginManifestSchema);
+
+export type PluginManifest = z.infer<typeof RawPluginManifestSchema>;
 
 export const PluginIngestStatsSchema = z.object({
   cardsUpdated: z.number().int().min(0).default(0),
@@ -236,6 +346,7 @@ export const PluginStateOverrideSchema = z.object({
     .refine((v) => isSafeHealthUrl(v), 'healthUrlOverride must be http(s) URL or /path')
     .optional(),
   useProxyOverride: z.boolean().optional(),
+  settings: z.record(z.string(), PluginSettingValueSchema).optional(),
   lastIngestAt: z.string().optional(),
   lastIngestStats: PluginIngestStatsSchema.optional(),
   updatedAt: z.string().optional()
@@ -243,6 +354,23 @@ export const PluginStateOverrideSchema = z.object({
 
 export type PluginStateOverride = z.infer<typeof PluginStateOverrideSchema>;
 
+/**
+ * Canonical v2 runtime state file (`my-space/plugins/state.json`).
+ * Physically separated from `plugin.json` manifests so upgrading any plugin
+ * directory or manifest never overwrites user toggle states, slot overrides, or settings.
+ */
+export const PluginStatesFileSchema = z.object({
+  schemaVersion: z.string().default(PLUGIN_SCHEMA_VERSION),
+  states: z.record(safeIdSchema, PluginStateOverrideSchema).default({}),
+  updatedAt: z.string().optional()
+});
+
+export type PluginStatesFile = z.infer<typeof PluginStatesFileSchema>;
+
+/**
+ * Legacy v1 combined registry (`my-space/plugins/registry.json`), retained for
+ * automatic lossless migration and backward-compatible reads.
+ */
 export const PluginRegistryFileSchema = z.object({
   schemaVersion: z.string().default(PLUGIN_SCHEMA_VERSION),
   registered: z.record(safeIdSchema, PluginManifestSchema).default({}),
@@ -267,6 +395,7 @@ export interface PluginHealthResult {
 export interface ResolvedPlugin {
   id: string;
   source: PluginSource;
+  category: PluginCategory;
   enabled: boolean;
   manifest: PluginManifest;
   effectiveNav: PluginNavSlot;
@@ -284,10 +413,51 @@ export interface ResolvedPlugin {
   ingestTokenPreview?: string;
   lastIngestAt?: string;
   lastIngestStats?: PluginIngestStats;
+  settings?: Record<string, PluginSettingValue>;
   /** Number of bento cards configured by this plugin */
   cardCount: number;
-  /** True when user registered this plugin via UI/API and can edit/delete its full manifest */
+  /** True when user/Agent created this plugin in `my-space/plugins/` and can edit/delete it */
   editable: boolean;
+}
+
+export function resolvePluginCategory(
+  manifest: PluginManifest,
+  source: PluginSource
+): PluginCategory {
+  if (manifest.category) {
+    return manifest.category;
+  }
+  const wsKind = manifest.slots.workspace?.kind;
+  if (wsKind === 'remote-url' || wsKind === 'local-bundle') {
+    return 'plugin';
+  }
+  if (source === 'official') {
+    return 'official';
+  }
+  if (source === 'installed') {
+    return 'plugin';
+  }
+  return 'custom';
+}
+
+export function pluginToPackSource(
+  manifest: PluginManifest,
+  source: PluginSource
+): 'core' | 'official' | 'installed' | 'custom' | 'plugin' {
+  const category = resolvePluginCategory(manifest, source);
+  if (category === 'core') {
+    return 'core';
+  }
+  if (category === 'plugin') {
+    return 'plugin';
+  }
+  if (source === 'official') {
+    return 'official';
+  }
+  if (source === 'installed') {
+    return 'installed';
+  }
+  return 'custom';
 }
 
 export function resolvePluginHealthTargetUrl(
@@ -341,13 +511,33 @@ export function pluginToPackManifest(
   if (manifest.slots.bentoCards.length === 0) {
     return null;
   }
+
+  const category = resolvePluginCategory(manifest, source);
+
+  // Official core & official board plugins preserve their exact authored card definitions
+  if (category === 'core' || category === 'official') {
+    return PackManifestSchema.parse({
+      schemaVersion: SUPPORTED_MOLD_SCHEMA,
+      id: manifest.id,
+      name: manifest.name,
+      category,
+      icon: manifest.icon,
+      ...(manifest.iconAsset ? { iconAsset: manifest.iconAsset } : {}),
+      accentToken: manifest.accentToken,
+      description: manifest.description,
+      ...(manifest.aesthetic ? { aesthetic: manifest.aesthetic } : {}),
+      crossPackLinks: manifest.crossPackLinks,
+      cards: manifest.slots.bentoCards
+    });
+  }
+
   const defaultBadge =
     manifest.slots.workspace?.kind === 'remote-url'
       ? '外部服务'
       : manifest.slots.workspace?.kind === 'local-bundle'
         ? '本地扩展包'
-        : source === 'official'
-          ? '官方板块'
+        : category === 'custom'
+          ? '定制模块'
           : '扩展板块';
 
   const normalizedIcon = resolvePackIconId({
@@ -370,7 +560,7 @@ export function pluginToPackManifest(
     schemaVersion: SUPPORTED_MOLD_SCHEMA,
     id: manifest.id,
     name: manifest.name,
-    category: 'plugin',
+    category,
     icon: normalizedIcon,
     ...(manifest.iconAsset ? { iconAsset: manifest.iconAsset } : {}),
     accentToken,
@@ -392,6 +582,66 @@ export function pluginToPackManifest(
 
   return PackManifestSchema.parse({
     ...normalized,
-    category: 'plugin'
+    category
+  });
+}
+
+/**
+ * Losslessly upgrades a legacy PackManifest (`packs/*` or `my-space/custom-packs/*.json`)
+ * into a canonical v2.0.0 PluginManifest.
+ */
+export function packManifestToPluginManifest(
+  pack: PackManifest,
+  options?: {
+    navOrder?: number;
+    version?: string;
+    connectorRefs?: string[];
+  }
+): PluginManifest {
+  const defaultOrder =
+    pack.id === 'core-focus'
+      ? 1
+      : pack.id === 'core-inbox'
+        ? 2
+        : pack.id === 'core-jarvis'
+          ? 3
+          : pack.category === 'core'
+            ? 10
+            : pack.category === 'official'
+              ? 40
+              : 100;
+
+  return PluginManifestSchema.parse({
+    schemaVersion: PLUGIN_SCHEMA_VERSION,
+    id: pack.id,
+    name: pack.name,
+    version: options?.version ?? '2.0.0',
+    category: pack.category,
+    icon: pack.icon,
+    ...(pack.iconAsset ? { iconAsset: pack.iconAsset } : {}),
+    accentToken: pack.accentToken,
+    description: pack.description,
+    ...(pack.aesthetic ? { aesthetic: pack.aesthetic } : {}),
+    crossPackLinks: pack.crossPackLinks,
+    connectorRefs: options?.connectorRefs ?? [],
+    slots: {
+      nav: 'pack',
+      navOrder: options?.navOrder ?? defaultOrder,
+      workspace: {
+        kind: 'molds',
+        useProxy: false,
+        allowPopups: true,
+        allowForms: true,
+        allowDownloads: true
+      },
+      bentoCards: pack.cards,
+      kb: {
+        enabled: true,
+        defaultSourceType: `${pack.id}-note`,
+        defaultTags: [pack.name]
+      },
+      settingsSchema: []
+    },
+    permissions: ['cards:write:self', 'kb:write:self']
   });
 }

@@ -1,16 +1,48 @@
 # Installed Workbench Plugins (`plugins/installed/`)
 
-将外部或社区工作台插件放在 `plugins/installed/<plugin-id>/` 下（此目录受 `.gitignore` 保护，不会随内核 Git 仓库提交）。
+将外部或社区工作台板块插件放在 `plugins/installed/<plugin-id>/` 下（此目录受 `.gitignore` 保护，不会随内核 Git 仓库提交）。
 
-每个插件目录必须包含一个与目录名一致的 `plugin.json`：
+完整的插件架构、数据隔离与无损升级规范请参阅 [`docs/PLUGIN-SPEC.md`](../../docs/PLUGIN-SPEC.md)。
 
-## 模式 A：挂载独立运行的外部系统（`remote-url`）
+每个插件目录必须包含一个与目录名一致的 `plugin.json`（`schemaVersion: "2.0.0"`，向下兼容 `"1.0.0"`）：
+
+## 模式 A：原生标准卡片板块（`molds`）
+
+零前端代码，直接组合 8 种标准模具卡片（也可将默认模板放在同目录 `defaults/` 下）：
+
+```json
+{
+  "schemaVersion": "2.0.0",
+  "id": "reading-atelier",
+  "name": "深度阅读书房",
+  "version": "1.0.0",
+  "icon": "reading",
+  "accentToken": "indigo",
+  "description": "在读书单、章节进度与读书摘录笔记。",
+  "slots": {
+    "nav": "pack",
+    "workspace": { "kind": "molds" },
+    "bentoCards": [
+      {
+        "id": "book-shelf",
+        "title": "在读书单",
+        "mold": "gallery-shelf",
+        "dataFile": "book-shelf.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true
+      }
+    ]
+  }
+}
+```
+
+## 模式 B：挂载独立运行的外部系统（`remote-url`）
 
 适合你本地另一个端口服务（例如 `http://127.0.0.1:5200` 的自媒体运营系统）或远程 Web 系统：
 
 ```json
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "2.0.0",
   "id": "creator-studio",
   "name": "自媒体运营台",
   "version": "1.0.0",
@@ -55,13 +87,13 @@
 }
 ```
 
-## 模式 B：随工作台托管的本地前端扩展包（`local-bundle`）
+## 模式 C：随工作台托管的本地前端扩展包（`local-bundle`）
 
-适合把打包后的静态前端页面直接放进 `plugins/installed/<plugin-id>/web/`：
+适合把打包后的静态前端页面直接放进 `plugins/installed/<plugin-id>/web/`（工作台自动以沙箱 `iframe` 安全隔离托管）：
 
 ```json
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "2.0.0",
   "id": "my-local-tool",
   "name": "本地小工具",
   "version": "1.0.0",

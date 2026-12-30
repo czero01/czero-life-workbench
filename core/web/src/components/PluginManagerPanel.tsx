@@ -1,43 +1,42 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Activity,
+  Bot,
   Check,
   Copy,
-  ExternalLink,
-  KeyRound,
   Loader2,
   Plug,
-  Sparkles,
-  Trash2
+  Sparkles
 } from 'lucide-react';
+import { buildPackCreationPrompt } from '../../../prompts/jarvis-handoff-prompt.js';
 import type { AccentToken } from '../../../schema/ids.js';
 import type {
-  PluginHealthResult,
   PluginNavSlot,
   ResolvedPlugin
 } from '../../../schema/plugin.js';
 import {
   buildPluginIngestCurlExample,
-  checkPluginHealthApi,
-  deletePluginApi,
   registerPluginApi,
-  rotatePluginTokenApi,
-  updatePluginApi,
   type PluginCardRegistrationInput
 } from '../hooks/usePluginApi.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
-import { PackMark } from './PackMark.js';
 import '../styles/plugins.css';
 
+export type AddBoardMode = 'agent' | 'remote-url';
+
 export interface PluginManagerPanelProps {
-  plugins: ResolvedPlugin[];
-  children: React.ReactNode;
   formOpen: boolean;
+  initialMode?: AddBoardMode;
   onCloseForm: () => void;
-  lastEnabledPackId?: string;
-  renderCardSettings: (id: string) => React.ReactNode;
+  revealedToken: {
+    plugin: ResolvedPlugin;
+    token: string;
+  } | null;
+  onRevealToken: (next: { plugin: ResolvedPlugin; token: string } | null) => void;
+  onExpandIngest?: (pluginId: string) => void;
+  onNotice?: (msg: string | null) => void;
+  onError?: (msg: string | null) => void;
   onRefreshWorkbench: () => Promise<void> | void;
-  onOpenPluginWorkspace?: (pluginId: string) => void;
+  children?: React.ReactNode;
 }
 
 type PresetSummaryKind = 'none' | 'creator' | 'tasks-only';
@@ -99,28 +98,33 @@ function buildPresetCards(kind: PresetSummaryKind): PluginCardRegistrationInput[
   return [];
 }
 
-function navSlotLabel(slot: PluginNavSlot): string {
+export function navSlotLabel(slot: PluginNavSlot): string {
   if (slot === 'primary') return '一级导航工作舱';
   if (slot === 'pack') return '我的板块分舱';
   return '仅首页卡片';
 }
 
 export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
-  plugins,
-  children,
   formOpen,
+  initialMode = 'agent',
   onCloseForm,
-  lastEnabledPackId,
-  renderCardSettings,
+  revealedToken,
+  onRevealToken,
+  onExpandIngest,
+  onNotice,
+  onError,
   onRefreshWorkbench,
-  onOpenPluginWorkspace
+  children
 }) => {
-  const [submitting, setSubmitting] = useState(false);
-  const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [mode, setMode] = useState<AddBoardMode>(initialMode);
+  const [agentDraft, setAgentDraft] = useState('');
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const [lastPromptText, setLastPromptText] = useState(() => buildPackCreationPrompt());
 
-  // Registration form fields
+  const [submitting, setSubmitting] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // External URL Registration form fields
   const [pluginId, setPluginId] = useState('');
   const [name, setName] = useState('');
   const [navLabel, setNavLabel] = useState('');
@@ -135,23 +139,23 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
   const [summaryPreset, setSummaryPreset] = useState<PresetSummaryKind>('creator');
   const [kbTags, setKbTags] = useState('自媒体');
 
-  // Newly revealed one-time token banner
-  const [revealedToken, setRevealedToken] = useState<{
-    plugin: ResolvedPlugin;
-    token: string;
-  } | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
   const tokenBanner = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (revealedToken) tokenBanner.current?.scrollIntoView?.({ block: 'nearest' });
   }, [revealedToken]);
 
-  // Per-plugin UI states
-  const [expandedIngestId, setExpandedIngestId] = useState<string | null>(null);
-  const [healthMap, setHealthMap] = useState<Record<string, PluginHealthResult>>({});
-  const [checkingId, setCheckingId] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  useEffect(() => {
+    if (formOpen) {
+      setMode(initialMode);
+      setCopyState('idle');
+    }
+  }, [formOpen, initialMode]);
+
+  useEffect(() => {
+    if (copyState !== 'copied') return;
+    const timer = window.setTimeout(() => setCopyState('idle'), 5000);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
 
   const copyText = async (key: string, text: string) => {
     if (await copyTextToClipboard(text)) {
@@ -160,8 +164,15 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
         setCopiedKey((prev) => (prev === key ? null : prev));
       }, 2000);
     } else {
-      setErrorMsg('复制失败，请手动选中复制');
+      onError?.('复制失败，请手动选中复制');
     }
+  };
+
+  const handleCopyAgentPrompt = async () => {
+    const prompt = buildPackCreationPrompt(agentDraft);
+    setLastPromptText(prompt);
+    const copied = await copyTextToClipboard(prompt);
+    setCopyState(copied ? 'copied' : 'manual');
   };
 
   const applyCreatorPreset = () => {
@@ -178,19 +189,19 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
     setOfflineHint('请先启动本地自媒体运营服务（默认 http://127.0.0.1:5200）。');
     setSummaryPreset('creator');
     setKbTags('自媒体, 内容运营');
-    setErrorMsg(null);
+    onError?.(null);
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-    setNoticeMsg(null);
+    onError?.(null);
+    onNotice?.(null);
 
     const cleanId = pluginId.trim().toLowerCase();
     const cleanName = name.trim();
     const cleanUrl = url.trim();
     if (!cleanId || !cleanName || !cleanUrl) {
-      setErrorMsg('请填写板块 ID、显示名称和外部服务地址。');
+      onError?.('请填写板块 ID、显示名称和外部服务地址。');
       return;
     }
 
@@ -229,124 +240,20 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
         autoPlaceOnBento: true
       });
 
-      setRevealedToken({ plugin: res.plugin, token: res.ingestToken });
-      setExpandedIngestId(res.plugin.id);
+      onRevealToken({ plugin: res.plugin, token: res.ingestToken });
+      onExpandIngest?.(res.plugin.id);
       onCloseForm();
-      setNoticeMsg(`已接入板块「${res.plugin.manifest.name}」，可直接使用下方专属 Token 推送数据。`);
+      onNotice?.(`已添加板块「${res.plugin.manifest.name}」，可使用下方专属 Token 推送数据。`);
       await onRefreshWorkbench();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '接入板块失败');
+      onError?.(err instanceof Error ? err.message : '添加板块失败');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleToggleEnabled = async (plugin: ResolvedPlugin) => {
-    setBusyPluginId(plugin.id);
-    setErrorMsg(null);
-    try {
-      await updatePluginApi(plugin.id, { enabled: !plugin.enabled });
-      await onRefreshWorkbench();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '切换板块状态失败');
-    } finally {
-      setBusyPluginId(null);
-    }
-  };
-
-  const handleChangeNavSlot = async (plugin: ResolvedPlugin, nextNav: PluginNavSlot) => {
-    setBusyPluginId(plugin.id);
-    setErrorMsg(null);
-    try {
-      await updatePluginApi(plugin.id, { nav: nextNav });
-      setNoticeMsg(`已将「${plugin.manifest.name}」调整为${navSlotLabel(nextNav)}`);
-      await onRefreshWorkbench();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '切换槽位失败');
-    } finally {
-      setBusyPluginId(null);
-    }
-  };
-
-  const handleToggleProxy = async (plugin: ResolvedPlugin) => {
-    setBusyPluginId(plugin.id);
-    setErrorMsg(null);
-    const nextUseProxy = !Boolean(plugin.effectiveWorkspace?.useProxy);
-    try {
-      await updatePluginApi(plugin.id, { useProxy: nextUseProxy });
-      setNoticeMsg(
-        nextUseProxy
-          ? `已为「${plugin.manifest.name}」开启后端同源代理通道`
-          : `已为「${plugin.manifest.name}」切回直连外部地址`
-      );
-      await onRefreshWorkbench();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '更新代理配置失败');
-    } finally {
-      setBusyPluginId(null);
-    }
-  };
-
-  const handleRotateToken = async (plugin: ResolvedPlugin) => {
-    setBusyPluginId(plugin.id);
-    setErrorMsg(null);
-    try {
-      const res = await rotatePluginTokenApi(plugin.id);
-      setRevealedToken({ plugin: res.plugin, token: res.ingestToken });
-      setExpandedIngestId(plugin.id);
-      await onRefreshWorkbench();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '生成 Token 失败');
-    } finally {
-      setBusyPluginId(null);
-    }
-  };
-
-  const handleCheckHealth = async (plugin: ResolvedPlugin) => {
-    setCheckingId(plugin.id);
-    setErrorMsg(null);
-    try {
-      const res = await checkPluginHealthApi(plugin.id);
-      setHealthMap((prev) => ({ ...prev, [plugin.id]: res }));
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '连接探测失败');
-    } finally {
-      setCheckingId(null);
-    }
-  };
-
-  const handleDelete = async (plugin: ResolvedPlugin) => {
-    setBusyPluginId(plugin.id);
-    setErrorMsg(null);
-    try {
-      await deletePluginApi(plugin.id);
-      setConfirmDeleteId(null);
-      if (revealedToken?.plugin.id === plugin.id) {
-        setRevealedToken(null);
-      }
-      setNoticeMsg(`已移除板块「${plugin.manifest.name}」`);
-      await onRefreshWorkbench();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '移除板块失败');
-    } finally {
-      setBusyPluginId(null);
-    }
-  };
-
   return (
     <>
-      {errorMsg && (
-        <div className="cz-pack-upload-note is-error" role="alert">
-          {errorMsg}
-        </div>
-      )}
-
-      {noticeMsg && (
-        <div className="cz-pack-upload-note" role="status">
-          {noticeMsg}
-        </div>
-      )}
-
       {revealedToken && (
         <div ref={tokenBanner} className="cz-plugin-token-banner" role="status">
           <strong>
@@ -378,7 +285,7 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
             <button
               type="button"
               className="cz-btn cz-btn-compact"
-              onClick={() => setRevealedToken(null)}
+              onClick={() => onRevealToken(null)}
             >
               我已保存
             </button>
@@ -387,425 +294,263 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
       )}
 
       {formOpen && (
-        <form className="cz-plugin-form" onSubmit={(e) => void handleRegisterSubmit(e)}>
+        <div className="cz-plugin-form" aria-label="添加新板块">
           <div className="cz-plugin-form-head">
-            <h3>接入外部系统</h3>
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact"
-              onClick={applyCreatorPreset}
-            >
-              <Sparkles size={13} aria-hidden="true" />
-              <span>一键预填：自媒体运营</span>
-            </button>
+            <h3>添加新板块（统一插件规范）</h3>
+            <div className="cz-plugin-mode-switch" role="group" aria-label="添加方式">
+              <button
+                type="button"
+                className={`cz-btn cz-btn-compact${mode === 'agent' ? ' is-active' : ''}`}
+                aria-pressed={mode === 'agent'}
+                onClick={() => setMode('agent')}
+              >
+                <Bot size={13} aria-hidden="true" />
+                <span>AI Agent 创建</span>
+              </button>
+              <button
+                type="button"
+                className={`cz-btn cz-btn-compact${mode === 'remote-url' ? ' is-active' : ''}`}
+                aria-pressed={mode === 'remote-url'}
+                onClick={() => setMode('remote-url')}
+              >
+                <Plug size={13} aria-hidden="true" />
+                <span>挂载外部系统 URL</span>
+              </button>
+            </div>
           </div>
 
-          <div className="cz-plugin-form-grid">
-            <label className="cz-plugin-form-field">
-              <span>板块 ID（小写字母/数字/短横线）</span>
-              <input
-                type="text"
-                required
-                placeholder="例如：creator-studio"
-                value={pluginId}
-                onChange={(e) => setPluginId(e.target.value)}
-              />
-            </label>
+          {mode === 'agent' ? (
+            <div className="cz-plugin-agent-box">
+              <label className="cz-plugin-form-field is-full">
+                <span>想添加什么板块？（选填，留空则由 Agent 先询问你）</span>
+                <input
+                  type="text"
+                  placeholder="例如：手冲咖啡豆单、阅读进度看板，或接入本地端口的外部服务…"
+                  value={agentDraft}
+                  onChange={(e) => setAgentDraft(e.target.value)}
+                />
+              </label>
 
-            <label className="cz-plugin-form-field">
-              <span>显示名称</span>
-              <input
-                type="text"
-                required
-                placeholder="例如：自媒体运营台"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-
-            <label className="cz-plugin-form-field is-full">
-              <span>外部系统地址（本地端口或远程 URL）</span>
-              <input
-                type="url"
-                required
-                placeholder="http://127.0.0.1:5200"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-              />
-            </label>
-
-            <label className="cz-plugin-form-field">
-              <span>健康探测路径（可选）</span>
-              <input
-                type="text"
-                placeholder="/health 或留空探测首页"
-                value={healthUrl}
-                onChange={(e) => setHealthUrl(e.target.value)}
-              />
-            </label>
-
-            <label className="cz-plugin-form-field">
-              <span>挂载槽位</span>
-              <select
-                value={navSlot}
-                onChange={(e) => setNavSlot(e.target.value as PluginNavSlot)}
-              >
-                <option value="primary">一级导航工作舱（推荐：完整子系统）</option>
-                <option value="pack">我的板块分舱（侧栏板块抽屉）</option>
-                <option value="hidden">仅首页摘要卡片（无独立导航）</option>
-              </select>
-            </label>
-
-            <label className="cz-plugin-form-field">
-              <span>导航简称（可选）</span>
-              <input
-                type="text"
-                placeholder="默认使用显示名称"
-                value={navLabel}
-                onChange={(e) => setNavLabel(e.target.value)}
-              />
-            </label>
-
-            <label className="cz-plugin-form-field">
-              <span>首页摘要卡片模板</span>
-              <select
-                value={summaryPreset}
-                onChange={(e) => setSummaryPreset(e.target.value as PresetSummaryKind)}
-              >
-                <option value="creator">自媒体默认（发布排期清单 + 7天数据趋势）</option>
-                <option value="tasks-only">单张待办摘要卡</option>
-                <option value="none">暂不生成首页摘要卡</option>
-              </select>
-            </label>
-
-            <label className="cz-plugin-form-field">
-              <span>图标</span>
-              <select value={icon} onChange={(e) => setIcon(e.target.value)}>
-                {ICON_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="cz-plugin-form-field">
-              <span>主题强调色</span>
-              <select
-                value={accentToken}
-                onChange={(e) => setAccentToken(e.target.value as AccentToken)}
-              >
-                {ACCENT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="cz-plugin-form-field is-full">
-              <span>一句话简介</span>
-              <input
-                type="text"
-                placeholder="说明该外部系统的用途与联动内容"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </label>
-
-            <label className="cz-plugin-form-field">
-              <span>知识库默认标签（逗号分隔）</span>
-              <input
-                type="text"
-                placeholder="自媒体, 选题"
-                value={kbTags}
-                onChange={(e) => setKbTags(e.target.value)}
-              />
-            </label>
-
-            <label className="cz-plugin-form-field">
-              <span>服务离线提示（可选）</span>
-              <input
-                type="text"
-                placeholder="例如：请先在终端启动本地服务"
-                value={offlineHint}
-                onChange={(e) => setOfflineHint(e.target.value)}
-              />
-            </label>
-
-            <label className="cz-plugin-form-check is-full">
-              <input
-                type="checkbox"
-                checked={useProxy}
-                onChange={(e) => setUseProxy(e.target.checked)}
-              />
-              <span>通过工作台后端代理转发页面（方便手机/局域网访问本机服务，且绕过 X-Frame-Options 限制）</span>
-            </label>
-          </div>
-
-          <div className="cz-plugin-form-footer">
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact"
-              onClick={onCloseForm}
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              className="cz-btn cz-btn-compact is-primary"
-              disabled={submitting}
-            >
-              {submitting ? <Loader2 size={13} className="cz-spin" /> : <Plug size={13} />}
-              <span>{submitting ? '正在接入…' : '保存并开启板块'}</span>
-            </button>
-          </div>
-        </form>
-      )}
-
-      {children}
-      {plugins.map((plugin) => {
-        const isBusy = busyPluginId === plugin.id;
-        const health = healthMap[plugin.id];
-        const isIngestOpen = expandedIngestId === plugin.id;
-        const isRemote = plugin.effectiveWorkspace?.kind === 'remote-url';
-
-        return (
-          <section
-            key={plugin.id}
-            id={`pack-settings-${plugin.id}`}
-            className={`cz-pack-manager-item${plugin.enabled ? ' is-enabled' : ''}`}
-            style={
-              {
-                '--cz-card-accent': `var(--cz-pack-${plugin.manifest.accentToken})`
-              } as React.CSSProperties
-            }
-          >
-            <div className="cz-pack-manager-row">
-              <div className="cz-pack-manager-info">
-                <div className="bento-card-pack-tag">
-                  <span className="bento-card-icon-badge" aria-hidden="true">
-                    <PackMark
-                      id={plugin.id}
-                      icon={plugin.manifest.icon}
-                      iconAsset={plugin.manifest.iconAsset}
-                      name={plugin.manifest.name}
-                      description={plugin.manifest.description}
-                    />
-                  </span>
-                  <span className="bento-card-pack-name">{plugin.manifest.name}</span>
-                  <span className="cz-badge">
-                    {plugin.effectiveWorkspace?.kind === 'local-bundle'
-                      ? '本地扩展包'
-                      : isRemote
-                        ? '外部服务'
-                        : '同步卡片'}
-                  </span>
-                  <span className="cz-badge">{navSlotLabel(plugin.effectiveNav)}</span>
-                </div>
-                <div className="cz-muted-text">{plugin.manifest.description}</div>
-                <div className="cz-plugin-meta-pills">
-                  {plugin.externalUrl && (
-                    <code className="cz-plugin-offline-url">{plugin.externalUrl}</code>
-                  )}
-                  {plugin.cardCount > 0 && (
-                    <span className="cz-badge">首页卡片 {plugin.cardCount} 张</span>
-                  )}
-                  {plugin.lastIngestAt && (
-                    <span className="cz-badge">
-                      已同步 · 卡片 {plugin.lastIngestStats?.cardsUpdated ?? 0} / 知识库 +
-                      {(plugin.lastIngestStats?.kbAdded ?? 0) +
-                        (plugin.lastIngestStats?.kbUpdated ?? 0)}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="cz-pack-manager-actions">
-                {plugin.enabled && onOpenPluginWorkspace && plugin.workspaceSrc && (
-                  <button
-                    type="button"
-                    className="cz-btn cz-btn-compact"
-                    onClick={() => onOpenPluginWorkspace(plugin.id)}
-                  >
-                    <ExternalLink size={13} aria-hidden="true" />
-                    <span>进入</span>
-                  </button>
-                )}
+              <div className="cz-pack-creation-actions">
                 <button
                   type="button"
-                  className={`cz-btn${plugin.enabled ? ' is-primary' : ''}`}
-                  disabled={isBusy || (plugin.enabled && plugin.id === lastEnabledPackId)}
-                  title={plugin.enabled && plugin.id === lastEnabledPackId ? '至少保留 1 个开启板块' : undefined}
-                  onClick={() => void handleToggleEnabled(plugin)}
+                  className="cz-btn cz-btn-compact is-primary"
+                  title="复制新建板块插件提示词"
+                  onClick={() => void handleCopyAgentPrompt()}
                 >
-                  {plugin.enabled ? '已开启' : '未开启'}
+                  {copyState === 'copied' ? <Check size={15} /> : <Copy size={15} />}
+                  <span>{copyState === 'copied' ? '提示词已复制' : '让 Agent 添加板块'}</span>
                 </button>
-              </div>
-            </div>
-
-            {plugin.enabled && renderCardSettings(plugin.id)}
-
-            <div className="cz-plugin-slot-select">
-              <div className="cz-control-group">
-                <label>
-                  <span className="cz-sr-only">{plugin.manifest.name}挂载槽位</span>
-                  <select
-                    aria-label={`${plugin.manifest.name}挂载槽位`}
-                    className="cz-select cz-select-compact"
-                    disabled={isBusy}
-                    value={plugin.effectiveNav}
-                    onChange={(e) =>
-                      void handleChangeNavSlot(plugin, e.target.value as PluginNavSlot)
-                    }
-                  >
-                    <option value="primary">一级导航工作舱</option>
-                    <option value="pack">我的板块分舱</option>
-                    <option value="hidden">仅首页卡片</option>
-                  </select>
-                </label>
-
                 <button
                   type="button"
                   className="cz-btn cz-btn-compact"
-                  disabled={checkingId === plugin.id}
-                  onClick={() => void handleCheckHealth(plugin)}
+                  onClick={onCloseForm}
                 >
-                  {checkingId === plugin.id ? (
-                    <Loader2 size={13} className="cz-spin" />
-                  ) : (
-                    <Activity size={13} />
-                  )}
-                  <span>探测连接</span>
-                </button>
-
-                <button
-                  type="button"
-                  className={`cz-btn cz-btn-compact${isIngestOpen ? ' is-active' : ''}`}
-                  onClick={() =>
-                    setExpandedIngestId(isIngestOpen ? null : plugin.id)
-                  }
-                >
-                  <KeyRound size={13} />
-                  <span>数据推送与 Token</span>
+                  收起
                 </button>
               </div>
 
-              {plugin.editable && (
-                <div className="cz-control-group">
-                  {confirmDeleteId === plugin.id ? (
-                    <>
-                      <button
-                        type="button"
-                        className="cz-btn cz-btn-compact"
-                        onClick={() => setConfirmDeleteId(null)}
-                      >
-                        取消
-                      </button>
-                      <button
-                        type="button"
-                        className="cz-btn cz-btn-compact is-danger"
-                        disabled={isBusy}
-                        onClick={() => void handleDelete(plugin)}
-                      >
-                        确认移除
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="cz-btn cz-btn-compact"
-                      aria-label={`移除板块 ${plugin.manifest.name}`}
-                      onClick={() => setConfirmDeleteId(plugin.id)}
-                    >
-                      <Trash2 size={13} />
-                      <span>移除</span>
-                    </button>
-                  )}
-                </div>
+              <p className="cz-plugin-agent-hint" role="status">
+                {copyState === 'manual'
+                  ? '自动复制失败，请手动复制下方提示词。'
+                  : copyState === 'copied'
+                    ? '粘贴到 WorkBuddy / Claude Code / Codex 等本地 Agent，将自动在 my-space/plugins/ 下生成标准板块插件并上桌。'
+                    : '无论日常卡片记录板块还是打通外部系统，Agent 均按同一套 Plugin v2 规范生成，数据独立保存在 my-space/data/ 中。'}
+              </p>
+
+              {copyState === 'manual' && (
+                <textarea
+                  className="cz-plugin-prompt-fallback"
+                  aria-label="新建板块提示词"
+                  readOnly
+                  rows={4}
+                  value={lastPromptText}
+                  onFocus={(event) => event.currentTarget.select()}
+                />
               )}
             </div>
-
-            {health && (
-              <div
-                className={`cz-pack-upload-note${health.online ? '' : ' is-error'}`}
-                role="status"
-              >
-                {health.message}
+          ) : (
+            <form className="cz-plugin-remote-subform" onSubmit={(e) => void handleRegisterSubmit(e)}>
+              <div className="cz-plugin-subform-toolbar">
+                <span className="cz-muted-text">
+                  直接将本机或远程 Web 系统挂载为板块插件，并开通卡片与知识库推送通道。
+                </span>
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact"
+                  onClick={applyCreatorPreset}
+                >
+                  <Sparkles size={13} aria-hidden="true" />
+                  <span>一键预填：自媒体运营</span>
+                </button>
               </div>
-            )}
 
-            {isIngestOpen && (
-              <div className="cz-plugin-ingest-box">
-                <div className="cz-plugin-ingest-meta">
-                  <span>
-                    推送接口：<code>POST {plugin.ingestEndpoint}</code>
-                  </span>
-                  <span>
-                    当前 Token：
-                    <code>
-                      {plugin.hasIngestToken
-                        ? plugin.ingestTokenPreview || '已配置'
-                        : '尚未生成'}
-                    </code>
-                  </span>
-                </div>
+              <div className="cz-plugin-form-grid">
+                <label className="cz-plugin-form-field">
+                  <span>板块 ID（小写字母/数字/短横线）</span>
+                  <input
+                    type="text"
+                    required
+                    placeholder="例如：creator-studio"
+                    value={pluginId}
+                    onChange={(e) => setPluginId(e.target.value)}
+                  />
+                </label>
 
-                <div className="cz-control-group">
-                  <button
-                    type="button"
-                    className="cz-btn cz-btn-compact"
-                    disabled={isBusy}
-                    onClick={() => void handleRotateToken(plugin)}
+                <label className="cz-plugin-form-field">
+                  <span>显示名称</span>
+                  <input
+                    type="text"
+                    required
+                    placeholder="例如：自媒体运营台"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+
+                <label className="cz-plugin-form-field is-full">
+                  <span>外部系统地址（本地端口或远程 URL）</span>
+                  <input
+                    type="url"
+                    required
+                    placeholder="http://127.0.0.1:5200"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                  />
+                </label>
+
+                <label className="cz-plugin-form-field">
+                  <span>健康探测路径（可选）</span>
+                  <input
+                    type="text"
+                    placeholder="/health 或留空探测首页"
+                    value={healthUrl}
+                    onChange={(e) => setHealthUrl(e.target.value)}
+                  />
+                </label>
+
+                <label className="cz-plugin-form-field">
+                  <span>挂载槽位</span>
+                  <select
+                    value={navSlot}
+                    onChange={(e) => setNavSlot(e.target.value as PluginNavSlot)}
                   >
-                    <KeyRound size={13} />
-                    <span>{plugin.hasIngestToken ? '轮换 Token' : '生成 Token'}</span>
-                  </button>
+                    <option value="primary">一级导航工作舱（推荐：完整子系统）</option>
+                    <option value="pack">我的板块分舱（侧栏板块抽屉）</option>
+                    <option value="hidden">仅首页摘要卡片（无独立导航）</option>
+                  </select>
+                </label>
 
-                  <button
-                    type="button"
-                    className="cz-btn cz-btn-compact"
-                    onClick={() =>
-                      void copyText(
-                        `curl:${plugin.id}`,
-                        buildPluginIngestCurlExample(plugin)
-                      )
-                    }
+                <label className="cz-plugin-form-field">
+                  <span>导航简称（可选）</span>
+                  <input
+                    type="text"
+                    placeholder="默认使用显示名称"
+                    value={navLabel}
+                    onChange={(e) => setNavLabel(e.target.value)}
+                  />
+                </label>
+
+                <label className="cz-plugin-form-field">
+                  <span>首页摘要卡片模板</span>
+                  <select
+                    value={summaryPreset}
+                    onChange={(e) => setSummaryPreset(e.target.value as PresetSummaryKind)}
                   >
-                    {copiedKey === `curl:${plugin.id}` ? (
-                      <Check size={13} />
-                    ) : (
-                      <Copy size={13} />
-                    )}
-                    <span>
-                      {copiedKey === `curl:${plugin.id}` ? '已复制' : '复制推送示例'}
-                    </span>
-                  </button>
+                    <option value="creator">自媒体默认（发布排期清单 + 7天数据趋势）</option>
+                    <option value="tasks-only">单张待办摘要卡</option>
+                    <option value="none">暂不生成首页摘要卡</option>
+                  </select>
+                </label>
 
-                  {isRemote && (
-                    <button
-                      type="button"
-                      className={`cz-btn cz-btn-compact${
-                        plugin.effectiveWorkspace?.useProxy ? ' is-active' : ''
-                      }`}
-                      disabled={isBusy}
-                      onClick={() => void handleToggleProxy(plugin)}
-                    >
-                      {plugin.effectiveWorkspace?.useProxy
-                        ? '代理通道：已开启'
-                        : '代理通道：直连'}
-                    </button>
-                  )}
-                </div>
+                <label className="cz-plugin-form-field">
+                  <span>图标</span>
+                  <select value={icon} onChange={(e) => setIcon(e.target.value)}>
+                    {ICON_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-                <pre className="cz-plugin-ingest-pre">
-                  {buildPluginIngestCurlExample(plugin)}
-                </pre>
+                <label className="cz-plugin-form-field">
+                  <span>主题强调色</span>
+                  <select
+                    value={accentToken}
+                    onChange={(e) => setAccentToken(e.target.value as AccentToken)}
+                  >
+                    {ACCENT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="cz-plugin-form-field is-full">
+                  <span>一句话简介</span>
+                  <input
+                    type="text"
+                    placeholder="说明该板块的用途与联动内容"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                  />
+                </label>
+
+                <label className="cz-plugin-form-field">
+                  <span>知识库默认标签（逗号分隔）</span>
+                  <input
+                    type="text"
+                    placeholder="自媒体, 选题"
+                    value={kbTags}
+                    onChange={(e) => setKbTags(e.target.value)}
+                  />
+                </label>
+
+                <label className="cz-plugin-form-field">
+                  <span>服务离线提示（可选）</span>
+                  <input
+                    type="text"
+                    placeholder="例如：请先在终端启动本地服务"
+                    value={offlineHint}
+                    onChange={(e) => setOfflineHint(e.target.value)}
+                  />
+                </label>
+
+                <label className="cz-plugin-form-check is-full">
+                  <input
+                    type="checkbox"
+                    checked={useProxy}
+                    onChange={(e) => setUseProxy(e.target.checked)}
+                  />
+                  <span>通过工作台后端代理转发页面（方便手机/局域网访问本机服务，且绕过 X-Frame-Options 限制）</span>
+                </label>
               </div>
-            )}
-          </section>
-        );
-      })}
+
+              <div className="cz-plugin-form-footer">
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact"
+                  onClick={onCloseForm}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="cz-btn cz-btn-compact is-primary"
+                  disabled={submitting}
+                >
+                  {submitting ? <Loader2 size={13} className="cz-spin" /> : <Plug size={13} />}
+                  <span>{submitting ? '正在接入…' : '保存并开启板块'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {children}
     </>
   );
 };

@@ -1,6 +1,6 @@
 ---
 name: create-hobby-pack
-description: Live-craft an aesthetically unified, zero-code custom hobby module in my-space/custom-packs/ adhering strictly to moduleDesignSpec via workbench_list_catalog and workbench_create_custom_pack.
+description: Live-craft an aesthetically unified, zero-code board plugin in my-space/plugins/<id>/plugin.json adhering strictly to Plugin Spec v2 (docs/PLUGIN-SPEC.md) & moduleDesignSpec via workbench_list_catalog and workbench_create_custom_pack.
 ---
 
 # Create Hobby Pack Skill (现场捏造统一审美独立模块)
@@ -9,7 +9,7 @@ Use this skill whenever a user asks to track a niche hobby, habit, or personal t
 
 ## Core Principle
 
-**Zero React edits, Studio-Grade Unified Aesthetics.** NEVER modify `core/molds/`, `core/web/`, or `packs/`. Every custom module MUST be composed strictly from the **8 standard molds**, adhere to `moduleDesignSpec`, and be written into `my-space/custom-packs/<pack-id>.json` + `my-space/data/<pack-id>/` via MCP.
+**Zero React edits, Unified Plugin Spec v2 (`docs/PLUGIN-SPEC.md`) & Studio-Grade Aesthetics.** NEVER modify `core/molds/`, `core/web/`, or `plugins/`. Every user board MUST be registered as a unified v2 plugin in `my-space/plugins/<plugin-id>/plugin.json` + `my-space/data/<plugin-id>/` via MCP (supporting pure 8-mold card boards as well as optional `slots.workspace` external URL / `slots.kb` push capabilities).
 
 ## Step-by-Step Workflow
 
@@ -55,6 +55,6 @@ If `workbench_create_custom_pack` returns a `VALIDATION_ERROR`, read `issues` an
 
 ### Fallback (When MCP Is Not Mounted)
 If MCP is unavailable:
-1. Write `my-space/custom-packs/<pack-id>.json` conforming to `PackManifestSchema` (`category: "custom"`, `cards` length `1..12`, optional `aesthetic` & card `eyebrow`/`tone`).
-2. Write each card's initial payload under `my-space/data/<pack-id>/<dataFile>`.
-3. Append `<pack-id>` to `enabledPacks` and place featured cards into `bentoCards` in `my-space/layout.json`.
+1. Prefer calling `POST http://127.0.0.1:4310/api/plugins` (or compatible `POST /api/custom-packs`), OR write `my-space/plugins/<plugin-id>/plugin.json` conforming to `PluginManifestSchema` (`schemaVersion: "2.0.0"`, `slots.bentoCards` length `1..12` or `slots.workspace.kind: "remote-url"`).
+2. Write each card's initial payload under `my-space/data/<plugin-id>/<dataFile>`.
+3. Append `<plugin-id>` to `enabledPacks` and place featured cards into `bentoCards` in `my-space/layout.json`.

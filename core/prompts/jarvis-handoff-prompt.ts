@@ -106,15 +106,15 @@ function formatRecentTurnsBlock(turns?: readonly HandoffTurnSummary[]): string |
 
 export function buildPackCreationPrompt(draft?: string): string {
   return [
-    '请在我的 C-Zero LifeOS 工作台中创建并开启一个新板块。',
+    '请在我的 C-Zero LifeOS 工作台中按「统一插件规范（Plugin v2）」创建并开启一个新板块插件（落盘于 `my-space/plugins/<id>/plugin.json`）。',
     draft?.trim()
       ? `我的需求是「${draft.trim()}」。`
-      : '如果我还没说明需求，请先问我想建什么板块、想记录或查看什么。主题明确后直接创建。',
-    '1. 通过 `czero-workbench` MCP 调用 `workbench_get_context({ includeCards: false })` 和 `workbench_list_catalog({ section: "all" })`，检查已有板块、标准卡片模具和 `moduleDesignSpec`。不要覆盖已有板块或数据。',
-    '2. 按需求组合 2–4 张互补卡片，用 `homeFeatured: true` 选出 1–2 张放在首页。按 `moduleDesignSpec.iconSystem` 选择图标，严禁使用原始 Emoji。按模具填写 `initialData`，没有提供的个人记录留空。',
-    '3. 用 `workbench_create_custom_pack` 创建板块，设置 `enableImmediately: true` 和 `autoPlaceOnBento: true`。若校验失败，按反馈修正后重试。',
-    '4. 若未接入 MCP，请在本机工作台项目中遵循 AGENTS.md，参考 .codex/skills/create-hobby-pack/SKILL.md 和项目数据格式，通过运行中的本地工作台 POST /api/custom-packs 创建。无法定位工作台时先问我。',
-    '不要修改 core/，不要访问密钥或无关文件。完成后核对板块和首页卡片是否可用，告诉我从哪里开始使用。'
+      : '如果我还没说明需求，请先问我想建什么板块、想记录或查看什么（或是否需要接入某个本地/远程外部系统 URL）。主题明确后直接创建。',
+    '1. 通过 `czero-workbench` MCP 调用 `workbench_get_context({ includeCards: false })` 和 `workbench_list_catalog({ section: "all" })`，检查已有板块插件、8 种标准卡片模具和 `moduleDesignSpec`。不要覆盖已有板块或数据。',
+    '2. 若是日常记录/管理板块，按需求组合 2–4 张互补卡片，用 `homeFeatured: true` 选出 1–2 张放在首页；若需接入外部 Web 系统或数据推送，同时配置 `slots.workspace`（`kind: "remote-url"`, `url`, `healthUrl`, `useProxy`）与 `slots.kb`。按 `moduleDesignSpec.iconSystem` 选择矢量图标 ID，严禁使用原始 Emoji。按模具填写 `initialData`，未提供的个人记录留空。',
+    '3. 用 `workbench_create_custom_pack` 创建统一插件板块，设置 `enableImmediately: true` 和 `autoPlaceOnBento: true`。若校验失败，按反馈修正后重试。',
+    '4. 若未接入 MCP，请在本机工作台项目中遵循 AGENTS.md 与 docs/PLUGIN-SPEC.md，通过运行中的本地工作台 `POST /api/plugins`（或兼容接口 `POST /api/custom-packs`）创建。无法定位工作台时先问我。',
+    '不要修改 core/，不要访问密钥或无关文件。完成后核对板块插件和首页卡片是否可用，告诉我从哪里开始使用（若需外部推送数据，提醒我在「板块管理 → 数据推送与 Token」中生成专属 Token）。'
   ].join('\n');
 }
 

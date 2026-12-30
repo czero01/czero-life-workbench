@@ -661,11 +661,11 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
 
   it('replaces stale top-bar connector copy in core-jarvis default templates and shows unambiguous sidebar filter button', async () => {
     const briefingMd = await fs.readFile(
-      path.join(REPO_ROOT, 'packs', 'core-jarvis', 'defaults', 'daily-briefing.md'),
+      path.join(REPO_ROOT, 'plugins', 'core-jarvis', 'defaults', 'daily-briefing.md'),
       'utf-8'
     );
     const actionsJson = await fs.readFile(
-      path.join(REPO_ROOT, 'packs', 'core-jarvis', 'defaults', 'cross-source-actions.json'),
+      path.join(REPO_ROOT, 'plugins', 'core-jarvis', 'defaults', 'cross-source-actions.json'),
       'utf-8'
     );
 

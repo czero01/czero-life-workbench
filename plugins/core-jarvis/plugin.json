@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-jarvis",
+  "name": "贾维斯情报舱",
+  "version": "2.0.0",
+  "category": "core",
+  "icon": "coding",
+  "accentToken": "teal",
+  "description": "跨源每日晨报、关键跟进待办与知识库每日入库脉搏，让邮箱、文档、行业雷达与对话沉淀自动转化为可执行行动。",
+  "author": "C-Zero LifeOS",
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-focus",
+      "relation": "将跨源识别出的最高优先级跟进事项自动升格为今日主焦 Top 3"
+    },
+    {
+      "targetPackId": "core-inbox",
+      "relation": "将零散灵感与跨源线索汇总沉淀进每日晨报"
+    }
+  ],
+  "connectorRefs": [
+    "email-imap",
+    "local-docs",
+    "agent-logs",
+    "industry-radar",
+    "creator-accounts",
+    "work-collab",
+    "chat-stream",
+    "calendar-bills"
+  ],
+  "slots": {
+    "nav": "pack",
+    "navOrder": 3,
+    "workspace": {
+      "kind": "molds"
+    },
+    "bentoCards": [
+      {
+        "id": "daily-briefing",
+        "title": "今日跨源晨报",
+        "subtitle": "聚合邮箱 · 文档 · 行业雷达 · 对话流的每日精选",
+        "mold": "markdown-note",
+        "dataFile": "daily-briefing.md",
+        "defaultSize": "2x2",
+        "homeFeatured": true,
+        "description": "由本机 CLI Agent 结合本地知识库增量文档生成的跨源摘要、风险预警与今日行动建议。"
+      },
+      {
+        "id": "cross-source-actions",
+        "title": "跨源待办与跟进",
+        "subtitle": "从邮件、会议纪要与对话摘录提炼的行动项",
+        "mold": "checklist-card",
+        "dataFile": "cross-source-actions.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "按紧急程度分组的跨源跟进清单，支持桌面与手机端实时勾选同步。"
+      },
+      {
+        "id": "kb-pulse",
+        "title": "知识库入库脉搏",
+        "subtitle": "近 7 日跨源增量入库与索引覆盖趋势",
+        "mold": "metric-trend",
+        "dataFile": "kb-pulse.json",
+        "defaultSize": "2x1",
+        "homeFeatured": false,
+        "description": "追踪每日跨连接器新增的规范文档数量，直观掌握知识库更新活性。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "jarvis-briefing",
+      "defaultTags": ["贾维斯情报舱"]
+    },
+    "settingsSchema": []
+  },
+  "permissions": ["cards:write:self", "kb:write:self"]
+}

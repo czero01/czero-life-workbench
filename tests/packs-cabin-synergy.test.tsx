@@ -16,9 +16,11 @@ import {
   MarkdownNotePayloadSchema,
   MetricTrendPayloadSchema,
   PackManifestSchema,
+  PluginManifestSchema,
   ProfileSchema,
   ProgressRingPayloadSchema,
   ThemeManifestSchema,
+  pluginToPackManifest,
   resolveRepoRoot,
   safeIdSchema
 } from '../core/schema/index.js';
@@ -161,10 +163,11 @@ async function loadOfficialManifest(packId: string) {
     return PackManifestSchema.parse(OPTIONAL_PACK_MANIFEST_FIXTURES[packId]);
   }
   const raw = await fs.readFile(
-    path.join(REPO_ROOT, 'packs', packId, 'manifest.json'),
+    path.join(REPO_ROOT, 'plugins', packId, 'plugin.json'),
     'utf-8'
   );
-  return PackManifestSchema.parse(JSON.parse(raw));
+  const pluginManifest = PluginManifestSchema.parse(JSON.parse(raw));
+  return pluginToPackManifest(pluginManifest, 'official')!;
 }
 
 async function buildPackFixture(

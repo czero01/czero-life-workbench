@@ -68,7 +68,7 @@ export async function seedSpaceFromExampleIfNeeded(
   const exampleDir = path.join(repoRoot, 'my-space.example');
   if (hasInitializedSpace(exampleDir)) {
     await copySeedTreeIfMissing(exampleDir, spaceDir);
-    await fs.mkdir(path.join(spaceDir, 'custom-packs'), { recursive: true });
+    await fs.mkdir(path.join(spaceDir, 'plugins'), { recursive: true });
     await fs.mkdir(path.join(spaceDir, 'data'), { recursive: true });
     return true;
   }

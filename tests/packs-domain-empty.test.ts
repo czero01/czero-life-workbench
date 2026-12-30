@@ -13,10 +13,12 @@ import {
   type PackCardDef,
   type PackManifest,
   PackManifestSchema,
+  PluginManifestSchema,
   type ProgressRingPayload,
   type RecipeStepsPayload,
   buildEmptyMoldPayload,
   parseMarkdownNoteFile,
+  pluginToPackManifest,
   resolveRepoRoot,
   serializeMarkdownNoteFile,
   validateMoldPayload
@@ -175,14 +177,15 @@ async function openSse(url: string): Promise<SseClient> {
 
 async function loadManifest(repoRoot: string, packId: string): Promise<PackManifest> {
   const raw = await fs.readFile(
-    path.join(repoRoot, 'packs', packId, 'manifest.json'),
+    path.join(repoRoot, 'plugins', packId, 'plugin.json'),
     'utf-8'
   );
-  return PackManifestSchema.parse(JSON.parse(raw));
+  const pluginManifest = PluginManifestSchema.parse(JSON.parse(raw));
+  return pluginToPackManifest(pluginManifest, 'official')!;
 }
 
-describe('Core pack manifests: zero demo persona leakage', () => {
-  it('validates all 3 core manifests and confirms zero persona/jargon leakage', async () => {
+describe('Core official plugin manifests: zero demo persona leakage', () => {
+  it('validates all 3 core plugin manifests and confirms zero persona/jargon leakage', async () => {
     const repoRoot = resolveRepoRoot();
     const forbiddenTokens = ['煤球', '富士 35mm', '跨年短途计划', '18 分钟'];
 
@@ -191,15 +194,15 @@ describe('Core pack manifests: zero demo persona leakage', () => {
       expect(manifest.id).toBe(packId);
       expect(manifest.cards.length).toBeGreaterThanOrEqual(2);
       const raw = await fs.readFile(
-        path.join(repoRoot, 'packs', packId, 'manifest.json'),
+        path.join(repoRoot, 'plugins', packId, 'plugin.json'),
         'utf-8'
       );
       for (const token of forbiddenTokens) {
-        expect(raw, `${packId}/manifest.json must not contain "${token}"`).not.toContain(
+        expect(raw, `${packId}/plugin.json must not contain "${token}"`).not.toContain(
           token
         );
       }
-      // Every crossPackLink in shipped core packs must target an existing core pack
+      // Every crossPackLink in shipped core plugins must target an existing core plugin
       for (const link of manifest.crossPackLinks) {
         expect(CORE_PACK_IDS).toContain(link.targetPackId);
       }

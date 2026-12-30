@@ -159,7 +159,7 @@ export async function resetWorkbenchSpace(
           if (!resolved) {
             throw new SpaceOperationError(
               'UNKNOWN_PACK',
-              `Pack "${packId}" was not found in packs/ or packs/installed/.`,
+              `Plugin "${packId}" was not found in plugins/ or plugins/installed/.`,
               {
                 statusCode: 404,
                 correctionHint: `Available packs: ${
@@ -203,8 +203,9 @@ export async function resetWorkbenchSpace(
     if (body.mode === 'clean-start') {
       const { activeTheme, colorMode } = await readExistingThemePreferences(spaceDir);
 
-      // Remove fake custom-packs, card data, and custom pack icon assets ONLY
+      // Remove user plugins, legacy custom-packs, card data, and custom pack icon assets ONLY
       // (NEVER touch .secrets/, .vault/, or connectors/configs.json)
+      await clearDirectoryContents(resolveSafeChild(spaceDir, 'plugins'));
       await clearDirectoryContents(resolveSafeChild(spaceDir, 'custom-packs'));
       await clearDirectoryContents(resolveSafeChild(spaceDir, 'data'));
       const packIconsDir = resolveSafeChild(spaceDir, 'assets', 'pack-icons');

@@ -239,9 +239,9 @@ export function registerWorkbenchTools(
   server.registerTool(
     'workbench_create_custom_pack',
     {
-      title: 'Create Custom Hobby Pack',
+      title: 'Create or Register Workbench Board Plugin',
       description:
-        'Validate and register an aesthetically unified custom pack manifest in my-space/custom-packs/<id>.json using the 8 trusted molds, curated semantic icon IDs (or optional style-matched iconAsset raster in my-space/assets/pack-icons/), automatically harmonizing visual defaults and placing balanced Bento cards on the desk.',
+        'Validate and register a unified v2 board plugin in my-space/plugins/<id>/plugin.json. Supports pure mold-card boards (workspace.kind="molds") AND external web service / webhook push plugins (slots.workspace.kind="remote-url", slots.kb, slots.nav, slots.settingsSchema, connectorRefs), using curated semantic icon IDs (or optional style-matched iconAsset raster in my-space/assets/pack-icons/) and balanced Bento placement.',
       annotations: WRITE_NON_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         id: z.unknown().optional().describe('string (required, safeId) - Must not collide with core/official/installed pack IDs.'),
@@ -266,11 +266,19 @@ export function registerWorkbenchTools(
         crossPackLinks: z
           .unknown()
           .optional()
-          .describe('Array<{ targetPackId, relation }> - Optional cross-pack synergy links.'),
+          .describe('Array<{ targetPackId, relation }> - Optional cross-plugin synergy links.'),
+        connectorRefs: z
+          .unknown()
+          .optional()
+          .describe('string[] (safeIds) - Optional KB connector IDs this plugin collaborates with.'),
+        slots: z
+          .unknown()
+          .optional()
+          .describe('Optional Plugin v2 capability slots: { nav?: "pack"|"primary"|"hidden", navLabel?: string, navOrder?: number, workspace?: { kind: "molds"|"remote-url", url?: string, healthUrl?: string, useProxy?: boolean, offlineHint?: string }, kb?: { enabled?: boolean, defaultSourceType?: string, defaultTags?: string[] }, settingsSchema?: Array<{ key, label, type: "text"|"number"|"boolean"|"select"|"url", description?, defaultValue?, options? }> }.'),
         cards: z
           .unknown()
           .optional()
-          .describe('Array<{ id, title, subtitle?, eyebrow?, tone?: "subtle"|"accent"|"elevated", mold, dataFile?, defaultSize?, homeFeatured?, description?, initialData? }> (1..12 cards).'),
+          .describe('Array<{ id, title, subtitle?, eyebrow?, tone?: "subtle"|"accent"|"elevated", mold, dataFile?, defaultSize?, homeFeatured?, description?, initialData? }> (1..12 cards for molds boards, 0..12 for remote-url external service plugins).'),
         enableImmediately: z
           .unknown()
           .optional()
@@ -296,13 +304,13 @@ export function registerWorkbenchTools(
     {
       title: 'List Workbench Catalog',
       description:
-        'List the 8 standard mold schemas/examples, unified moduleDesignSpec, available core/official/installed/custom packs, available themes, and available data connectors (masked).',
+        'List the 8 standard mold schemas/examples, unified moduleDesignSpec, available unified board plugins (core/official/installed/user), projected card packs, themes, and data connectors (masked).',
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: {
         section: z
           .unknown()
           .optional()
-          .describe('"all" | "molds" | "packs" | "themes" | "connectors" | "design-spec" (default "all").')
+          .describe('"all" | "molds" | "packs" | "plugins" | "themes" | "connectors" | "design-spec" (default "all").')
       }
     },
     async (args) => {

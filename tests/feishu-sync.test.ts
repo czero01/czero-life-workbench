@@ -11,6 +11,8 @@ import { createWorkbenchServer, type WorkbenchServerHandle } from '../core/serve
 import { VAULT_SESSION_HEADER } from '../core/server/vault-routes.js';
 import {
   FEISHU_SYNC_SECRET_ID,
+  applyCoreSnapshotBundle,
+  buildCoreSnapshotBundle,
   decryptConnectorSecretsBundle,
   type FeishuSyncActionResult,
   type FeishuSyncStatusSnapshot
@@ -682,5 +684,95 @@ describe('Feishu Cloud Sync: OAuth, Token Auto-Refresh, Storage Stats, Encryptio
     expect(crossSiteRes.status).toBe(403);
     const crossJson = (await crossSiteRes.json()) as { error?: { code?: string } };
     expect(crossJson.error?.code).toBe('CROSS_SITE_FORBIDDEN');
+  });
+
+  it('packages and restores v2 user plugins (plugins/<id>/plugin.json & plugins/state.json) across devices', async () => {
+    const srcSpace = await makeTempSpace('czero-sync-plugin-src-');
+    const dstSpace = await makeTempSpace('czero-sync-plugin-dst-');
+
+    await fs.mkdir(path.join(srcSpace, 'plugins', 'hobby-vinyl'), { recursive: true });
+    await fs.mkdir(path.join(srcSpace, 'data', 'hobby-vinyl'), { recursive: true });
+    await fs.writeFile(
+      path.join(srcSpace, 'profile.json'),
+      JSON.stringify({ schemaVersion: '2.0.0', nickname: '阿黑', greeting: '你好，阿黑' }),
+      'utf-8'
+    );
+    await fs.writeFile(
+      path.join(srcSpace, 'layout.json'),
+      JSON.stringify({
+        schemaVersion: '2.0.0',
+        activeTheme: 'czero-editorial',
+        colorMode: 'light',
+        enabledPacks: ['core-focus', 'hobby-vinyl'],
+        bentoCards: [],
+        packOverrides: {}
+      }),
+      'utf-8'
+    );
+    const vinylManifest = JSON.stringify(
+      {
+        schemaVersion: '2.0.0',
+        id: 'hobby-vinyl',
+        name: '黑胶唱片架',
+        version: '1.0.0',
+        category: 'custom',
+        icon: 'music',
+        accentToken: 'plum',
+        description: '收藏的黑胶专辑与试听记录',
+        slots: {
+          nav: 'pack',
+          workspace: { kind: 'molds' },
+          bentoCards: [
+            {
+              id: 'records',
+              title: '唱片架',
+              mold: 'gallery-shelf',
+              dataFile: 'records.json',
+              defaultSize: '2x1',
+              homeFeatured: true
+            }
+          ]
+        }
+      },
+      null,
+      2
+    );
+    const stateJson = JSON.stringify(
+      {
+        schemaVersion: '2.0.0',
+        states: {
+          'hobby-vinyl': { enabled: true, navOverride: 'primary' }
+        }
+      },
+      null,
+      2
+    );
+    await fs.writeFile(
+      path.join(srcSpace, 'plugins', 'hobby-vinyl', 'plugin.json'),
+      vinylManifest,
+      'utf-8'
+    );
+    await fs.writeFile(path.join(srcSpace, 'plugins', 'state.json'), stateJson, 'utf-8');
+    await fs.writeFile(
+      path.join(srcSpace, 'data', 'hobby-vinyl', 'records.json'),
+      JSON.stringify({ title: '唱片架', columns: 2, items: [] }),
+      'utf-8'
+    );
+
+    const built = await buildCoreSnapshotBundle(srcSpace, {
+      deviceId: 'dev-a',
+      includeChatSessions: false
+    });
+    expect(built.bundle.files['plugins/hobby-vinyl/plugin.json']).toBe(vinylManifest);
+    expect(built.bundle.files['plugins/state.json']).toBe(stateJson);
+    expect(built.bundle.stats.customPackCount).toBe(1);
+
+    await applyCoreSnapshotBundle(dstSpace, built.bundle);
+    expect(
+      await fs.readFile(path.join(dstSpace, 'plugins', 'hobby-vinyl', 'plugin.json'), 'utf-8')
+    ).toBe(vinylManifest);
+    expect(await fs.readFile(path.join(dstSpace, 'plugins', 'state.json'), 'utf-8')).toBe(
+      stateJson
+    );
   });
 });

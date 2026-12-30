@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-focus",
+  "name": "今日主焦",
+  "version": "2.0.0",
+  "category": "core",
+  "icon": "calendar",
+  "accentToken": "coral",
+  "description": "聚焦今天最重要的 3 件事与日程节奏，防止待办列表无限膨胀。",
+  "author": "C-Zero LifeOS",
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-jarvis",
+      "relation": "将跨源晨报提炼的紧急事项直接聚焦为今日三件要事"
+    },
+    {
+      "targetPackId": "core-inbox",
+      "relation": "从灵感收件箱挑选今天值得推进的一项加入待办"
+    }
+  ],
+  "connectorRefs": [],
+  "slots": {
+    "nav": "pack",
+    "navOrder": 1,
+    "workspace": {
+      "kind": "molds"
+    },
+    "bentoCards": [
+      {
+        "id": "today-top3",
+        "title": "今日三件要事",
+        "subtitle": "克制清单 · 先做最能带来正反馈的事",
+        "mold": "checklist-card",
+        "dataFile": "today-top3.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "每天只锁定 3 件关键事与顺手小项，手机随时勾选同步。"
+      },
+      {
+        "id": "focus-rhythm",
+        "title": "今日节奏与边界",
+        "subtitle": "专注时段分配与晚间收尾提醒",
+        "mold": "markdown-note",
+        "dataFile": "focus-rhythm.md",
+        "defaultSize": "1x1",
+        "homeFeatured": false,
+        "description": "记录每日精力节律、专注块安排与下班切换仪式。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "focus-note",
+      "defaultTags": ["今日主焦"]
+    },
+    "settingsSchema": []
+  },
+  "permissions": ["cards:write:self", "kb:write:self"]
+}

@@ -91,7 +91,7 @@ export const CreateCustomPackInputSchema = CustomPackInputSchema;
 
 export const ListCatalogInputSchema = z.object({
   section: z
-    .enum(['all', 'molds', 'packs', 'themes', 'connectors', 'design-spec'])
+    .enum(['all', 'molds', 'packs', 'plugins', 'themes', 'connectors', 'design-spec'])
     .default('all')
 });
 
@@ -618,7 +618,7 @@ export async function upsertCardData(
       const available = await listAvailablePacks(ctx.repoRoot, lookupSpaceDir);
       throw new SpaceOperationError(
         'UNKNOWN_PACK',
-        `Pack "${packId}" was not found in packs/, packs/installed/, or custom-packs/.`,
+        `Board plugin "${packId}" was not found in plugins/, plugins/installed/, or my-space/plugins/.`,
         {
           statusCode: 404,
           correctionHint: `Available packs: ${available.map((p) => p.manifest.id).join(', ') || '(none)'}`
@@ -1036,7 +1036,7 @@ export async function getCatalogInfo(
     throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
       issues: parsedInput.error.issues,
       correctionHint:
-        'Pass optional { section: "all" | "molds" | "packs" | "themes" | "connectors" | "design-spec" }.'
+        'Pass optional { section: "all" | "molds" | "packs" | "plugins" | "themes" | "connectors" | "design-spec" }.'
     });
   }
   const section = parsedInput.data.section;

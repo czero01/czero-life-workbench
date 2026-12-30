@@ -415,34 +415,170 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     expect(offlineHealth.online).toBe(false);
     expect(offlineHealth.message).toContain('离线');
 
-    // 13. Unregister plugin cleans up registry and secret token file
+    // 13. Unregister plugin cleans up user plugin dir, state entry, and secret token file while preserving the 3 official core plugins
     const delRes = await fetch(`${baseUrl}/api/plugins/creator-studio`, {
       method: 'DELETE'
     });
     expect(delRes.status).toBe(200);
 
     const afterDel = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
-      plugins: unknown[];
+      plugins: Array<{ id: string; source: string; category: string; editable: boolean }>;
     };
-    expect(afterDel.plugins).toEqual([]);
+    expect(afterDel.plugins.map((p) => p.id)).toEqual([
+      'core-focus',
+      'core-inbox',
+      'core-jarvis'
+    ]);
+    expect(afterDel.plugins.every((p) => p.source === 'official' && !p.editable)).toBe(true);
+    await expect(
+      fs.access(path.join(spaceDir, 'plugins', 'creator-studio', 'plugin.json'))
+    ).rejects.toThrow();
     await expect(
       fs.access(path.join(spaceDir, '.secrets', 'plugin-creator-studio.json'))
     ).rejects.toThrow();
+  });
+
+  it('treats core-focus/core-inbox/core-jarvis and Agent-created boards as unified Plugin v2 plugins with physical data isolation', async () => {
+    const spaceDir = await makeTempDir('czero-unified-plugin-');
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: REPO_ROOT,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 25
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. Official built-in core boards appear in /api/plugins as official non-removable plugins
+    const initialPlugins = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
+      plugins: Array<{ id: string; source: string; category: string; enabled: boolean; editable: boolean }>;
+    };
+    expect(initialPlugins.plugins.map((p) => p.id)).toEqual([
+      'core-focus',
+      'core-inbox',
+      'core-jarvis'
+    ]);
+    const nonRemovable = await fetch(`${baseUrl}/api/plugins/core-focus`, {
+      method: 'DELETE'
+    });
+    expect(nonRemovable.status).toBe(400);
+
+    // 2. Agent creating a board via POST /api/custom-packs writes canonical my-space/plugins/<id>/plugin.json (v2.0.0)
+    const agentBoardRes = await fetch(`${baseUrl}/api/custom-packs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'hobby-tea',
+        name: '工夫茶寮',
+        icon: 'coffee',
+        accentToken: 'amber',
+        description: '岩茶与普洱冲泡记录',
+        slots: {
+          settingsSchema: [
+            {
+              key: 'waterTempC',
+              label: '默认水温',
+              type: 'number',
+              defaultValue: 98
+            }
+          ]
+        },
+        cards: [
+          {
+            id: 'tea-notes',
+            title: '茶汤手记',
+            mold: 'markdown-note',
+            homeFeatured: true,
+            initialData: {
+              title: '水仙头泡',
+              tags: ['岩茶'],
+              content: '兰花香显，汤感醇厚。'
+            }
+          }
+        ]
+      })
+    });
+    expect(agentBoardRes.status).toBe(200);
+    const agentBoardJson = (await agentBoardRes.json()) as {
+      ok: boolean;
+      pluginId: string;
+      manifestPath: string;
+    };
+    expect(agentBoardJson.pluginId).toBe('hobby-tea');
+    expect(agentBoardJson.manifestPath).toBe(path.join('plugins', 'hobby-tea', 'plugin.json'));
+
+    const savedPluginManifest = JSON.parse(
+      await fs.readFile(path.join(spaceDir, 'plugins', 'hobby-tea', 'plugin.json'), 'utf-8')
+    ) as { schemaVersion: string; category: string; slots: { settingsSchema: unknown[] } };
+    expect(savedPluginManifest.schemaVersion).toBe('2.0.0');
+    expect(savedPluginManifest.category).toBe('custom');
+    expect(savedPluginManifest.slots.settingsSchema).toHaveLength(1);
+
+    // 3. Declarative non-secret settings live in plugins/state.json; secret-like setting keys are rejected
+    const badSecretSetting = await fetch(`${baseUrl}/api/plugins/hobby-tea`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: { api_token: 'leak' } })
+    });
+    expect(badSecretSetting.status).toBe(400);
+
+    const validSettingRes = await fetch(`${baseUrl}/api/plugins/hobby-tea`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: { waterTempC: 95 } })
+    });
+    expect(validSettingRes.status).toBe(200);
+    const stateOnDisk = JSON.parse(
+      await fs.readFile(path.join(spaceDir, 'plugins', 'state.json'), 'utf-8')
+    ) as { states: Record<string, { settings?: Record<string, unknown> }> };
+    expect(stateOnDisk.states['hobby-tea']?.settings?.waterTempC).toBe(95);
+
+    // 4. Built-in core plugins can be toggled off cleanly while keeping >=1 enabled board
+    for (const coreId of ['core-jarvis', 'core-inbox', 'core-focus']) {
+      const offRes = await fetch(`${baseUrl}/api/plugins/${coreId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: false })
+      });
+      expect(offRes.status).toBe(200);
+    }
+
+    // Hobby-tea is now the last enabled board -> disabling it must be rejected (400)
+    const lastDisableRes = await fetch(`${baseUrl}/api/plugins/hobby-tea`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: false })
+    });
+    expect(lastDisableRes.status).toBe(400);
+
+    // 5. Removing user plugin keeps user card data intact in my-space/data/hobby-tea/ (zero data loss)
+    const delUserPlugin = await fetch(`${baseUrl}/api/plugins/hobby-tea`, {
+      method: 'DELETE'
+    });
+    expect(delUserPlugin.status).toBe(200);
+    const preservedNote = await fs.readFile(
+      path.join(spaceDir, 'data', 'hobby-tea', 'tea-notes.md'),
+      'utf-8'
+    );
+    expect(preservedNote).toContain('兰花香显，汤感醇厚。');
   });
 
   it('loads local-bundle directory plugin from plugins/installed/, serves assets safely, and blocks traversal/manifest leaks', async () => {
     const fakeRepo = await makeTempDir('czero-plugin-repo-');
     const spaceDir = await makeTempDir('czero-plugin-space-');
 
-    // Minimal package.json + packs/core-focus + themes/czero-editorial so workbench boots cleanly in isolated temp repo
+    // Minimal package.json + plugins/core-focus + themes/czero-editorial so workbench boots cleanly in isolated temp repo
     await fs.writeFile(
       path.join(fakeRepo, 'package.json'),
       JSON.stringify({ name: 'czero-life-workbench' }),
       'utf-8'
     );
     await fs.cp(
-      path.join(REPO_ROOT, 'packs', 'core-focus'),
-      path.join(fakeRepo, 'packs', 'core-focus'),
+      path.join(REPO_ROOT, 'plugins', 'core-focus'),
+      path.join(fakeRepo, 'plugins', 'core-focus'),
       { recursive: true }
     );
     await fs.cp(
@@ -497,17 +633,17 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     const port = await server.start();
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // Listed as installed local-bundle plugin
+    // Listed alongside core-focus as installed local-bundle plugin
     const listRes = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
       plugins: Array<{
         id: string;
         source: string;
-        workspaceSrc: string;
+        workspaceSrc: string | null;
         editable: boolean;
       }>;
     };
-    expect(listRes.plugins).toHaveLength(1);
-    expect(listRes.plugins[0]).toMatchObject({
+    const clipper = listRes.plugins.find((p) => p.id === 'local-clipper');
+    expect(clipper).toMatchObject({
       id: 'local-clipper',
       source: 'installed',
       workspaceSrc: '/api/plugins/local-clipper/assets/web/index.html',

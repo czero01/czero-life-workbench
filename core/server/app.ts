@@ -916,7 +916,8 @@ export function createWorkbenchServer(
           }
         }
       });
-      watcher?.scheduleBroadcast('custom-pack', 'custom-packs');
+      watcher?.scheduleBroadcast('custom-pack', 'plugins');
+      feishuSyncManager.markDirty('plugin-created');
       sendJson(res, 200, outcome);
       return;
     }
@@ -1002,6 +1003,13 @@ export function createWorkbenchServer(
         proxyFetch: options.pluginFetch
       });
       if (handledPlugin) {
+        if (
+          res.statusCode >= 200 &&
+          res.statusCode < 300 &&
+          (method === 'POST' || method === 'PATCH' || method === 'DELETE')
+        ) {
+          feishuSyncManager.markDirty('plugin-mutation');
+        }
         return;
       }
       const handledV2 = await handleV2ApiRequest(

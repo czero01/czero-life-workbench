@@ -8,6 +8,7 @@ import {
   PACK_ICON_MAX_BYTES,
   type PackIconMimeType,
   PackManifestSchema,
+  PluginManifestSchema,
   SecurityError,
   SpaceOperationError,
   atomicWriteJson,
@@ -391,15 +392,34 @@ export async function handlePackIconRequest(
 
       let manifestUpdated = false;
       if (parsedBody.data.updateManifest) {
-        const manifestPath = resolveSafeChild(spaceDir, 'custom-packs', `${packId}.json`);
-        if (fsSync.existsSync(manifestPath)) {
-          const rawManifest = await fs.readFile(manifestPath, 'utf-8');
+        const pluginManifestPath = resolveSafeChild(
+          spaceDir,
+          'plugins',
+          packId,
+          'plugin.json'
+        );
+        const legacyManifestPath = resolveSafeChild(
+          spaceDir,
+          'custom-packs',
+          `${packId}.json`
+        );
+        if (fsSync.existsSync(pluginManifestPath)) {
+          const rawManifest = await fs.readFile(pluginManifestPath, 'utf-8');
+          const parsedManifest = PluginManifestSchema.parse(JSON.parse(rawManifest));
+          const updatedManifest = PluginManifestSchema.parse({
+            ...parsedManifest,
+            iconAsset: targetFilename
+          });
+          await atomicWriteJson(pluginManifestPath, updatedManifest);
+          manifestUpdated = true;
+        } else if (fsSync.existsSync(legacyManifestPath)) {
+          const rawManifest = await fs.readFile(legacyManifestPath, 'utf-8');
           const parsedManifest = PackManifestSchema.parse(JSON.parse(rawManifest));
           const updatedManifest = PackManifestSchema.parse({
             ...parsedManifest,
             iconAsset: targetFilename
           });
-          await atomicWriteJson(manifestPath, updatedManifest);
+          await atomicWriteJson(legacyManifestPath, updatedManifest);
           manifestUpdated = true;
         }
       }

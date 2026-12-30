@@ -15,16 +15,19 @@ function makeRemotePlugin(overrides?: Partial<ResolvedPlugin>): ResolvedPlugin {
   return {
     id: 'creator-studio',
     source: 'registered',
+    category: 'plugin',
     enabled: true,
     manifest: {
-      schemaVersion: '1.0.0',
+      schemaVersion: '2.0.0',
       id: 'creator-studio',
       name: '自媒体运营台',
       version: '1.0.0',
+      category: 'plugin',
       icon: 'cinema',
       accentToken: 'coral',
       description: '外部自媒体运营系统',
       crossPackLinks: [],
+      connectorRefs: [],
       slots: {
         nav: 'primary',
         navLabel: '自媒体运营',
@@ -48,7 +51,8 @@ function makeRemotePlugin(overrides?: Partial<ResolvedPlugin>): ResolvedPlugin {
             defaultSize: '2x1',
             homeFeatured: true
           }
-        ]
+        ],
+        settingsSchema: []
       },
       permissions: ['cards:write:self', 'kb:write:self']
     },
@@ -80,16 +84,19 @@ function makeLocalBundlePlugin(): ResolvedPlugin {
   return {
     id: 'local-clipper',
     source: 'installed',
+    category: 'plugin',
     enabled: true,
     manifest: {
-      schemaVersion: '1.0.0',
+      schemaVersion: '2.0.0',
       id: 'local-clipper',
       name: '本地剪藏',
       version: '1.0.0',
+      category: 'plugin',
       icon: 'craft',
       accentToken: 'teal',
       description: '本地静态扩展包',
       crossPackLinks: [],
+      connectorRefs: [],
       slots: {
         nav: 'pack',
         navOrder: 50,
@@ -101,7 +108,8 @@ function makeLocalBundlePlugin(): ResolvedPlugin {
           allowForms: true,
           allowDownloads: true
         },
-        bentoCards: []
+        bentoCards: [],
+        settingsSchema: []
       },
       permissions: ['cards:write:self', 'kb:write:self']
     },
@@ -316,7 +324,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     expect(screen.getByTitle('自媒体运营台 外部工作区')).toBeInTheDocument();
   });
 
-  it('copies a ready-to-use creation prompt without sending user data or creating a pack on click', async () => {
+  it('consolidates creation into a single "添加板块" button and copies the unified Plugin v2 prompt without mutating disk', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     const update = vi.fn();
@@ -325,8 +333,12 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
         onClose={vi.fn()} onUpdateLayout={update} />
     );
 
-    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
-    expect(screen.queryByText(/当前还没有接入/)).not.toBeInTheDocument();
+    // Header must expose ONE unified "添加板块" button instead of two separate buttons
+    expect(screen.getByRole('button', { name: '添加板块' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '接入外部系统' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '让 Agent 添加板块' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '添加板块' }));
     fireEvent.click(screen.getByRole('button', { name: '让 Agent 添加板块' }));
     expect(await screen.findByText('提示词已复制')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('WorkBuddy');
@@ -334,7 +346,9 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     const prompt = writeText.mock.calls[0][0];
     expect(prompt).toContain('请先问我');
     expect(prompt).toContain('workbench_create_custom_pack');
+    expect(prompt).toContain('my-space/plugins/<id>/plugin.json');
     expect(prompt).toContain('autoPlaceOnBento: true');
+    expect(prompt).toContain('POST /api/plugins');
     expect(prompt).toContain('POST /api/custom-packs');
     expect(prompt).not.toContain(SAMPLE_PACK.manifest.name);
     expect(update).not.toHaveBeenCalled();
@@ -346,6 +360,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
       <PackManagerDrawer open layout={SAMPLE_LAYOUT} packs={[SAMPLE_PACK]}
         onClose={vi.fn()} onUpdateLayout={vi.fn()} />
     );
+    fireEvent.click(screen.getByRole('button', { name: '添加板块' }));
     fireEvent.click(screen.getByRole('button', { name: '让 Agent 添加板块' }));
     const text = await screen.findByRole('textbox', { name: '新建板块提示词' }) as HTMLTextAreaElement;
     expect(text.value).toContain('workbench_create_custom_pack');
@@ -416,7 +431,8 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /接入外部系统/ }));
+    fireEvent.click(screen.getByRole('button', { name: '添加板块' }));
+    fireEvent.click(screen.getByRole('button', { name: /挂载外部系统 URL/ }));
     fireEvent.click(screen.getByRole('button', { name: /一键预填：自媒体运营/ }));
     fireEvent.click(screen.getByRole('button', { name: /保存并开启板块/ }));
 
@@ -428,5 +444,113 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
       expect.objectContaining({ method: 'POST' })
     );
     expect(onRefreshWorkbench).toHaveBeenCalledTimes(1);
+  });
+
+  it('protects official core plugins from removal, allows removing Agent-created custom plugins, and embeds draft idea in copied prompt', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+
+    const corePlugin: ResolvedPlugin = {
+      id: 'core-focus',
+      source: 'official',
+      category: 'core',
+      enabled: true,
+      manifest: {
+        schemaVersion: '2.0.0',
+        id: 'core-focus',
+        name: '今日主焦',
+        version: '2.0.0',
+        category: 'core',
+        icon: 'calendar',
+        accentToken: 'coral',
+        description: '专注今天的三件要事',
+        crossPackLinks: [],
+        connectorRefs: [],
+        slots: {
+          nav: 'pack',
+          navOrder: 1,
+          workspace: {
+            kind: 'molds',
+            useProxy: false,
+            allowPopups: true,
+            allowForms: true,
+            allowDownloads: true
+          },
+          bentoCards: SAMPLE_PACK.manifest.cards,
+          settingsSchema: []
+        },
+        permissions: ['cards:write:self', 'kb:write:self']
+      },
+      effectiveNav: 'pack',
+      effectiveNavLabel: '今日主焦',
+      effectiveWorkspace: {
+        kind: 'molds',
+        useProxy: false,
+        allowPopups: true,
+        allowForms: true,
+        allowDownloads: true
+      },
+      workspaceSrc: null,
+      externalUrl: null,
+      ingestEndpoint: '/api/plugins/core-focus/ingest',
+      healthEndpoint: '/api/plugins/core-focus/health',
+      hasIngestToken: false,
+      cardCount: 1,
+      editable: false
+    };
+
+    const customAgentPlugin: ResolvedPlugin = {
+      ...corePlugin,
+      id: 'hobby-podcast',
+      source: 'registered',
+      category: 'custom',
+      editable: true,
+      manifest: {
+        ...corePlugin.manifest,
+        id: 'hobby-podcast',
+        name: '播客制作间',
+        category: 'custom',
+        icon: 'podcast',
+        accentToken: 'plum',
+        description: '播客排期与嘉宾提纲',
+        slots: {
+          ...corePlugin.manifest.slots,
+          navOrder: 60
+        }
+      },
+      effectiveNavLabel: '播客制作间',
+      ingestEndpoint: '/api/plugins/hobby-podcast/ingest',
+      healthEndpoint: '/api/plugins/hobby-podcast/health'
+    };
+
+    render(
+      <PackManagerDrawer
+        open={true}
+        layout={{ ...SAMPLE_LAYOUT, enabledPacks: ['core-focus', 'hobby-podcast'] }}
+        packs={[SAMPLE_PACK]}
+        plugins={[corePlugin, customAgentPlugin]}
+        onClose={() => undefined}
+        onUpdateLayout={async () => undefined}
+      />
+    );
+
+    const coreRow = within(screen.getByText('今日主焦').closest('section')!);
+    expect(coreRow.getByText('核心插件')).toBeInTheDocument();
+    expect(coreRow.queryByRole('button', { name: /移除板块/ })).not.toBeInTheDocument();
+
+    const customRow = within(screen.getByText('播客制作间').closest('section')!);
+    expect(customRow.getByText('自建插件')).toBeInTheDocument();
+    expect(customRow.getByRole('button', { name: '移除板块 播客制作间' })).toBeInTheDocument();
+
+    // Draft idea inside single "+ 添加板块" panel embeds directly into copied Agent prompt
+    fireEvent.click(screen.getByRole('button', { name: '添加板块' }));
+    fireEvent.change(
+      screen.getByPlaceholderText(/手冲咖啡豆单/),
+      { target: { value: '独立开发产品发布看板' } }
+    );
+    fireEvent.click(screen.getByRole('button', { name: '让 Agent 添加板块' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining('独立开发产品发布看板'));
+    });
   });
 });

@@ -1,15 +1,36 @@
-import { Check, Copy, Loader2, Plug } from 'lucide-react';
-import React, { useEffect, useRef, useState } from 'react';
-import { buildPackCreationPrompt } from '../../../prompts/jarvis-handoff-prompt.js';
+import {
+  Activity,
+  Check,
+  ChevronUp,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  Plus,
+  Trash2
+} from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { BentoCardPlacement, CardSize, Layout } from '../../../schema/layout.js';
 import { PACK_ICON_MAX_BYTES } from '../../../schema/pack-icons.js';
-import type { ResolvedPlugin } from '../../../schema/plugin.js';
+import {
+  type PluginHealthResult,
+  type PluginNavSlot,
+  type ResolvedPlugin,
+  packManifestToPluginManifest
+} from '../../../schema/plugin.js';
 import type { CrossPackConstraints } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
-import type { LayoutPatchPayload } from '../hooks/useWorkbench.js';
+import {
+  buildPluginIngestCurlExample,
+  checkPluginHealthApi,
+  deletePluginApi,
+  rotatePluginTokenApi,
+  updatePluginApi
+} from '../hooks/usePluginApi.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
+import type { LayoutPatchPayload } from '../hooks/useWorkbench.js';
 import { PackMark } from './PackMark.js';
-import { PluginManagerPanel } from './PluginManagerPanel.js';
+import { PluginManagerPanel, navSlotLabel } from './PluginManagerPanel.js';
 import { SheetHandle } from './SheetHandle.js';
 
 export interface PackManagerDrawerProps {
@@ -29,6 +50,14 @@ export interface PackManagerDrawerProps {
 
 const SIZE_OPTIONS: CardSize[] = ['1x1', '2x1', '2x2'];
 
+interface UnifiedBoardEntry {
+  id: string;
+  plugin: ResolvedPlugin;
+  pack: ResolvedPack | null;
+  isEnabled: boolean;
+  backedByPluginApi: boolean;
+}
+
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -44,63 +73,45 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-const creationPrompt = buildPackCreationPrompt();
+function synthesizePluginFromPack(
+  pack: ResolvedPack,
+  enabled: boolean
+): ResolvedPlugin {
+  const manifest = packManifestToPluginManifest(pack.manifest);
+  const isCustom = pack.manifest.category === 'custom';
+  return {
+    id: pack.manifest.id,
+    source: isCustom ? 'registered' : pack.source === 'installed' ? 'installed' : 'official',
+    category: pack.manifest.category,
+    enabled,
+    manifest,
+    effectiveNav: 'pack',
+    effectiveNavLabel: pack.customTitle || pack.manifest.name,
+    effectiveWorkspace: {
+      kind: 'molds',
+      useProxy: false,
+      allowPopups: true,
+      allowForms: true,
+      allowDownloads: true
+    },
+    workspaceSrc: null,
+    externalUrl: null,
+    ingestEndpoint: `/api/plugins/${encodeURIComponent(pack.manifest.id)}/ingest`,
+    healthEndpoint: `/api/plugins/${encodeURIComponent(pack.manifest.id)}/health`,
+    hasIngestToken: false,
+    cardCount: pack.cards.length,
+    editable: isCustom
+  };
+}
 
-function PackCreationActions({ formOpen, onToggleForm }: {
-  formOpen: boolean;
-  onToggleForm: () => void;
-}) {
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
-
-  useEffect(() => {
-    if (copyState !== 'copied') return;
-    const timer = window.setTimeout(() => setCopyState('idle'), 5000);
-    return () => window.clearTimeout(timer);
-  }, [copyState]);
-
-  return (
-    <div className="cz-pack-creation">
-      <div className="cz-pack-creation-actions">
-        <button
-          type="button"
-          className="cz-btn cz-btn-compact is-primary"
-          title="复制新建板块提示词"
-          onClick={async () => {
-            const copied = await copyTextToClipboard(creationPrompt);
-            setCopyState(copied ? 'copied' : 'manual');
-          }}
-        >
-          {copyState === 'copied' ? <Check size={15} /> : <Copy size={15} />}
-          {copyState === 'copied' ? '提示词已复制' : '让 Agent 添加板块'}
-        </button>
-        <button
-          type="button"
-          className="cz-btn cz-btn-compact"
-          aria-expanded={formOpen}
-          onClick={onToggleForm}
-        >
-          <Plug size={15} />
-          {formOpen ? '收起表单' : '接入外部系统'}
-        </button>
-      </div>
-      <p role="status">
-        {copyState === 'manual'
-          ? '自动复制失败，请手动复制下方提示词。'
-          : copyState === 'copied'
-            ? '粘贴到 WorkBuddy 等本地 Agent，告诉它你想添加什么板块。'
-            : '点击复制提示词，粘贴到 WorkBuddy 等本地 Agent 即可。'}
-      </p>
-      {copyState === 'manual' && (
-        <textarea
-          aria-label="新建板块提示词"
-          readOnly
-          rows={3}
-          value={creationPrompt}
-          onFocus={event => event.currentTarget.select()}
-        />
-      )}
-    </div>
-  );
+function resolvePluginBadgeLabel(plugin: ResolvedPlugin): string {
+  const wsKind = plugin.effectiveWorkspace?.kind;
+  if (wsKind === 'local-bundle') return '本地扩展包';
+  if (wsKind === 'remote-url') return '外部服务';
+  if (plugin.category === 'core' || plugin.manifest.category === 'core') return '核心插件';
+  if (plugin.source === 'official') return '官方插件';
+  if (plugin.editable) return '自建插件';
+  return '扩展插件';
 }
 
 export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
@@ -119,6 +130,20 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
 }) => {
   const [formOpen, setFormOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
+
+  const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [revealedToken, setRevealedToken] = useState<{
+    plugin: ResolvedPlugin;
+    token: string;
+  } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [expandedIngestId, setExpandedIngestId] = useState<string | null>(null);
+  const [healthMap, setHealthMap] = useState<Record<string, PluginHealthResult>>({});
+  const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
   const [uploadingPackId, setUploadingPackId] = useState<string | null>(null);
   const [uploadedAssets, setUploadedAssets] = useState<
     Record<string, { iconAsset: string; version: number }>
@@ -134,6 +159,9 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     if (!open) return;
     setFormOpen(false);
     setUploadNotice(null);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setConfirmDeleteId(null);
     if (targetId) {
       document.getElementById(`pack-settings-${targetId}`)?.scrollIntoView?.({ block: 'start' });
     }
@@ -150,46 +178,213 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
+  const enabledPackSet = useMemo(() => new Set(layout.enabledPacks), [layout.enabledPacks]);
+
+  const unifiedEntries = useMemo<UnifiedBoardEntry[]>(() => {
+    const packsById = new Map(packs.map((p) => [p.manifest.id, p]));
+    const seenIds = new Set<string>();
+    const entries: UnifiedBoardEntry[] = [];
+
+    // 1. Canonical plugins list (in live runtime includes core-focus, core-inbox, core-jarvis, Agent plugins, and external plugins)
+    for (const plugin of plugins) {
+      seenIds.add(plugin.id);
+      const pack = packsById.get(plugin.id) ?? null;
+      const isEnabled =
+        pack && plugin.cardCount > 0
+          ? enabledPackSet.has(plugin.id) && plugin.enabled
+          : plugin.enabled;
+      entries.push({
+        id: plugin.id,
+        plugin,
+        pack,
+        isEnabled,
+        backedByPluginApi: true
+      });
+    }
+
+    // 2. Fallback synthesis if unit tests pass mock `packs` without corresponding `plugins` entries
+    for (const pack of packs) {
+      if (seenIds.has(pack.manifest.id)) continue;
+      seenIds.add(pack.manifest.id);
+      const isEnabled = enabledPackSet.has(pack.manifest.id);
+      entries.push({
+        id: pack.manifest.id,
+        plugin: synthesizePluginFromPack(pack, isEnabled),
+        pack,
+        isEnabled,
+        backedByPluginApi: false
+      });
+    }
+
+    // Keep core boards first in natural navOrder when mixed with synthesized packs
+    return entries.sort((a, b) => {
+      const aCore =
+        (a.plugin.category === 'core' || a.plugin.manifest.category === 'core') ? 0 : 1;
+      const bCore =
+        (b.plugin.category === 'core' || b.plugin.manifest.category === 'core') ? 0 : 1;
+      if (aCore !== bCore) return aCore - bCore;
+      const orderDiff =
+        (a.plugin.manifest.slots.navOrder ?? 100) -
+        (b.plugin.manifest.slots.navOrder ?? 100);
+      if (orderDiff !== 0) return orderDiff;
+      return 0;
+    });
+  }, [packs, plugins, enabledPackSet]);
+
   if (!open) return null;
 
-  // A connected service with cards is also projected into packs. Manage it once,
-  // keeping its service controls and card placement on the same row.
-  const pluginPacks = new Map(packs.filter(p => p.source === 'plugin').map(p => [p.manifest.id, p]));
-  const nativePacks = packs.filter(p => p.source !== 'plugin');
-  const enabledSet = new Set(layout.enabledPacks);
-  const enabledCount = nativePacks.filter(p => enabledSet.has(p.manifest.id)).length
-    + plugins.filter(plugin => plugin.enabled).length;
+  const enabledCount = unifiedEntries.filter((entry) => entry.isEnabled).length;
+  const lastEnabledCardPackId =
+    layout.enabledPacks.length === 1 ? layout.enabledPacks[0] : undefined;
 
-  const handleTogglePack = async (packId: string) => {
-    const isEnabled = enabledSet.has(packId);
-    if (isEnabled && layout.enabledPacks.length <= 1) {
+  const copyText = async (key: string, text: string) => {
+    if (await copyTextToClipboard(text)) {
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+    } else {
+      setErrorMsg('复制失败，请手动选中复制');
+    }
+  };
+
+  const handleToggleEntry = async (entry: UnifiedBoardEntry) => {
+    const { plugin, pack, isEnabled, backedByPluginApi } = entry;
+    const isLastBoard =
+      isEnabled && (enabledCount <= 1 || plugin.id === lastEnabledCardPackId);
+    if (isLastBoard) {
       return;
     }
 
-    const nextEnabledPacks = isEnabled
-      ? layout.enabledPacks.filter((id) => id !== packId)
-      : [...layout.enabledPacks, packId];
+    setErrorMsg(null);
+    const nextEnabled = !isEnabled;
 
-    const enablingPetPack = !isEnabled && packId === 'pack-pet';
+    // Card-bearing boards without external workspace can update directly via layout when synthesized,
+    // or via unified Plugin API when backed by `/api/plugins`.
+    if (!backedByPluginApi || (pack && plugin.effectiveWorkspace?.kind === 'molds' && !onRefreshWorkbench)) {
+      const nextEnabledPacks = isEnabled
+        ? layout.enabledPacks.filter((id) => id !== plugin.id)
+        : [...layout.enabledPacks, plugin.id];
+      const enablingPetPack = nextEnabled && plugin.id === 'pack-pet';
 
-    await onUpdateLayout({
-      enabledPacks: nextEnabledPacks,
-      ...(!isEnabled && isCleanStart ? { seedMode: 'empty' as const } : {}),
-      ...(enablingPetPack
-        ? {
-            profilePatch: {
-              crossPackConstraints: {
-                ...(profileConstraints ?? {}),
-                hasPets: true
+      await onUpdateLayout({
+        enabledPacks: nextEnabledPacks,
+        ...(nextEnabled && isCleanStart ? { seedMode: 'empty' as const } : {}),
+        ...(enablingPetPack
+          ? {
+              profilePatch: {
+                crossPackConstraints: {
+                  ...(profileConstraints ?? {}),
+                  hasPets: true
+                }
               }
             }
+          : {})
+      });
+      return;
+    }
+
+    setBusyPluginId(plugin.id);
+    try {
+      await updatePluginApi(plugin.id, { enabled: nextEnabled });
+      if (nextEnabled && plugin.id === 'pack-pet') {
+        await onUpdateLayout({
+          profilePatch: {
+            crossPackConstraints: {
+              ...(profileConstraints ?? {}),
+              hasPets: true
+            }
           }
-        : {})
-    });
+        });
+      }
+      await onRefreshWorkbench?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '切换板块状态失败');
+    } finally {
+      setBusyPluginId(null);
+    }
   };
 
-  const handleUploadCustomIcon = async (pack: ResolvedPack, file: File) => {
-    const packId = pack.manifest.id;
+  const handleChangeNavSlot = async (plugin: ResolvedPlugin, nextNav: PluginNavSlot) => {
+    setBusyPluginId(plugin.id);
+    setErrorMsg(null);
+    try {
+      await updatePluginApi(plugin.id, { nav: nextNav });
+      setNoticeMsg(`已将「${plugin.manifest.name}」调整为${navSlotLabel(nextNav)}`);
+      await onRefreshWorkbench?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '切换槽位失败');
+    } finally {
+      setBusyPluginId(null);
+    }
+  };
+
+  const handleToggleProxy = async (plugin: ResolvedPlugin) => {
+    setBusyPluginId(plugin.id);
+    setErrorMsg(null);
+    const nextUseProxy = !Boolean(plugin.effectiveWorkspace?.useProxy);
+    try {
+      await updatePluginApi(plugin.id, { useProxy: nextUseProxy });
+      setNoticeMsg(
+        nextUseProxy
+          ? `已为「${plugin.manifest.name}」开启后端同源代理通道`
+          : `已为「${plugin.manifest.name}」切回直连外部地址`
+      );
+      await onRefreshWorkbench?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '更新代理配置失败');
+    } finally {
+      setBusyPluginId(null);
+    }
+  };
+
+  const handleRotateToken = async (plugin: ResolvedPlugin) => {
+    setBusyPluginId(plugin.id);
+    setErrorMsg(null);
+    try {
+      const res = await rotatePluginTokenApi(plugin.id);
+      setRevealedToken({ plugin: res.plugin, token: res.ingestToken });
+      setExpandedIngestId(plugin.id);
+      await onRefreshWorkbench?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '生成 Token 失败');
+    } finally {
+      setBusyPluginId(null);
+    }
+  };
+
+  const handleCheckHealth = async (plugin: ResolvedPlugin) => {
+    setCheckingId(plugin.id);
+    setErrorMsg(null);
+    try {
+      const res = await checkPluginHealthApi(plugin.id);
+      setHealthMap((prev) => ({ ...prev, [plugin.id]: res }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '连接探测失败');
+    } finally {
+      setCheckingId(null);
+    }
+  };
+
+  const handleDelete = async (plugin: ResolvedPlugin) => {
+    setBusyPluginId(plugin.id);
+    setErrorMsg(null);
+    try {
+      await deletePluginApi(plugin.id);
+      setConfirmDeleteId(null);
+      if (revealedToken?.plugin.id === plugin.id) {
+        setRevealedToken(null);
+      }
+      setNoticeMsg(`已移除板块「${plugin.manifest.name}」（原有卡片数据已安全保留在本地空间）`);
+      await onRefreshWorkbench?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '移除板块失败');
+    } finally {
+      setBusyPluginId(null);
+    }
+  };
+
+  const handleUploadCustomIcon = async (packId: string, file: File) => {
     setUploadNotice(null);
 
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
@@ -243,6 +438,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
         text: '自定义图标已更新并应用到看板'
       });
       await onPackIconUploaded?.();
+      await onRefreshWorkbench?.();
     } catch (err) {
       setUploadNotice({
         packId,
@@ -361,19 +557,31 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
           <div>
             <div className="cz-section-mini-label">
               已开启 <span className="cz-mono-num">{enabledCount}</span> /{' '}
-              <span className="cz-mono-num">{nativePacks.length + plugins.length}</span> 个板块
+              <span className="cz-mono-num">{unifiedEntries.length}</span> 个板块
             </div>
             <h2 className="cz-cabin-title">板块管理</h2>
             <p className="bento-card-subtitle">
-              选择要显示的板块和首页卡片，至少保留一个板块。{isCleanStart && '新开启的板块默认空白起步。'}
+              所有板块均基于统一插件规范运行，选择要显示的板块与首页卡片，至少保留一个板块。
+              {isCleanStart && '新开启的板块默认空白起步。'}
             </p>
-            <PackCreationActions
-              formOpen={formOpen}
-              onToggleForm={() => {
-                if (bodyRef.current) bodyRef.current.scrollTop = 0;
-                setFormOpen(!formOpen);
-              }}
-            />
+            <div className="cz-pack-creation">
+              <div className="cz-pack-creation-actions">
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact is-primary"
+                  aria-expanded={formOpen}
+                  onClick={() => {
+                    if (!formOpen && bodyRef.current) {
+                      bodyRef.current.scrollTop = 0;
+                    }
+                    setFormOpen(!formOpen);
+                  }}
+                >
+                  {formOpen ? <ChevronUp size={15} /> : <Plus size={15} />}
+                  <span>{formOpen ? '收起添加面板' : '添加板块'}</span>
+                </button>
+              </div>
+            </div>
           </div>
           <button
             type="button"
@@ -386,49 +594,69 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
         </div>
 
         <div className="cz-panel-body" ref={bodyRef}>
+          {errorMsg && (
+            <div className="cz-pack-upload-note is-error" role="alert">
+              {errorMsg}
+            </div>
+          )}
+
+          {noticeMsg && (
+            <div className="cz-pack-upload-note" role="status">
+              {noticeMsg}
+            </div>
+          )}
+
           <PluginManagerPanel
-            plugins={plugins}
             formOpen={formOpen}
             onCloseForm={() => setFormOpen(false)}
-            lastEnabledPackId={layout.enabledPacks.length === 1 ? layout.enabledPacks[0] : undefined}
-            renderCardSettings={(id) => {
-              const pack = pluginPacks.get(id);
-              return pack && enabledSet.has(id) ? renderCardSettings(pack) : null;
-            }}
+            revealedToken={revealedToken}
+            onRevealToken={setRevealedToken}
+            onExpandIngest={(id) => setExpandedIngestId(id)}
+            onNotice={setNoticeMsg}
+            onError={setErrorMsg}
             onRefreshWorkbench={() => onRefreshWorkbench?.()}
-            onOpenPluginWorkspace={onOpenPluginWorkspace && ((id) => {
-              onClose();
-              onOpenPluginWorkspace(id);
-            })}
           >
-            {nativePacks.map((pack) => {
-              const isEnabled = enabledSet.has(pack.manifest.id);
-              const isLastEnabled = isEnabled && layout.enabledPacks.length <= 1;
-              const accentToken = pack.accentOverride ?? pack.manifest.accentToken;
-              const packTitle = pack.customTitle || pack.manifest.name;
-              const isCustomPack = pack.manifest.category === 'custom';
-              const uploaded = uploadedAssets[pack.manifest.id];
-              const effectiveIconAsset = uploaded?.iconAsset ?? pack.manifest.iconAsset;
-              const isUploading = uploadingPackId === pack.manifest.id;
+            {unifiedEntries.map((entry) => {
+              const { plugin, pack, isEnabled, backedByPluginApi } = entry;
+              const isBusy = busyPluginId === plugin.id;
+              const isLastEnabled =
+                isEnabled &&
+                (enabledCount <= 1 || plugin.id === lastEnabledCardPackId);
+              const accentToken = pack?.accentOverride ?? plugin.manifest.accentToken;
+              const boardTitle = pack?.customTitle || plugin.manifest.name;
+              const canUploadIcon = plugin.editable;
+              const uploaded = uploadedAssets[plugin.id];
+              const effectiveIconAsset =
+                uploaded?.iconAsset ??
+                pack?.manifest.iconAsset ??
+                plugin.manifest.iconAsset;
+              const isUploading = uploadingPackId === plugin.id;
               const packNotice =
-                uploadNotice && uploadNotice.packId === pack.manifest.id ? uploadNotice : null;
+                uploadNotice && uploadNotice.packId === plugin.id ? uploadNotice : null;
+
+              const wsKind = plugin.effectiveWorkspace?.kind ?? 'molds';
+              const isRemote = wsKind === 'remote-url';
+              const hasExternalWorkspace =
+                wsKind === 'remote-url' || wsKind === 'local-bundle';
+              const health = healthMap[plugin.id];
+              const isIngestOpen = expandedIngestId === plugin.id;
 
               const mark = (
                 <PackMark
-                  id={pack.manifest.id}
-                  icon={pack.manifest.icon}
+                  id={plugin.id}
+                  icon={plugin.manifest.icon}
                   iconAsset={effectiveIconAsset}
-                  name={packTitle}
-                  description={pack.manifest.description}
-                  category={pack.manifest.category}
+                  name={boardTitle}
+                  description={plugin.manifest.description}
+                  category={pack?.manifest.category ?? plugin.category}
                   cacheBuster={uploaded?.version}
                 />
               );
 
               return (
                 <section
-                  key={pack.manifest.id}
-                  id={`pack-settings-${pack.manifest.id}`}
+                  key={plugin.id}
+                  id={`pack-settings-${plugin.id}`}
                   className={`cz-pack-manager-item${isEnabled ? ' is-enabled' : ''}`}
                   style={
                     {
@@ -439,56 +667,97 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                   <div className="cz-pack-manager-row">
                     <div className="cz-pack-manager-info">
                       <div className="bento-card-pack-tag">
-                        {isCustomPack ? (
+                        {canUploadIcon ? (
                           <>
                             <input
                               ref={(el) => {
-                                fileInputRefs.current[pack.manifest.id] = el;
+                                fileInputRefs.current[plugin.id] = el;
                               }}
                               type="file"
                               accept="image/webp,image/png,image/jpeg"
                               hidden
-                              aria-label={`为 ${packTitle} 上传自定义图标`}
+                              aria-label={`为 ${boardTitle} 上传自定义图标`}
                               disabled={isUploading}
                               onChange={(e) => {
                                 const file = e.target.files?.[0];
                                 if (file) {
-                                  void handleUploadCustomIcon(pack, file);
+                                  void handleUploadCustomIcon(plugin.id, file);
                                 }
                               }}
                             />
                             <button
                               type="button"
                               className="bento-card-icon-badge cz-pack-upload-btn"
-                              aria-label={`更换${packTitle}图标`}
+                              aria-label={`更换${boardTitle}图标`}
                               title="更换图标（WebP、PNG 或 JPG，最大 2 MB）"
                               disabled={isUploading}
-                              onClick={() => fileInputRefs.current[pack.manifest.id]?.click()}
+                              onClick={() => fileInputRefs.current[plugin.id]?.click()}
                             >
-                              {isUploading ? <Loader2 size={14} className="cz-spin" /> : mark}
+                              {isUploading ? (
+                                <Loader2 size={14} className="cz-spin" />
+                              ) : (
+                                mark
+                              )}
                             </button>
                           </>
                         ) : (
-                          <span className="bento-card-icon-badge" aria-hidden="true">{mark}</span>
+                          <span className="bento-card-icon-badge" aria-hidden="true">
+                            {mark}
+                          </span>
                         )}
-                        <span className="bento-card-pack-name">{packTitle}</span>
+                        <span className="bento-card-pack-name">{boardTitle}</span>
                         <span className="cz-badge">
-                          {pack.manifest.category === 'core'
-                            ? '核心'
-                            : isCustomPack
-                              ? '自定义'
-                              : '生活'}
+                          {resolvePluginBadgeLabel(plugin)}
                         </span>
+                        {(hasExternalWorkspace || plugin.effectiveNav !== 'pack') && (
+                          <span className="cz-badge">
+                            {navSlotLabel(plugin.effectiveNav)}
+                          </span>
+                        )}
                       </div>
-                      <div className="cz-muted-text">{pack.manifest.description}</div>
+
+                      <div className="cz-muted-text">{plugin.manifest.description}</div>
+
+                      {(plugin.externalUrl || plugin.lastIngestAt) && (
+                        <div className="cz-plugin-meta-pills">
+                          {plugin.externalUrl && (
+                            <code className="cz-plugin-offline-url">
+                              {plugin.externalUrl}
+                            </code>
+                          )}
+                          {plugin.lastIngestAt && (
+                            <span className="cz-badge">
+                              已同步 · 卡片 {plugin.lastIngestStats?.cardsUpdated ?? 0} / 知识库 +
+                              {(plugin.lastIngestStats?.kbAdded ?? 0) +
+                                (plugin.lastIngestStats?.kbUpdated ?? 0)}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
+
                     <div className="cz-pack-manager-actions">
+                      {isEnabled &&
+                        onOpenPluginWorkspace &&
+                        plugin.workspaceSrc && (
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact"
+                            onClick={() => {
+                              onClose();
+                              onOpenPluginWorkspace(plugin.id);
+                            }}
+                          >
+                            <ExternalLink size={13} aria-hidden="true" />
+                            <span>进入</span>
+                          </button>
+                        )}
                       <button
                         type="button"
                         className={`cz-btn${isEnabled ? ' is-primary' : ''}`}
-                        disabled={isLastEnabled}
+                        disabled={isBusy || isLastEnabled}
                         title={isLastEnabled ? '至少保留 1 个开启板块' : undefined}
-                        onClick={() => void handleTogglePack(pack.manifest.id)}
+                        onClick={() => void handleToggleEntry(entry)}
                       >
                         {isEnabled ? '已开启' : '未开启'}
                       </button>
@@ -504,7 +773,172 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                     </div>
                   )}
 
-                  {isEnabled && renderCardSettings(pack)}
+                  {isEnabled && pack && pack.cards.length > 0 && renderCardSettings(pack)}
+
+                  {backedByPluginApi && (
+                    <div className="cz-plugin-slot-select">
+                      <div className="cz-control-group">
+                        <label>
+                          <span className="cz-sr-only">{boardTitle}挂载槽位</span>
+                          <select
+                            aria-label={`${boardTitle}挂载槽位`}
+                            className="cz-select cz-select-compact"
+                            disabled={isBusy}
+                            value={plugin.effectiveNav}
+                            onChange={(e) =>
+                              void handleChangeNavSlot(
+                                plugin,
+                                e.target.value as PluginNavSlot
+                              )
+                            }
+                          >
+                            <option value="pack">我的板块分舱</option>
+                            <option value="primary">一级导航工作舱</option>
+                            <option value="hidden">仅首页卡片</option>
+                          </select>
+                        </label>
+
+                        {hasExternalWorkspace && (
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact"
+                            disabled={checkingId === plugin.id}
+                            onClick={() => void handleCheckHealth(plugin)}
+                          >
+                            {checkingId === plugin.id ? (
+                              <Loader2 size={13} className="cz-spin" />
+                            ) : (
+                              <Activity size={13} />
+                            )}
+                            <span>探测连接</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          className={`cz-btn cz-btn-compact${isIngestOpen ? ' is-active' : ''}`}
+                          onClick={() =>
+                            setExpandedIngestId(isIngestOpen ? null : plugin.id)
+                          }
+                        >
+                          <KeyRound size={13} />
+                          <span>数据推送与 Token</span>
+                        </button>
+                      </div>
+
+                      {plugin.editable && (
+                        <div className="cz-control-group">
+                          {confirmDeleteId === plugin.id ? (
+                            <>
+                              <button
+                                type="button"
+                                className="cz-btn cz-btn-compact"
+                                onClick={() => setConfirmDeleteId(null)}
+                              >
+                                取消
+                              </button>
+                              <button
+                                type="button"
+                                className="cz-btn cz-btn-compact is-danger"
+                                disabled={isBusy}
+                                onClick={() => void handleDelete(plugin)}
+                              >
+                                确认移除
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="cz-btn cz-btn-compact"
+                              aria-label={`移除板块 ${boardTitle}`}
+                              onClick={() => setConfirmDeleteId(plugin.id)}
+                            >
+                              <Trash2 size={13} />
+                              <span>移除</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {health && (
+                    <div
+                      className={`cz-pack-upload-note${health.online ? '' : ' is-error'}`}
+                      role="status"
+                    >
+                      {health.message}
+                    </div>
+                  )}
+
+                  {isIngestOpen && (
+                    <div className="cz-plugin-ingest-box">
+                      <div className="cz-plugin-ingest-meta">
+                        <span>
+                          推送接口：<code>POST {plugin.ingestEndpoint}</code>
+                        </span>
+                        <span>
+                          当前 Token：
+                          <code>
+                            {plugin.hasIngestToken
+                              ? plugin.ingestTokenPreview || '已配置'
+                              : '尚未生成'}
+                          </code>
+                        </span>
+                      </div>
+
+                      <div className="cz-control-group">
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact"
+                          disabled={isBusy}
+                          onClick={() => void handleRotateToken(plugin)}
+                        >
+                          <KeyRound size={13} />
+                          <span>
+                            {plugin.hasIngestToken ? '轮换 Token' : '生成 Token'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact"
+                          onClick={() =>
+                            void copyText(
+                              `curl:${plugin.id}`,
+                              buildPluginIngestCurlExample(plugin)
+                            )
+                          }
+                        >
+                          {copiedKey === `curl:${plugin.id}` ? (
+                            <Check size={13} />
+                          ) : (
+                            <Copy size={13} />
+                          )}
+                          <span>
+                            {copiedKey === `curl:${plugin.id}`
+                              ? '已复制'
+                              : '复制推送示例'}
+                          </span>
+                        </button>
+
+                        {isRemote && (
+                          <button
+                            type="button"
+                            className={`cz-btn cz-btn-compact${
+                              plugin.effectiveWorkspace?.useProxy ? ' is-active' : ''
+                            }`}
+                            disabled={isBusy}
+                            onClick={() => void handleToggleProxy(plugin)}
+                          >
+                            {plugin.effectiveWorkspace?.useProxy
+                              ? '代理通道：已开启'
+                              : '代理通道：直连'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </section>
               );
             })}

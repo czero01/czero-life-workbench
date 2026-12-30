@@ -9,9 +9,11 @@ import {
   MOLD_IDS,
   MarkdownNotePayloadSchema,
   PackManifestSchema,
+  PluginManifestSchema,
   ProfileSchema,
   ThemeManifestSchema,
   parseMarkdownNoteFile,
+  pluginToPackManifest,
   resolveRepoRoot,
   validateMoldPayload
 } from '../core/schema/index.js';
@@ -43,20 +45,22 @@ afterEach(() => {
   document.head.querySelectorAll('link[data-cz-theme-css]').forEach((el) => el.remove());
 });
 
-describe('Layer 2 packs, themes, and my-space.example validation', () => {
-  it('validates all 3 core pack manifests and their defaults/ payloads', async () => {
+describe('Layer 2 official plugins, themes, and my-space.example validation', () => {
+  it('validates all 3 core official plugin manifests and their defaults/ payloads', async () => {
     const repoRoot = resolveRepoRoot();
     for (const packId of EXPECTED_PACK_IDS) {
-      const packDir = path.join(repoRoot, 'packs', packId);
-      const rawManifest = await fs.readFile(path.join(packDir, 'manifest.json'), 'utf-8');
-      const manifestParsed = PackManifestSchema.safeParse(JSON.parse(rawManifest));
-      expect(manifestParsed.success, `Manifest failed for ${packId}`).toBe(true);
+      const pluginDir = path.join(repoRoot, 'plugins', packId);
+      const rawManifest = await fs.readFile(path.join(pluginDir, 'plugin.json'), 'utf-8');
+      const manifestParsed = PluginManifestSchema.safeParse(JSON.parse(rawManifest));
+      expect(manifestParsed.success, `Plugin manifest failed for ${packId}`).toBe(true);
       if (!manifestParsed.success) continue;
 
       expect(manifestParsed.data.id).toBe(packId);
+      expect(manifestParsed.data.schemaVersion).toBe('2.0.0');
+      expect(manifestParsed.data.category).toBe('core');
 
-      for (const card of manifestParsed.data.cards) {
-        const defaultFile = path.join(packDir, 'defaults', card.dataFile);
+      for (const card of manifestParsed.data.slots.bentoCards) {
+        const defaultFile = path.join(pluginDir, 'defaults', card.dataFile);
         const rawData = await fs.readFile(defaultFile, 'utf-8');
         if (card.dataFile.endsWith('.md')) {
           const parsedMd = parseMarkdownNoteFile(rawData, card.title);
@@ -109,10 +113,12 @@ describe('Layer 2 packs, themes, and my-space.example validation', () => {
     const featuredMolds = new Set<string>();
     for (const packId of EXPECTED_PACK_IDS) {
       const rawManifest = await fs.readFile(
-        path.join(repoRoot, 'packs', packId, 'manifest.json'),
+        path.join(repoRoot, 'plugins', packId, 'plugin.json'),
         'utf-8'
       );
-      const manifest = PackManifestSchema.parse(JSON.parse(rawManifest));
+      const pluginManifest = PluginManifestSchema.parse(JSON.parse(rawManifest));
+      const manifest = pluginToPackManifest(pluginManifest, 'official')!;
+      expect(manifest).toBeTruthy();
       for (const card of manifest.cards) {
         const dataPath = path.join(exampleDir, 'data', packId, card.dataFile);
         const rawData = await fs.readFile(dataPath, 'utf-8');

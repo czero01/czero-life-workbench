@@ -293,7 +293,7 @@ export async function ensureV2SpaceDirs(
   }
 
   const requiredSubdirs = [
-    'custom-packs',
+    'plugins',
     'data',
     path.join('kb', 'sources'),
     'connectors',

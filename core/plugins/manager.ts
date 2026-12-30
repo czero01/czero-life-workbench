@@ -6,6 +6,7 @@ import type { IngestDocumentsFn, IngestedDocument } from '../connectors/types.js
 import { upsertCardData } from '../mcp-server/store.js';
 import {
   AccentTokenSchema,
+  type AnyMoldPayload,
   CardSizeSchema,
   CardToneSchema,
   CrossPackLinkSchema,
@@ -14,6 +15,7 @@ import {
   type PackCardDef,
   PackCardDefSchema,
   PLUGIN_SCHEMA_VERSION,
+  PluginCategorySchema,
   type PluginHealthResult,
   type PluginIngestStats,
   PluginKbSlotConfigSchema,
@@ -22,8 +24,8 @@ import {
   PluginManifestSchema,
   PluginNavSlotSchema,
   PluginPermissionSchema,
-  type PluginRegistryFile,
-  PluginRegistryFileSchema,
+  PluginSettingFieldSchema,
+  PluginSettingValueSchema,
   type PluginStateOverride,
   PluginWorkspaceConfigSchema,
   RESERVED_PLUGIN_IDS,
@@ -31,9 +33,9 @@ import {
   SecurityError,
   SpaceOperationError,
   applyLayoutUpdate,
-  atomicWriteJson,
   buildEmptyMoldPayload,
   buildResolvedPlugin,
+  deleteUserPluginFiles,
   isCleanStartSpace,
   isHttpOrHttpsUrl,
   isSafeHealthUrl,
@@ -41,15 +43,19 @@ import {
   listAvailablePluginsWithWarnings,
   planCustomPackBentoPlacements,
   pluginToPackManifest,
-  readPluginRegistryFile,
+  readPluginStatesFile,
+  resolvePluginCategory,
   resolvePluginHealthTargetUrl,
   resolvePluginLookup,
   resolveSafeChild,
   safeFileNameSchema,
   safeIdSchema,
   safePackIconAssetSchema,
+  validateMoldPayload,
   withSpaceLock,
-  writeCardDataFile
+  writeCardDataFile,
+  writePluginStatesFile,
+  writeUserPluginManifest
 } from '../schema/index.js';
 import {
   deletePluginTokenRecord,
@@ -69,13 +75,37 @@ export const PluginCardInputSchema = z.object({
   dataFile: safeFileNameSchema.optional(),
   defaultSize: CardSizeSchema.default('1x1'),
   homeFeatured: z.boolean().default(true),
-  description: z.string().trim().max(200).optional()
+  description: z.string().trim().max(200).optional(),
+  initialData: z.unknown().optional()
 });
 
-export const RegisterPluginInputSchema = z.object({
+const RawRegisterPluginSlotsSchema = z.object({
+  nav: PluginNavSlotSchema.optional(),
+  navLabel: z.string().trim().min(1).max(24).optional(),
+  navOrder: z.number().int().min(0).max(999).default(100),
+  workspace: PluginWorkspaceConfigSchema.optional(),
+  bentoCards: z.array(PluginCardInputSchema).max(12).default([]),
+  kb: PluginKbSlotConfigSchema.optional(),
+  settingsSchema: z.array(PluginSettingFieldSchema).max(24).default([])
+});
+
+const RegisterPluginSlotsSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return raw;
+  }
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (obj.bentoCards === undefined && Array.isArray(obj.cards)) {
+    obj.bentoCards = obj.cards;
+    delete obj.cards;
+  }
+  return obj;
+}, RawRegisterPluginSlotsSchema);
+
+const RawRegisterPluginInputSchema = z.object({
   id: safeIdSchema,
   name: z.string().trim().min(1).max(50),
   version: z.string().trim().min(1).max(32).default('1.0.0'),
+  category: PluginCategorySchema.optional(),
   icon: z.string().trim().min(1).max(32).default('module'),
   iconAsset: safePackIconAssetSchema.optional(),
   accentToken: AccentTokenSchema.default('indigo'),
@@ -88,14 +118,8 @@ export const RegisterPluginInputSchema = z.object({
     .optional(),
   aesthetic: PackAestheticSchema.optional(),
   crossPackLinks: z.array(CrossPackLinkSchema).default([]),
-  slots: z.object({
-    nav: PluginNavSlotSchema.default('primary'),
-    navLabel: z.string().trim().min(1).max(24).optional(),
-    navOrder: z.number().int().min(0).max(999).default(100),
-    workspace: PluginWorkspaceConfigSchema.optional(),
-    bentoCards: z.array(PluginCardInputSchema).max(12).default([]),
-    kb: PluginKbSlotConfigSchema.optional()
-  }),
+  connectorRefs: z.array(safeIdSchema).max(16).default([]),
+  slots: RegisterPluginSlotsSchema.default({}),
   permissions: z
     .array(PluginPermissionSchema)
     .default(['cards:write:self', 'kb:write:self']),
@@ -103,7 +127,28 @@ export const RegisterPluginInputSchema = z.object({
   autoPlaceOnBento: z.boolean().default(true)
 });
 
-export type RegisterPluginInput = z.infer<typeof RegisterPluginInputSchema>;
+export const RegisterPluginInputSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return raw;
+  }
+  const obj = { ...(raw as Record<string, unknown>) };
+  if (Array.isArray(obj.cards)) {
+    const existingSlots =
+      obj.slots && typeof obj.slots === 'object' && !Array.isArray(obj.slots)
+        ? { ...(obj.slots as Record<string, unknown>) }
+        : {};
+    if (existingSlots.bentoCards === undefined && existingSlots.cards === undefined) {
+      existingSlots.bentoCards = obj.cards;
+    }
+    obj.slots = existingSlots;
+    delete obj.cards;
+  }
+  return obj;
+}, RawRegisterPluginInputSchema);
+
+export type RegisterPluginInput = z.infer<typeof RawRegisterPluginInputSchema>;
+
+const SECRET_SETTING_KEY_PATTERN = /(password|passwd|secret|token|apikey|api_key|auth_code)/i;
 
 export const UpdatePluginInputSchema = z.object({
   enabled: z.boolean().optional(),
@@ -127,7 +172,9 @@ export const UpdatePluginInputSchema = z.object({
   useProxy: z.boolean().optional(),
   offlineHint: z.string().trim().max(300).nullable().optional(),
   bentoCards: z.array(PluginCardInputSchema).max(12).optional(),
-  kb: PluginKbSlotConfigSchema.optional()
+  cards: z.array(PluginCardInputSchema).max(12).optional(),
+  kb: PluginKbSlotConfigSchema.optional(),
+  settings: z.record(z.string(), PluginSettingValueSchema).optional()
 });
 
 export type UpdatePluginInput = z.infer<typeof UpdatePluginInputSchema>;
@@ -221,6 +268,67 @@ function normalizeBentoCardsInput(
   });
 }
 
+function validateSettingsPatch(
+  manifest: PluginManifest,
+  patchSettings: Record<string, string | number | boolean | null>
+): void {
+  for (const key of Object.keys(patchSettings)) {
+    if (SECRET_SETTING_KEY_PATTERN.test(key)) {
+      throw new SpaceOperationError(
+        'SECRET_FIELD_FORBIDDEN',
+        `Setting key "${key}" appears to be a secret/credential. Secrets cannot be stored in plugin state.json.`,
+        { statusCode: 400 }
+      );
+    }
+  }
+
+  if (manifest.slots.settingsSchema.length > 0) {
+    const fieldMap = new Map(manifest.slots.settingsSchema.map((f) => [f.key, f]));
+    for (const [key, val] of Object.entries(patchSettings)) {
+      const def = fieldMap.get(key);
+      if (!def) {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Unknown setting "${key}" for plugin "${manifest.id}".`,
+          { statusCode: 400 }
+        );
+      }
+      if (val === null) continue;
+      if (def.type === 'boolean' && typeof val !== 'boolean') {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Setting "${key}" must be a boolean.`,
+          { statusCode: 400 }
+        );
+      }
+      if (def.type === 'number' && typeof val !== 'number') {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Setting "${key}" must be a number.`,
+          { statusCode: 400 }
+        );
+      }
+      if (
+        (def.type === 'text' || def.type === 'select' || def.type === 'url') &&
+        typeof val !== 'string'
+      ) {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Setting "${key}" must be a string.`,
+          { statusCode: 400 }
+        );
+      }
+      if (def.type === 'url' && typeof val === 'string' && val.trim() && !isHttpOrHttpsUrl(val)) {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          `Setting "${key}" must be a valid http:// or https:// URL.`,
+          { statusCode: 400 }
+        );
+      }
+    }
+  }
+}
+
 function hasSpaceLayout(spaceDir: string): boolean {
   return (
     fsSync.existsSync(path.join(spaceDir, 'profile.json')) &&
@@ -241,22 +349,13 @@ export class PluginManager {
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
   }
 
-  private resolveRegistryPath(): string {
-    return resolveSafeChild(this.spaceDir, 'plugins', 'registry.json');
+  private async readStates(): Promise<Record<string, PluginStateOverride>> {
+    const { statesFile } = await readPluginStatesFile(this.spaceDir);
+    return statesFile.states;
   }
 
-  private async readRegistry(): Promise<PluginRegistryFile> {
-    const { registry } = await readPluginRegistryFile(this.spaceDir);
-    return registry;
-  }
-
-  private async writeRegistry(registry: PluginRegistryFile): Promise<void> {
-    const validated = PluginRegistryFileSchema.parse({
-      ...registry,
-      schemaVersion: PLUGIN_SCHEMA_VERSION,
-      updatedAt: new Date().toISOString()
-    });
-    await atomicWriteJson(this.resolveRegistryPath(), validated);
+  private async writeStates(states: Record<string, PluginStateOverride>): Promise<void> {
+    await writePluginStatesFile(this.spaceDir, states);
   }
 
   async listPlugins(): Promise<{ plugins: ResolvedPlugin[]; warnings: string[] }> {
@@ -283,7 +382,10 @@ export class PluginManager {
     return buildResolvedPlugin(lookup, tokenMeta);
   }
 
-  private async seedMissingPluginCardData(manifest: PluginManifest): Promise<void> {
+  private async seedPluginCardData(
+    manifest: PluginManifest,
+    initialPayloads?: ReadonlyMap<string, AnyMoldPayload>
+  ): Promise<void> {
     if (manifest.slots.bentoCards.length === 0) return;
     for (const card of manifest.slots.bentoCards) {
       const targetPath = resolveSafeChild(
@@ -292,6 +394,11 @@ export class PluginManager {
         manifest.id,
         card.dataFile
       );
+      const explicitPayload = initialPayloads?.get(card.id);
+      if (explicitPayload !== undefined) {
+        await writeCardDataFile(targetPath, card, explicitPayload);
+        continue;
+      }
       if (fsSync.existsSync(targetPath)) continue;
       const initialPayload = buildEmptyMoldPayload(card, manifest.id);
       await writeCardDataFile(targetPath, card, initialPayload);
@@ -302,7 +409,8 @@ export class PluginManager {
     manifest: PluginManifest,
     source: PluginLookupResult['source'],
     enabled: boolean,
-    autoPlaceOnBento = true
+    autoPlaceOnBento = true,
+    options?: { allowFallbackCoreFocus?: boolean }
   ): Promise<boolean> {
     if (!hasSpaceLayout(this.spaceDir)) {
       return false;
@@ -335,7 +443,7 @@ export class PluginManager {
     const hasCards = manifest.slots.bentoCards.length > 0;
 
     if (enabled && hasCards) {
-      await this.seedMissingPluginCardData(manifest);
+      await this.seedPluginCardData(manifest);
       const projected = pluginToPackManifest(manifest, source);
       if (!projected) return false;
 
@@ -362,8 +470,15 @@ export class PluginManager {
 
     const remainingEnabled = enabledPacks.filter((id) => id !== manifest.id);
     if (remainingEnabled.length === 0) {
-      // Never leave enabledPacks empty; keep core-focus as safety fallback
-      remainingEnabled.push('core-focus');
+      if (options?.allowFallbackCoreFocus && manifest.id !== 'core-focus') {
+        remainingEnabled.push('core-focus');
+      } else {
+        throw new SpaceOperationError(
+          'VALIDATION_ERROR',
+          '至少需要保留 1 个已开启的卡片板块（不能关闭最后一个开启板块）。',
+          { statusCode: 400 }
+        );
+      }
     }
 
     await applyLayoutUpdate(this.repoRoot, this.spaceDir, {
@@ -387,7 +502,7 @@ export class PluginManager {
           statusCode: 400,
           issues: parsed.error.issues,
           correctionHint:
-            '检查插件 ID（小写字母/数字/短横线）、工作区地址（http/https）和卡片配置。'
+            '检查插件 ID（小写字母/数字/短横线）、工作区配置（molds 或 remote-url http/https）和卡片配置。'
         }
       );
     }
@@ -401,7 +516,8 @@ export class PluginManager {
       );
     }
 
-    if (input.slots.workspace?.kind === 'local-bundle') {
+    const wsKind = input.slots.workspace?.kind ?? 'molds';
+    if (wsKind === 'local-bundle') {
       throw new SpaceOperationError(
         'VALIDATION_ERROR',
         'Local static bundle plugins ("local-bundle") must be placed under plugins/installed/<id>/ with a plugin.json manifest.',
@@ -409,16 +525,35 @@ export class PluginManager {
       );
     }
 
-    return withSpaceLock(this.spaceDir, async () => {
-      const existingPacks = await listAvailablePacks(this.repoRoot, this.spaceDir);
-      if (existingPacks.some((p) => p.manifest.id === input.id && p.source !== 'plugin')) {
-        throw new SpaceOperationError(
-          'PLUGIN_ID_CONFLICT',
-          `Plugin ID "${input.id}" collides with an existing pack.`,
-          { statusCode: 409 }
-        );
-      }
+    if (wsKind === 'molds' && input.slots.bentoCards.length === 0) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        'Molds-based plugins must declare at least 1 card in slots.bentoCards (or configure slots.workspace.kind = "remote-url").',
+        { statusCode: 400 }
+      );
+    }
 
+    const normalizedCards = normalizeBentoCardsInput(input.slots.bentoCards);
+
+    // Pre-validate any initialData payloads before acquiring lock or touching disk
+    const initialPayloads = new Map<string, AnyMoldPayload>();
+    for (let i = 0; i < input.slots.bentoCards.length; i += 1) {
+      const rawCard = input.slots.bentoCards[i];
+      const normCard = normalizedCards[i];
+      if (rawCard.initialData !== undefined) {
+        const check = validateMoldPayload(normCard.mold, rawCard.initialData);
+        if (!check.success) {
+          throw new SpaceOperationError(
+            'VALIDATION_ERROR',
+            `Card "${normCard.id}" initialData failed "${normCard.mold}" validation: ${check.error.message}`,
+            { statusCode: 400, issues: check.error.issues }
+          );
+        }
+        initialPayloads.set(normCard.id, check.data);
+      }
+    }
+
+    return withSpaceLock(this.spaceDir, async () => {
       const existingPlugin = await this.getPluginLookup(input.id);
       if (existingPlugin) {
         throw new SpaceOperationError(
@@ -428,12 +563,26 @@ export class PluginManager {
         );
       }
 
-      const normalizedCards = normalizeBentoCardsInput(input.slots.bentoCards);
+      const existingPacks = await listAvailablePacks(this.repoRoot, this.spaceDir);
+      if (existingPacks.some((p) => p.manifest.id === input.id)) {
+        throw new SpaceOperationError(
+          'PLUGIN_ID_CONFLICT',
+          `Plugin ID "${input.id}" collides with an existing board plugin.`,
+          { statusCode: 409 }
+        );
+      }
+
+      const defaultNav =
+        input.slots.nav ?? (wsKind === 'remote-url' ? 'primary' : 'pack');
+      const inferredCategory =
+        input.category ?? (wsKind === 'remote-url' ? 'plugin' : 'custom');
+
       const manifest = PluginManifestSchema.parse({
         schemaVersion: PLUGIN_SCHEMA_VERSION,
         id: input.id,
         name: input.name,
         version: input.version,
+        category: inferredCategory,
         icon: input.icon,
         ...(input.iconAsset ? { iconAsset: input.iconAsset } : {}),
         accentToken: input.accentToken,
@@ -442,35 +591,38 @@ export class PluginManager {
         ...(input.homepage ? { homepage: input.homepage } : {}),
         ...(input.aesthetic ? { aesthetic: input.aesthetic } : {}),
         crossPackLinks: input.crossPackLinks,
+        connectorRefs: input.connectorRefs,
         slots: {
-          nav: input.slots.nav,
+          nav: defaultNav,
           ...(input.slots.navLabel ? { navLabel: input.slots.navLabel } : {}),
           navOrder: input.slots.navOrder,
-          ...(input.slots.workspace ? { workspace: input.slots.workspace } : {}),
+          workspace: input.slots.workspace ?? {
+            kind: 'molds',
+            useProxy: false,
+            allowPopups: true,
+            allowForms: true,
+            allowDownloads: true
+          },
           bentoCards: normalizedCards,
-          ...(input.slots.kb ? { kb: input.slots.kb } : {})
+          ...(input.slots.kb ? { kb: input.slots.kb } : {}),
+          settingsSchema: input.slots.settingsSchema
         },
         permissions: input.permissions
       });
 
-      const registry = await this.readRegistry();
-      const now = new Date().toISOString();
-      const nextRegistry: PluginRegistryFile = {
-        ...registry,
-        registered: {
-          ...registry.registered,
-          [manifest.id]: manifest
-        },
-        states: {
-          ...registry.states,
-          [manifest.id]: {
-            enabled: input.enabled,
-            updatedAt: now
-          }
-        }
-      };
+      // Write canonical individual manifest `my-space/plugins/<id>/plugin.json`
+      await writeUserPluginManifest(this.spaceDir, manifest);
 
-      await this.writeRegistry(nextRegistry);
+      const states = await this.readStates();
+      const now = new Date().toISOString();
+      states[manifest.id] = {
+        ...(states[manifest.id] ?? {}),
+        enabled: input.enabled,
+        updatedAt: now
+      };
+      await this.writeStates(states);
+
+      await this.seedPluginCardData(manifest, initialPayloads);
 
       const ingestToken = generatePluginIngestToken();
       await writePluginTokenRecord(this.spaceDir, manifest.id, ingestToken);
@@ -524,25 +676,54 @@ export class PluginManager {
         });
       }
 
-      const registry = await this.readRegistry();
+      if (patch.settings !== undefined) {
+        validateSettingsPatch(lookup.manifest, patch.settings);
+      }
+
+      const states = await this.readStates();
       const now = new Date().toISOString();
-      const prevState: PluginStateOverride = registry.states[pluginId] ?? {
+      const prevState: PluginStateOverride = states[pluginId] ?? {
         enabled: lookup.enabled
       };
-      const nextEnabled = patch.enabled ?? prevState.enabled;
+      const nextEnabled = patch.enabled ?? lookup.enabled;
+
+      // Enforce global invariant: cannot disable the very last enabled board across the workbench
+      if (!nextEnabled && lookup.enabled) {
+        const { plugins: allPlugins } = await listAvailablePluginsWithWarnings(
+          this.repoRoot,
+          this.spaceDir
+        );
+        const remainingEnabledPlugins = allPlugins.filter(
+          (p) => p.enabled && p.manifest.id !== pluginId
+        );
+        if (remainingEnabledPlugins.length === 0) {
+          throw new SpaceOperationError(
+            'VALIDATION_ERROR',
+            '至少需要保留 1 个开启的板块。',
+            { statusCode: 400 }
+          );
+        }
+      }
+
+      const mergedSettings =
+        patch.settings !== undefined
+          ? { ...(prevState.settings ?? {}), ...patch.settings }
+          : prevState.settings;
 
       const nextState: PluginStateOverride = {
         ...prevState,
         enabled: nextEnabled,
+        ...(mergedSettings ? { settings: mergedSettings } : {}),
         updatedAt: now
       };
 
       let updatedManifest = lookup.manifest;
+      const incomingCards = patch.bentoCards ?? patch.cards;
 
       if (lookup.source === 'registered') {
         const nextCards =
-          patch.bentoCards !== undefined
-            ? normalizeBentoCardsInput(patch.bentoCards)
+          incomingCards !== undefined
+            ? normalizeBentoCardsInput(incomingCards)
             : lookup.manifest.slots.bentoCards;
 
         let nextWorkspace = lookup.manifest.slots.workspace
@@ -562,7 +743,7 @@ export class PluginManager {
           } else if (patch.offlineHint !== undefined) {
             nextWorkspace.offlineHint = patch.offlineHint;
           }
-        } else if (!nextWorkspace && patch.url) {
+        } else if (patch.url) {
           nextWorkspace = {
             kind: 'remote-url',
             url: patch.url,
@@ -574,6 +755,11 @@ export class PluginManager {
             allowDownloads: true
           };
         }
+
+        const nextCategory =
+          nextWorkspace?.kind === 'remote-url'
+            ? 'plugin'
+            : resolvePluginCategory(lookup.manifest, lookup.source);
 
         const nextSlots = {
           ...lookup.manifest.slots,
@@ -590,6 +776,8 @@ export class PluginManager {
 
         updatedManifest = PluginManifestSchema.parse({
           ...lookup.manifest,
+          schemaVersion: PLUGIN_SCHEMA_VERSION,
+          category: nextCategory,
           ...(patch.name !== undefined ? { name: patch.name } : {}),
           ...(patch.description !== undefined ? { description: patch.description } : {}),
           ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
@@ -604,9 +792,17 @@ export class PluginManager {
         delete nextState.healthUrlOverride;
         delete nextState.useProxyOverride;
 
-        registry.registered[pluginId] = updatedManifest;
+        // Upgrade any legacy custom-pack or legacy registry entry transparently to `my-space/plugins/<id>/plugin.json`
+        await writeUserPluginManifest(this.spaceDir, updatedManifest);
+        if (lookup.isLegacyPack) {
+          await fs
+            .rm(resolveSafeChild(this.spaceDir, 'custom-packs', `${pluginId}.json`), {
+              force: true
+            })
+            .catch(() => undefined);
+        }
       } else {
-        // Installed / official plugins store user overrides in states
+        // Official / installed directory plugins store user overrides exclusively in `my-space/plugins/state.json`
         if (patch.nav !== undefined) nextState.navOverride = patch.nav;
         if (patch.navLabel === null || patch.navLabel === '') {
           delete nextState.navLabelOverride;
@@ -622,15 +818,16 @@ export class PluginManager {
         if (patch.useProxy !== undefined) nextState.useProxyOverride = patch.useProxy;
       }
 
-      registry.states[pluginId] = nextState;
-      await this.writeRegistry(registry);
-
+      // Sync layout FIRST (so if disabling the last card pack fails, state.json isn't written out-of-sync)
       const layoutSynced = await this.syncPluginLayoutMembership(
         updatedManifest,
         lookup.source,
         nextEnabled,
         true
       );
+
+      states[pluginId] = nextState;
+      await this.writeStates(states);
 
       const plugin = await this.getPlugin(pluginId);
       if (!plugin) {
@@ -665,13 +862,21 @@ export class PluginManager {
         );
       }
 
-      const registry = await this.readRegistry();
-      delete registry.registered[pluginId];
-      delete registry.states[pluginId];
-      await this.writeRegistry(registry);
+      await this.syncPluginLayoutMembership(
+        lookup.manifest,
+        lookup.source,
+        false,
+        false,
+        { allowFallbackCoreFocus: true }
+      );
+
+      await deleteUserPluginFiles(this.spaceDir, pluginId);
+
+      const states = await this.readStates();
+      delete states[pluginId];
+      await this.writeStates(states);
 
       await deletePluginTokenRecord(this.spaceDir, pluginId);
-      await this.syncPluginLayoutMembership(lookup.manifest, lookup.source, false, false);
 
       return { ok: true, pluginId };
     });
@@ -1051,15 +1256,15 @@ export class PluginManager {
     };
 
     await withSpaceLock(this.spaceDir, async () => {
-      const registry = await this.readRegistry();
-      const prevState = registry.states[pluginId] ?? { enabled: lookup.enabled };
-      registry.states[pluginId] = {
+      const states = await this.readStates();
+      const prevState = states[pluginId] ?? { enabled: lookup.enabled };
+      states[pluginId] = {
         ...prevState,
         lastIngestAt: nowIso,
         lastIngestStats: stats,
         updatedAt: nowIso
       };
-      await this.writeRegistry(registry);
+      await this.writeStates(states);
     });
 
     return {

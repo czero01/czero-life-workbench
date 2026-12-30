@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeIdSchema } from './ids.js';
-import { resolveSafeChild } from './paths.js';
+import { PackManifestSchema } from './pack.js';
+import { atomicWriteJson, resolveSafeChild } from './paths.js';
 import {
+  PLUGIN_SCHEMA_VERSION,
   type PluginManifest,
   PluginManifestSchema,
   type PluginNavSlot,
@@ -10,9 +12,13 @@ import {
   PluginRegistryFileSchema,
   type PluginSource,
   type PluginStateOverride,
+  type PluginStatesFile,
+  PluginStatesFileSchema,
   type PluginWorkspaceConfig,
   RESERVED_PLUGIN_IDS,
   type ResolvedPlugin,
+  packManifestToPluginManifest,
+  resolvePluginCategory,
   resolvePluginWorkspaceSrc
 } from './plugin.js';
 
@@ -23,6 +29,7 @@ export interface PluginLookupResult {
   manifestPath: string;
   state: PluginStateOverride;
   enabled: boolean;
+  isLegacyPack?: boolean;
 }
 
 async function pathExists(targetPath: string): Promise<boolean> {
@@ -71,12 +78,232 @@ export async function readPluginRegistryFile(
   }
 }
 
+export async function readPluginStatesFile(
+  spaceDir?: string
+): Promise<{ statesFile: PluginStatesFile; warnings: string[] }> {
+  const empty = PluginStatesFileSchema.parse({});
+  if (!spaceDir) {
+    return { statesFile: empty, warnings: [] };
+  }
+
+  const warnings: string[] = [];
+  const mergedStates: Record<string, PluginStateOverride> = {};
+
+  // Merge legacy registry.json states first if present
+  const { registry, warnings: regWarnings } = await readPluginRegistryFile(spaceDir);
+  warnings.push(...regWarnings);
+  for (const [id, st] of Object.entries(registry.states)) {
+    mergedStates[id] = st;
+  }
+
+  const statePath = resolveSafeChild(spaceDir, 'plugins', 'state.json');
+  if (!(await pathExists(statePath))) {
+    return {
+      statesFile: {
+        schemaVersion: PLUGIN_SCHEMA_VERSION,
+        states: mergedStates,
+        ...(registry.updatedAt ? { updatedAt: registry.updatedAt } : {})
+      },
+      warnings
+    };
+  }
+
+  try {
+    const raw = await fs.readFile(statePath, 'utf-8');
+    const parsed = PluginStatesFileSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) {
+      warnings.push(
+        `Invalid plugin state file ${statePath}: ${parsed.error.issues
+          .map((i) => `${i.path.join('.')}: ${i.message}`)
+          .join('; ')}`
+      );
+      return {
+        statesFile: {
+          schemaVersion: PLUGIN_SCHEMA_VERSION,
+          states: mergedStates
+        },
+        warnings
+      };
+    }
+    for (const [id, st] of Object.entries(parsed.data.states)) {
+      mergedStates[id] = st;
+    }
+    return {
+      statesFile: {
+        schemaVersion: parsed.data.schemaVersion,
+        states: mergedStates,
+        ...(parsed.data.updatedAt ? { updatedAt: parsed.data.updatedAt } : {})
+      },
+      warnings
+    };
+  } catch (err) {
+    warnings.push(
+      `Failed to load plugin state file ${statePath}: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+    return {
+      statesFile: {
+        schemaVersion: PLUGIN_SCHEMA_VERSION,
+        states: mergedStates
+      },
+      warnings
+    };
+  }
+}
+
+export async function writePluginStatesFile(
+  spaceDir: string,
+  states: Record<string, PluginStateOverride>
+): Promise<void> {
+  const statePath = resolveSafeChild(spaceDir, 'plugins', 'state.json');
+  const validated = PluginStatesFileSchema.parse({
+    schemaVersion: PLUGIN_SCHEMA_VERSION,
+    states,
+    updatedAt: new Date().toISOString()
+  });
+  await atomicWriteJson(statePath, validated);
+}
+
+/**
+ * Keeps `my-space/plugins/state.json` synchronized whenever `layout.json` `enabledPacks` changes,
+ * without touching disk if `state.json` doesn't exist yet and nothing differs from defaults.
+ */
+export async function syncPluginEnabledStatesWithLayout(
+  spaceDir: string,
+  enabledPackIds: readonly string[],
+  knownCardPluginIds: readonly string[]
+): Promise<void> {
+  const statePath = resolveSafeChild(spaceDir, 'plugins', 'state.json');
+  const stateExists = await pathExists(statePath);
+  const { statesFile } = await readPluginStatesFile(spaceDir);
+  const enabledSet = new Set(enabledPackIds);
+  const now = new Date().toISOString();
+  let mutated = false;
+
+  const nextStates: Record<string, PluginStateOverride> = {
+    ...statesFile.states
+  };
+
+  for (const pluginId of knownCardPluginIds) {
+    const shouldEnable = enabledSet.has(pluginId);
+    const existing = nextStates[pluginId];
+    if (existing) {
+      if (existing.enabled !== shouldEnable) {
+        nextStates[pluginId] = {
+          ...existing,
+          enabled: shouldEnable,
+          updatedAt: now
+        };
+        mutated = true;
+      }
+    } else if (stateExists) {
+      nextStates[pluginId] = {
+        enabled: shouldEnable,
+        updatedAt: now
+      };
+      mutated = true;
+    }
+  }
+
+  if (mutated) {
+    await writePluginStatesFile(spaceDir, nextStates);
+  }
+}
+
+export async function writeUserPluginManifest(
+  spaceDir: string,
+  manifest: PluginManifest
+): Promise<string> {
+  const validated = PluginManifestSchema.parse({
+    ...manifest,
+    schemaVersion: PLUGIN_SCHEMA_VERSION
+  });
+  const pluginDir = resolveSafeChild(spaceDir, 'plugins', validated.id);
+  await fs.mkdir(pluginDir, { recursive: true });
+  const manifestPath = resolveSafeChild(pluginDir, 'plugin.json');
+  await atomicWriteJson(manifestPath, validated);
+  return manifestPath;
+}
+
+export async function deleteUserPluginFiles(
+  spaceDir: string,
+  pluginId: string
+): Promise<void> {
+  const validId = safeIdSchema.parse(pluginId);
+  const userPluginDir = resolveSafeChild(spaceDir, 'plugins', validId);
+  await fs.rm(userPluginDir, { recursive: true, force: true });
+
+  // Also clean up any unmigrated legacy custom-pack or legacy registry entry with this ID
+  const legacyCustomPackPath = resolveSafeChild(spaceDir, 'custom-packs', `${validId}.json`);
+  await fs.rm(legacyCustomPackPath, { force: true }).catch(() => undefined);
+
+  const legacyRegistryPath = resolveSafeChild(spaceDir, 'plugins', 'registry.json');
+  if (await pathExists(legacyRegistryPath)) {
+    const { registry } = await readPluginRegistryFile(spaceDir);
+    if (registry.registered[validId] || registry.states[validId]) {
+      delete registry.registered[validId];
+      delete registry.states[validId];
+      if (
+        Object.keys(registry.registered).length === 0 &&
+        Object.keys(registry.states).length === 0
+      ) {
+        await fs.rm(legacyRegistryPath, { force: true }).catch(() => undefined);
+      } else {
+        await atomicWriteJson(legacyRegistryPath, {
+          ...registry,
+          updatedAt: new Date().toISOString()
+        });
+      }
+    }
+  }
+}
+
+async function readLayoutEnabledSetIfPresent(
+  spaceDir?: string
+): Promise<Set<string> | null> {
+  if (!spaceDir) return null;
+  const layoutPath = resolveSafeChild(spaceDir, 'layout.json');
+  if (!(await pathExists(layoutPath))) {
+    return null;
+  }
+  try {
+    const raw = JSON.parse(await fs.readFile(layoutPath, 'utf-8')) as {
+      enabledPacks?: unknown;
+    };
+    if (Array.isArray(raw?.enabledPacks)) {
+      const validIds = raw.enabledPacks.filter(
+        (id): id is string => typeof id === 'string' && id.length > 0
+      );
+      if (validIds.length > 0) {
+        return new Set(validIds);
+      }
+    }
+  } catch {
+    // Fallback to plugin state if layout.json is unreadable
+  }
+  return null;
+}
+
+function computePluginEnabled(
+  manifest: PluginManifest,
+  state: PluginStateOverride | undefined,
+  layoutEnabledSet: Set<string> | null
+): boolean {
+  if (manifest.slots.bentoCards.length > 0 && layoutEnabledSet) {
+    return layoutEnabledSet.has(manifest.id);
+  }
+  return (state?.enabled ?? true) !== false;
+}
+
 async function scanPluginDirectories(
   baseDir: string,
   options: {
     skipNames?: Set<string>;
-    source: 'official' | 'installed';
+    source: PluginSource;
     states: Record<string, PluginStateOverride>;
+    layoutEnabledSet: Set<string> | null;
+    reservedConflictIds?: ReadonlySet<string>;
   }
 ): Promise<{ plugins: PluginLookupResult[]; warnings: string[] }> {
   const plugins: PluginLookupResult[] = [];
@@ -96,9 +323,9 @@ async function scanPluginDirectories(
       continue;
     }
 
-    if (RESERVED_PLUGIN_IDS.has(entry.name)) {
+    if (RESERVED_PLUGIN_IDS.has(entry.name) || options.reservedConflictIds?.has(entry.name)) {
       warnings.push(
-        `Skipped plugin directory "${entry.name}": ID collides with a built-in workbench cabin or official pack`
+        `Skipped plugin directory "${entry.name}": ID collides with a built-in workbench cabin or official plugin`
       );
       continue;
     }
@@ -138,25 +365,110 @@ async function scanPluginDirectories(
         );
         continue;
       }
-      if (RESERVED_PLUGIN_IDS.has(parsed.data.id)) {
+      if (
+        RESERVED_PLUGIN_IDS.has(parsed.data.id) ||
+        options.reservedConflictIds?.has(parsed.data.id)
+      ) {
         warnings.push(
           `Plugin manifest id "${parsed.data.id}" collides with a reserved workbench ID`
         );
         continue;
       }
 
-      const state = options.states[parsed.data.id] ?? { enabled: true };
+      const rawState = options.states[parsed.data.id];
+      const enabled = computePluginEnabled(
+        parsed.data,
+        rawState,
+        options.layoutEnabledSet
+      );
+      const state: PluginStateOverride = {
+        ...(rawState ?? {}),
+        enabled
+      };
       plugins.push({
         manifest: parsed.data,
         source: options.source,
         pluginDir,
         manifestPath,
         state,
-        enabled: state.enabled !== false
+        enabled
       });
     } catch (err) {
       warnings.push(
         `Failed to load plugin manifest ${manifestPath}: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
+  }
+
+  return { plugins, warnings };
+}
+
+/**
+ * Legacy fallback scanner for `packs/<id>/manifest.json` and `packs/installed/<id>/manifest.json`,
+ * ensuring seamless compatibility with legacy isolated test fixtures or older community packs.
+ */
+async function scanLegacyPackDirectoriesAsPlugins(
+  baseDir: string,
+  options: {
+    skipNames?: Set<string>;
+    source: 'official' | 'installed';
+    states: Record<string, PluginStateOverride>;
+    layoutEnabledSet: Set<string> | null;
+    existingIds: ReadonlySet<string>;
+  }
+): Promise<{ plugins: PluginLookupResult[]; warnings: string[] }> {
+  const plugins: PluginLookupResult[] = [];
+  const warnings: string[] = [];
+
+  if (!(await pathExists(baseDir))) {
+    return { plugins, warnings };
+  }
+
+  const entries = await fs.readdir(baseDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    if (options.skipNames?.has(entry.name)) continue;
+    if (!safeIdSchema.safeParse(entry.name).success) continue;
+    if (options.existingIds.has(entry.name) || RESERVED_PLUGIN_IDS.has(entry.name)) {
+      continue;
+    }
+
+    const packDir = resolveSafeChild(baseDir, entry.name);
+    const manifestPath = resolveSafeChild(packDir, 'manifest.json');
+    if (!(await pathExists(manifestPath))) continue;
+
+    try {
+      const raw = await fs.readFile(manifestPath, 'utf-8');
+      const parsed = PackManifestSchema.safeParse(JSON.parse(raw));
+      if (!parsed.success) {
+        warnings.push(
+          `Invalid pack manifest at ${manifestPath}: ${parsed.error.issues
+            .map((i) => `${i.path.join('.')}: ${i.message}`)
+            .join('; ')}`
+        );
+        continue;
+      }
+      const pluginManifest = packManifestToPluginManifest(parsed.data);
+      const rawState = options.states[pluginManifest.id];
+      const enabled = computePluginEnabled(
+        pluginManifest,
+        rawState,
+        options.layoutEnabledSet
+      );
+      plugins.push({
+        manifest: pluginManifest,
+        source: options.source,
+        pluginDir: packDir,
+        manifestPath,
+        state: { ...(rawState ?? {}), enabled },
+        enabled,
+        isLegacyPack: true
+      });
+    } catch (err) {
+      warnings.push(
+        `Failed to load pack manifest ${manifestPath}: ${
           err instanceof Error ? err.message : String(err)
         }`
       );
@@ -173,24 +485,50 @@ export async function listAvailablePluginsWithWarnings(
   const pluginsById = new Map<string, PluginLookupResult>();
   const warnings: string[] = [];
 
-  const { registry, warnings: registryWarnings } = await readPluginRegistryFile(spaceDir);
-  warnings.push(...registryWarnings);
+  const [{ statesFile, warnings: stateWarnings }, layoutEnabledSet] = await Promise.all([
+    readPluginStatesFile(spaceDir),
+    readLayoutEnabledSetIfPresent(spaceDir)
+  ]);
+  warnings.push(...stateWarnings);
+  const states = statesFile.states;
 
+  // 1. Official built-in plugins (`plugins/<id>/plugin.json`)
   const officialResult = await scanPluginDirectories(path.join(repoRoot, 'plugins'), {
     skipNames: new Set(['installed']),
     source: 'official',
-    states: registry.states
+    states,
+    layoutEnabledSet
   });
   for (const item of officialResult.plugins) {
     pluginsById.set(item.manifest.id, item);
   }
   warnings.push(...officialResult.warnings);
 
+  // 1b. Legacy `packs/<id>/manifest.json` fallback (for isolated fixtures / unmigrated forks)
+  const legacyOfficialPacks = await scanLegacyPackDirectoriesAsPlugins(
+    path.join(repoRoot, 'packs'),
+    {
+      skipNames: new Set(['installed']),
+      source: 'official',
+      states,
+      layoutEnabledSet,
+      existingIds: new Set(pluginsById.keys())
+    }
+  );
+  for (const item of legacyOfficialPacks.plugins) {
+    pluginsById.set(item.manifest.id, item);
+  }
+  warnings.push(...legacyOfficialPacks.warnings);
+
+  const officialIds = new Set(pluginsById.keys());
+
+  // 2. Installed directory plugins (`plugins/installed/<id>/plugin.json`)
   const installedResult = await scanPluginDirectories(
     path.join(repoRoot, 'plugins', 'installed'),
     {
       source: 'installed',
-      states: registry.states
+      states,
+      layoutEnabledSet
     }
   );
   for (const item of installedResult.plugins) {
@@ -204,7 +542,43 @@ export async function listAvailablePluginsWithWarnings(
   }
   warnings.push(...installedResult.warnings);
 
+  // 2b. Legacy `packs/installed/<id>/manifest.json` fallback
+  const legacyInstalledPacks = await scanLegacyPackDirectoriesAsPlugins(
+    path.join(repoRoot, 'packs', 'installed'),
+    {
+      source: 'installed',
+      states,
+      layoutEnabledSet,
+      existingIds: new Set(pluginsById.keys())
+    }
+  );
+  for (const item of legacyInstalledPacks.plugins) {
+    pluginsById.set(item.manifest.id, item);
+  }
+  warnings.push(...legacyInstalledPacks.warnings);
+
+  // 3. User / Agent created space plugins (`my-space/plugins/<id>/plugin.json`)
   if (spaceDir) {
+    const spacePluginsDir = path.join(spaceDir, 'plugins');
+    const userDirPlugins = await scanPluginDirectories(spacePluginsDir, {
+      source: 'registered',
+      states,
+      layoutEnabledSet,
+      reservedConflictIds: officialIds
+    });
+    for (const item of userDirPlugins.plugins) {
+      if (pluginsById.has(item.manifest.id)) {
+        warnings.push(
+          `User plugin "${item.manifest.id}" collides with an installed/official plugin ID and was skipped.`
+        );
+        continue;
+      }
+      pluginsById.set(item.manifest.id, item);
+    }
+    warnings.push(...userDirPlugins.warnings);
+
+    // 3b. Legacy `my-space/plugins/registry.json` fallback (auto-upgraded on write/migrate)
+    const { registry } = await readPluginRegistryFile(spaceDir);
     const registryPath = resolveSafeChild(spaceDir, 'plugins', 'registry.json');
     for (const [keyId, manifest] of Object.entries(registry.registered)) {
       if (keyId !== manifest.id) {
@@ -220,24 +594,76 @@ export async function listAvailablePluginsWithWarnings(
         continue;
       }
       if (pluginsById.has(manifest.id)) {
-        // Directory-installed plugin takes precedence over user-registered entry with same ID
         continue;
       }
-      const state = registry.states[manifest.id] ?? { enabled: true };
+      const rawState = states[manifest.id];
+      const enabled = computePluginEnabled(manifest, rawState, layoutEnabledSet);
       pluginsById.set(manifest.id, {
         manifest,
         source: 'registered',
         pluginDir: null,
         manifestPath: registryPath,
-        state,
-        enabled: state.enabled !== false
+        state: { ...(rawState ?? {}), enabled },
+        enabled
       });
+    }
+
+    // 3c. Legacy `my-space/custom-packs/<id>.json` fallback (auto-upgraded on write/migrate)
+    const customDir = path.join(spaceDir, 'custom-packs');
+    if (await pathExists(customDir)) {
+      const entries = await fs.readdir(customDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name.startsWith('.')) {
+          continue;
+        }
+        const manifestPath = resolveSafeChild(customDir, entry.name);
+        try {
+          const raw = await fs.readFile(manifestPath, 'utf-8');
+          const parsed = PackManifestSchema.safeParse(JSON.parse(raw));
+          if (!parsed.success) {
+            warnings.push(
+              `Invalid custom pack ${manifestPath}: ${parsed.error.issues
+                .map((i) => `${i.path.join('.')}: ${i.message}`)
+                .join('; ')}`
+            );
+            continue;
+          }
+          if (pluginsById.has(parsed.data.id) || RESERVED_PLUGIN_IDS.has(parsed.data.id)) {
+            continue;
+          }
+          const pluginManifest = packManifestToPluginManifest(parsed.data);
+          const rawState = states[pluginManifest.id];
+          const enabled = computePluginEnabled(
+            pluginManifest,
+            rawState,
+            layoutEnabledSet
+          );
+          pluginsById.set(pluginManifest.id, {
+            manifest: pluginManifest,
+            source: 'registered',
+            pluginDir: null,
+            manifestPath,
+            state: { ...(rawState ?? {}), enabled },
+            enabled,
+            isLegacyPack: true
+          });
+        } catch (err) {
+          warnings.push(
+            `Failed to load custom pack ${manifestPath}: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      }
     }
   }
 
   const sorted = Array.from(pluginsById.values()).sort((a, b) => {
     const orderDiff = (a.manifest.slots.navOrder ?? 100) - (b.manifest.slots.navOrder ?? 100);
     if (orderDiff !== 0) return orderDiff;
+    const aCore = resolvePluginCategory(a.manifest, a.source) === 'core' ? 0 : 1;
+    const bCore = resolvePluginCategory(b.manifest, b.source) === 'core' ? 0 : 1;
+    if (aCore !== bCore) return aCore - bCore;
     return a.manifest.id.localeCompare(b.manifest.id);
   });
 
@@ -264,13 +690,20 @@ export function buildResolvedPlugin(
   tokenMeta?: { hasToken: boolean; preview?: string }
 ): ResolvedPlugin {
   const { manifest, source, state, enabled } = lookup;
+  const category = resolvePluginCategory(manifest, source);
   const effectiveNav: PluginNavSlot = state.navOverride ?? manifest.slots.nav;
   const effectiveNavLabel =
     state.navLabelOverride?.trim() || manifest.slots.navLabel?.trim() || manifest.name;
 
-  let effectiveWorkspace: PluginWorkspaceConfig | null = manifest.slots.workspace
+  const effectiveWorkspace: PluginWorkspaceConfig | null = manifest.slots.workspace
     ? { ...manifest.slots.workspace }
-    : null;
+    : {
+        kind: 'molds',
+        useProxy: false,
+        allowPopups: true,
+        allowForms: true,
+        allowDownloads: true
+      };
 
   if (effectiveWorkspace && effectiveWorkspace.kind === 'remote-url') {
     if (state.urlOverride) {
@@ -293,6 +726,7 @@ export function buildResolvedPlugin(
   return {
     id: manifest.id,
     source,
+    category,
     enabled,
     manifest,
     effectiveNav,
@@ -306,6 +740,7 @@ export function buildResolvedPlugin(
     ...(tokenMeta?.preview ? { ingestTokenPreview: tokenMeta.preview } : {}),
     ...(state.lastIngestAt ? { lastIngestAt: state.lastIngestAt } : {}),
     ...(state.lastIngestStats ? { lastIngestStats: state.lastIngestStats } : {}),
+    ...(state.settings ? { settings: state.settings } : {}),
     cardCount: manifest.slots.bentoCards.length,
     editable: source === 'registered'
   };

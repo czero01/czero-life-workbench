@@ -325,6 +325,53 @@
   font-weight: 650;
 }
 
+.cz-plugin-mode-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cz-plugin-agent-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cz-plugin-agent-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--cz-text-muted, #686d76);
+}
+
+.cz-plugin-prompt-fallback {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--cz-border-subtle, #dfdcd5);
+  background: var(--cz-bg-surface-muted, #f5f2ec);
+  color: var(--cz-text-primary, #1f2328);
+  font: inherit;
+  font-size: 12px;
+  resize: none;
+}
+
+.cz-plugin-remote-subform {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cz-plugin-subform-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
 .cz-plugin-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1219,6 +1219,71 @@ describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantee
       });
       expect(missingConnRes.isError).toBe(true);
       expect(parseToolJson(missingConnRes).code).toBe('UNKNOWN_CONNECTOR');
+
+      // 8. Unified Plugin v2 via MCP: create external-capable plugin + inspect section="plugins"
+      const createPluginViaMcp = await client.callTool({
+        name: 'workbench_create_custom_pack',
+        arguments: {
+          id: 'studio-radar',
+          name: '内容选题雷达',
+          icon: 'cinema',
+          accentToken: 'coral',
+          description: '通过统一插件规范接入选题后台与摘要卡片',
+          connectorRefs: ['local-docs'],
+          slots: {
+            nav: 'primary',
+            navLabel: '选题雷达',
+            workspace: {
+              kind: 'remote-url',
+              url: 'http://127.0.0.1:5999',
+              healthUrl: '/health'
+            },
+            settingsSchema: [
+              {
+                key: 'refreshMinutes',
+                label: '刷新间隔',
+                type: 'number',
+                defaultValue: 30
+              }
+            ]
+          },
+          cards: [
+            {
+              id: 'hot-topics',
+              title: '本周高潜选题',
+              mold: 'checklist-card',
+              homeFeatured: true
+            }
+          ]
+        }
+      });
+      expect(createPluginViaMcp.isError).toBeFalsy();
+      const createdPluginOut = parseToolJson(createPluginViaMcp);
+      expect(createdPluginOut.pluginId).toBe('studio-radar');
+      expect(createdPluginOut.manifestPath).toBe(path.join('plugins', 'studio-radar', 'plugin.json'));
+
+      const pluginsCatalogRes = await client.callTool({
+        name: 'workbench_list_catalog',
+        arguments: { section: 'plugins' }
+      });
+      expect(pluginsCatalogRes.isError).toBeFalsy();
+      const pluginsCatalog = parseToolJson(pluginsCatalogRes).plugins as Array<{
+        id: string;
+        schemaVersion: string;
+        category: string;
+        slots: { nav: string; workspaceKind: string; externalUrl?: string };
+      }>;
+      const radarEntry = pluginsCatalog.find((p) => p.id === 'studio-radar');
+      expect(radarEntry).toMatchObject({
+        id: 'studio-radar',
+        schemaVersion: '2.0.0',
+        category: 'plugin',
+        slots: {
+          nav: 'primary',
+          workspaceKind: 'remote-url',
+          externalUrl: 'http://127.0.0.1:5999'
+        }
+      });
     } finally {
       await client.close();
     }

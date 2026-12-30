@@ -216,13 +216,24 @@ describe('core/migrator migrateSpace', () => {
       expect(secretsStat.mode & 0o777).toBe(0o700);
     }
 
-    // Data file untouched
+    // Data file untouched & legacy custom-pack migrated to canonical plugins/hobby-coffee/plugin.json
     expect(
       await fs.readFile(
         path.join(spaceDir, 'data', 'hobby-coffee', 'beans.json'),
         'utf-8'
       )
     ).toBe(beanData);
+
+    const migratedPluginJson = JSON.parse(
+      await fs.readFile(
+        path.join(spaceDir, 'plugins', 'hobby-coffee', 'plugin.json'),
+        'utf-8'
+      )
+    ) as { schemaVersion: string; id: string; category: string; slots: { bentoCards: unknown[] } };
+    expect(migratedPluginJson.schemaVersion).toBe('2.0.0');
+    expect(migratedPluginJson.id).toBe('hobby-coffee');
+    expect(migratedPluginJson.category).toBe('custom');
+    expect(migratedPluginJson.slots.bentoCards).toHaveLength(1);
 
     // Second run is idempotent
     const secondRun = await migrateSpace(spaceDir);
@@ -320,6 +331,77 @@ describe('core/migrator migrateSpace', () => {
     await expect(migrateSpace(missing)).rejects.toThrow(/init:space/);
     const exitCode = await runMigratorCli(['migrate', '--space-dir', missing]);
     expect(exitCode).toBe(1);
+  });
+
+  it('migrates legacy v1 plugins/registry.json and custom-packs/*.json on an already-2.0.0 space into plugins/<id>/plugin.json + plugins/state.json', async () => {
+    const spaceDir = await makeTempDir('czero-migrate-reg-');
+    await fs.mkdir(path.join(spaceDir, 'plugins'), { recursive: true });
+    await fs.mkdir(path.join(spaceDir, 'custom-packs'), { recursive: true });
+    await fs.writeFile(
+      path.join(spaceDir, 'profile.json'),
+      JSON.stringify({
+        schemaVersion: '2.0.0',
+        nickname: '小川',
+        greeting: '你好，小川'
+      })
+    );
+    await fs.writeFile(
+      path.join(spaceDir, 'layout.json'),
+      JSON.stringify({
+        schemaVersion: '2.0.0',
+        activeTheme: 'czero-editorial',
+        colorMode: 'light',
+        enabledPacks: ['core-focus', 'creator-studio']
+      })
+    );
+    await fs.writeFile(
+      path.join(spaceDir, 'plugins', 'registry.json'),
+      JSON.stringify(
+        {
+          schemaVersion: '1.0.0',
+          registered: {
+            'creator-studio': {
+              schemaVersion: '1.0.0',
+              id: 'creator-studio',
+              name: '自媒体运营台',
+              version: '1.0.0',
+              icon: 'cinema',
+              accentToken: 'coral',
+              description: '外部运营系统',
+              slots: {
+                nav: 'primary',
+                workspace: { kind: 'remote-url', url: 'http://127.0.0.1:5200' },
+                bentoCards: []
+              }
+            }
+          },
+          states: {
+            'creator-studio': { enabled: true, useProxyOverride: true }
+          }
+        },
+        null,
+        2
+      )
+    );
+
+    const mig = await migrateSpace(spaceDir);
+    expect(mig.status).toBe('migrated');
+    expect(mig.pluginsMigrated).toBe(1);
+
+    const migratedManifest = JSON.parse(
+      await fs.readFile(path.join(spaceDir, 'plugins', 'creator-studio', 'plugin.json'), 'utf-8')
+    ) as { schemaVersion: string; id: string };
+    expect(migratedManifest.schemaVersion).toBe('2.0.0');
+    expect(migratedManifest.id).toBe('creator-studio');
+
+    const migratedState = JSON.parse(
+      await fs.readFile(path.join(spaceDir, 'plugins', 'state.json'), 'utf-8')
+    ) as { states: Record<string, { useProxyOverride?: boolean }> };
+    expect(migratedState.states['creator-studio']?.useProxyOverride).toBe(true);
+    await expect(fs.access(path.join(spaceDir, 'plugins', 'registry.json'))).rejects.toThrow();
+
+    const second = await migrateSpace(spaceDir);
+    expect(second.status).toBe('up-to-date');
   });
 });
 

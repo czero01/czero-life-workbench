@@ -5,11 +5,22 @@ import {
   CURRENT_SCHEMA_VERSION,
   CrossPackConstraintsSchema,
   LayoutSchema,
+  type PackManifest,
   PackManifestSchema,
+  type PluginManifest,
+  PluginManifestSchema,
+  PluginRegistryFileSchema,
+  type PluginStateOverride,
   ProfilePreferencesSchema,
   ProfileSchema,
   SUPPORTED_SCHEMA_VERSIONS,
-  atomicWriteJson
+  atomicWriteJson,
+  packManifestToPluginManifest,
+  readPluginStatesFile,
+  resolveSafeChild,
+  safeIdSchema,
+  writePluginStatesFile,
+  writeUserPluginManifest
 } from '../schema/index.js';
 import { snapshotSpace } from './snapshot.js';
 
@@ -25,6 +36,7 @@ export interface MigrateResult {
   backupDir: string | null;
   backupFileCount: number;
   customPacksValidated: number;
+  pluginsMigrated?: number;
   changes: string[];
 }
 
@@ -47,6 +59,7 @@ const LegacyLayoutMigrateSchema = LayoutSchema.extend({
 }).passthrough();
 
 const V2_REQUIRED_DIRS = [
+  'plugins',
   path.join('kb', 'sources'),
   'connectors',
   path.join('inbox', 'chat-stream'),
@@ -98,31 +111,101 @@ async function readJsonFile(filePath: string): Promise<unknown> {
   return JSON.parse(raw);
 }
 
-async function validateCustomPacks(spaceDir: string): Promise<number> {
+interface LegacyPluginMigrationPlan {
+  customPacksValidated: number;
+  legacyCustomPacks: Array<{ filePath: string; pack: PackManifest; plugin: PluginManifest }>;
+  legacyRegistryPath: string | null;
+  legacyRegistryPlugins: PluginManifest[];
+  legacyRegistryStates: Record<string, PluginStateOverride>;
+  existingUserPluginsValidated: number;
+}
+
+async function inspectAndValidateSpacePlugins(
+  spaceDir: string
+): Promise<LegacyPluginMigrationPlan> {
+  const legacyCustomPacks: Array<{
+    filePath: string;
+    pack: PackManifest;
+    plugin: PluginManifest;
+  }> = [];
+
   const customPacksDir = path.join(spaceDir, 'custom-packs');
-  if (!(await exists(customPacksDir))) {
-    return 0;
+  if (await exists(customPacksDir)) {
+    const entries = await fs.readdir(customPacksDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name.startsWith('.')) {
+        continue;
+      }
+      const filePath = path.join(customPacksDir, entry.name);
+      const raw = await readJsonFile(filePath);
+      const parsed = PackManifestSchema.safeParse(raw);
+      if (!parsed.success) {
+        throw new Error(
+          `Invalid custom pack manifest ${entry.name}: ${parsed.error.issues
+            .map((i) => `${i.path.join('.')}: ${i.message}`)
+            .join('; ')}`
+        );
+      }
+      legacyCustomPacks.push({
+        filePath,
+        pack: parsed.data,
+        plugin: packManifestToPluginManifest(parsed.data)
+      });
+    }
   }
 
-  const entries = await fs.readdir(customPacksDir, { withFileTypes: true });
-  let count = 0;
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.json')) {
-      continue;
-    }
-    const filePath = path.join(customPacksDir, entry.name);
-    const raw = await readJsonFile(filePath);
-    const parsed = PackManifestSchema.safeParse(raw);
-    if (!parsed.success) {
+  let legacyRegistryPath: string | null = null;
+  const legacyRegistryPlugins: PluginManifest[] = [];
+  let legacyRegistryStates: Record<string, PluginStateOverride> = {};
+
+  const candidateRegistryPath = path.join(spaceDir, 'plugins', 'registry.json');
+  if (await exists(candidateRegistryPath)) {
+    const rawReg = await readJsonFile(candidateRegistryPath);
+    const parsedReg = PluginRegistryFileSchema.safeParse(rawReg);
+    if (!parsedReg.success) {
       throw new Error(
-        `Invalid custom pack manifest ${entry.name}: ${parsed.error.issues
+        `Invalid legacy plugin registry plugins/registry.json: ${parsedReg.error.issues
           .map((i) => `${i.path.join('.')}: ${i.message}`)
           .join('; ')}`
       );
     }
-    count += 1;
+    legacyRegistryPath = candidateRegistryPath;
+    for (const manifest of Object.values(parsedReg.data.registered)) {
+      legacyRegistryPlugins.push(manifest);
+    }
+    legacyRegistryStates = parsedReg.data.states;
   }
-  return count;
+
+  let existingUserPluginsValidated = 0;
+  const spacePluginsDir = path.join(spaceDir, 'plugins');
+  if (await exists(spacePluginsDir)) {
+    const entries = await fs.readdir(spacePluginsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      if (!safeIdSchema.safeParse(entry.name).success) continue;
+      const manifestPath = resolveSafeChild(spacePluginsDir, entry.name, 'plugin.json');
+      if (!(await exists(manifestPath))) continue;
+      const raw = await readJsonFile(manifestPath);
+      const parsed = PluginManifestSchema.safeParse(raw);
+      if (!parsed.success) {
+        throw new Error(
+          `Invalid user plugin manifest plugins/${entry.name}/plugin.json: ${parsed.error.issues
+            .map((i) => `${i.path.join('.')}: ${i.message}`)
+            .join('; ')}`
+        );
+      }
+      existingUserPluginsValidated += 1;
+    }
+  }
+
+  return {
+    customPacksValidated: legacyCustomPacks.length + existingUserPluginsValidated,
+    legacyCustomPacks,
+    legacyRegistryPath,
+    legacyRegistryPlugins,
+    legacyRegistryStates,
+    existingUserPluginsValidated
+  };
 }
 
 export async function migrateSpace(
@@ -166,12 +249,15 @@ export async function migrateSpace(
     );
   }
 
-  const customPacksValidated = await validateCustomPacks(resolvedSpaceDir);
+  const pluginPlan = await inspectAndValidateSpacePlugins(resolvedSpaceDir);
+  const hasPendingPluginMigration =
+    pluginPlan.legacyCustomPacks.length > 0 || pluginPlan.legacyRegistryPath !== null;
 
   const strictProfileCheck = ProfileSchema.safeParse(rawProfile);
   const strictLayoutCheck = LayoutSchema.safeParse(rawLayout);
 
   const isAlreadyUpToDate =
+    !hasPendingPluginMigration &&
     strictProfileCheck.success &&
     strictLayoutCheck.success &&
     strictProfileCheck.data.schemaVersion === CURRENT_SCHEMA_VERSION &&
@@ -195,7 +281,8 @@ export async function migrateSpace(
       toVersion: CURRENT_SCHEMA_VERSION,
       backupDir,
       backupFileCount,
-      customPacksValidated,
+      customPacksValidated: pluginPlan.customPacksValidated,
+      pluginsMigrated: 0,
       changes: []
     };
   }
@@ -226,7 +313,6 @@ export async function migrateSpace(
     rawProfileObj.crossPackConstraints ?? {}
   );
 
-  // Validate core profile shape while keeping unknown passthrough properties intact
   const migratedProfile = {
     ...rawProfileObj,
     schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -275,10 +361,27 @@ export async function migrateSpace(
     );
   }
 
+  for (const item of pluginPlan.legacyCustomPacks) {
+    changes.push(
+      `custom-packs/${item.pack.id}.json -> plugins/${item.plugin.id}/plugin.json (Plugin v2.0.0)`
+    );
+  }
+  for (const manifest of pluginPlan.legacyRegistryPlugins) {
+    changes.push(
+      `plugins/registry.json[${manifest.id}] -> plugins/${manifest.id}/plugin.json (Plugin v2.0.0)`
+    );
+  }
+  if (pluginPlan.legacyRegistryPath) {
+    changes.push('plugins/registry.json -> plugins/state.json');
+  }
+
   const missingV2Dirs = await ensureV2SpaceDirectories(resolvedSpaceDir, true);
   for (const relDir of missingV2Dirs) {
     changes.push(`v2 directory: ensure ${relDir}${relDir === '.secrets' ? ' (0700)' : ''}`);
   }
+
+  const pluginsMigratedCount =
+    pluginPlan.legacyCustomPacks.length + pluginPlan.legacyRegistryPlugins.length;
 
   if (options.dryRun) {
     return {
@@ -287,7 +390,8 @@ export async function migrateSpace(
       toVersion: CURRENT_SCHEMA_VERSION,
       backupDir: null,
       backupFileCount: 0,
-      customPacksValidated,
+      customPacksValidated: pluginPlan.customPacksValidated,
+      pluginsMigrated: pluginsMigratedCount,
       changes
     };
   }
@@ -304,13 +408,64 @@ export async function migrateSpace(
   await atomicWriteJson(layoutPath, migratedLayout);
   await ensureV2SpaceDirectories(resolvedSpaceDir, false);
 
+  const { statesFile } = await readPluginStatesFile(resolvedSpaceDir);
+  const mergedStates: Record<string, PluginStateOverride> = {
+    ...pluginPlan.legacyRegistryStates,
+    ...statesFile.states
+  };
+  const enabledPacksSet = new Set(migratedLayout.enabledPacks);
+
+  for (const item of pluginPlan.legacyCustomPacks) {
+    const targetManifestPath = resolveSafeChild(
+      resolvedSpaceDir,
+      'plugins',
+      item.plugin.id,
+      'plugin.json'
+    );
+    if (!(await exists(targetManifestPath))) {
+      await writeUserPluginManifest(resolvedSpaceDir, item.plugin);
+    }
+    if (!mergedStates[item.plugin.id]) {
+      mergedStates[item.plugin.id] = {
+        enabled: enabledPacksSet.has(item.plugin.id),
+        updatedAt: new Date().toISOString()
+      };
+    }
+    await fs.rm(item.filePath, { force: true });
+  }
+
+  for (const manifest of pluginPlan.legacyRegistryPlugins) {
+    const targetManifestPath = resolveSafeChild(
+      resolvedSpaceDir,
+      'plugins',
+      manifest.id,
+      'plugin.json'
+    );
+    if (!(await exists(targetManifestPath))) {
+      await writeUserPluginManifest(resolvedSpaceDir, manifest);
+    }
+  }
+
+  if (
+    pluginPlan.legacyCustomPacks.length > 0 ||
+    pluginPlan.legacyRegistryPath !== null ||
+    Object.keys(mergedStates).length > 0
+  ) {
+    await writePluginStatesFile(resolvedSpaceDir, mergedStates);
+  }
+
+  if (pluginPlan.legacyRegistryPath) {
+    await fs.rm(pluginPlan.legacyRegistryPath, { force: true });
+  }
+
   return {
     status: 'migrated',
     spaceDir: resolvedSpaceDir,
     toVersion: CURRENT_SCHEMA_VERSION,
     backupDir,
     backupFileCount,
-    customPacksValidated,
+    customPacksValidated: pluginPlan.customPacksValidated,
+    pluginsMigrated: pluginsMigratedCount,
     changes
   };
 }

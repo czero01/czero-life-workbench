@@ -28,6 +28,7 @@ import {
 import {
   MarkdownNotePayloadSchema,
   PackManifestSchema,
+  PluginManifestSchema,
   ProfileSchema,
   SecurityError,
   ThemeManifestSchema,
@@ -1138,23 +1139,24 @@ describe('core/agent-bridge local CLI detector', () => {
   });
 });
 
-describe('v2.0 core-jarvis pack and LifeOS theme validation', () => {
-  it('validates packs/core-jarvis manifest and all 3 default mold payloads', async () => {
+describe('v2.0 core-jarvis official plugin and LifeOS theme validation', () => {
+  it('validates plugins/core-jarvis plugin.json and all 3 default mold payloads', async () => {
     const repoRoot = resolveRepoRoot();
-    const packDir = path.join(repoRoot, 'packs', 'core-jarvis');
-    const manifestRaw = await fs.readFile(path.join(packDir, 'manifest.json'), 'utf-8');
-    const manifest = PackManifestSchema.parse(JSON.parse(manifestRaw));
+    const pluginDir = path.join(repoRoot, 'plugins', 'core-jarvis');
+    const manifestRaw = await fs.readFile(path.join(pluginDir, 'plugin.json'), 'utf-8');
+    const manifest = PluginManifestSchema.parse(JSON.parse(manifestRaw));
 
     expect(manifest.id).toBe('core-jarvis');
+    expect(manifest.schemaVersion).toBe('2.0.0');
     expect(manifest.category).toBe('core');
-    expect(manifest.cards.map((c) => c.id)).toEqual([
+    expect(manifest.slots.bentoCards.map((c) => c.id)).toEqual([
       'daily-briefing',
       'cross-source-actions',
       'kb-pulse'
     ]);
 
-    for (const card of manifest.cards) {
-      const raw = await fs.readFile(path.join(packDir, 'defaults', card.dataFile), 'utf-8');
+    for (const card of manifest.slots.bentoCards) {
+      const raw = await fs.readFile(path.join(pluginDir, 'defaults', card.dataFile), 'utf-8');
       if (card.dataFile.endsWith('.md')) {
         const md = parseMarkdownNoteFile(raw, card.title);
         expect(MarkdownNotePayloadSchema.safeParse(md).success).toBe(true);

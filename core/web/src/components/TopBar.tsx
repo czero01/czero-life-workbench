@@ -105,15 +105,23 @@ export const TopBar: React.FC<TopBarProps> = ({
     '直接在下方卡片记录待办与灵感，或在左侧接入数据源';
   const isLongGreeting = Array.from(greeting).length > 9;
 
+  const pluginById = useMemo(
+    () => new Map(plugins.map((p) => [p.id, p])),
+    [plugins]
+  );
+
   const enabledPacks = useMemo(() => {
     const byId = new Map(packs.map(pack => [pack.manifest.id, pack]));
-    const inPackMenu = new Set(plugins.filter(p => p.enabled && p.effectiveNav === 'pack').map(p => p.id));
     return enabledPackIds.flatMap(id => {
       const pack = byId.get(id);
-      if (!pack || (pack.source === 'plugin' && !inPackMenu.has(id))) return [];
+      const matchedPlugin = pluginById.get(id);
+      if (!pack) return [];
+      if (matchedPlugin && (!matchedPlugin.enabled || matchedPlugin.effectiveNav !== 'pack')) {
+        return [];
+      }
       return [pack];
     });
-  }, [packs, enabledPackIds, plugins]);
+  }, [packs, enabledPackIds, pluginById]);
 
   const primaryPlugins = useMemo(
     () => plugins.filter((p) => p.enabled && p.effectiveNav === 'primary'),
@@ -194,7 +202,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           plugin
             ? plugin.effectiveWorkspace?.kind === 'local-bundle'
               ? '本地扩展包'
-              : '外部服务'
+              : plugin.effectiveWorkspace?.kind === 'remote-url'
+                ? '外部服务'
+                : '独立板块舱'
             : id === 'vault'
               ? vaultUnlocked
                 ? '已解锁 · 本机隔离'
@@ -211,7 +221,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
             {!mobile && count !== undefined && <small key={count}>{count}</small>}
             {!mobile && id === 'vault' && vaultUnlocked && <small>已解锁</small>}
-            {!mobile && plugin && <small>外部</small>}
+            {!mobile && plugin && (
+              <small>
+                {plugin.effectiveWorkspace?.kind === 'molds'
+                  ? plugin.cardCount || '板块'
+                  : '外部'}
+              </small>
+            )}
           </button>
         );
       })}

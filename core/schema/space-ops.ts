@@ -41,10 +41,31 @@ import {
   safePackIconAssetSchema,
   validatePackIconAssetBytes
 } from './pack-icons.js';
-import { pluginToPackManifest } from './plugin.js';
+import {
+  PLUGIN_SCHEMA_VERSION,
+  type PluginCategory,
+  PluginKbSlotConfigSchema,
+  type PluginManifest,
+  PluginManifestSchema,
+  PluginNavSlotSchema,
+  type PluginSettingField,
+  PluginSettingFieldSchema,
+  type PluginSource,
+  type PluginWorkspaceConfig,
+  PluginWorkspaceConfigSchema,
+  RESERVED_PLUGIN_IDS,
+  packManifestToPluginManifest,
+  pluginToPackManifest,
+  pluginToPackSource,
+  resolvePluginCategory
+} from './plugin.js';
 import {
   listAvailablePluginsWithWarnings,
-  resolvePluginLookup
+  readPluginStatesFile,
+  resolvePluginLookup,
+  syncPluginEnabledStatesWithLayout,
+  writePluginStatesFile,
+  writeUserPluginManifest
 } from './plugin-ops.js';
 import {
   SecurityError,
@@ -112,126 +133,15 @@ async function pathExists(targetPath: string): Promise<boolean> {
   }
 }
 
-async function scanPackDirectories(
-  baseDir: string,
-  options: { skipNames?: Set<string>; forceSource?: PackSource }
-): Promise<{ packs: PackLookupResult[]; warnings: string[] }> {
-  const packs: PackLookupResult[] = [];
-  const warnings: string[] = [];
-
-  if (!(await pathExists(baseDir))) {
-    return { packs, warnings };
-  }
-
-  const entries = await fs.readdir(baseDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    if (options.skipNames?.has(entry.name)) continue;
-
-    const dirIdCheck = safeIdSchema.safeParse(entry.name);
-    if (!dirIdCheck.success) continue;
-
-    const packDir = resolveSafeChild(baseDir, entry.name);
-    const manifestPath = resolveSafeChild(packDir, 'manifest.json');
-    if (!(await pathExists(manifestPath))) continue;
-
-    try {
-      const raw = await fs.readFile(manifestPath, 'utf-8');
-      const parsed = PackManifestSchema.safeParse(JSON.parse(raw));
-      if (!parsed.success) {
-        warnings.push(
-          `Invalid pack manifest at ${manifestPath}: ${parsed.error.issues
-            .map((i) => `${i.path.join('.')}: ${i.message}`)
-            .join('; ')}`
-        );
-        continue;
-      }
-      const source: PackSource =
-        options.forceSource ??
-        (parsed.data.category === 'core' ? 'core' : 'official');
-      packs.push({
-        manifest: parsed.data,
-        source,
-        packDir,
-        manifestPath
-      });
-    } catch (err) {
-      warnings.push(
-        `Failed to load pack manifest ${manifestPath}: ${
-          err instanceof Error ? err.message : String(err)
-        }`
-      );
-    }
-  }
-
-  return { packs, warnings };
-}
-
 export async function listAvailablePacksWithWarnings(
   repoRoot: string,
   spaceDir?: string
 ): Promise<{ packs: PackLookupResult[]; warnings: string[] }> {
   const packsById = new Map<string, PackLookupResult>();
-  const warnings: string[] = [];
-
-  const officialResult = await scanPackDirectories(path.join(repoRoot, 'packs'), {
-    skipNames: new Set(['installed'])
-  });
-  for (const item of officialResult.packs) {
-    packsById.set(item.manifest.id, item);
-  }
-  warnings.push(...officialResult.warnings);
-
-  const installedResult = await scanPackDirectories(
-    path.join(repoRoot, 'packs', 'installed'),
-    { forceSource: 'installed' }
-  );
-  for (const item of installedResult.packs) {
-    if (!packsById.has(item.manifest.id)) {
-      packsById.set(item.manifest.id, item);
-    }
-  }
-  warnings.push(...installedResult.warnings);
-
-  if (spaceDir) {
-    const customDir = path.join(spaceDir, 'custom-packs');
-    if (await pathExists(customDir)) {
-      const entries = await fs.readdir(customDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
-        const manifestPath = resolveSafeChild(customDir, entry.name);
-        try {
-          const raw = await fs.readFile(manifestPath, 'utf-8');
-          const parsed = PackManifestSchema.safeParse(JSON.parse(raw));
-          if (!parsed.success) {
-            warnings.push(
-              `Invalid custom pack ${manifestPath}: ${parsed.error.issues
-                .map((i) => `${i.path.join('.')}: ${i.message}`)
-                .join('; ')}`
-            );
-            continue;
-          }
-          packsById.set(parsed.data.id, {
-            manifest: parsed.data,
-            source: 'custom',
-            packDir: null,
-            manifestPath
-          });
-        } catch (err) {
-          warnings.push(
-            `Failed to load custom pack ${manifestPath}: ${
-              err instanceof Error ? err.message : String(err)
-            }`
-          );
-        }
-      }
-    }
-  }
-
   const pluginScan = await listAvailablePluginsWithWarnings(repoRoot, spaceDir);
-  warnings.push(...pluginScan.warnings);
+  const warnings: string[] = [...pluginScan.warnings];
+
   for (const pluginLookup of pluginScan.plugins) {
-    if (!pluginLookup.enabled) continue;
     const projected = pluginToPackManifest(pluginLookup.manifest, pluginLookup.source);
     if (!projected) continue;
     if (packsById.has(projected.id)) {
@@ -242,7 +152,7 @@ export async function listAvailablePacksWithWarnings(
     }
     packsById.set(projected.id, {
       manifest: projected,
-      source: 'plugin',
+      source: pluginToPackSource(pluginLookup.manifest, pluginLookup.source),
       packDir: pluginLookup.pluginDir,
       manifestPath: pluginLookup.manifestPath
     });
@@ -272,63 +182,13 @@ export async function resolvePackManifest(
     return null;
   }
 
-  const candidates: Array<{
-    manifestPath: string;
-    packDir: string | null;
-    forceSource?: PackSource;
-  }> = [
-    {
-      manifestPath: resolveSafeChild(repoRoot, 'packs', packId, 'manifest.json'),
-      packDir: resolveSafeChild(repoRoot, 'packs', packId)
-    },
-    {
-      manifestPath: resolveSafeChild(
-        repoRoot,
-        'packs',
-        'installed',
-        packId,
-        'manifest.json'
-      ),
-      packDir: resolveSafeChild(repoRoot, 'packs', 'installed', packId),
-      forceSource: 'installed'
-    }
-  ];
-
-  if (spaceDir) {
-    candidates.push({
-      manifestPath: resolveSafeChild(spaceDir, 'custom-packs', `${packId}.json`),
-      packDir: null,
-      forceSource: 'custom'
-    });
-  }
-
-  for (const candidate of candidates) {
-    if (!(await pathExists(candidate.manifestPath))) continue;
-    try {
-      const raw = await fs.readFile(candidate.manifestPath, 'utf-8');
-      const parsed = PackManifestSchema.safeParse(JSON.parse(raw));
-      if (!parsed.success) continue;
-      const source: PackSource =
-        candidate.forceSource ??
-        (parsed.data.category === 'core' ? 'core' : 'official');
-      return {
-        manifest: parsed.data,
-        source,
-        packDir: candidate.packDir,
-        manifestPath: candidate.manifestPath
-      };
-    } catch {
-      continue;
-    }
-  }
-
   const pluginLookup = await resolvePluginLookup(repoRoot, spaceDir, packId);
   if (pluginLookup) {
     const projected = pluginToPackManifest(pluginLookup.manifest, pluginLookup.source);
     if (projected) {
       return {
         manifest: projected,
-        source: 'plugin',
+        source: pluginToPackSource(pluginLookup.manifest, pluginLookup.source),
         packDir: pluginLookup.pluginDir,
         manifestPath: pluginLookup.manifestPath
       };
@@ -1025,7 +885,7 @@ export async function ensureMinimalSpace(
 ): Promise<{ created: boolean; profile: Profile; layout: Layout }> {
   return withSpaceLock(spaceDir, async () => {
     await fs.mkdir(spaceDir, { recursive: true });
-    await fs.mkdir(path.join(spaceDir, 'custom-packs'), { recursive: true });
+    await fs.mkdir(path.join(spaceDir, 'plugins'), { recursive: true });
     await fs.mkdir(path.join(spaceDir, 'data'), { recursive: true });
 
     const profilePath = resolveSafeChild(spaceDir, 'profile.json');
@@ -1246,7 +1106,7 @@ export async function applyLayoutUpdate(
         const available = await listAvailablePacks(repoRoot, spaceDir);
         throw new SpaceOperationError(
           'UNKNOWN_PACK',
-          `Pack "${packId}" was not found in packs/, packs/installed/, or custom-packs/.`,
+          `Pack/plugin "${packId}" was not found in plugins/, plugins/installed/, or my-space/plugins/.`,
           {
             statusCode: 404,
             correctionHint: `Available packs: ${
@@ -1537,6 +1397,13 @@ export async function applyLayoutUpdate(
       await atomicWriteJson(resolveSafeChild(spaceDir, 'profile.json'), nextProfile);
     }
 
+    const allKnownPacks = await listAvailablePacks(repoRoot, spaceDir);
+    await syncPluginEnabledStatesWithLayout(
+      spaceDir,
+      nextLayout.enabledPacks,
+      allKnownPacks.map((p) => p.manifest.id)
+    );
+
     return {
       layout: nextLayout,
       profile: nextProfile,
@@ -1559,19 +1426,51 @@ export const CustomPackCardInputSchema = z.object({
   initialData: z.unknown().optional()
 });
 
-export const CustomPackInputSchema = z.object({
-  id: safeIdSchema,
-  name: z.string().min(1).max(50),
-  icon: z.string().min(1).max(32).default('module'),
-  iconAsset: safePackIconAssetSchema.optional(),
-  accentToken: AccentTokenSchema.optional(),
-  description: z.string().min(1).max(240),
-  aesthetic: PackAestheticSchema.optional(),
-  crossPackLinks: z.array(CrossPackLinkSchema).default([]),
-  cards: z.array(CustomPackCardInputSchema).min(1).max(12),
-  enableImmediately: z.boolean().default(true),
-  autoPlaceOnBento: z.boolean().default(true)
+export const CustomPackSlotsInputSchema = z.object({
+  nav: PluginNavSlotSchema.optional(),
+  navLabel: z.string().trim().min(1).max(24).optional(),
+  navOrder: z.number().int().min(0).max(999).optional(),
+  workspace: PluginWorkspaceConfigSchema.optional(),
+  kb: PluginKbSlotConfigSchema.optional(),
+  settingsSchema: z.array(PluginSettingFieldSchema).max(24).optional()
 });
+
+export const CustomPackInputSchema = z
+  .object({
+    id: safeIdSchema,
+    name: z.string().min(1).max(50),
+    version: z.string().trim().min(1).max(32).default('1.0.0'),
+    icon: z.string().min(1).max(32).default('module'),
+    iconAsset: safePackIconAssetSchema.optional(),
+    accentToken: AccentTokenSchema.optional(),
+    description: z.string().min(1).max(240),
+    aesthetic: PackAestheticSchema.optional(),
+    crossPackLinks: z.array(CrossPackLinkSchema).default([]),
+    connectorRefs: z.array(safeIdSchema).max(16).default([]),
+    cards: z.array(CustomPackCardInputSchema).max(12).default([]),
+    slots: CustomPackSlotsInputSchema.optional(),
+    enableImmediately: z.boolean().default(true),
+    autoPlaceOnBento: z.boolean().default(true)
+  })
+  .superRefine((val, ctx) => {
+    const wsKind = val.slots?.workspace?.kind ?? 'molds';
+    if (wsKind === 'local-bundle') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['slots', 'workspace', 'kind'],
+        message:
+          'Local static bundle plugins ("local-bundle") must be placed under plugins/installed/<id>/ with a plugin.json manifest.'
+      });
+    }
+    if (wsKind === 'molds' && val.cards.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['cards'],
+        message:
+          'Molds-based board plugins require 1-12 cards (or specify slots.workspace.kind = "remote-url" for a pure external workspace).'
+      });
+    }
+  });
 
 export type CustomPackCardInput = z.infer<typeof CustomPackCardInputSchema>;
 export type CustomPackInput = z.infer<typeof CustomPackInputSchema>;
@@ -1624,7 +1523,9 @@ export interface CreateCustomPackInSpaceOptions {
 export interface CreateCustomPackInSpaceResult {
   ok: true;
   packId: string;
-  manifest: PackManifest;
+  pluginId: string;
+  manifest: PackManifest | null;
+  pluginManifest: PluginManifest;
   manifestPath: string;
   dataFiles: string[];
   enabled: boolean;
@@ -1639,25 +1540,57 @@ export async function createCustomPackInSpace(
   rawInput: unknown,
   options?: CreateCustomPackInSpaceOptions
 ): Promise<CreateCustomPackInSpaceResult> {
-  const parsedInput = CustomPackInputSchema.safeParse(rawInput);
+  const preNormalizedInput = (() => {
+    if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+      return rawInput;
+    }
+    const obj = { ...(rawInput as Record<string, unknown>) };
+    if (
+      obj.cards === undefined &&
+      obj.slots &&
+      typeof obj.slots === 'object' &&
+      !Array.isArray(obj.slots)
+    ) {
+      const sl = obj.slots as Record<string, unknown>;
+      if (Array.isArray(sl.cards)) {
+        obj.cards = sl.cards;
+      } else if (Array.isArray(sl.bentoCards)) {
+        obj.cards = sl.bentoCards;
+      }
+    }
+    return obj;
+  })();
+
+  const parsedInput = CustomPackInputSchema.safeParse(preNormalizedInput);
   if (!parsedInput.success) {
     throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
       issues: parsedInput.error.issues,
       correctionHint:
-        'Check custom pack id (safeId), name, icon, description, aesthetic, and cards[] (1-12 cards using one of the 8 trusted molds, .md only for markdown-note, and valid initialData).'
+        'Check plugin id (safeId), name, icon, description, aesthetic, optional slots, and cards[] (1-12 cards using one of the 8 trusted molds, .md only for markdown-note, and valid initialData).'
     });
   }
   const input = parsedInput.data;
 
-  // Must NOT collide with core/official/installed pack IDs
-  const builtInPacks = await listAvailablePacks(repoRoot);
-  if (builtInPacks.some((p) => p.manifest.id === input.id)) {
+  if (RESERVED_PLUGIN_IDS.has(input.id)) {
     throw new SpaceOperationError(
       'PACK_ID_CONFLICT',
-      `Custom pack ID "${input.id}" collides with an existing core, official, or installed pack.`,
+      `Plugin ID "${input.id}" is reserved by the workbench kernel.`,
       {
         statusCode: 409,
-        correctionHint: `Choose a unique custom pack ID (e.g. "custom-${input.id}" or "hobby-...") that is not in: ${builtInPacks
+        correctionHint: `Choose a unique plugin ID (e.g. "hobby-${input.id}") that does not collide with reserved workbench cabins.`
+      }
+    );
+  }
+
+  // Must NOT collide with core/official/installed plugin IDs
+  const builtInPlugins = await listAvailablePluginsWithWarnings(repoRoot);
+  if (builtInPlugins.plugins.some((p) => p.manifest.id === input.id)) {
+    throw new SpaceOperationError(
+      'PACK_ID_CONFLICT',
+      `Plugin ID "${input.id}" collides with an existing core, official, or installed plugin.`,
+      {
+        statusCode: 409,
+        correctionHint: `Choose a unique plugin ID (e.g. "custom-${input.id}" or "hobby-...") that is not in: ${builtInPlugins.plugins
           .map((p) => p.manifest.id)
           .join(', ')}`
       }
@@ -1784,45 +1717,97 @@ export async function createCustomPackInSpace(
     }
   }
 
-  const manifestCandidate = {
-    schemaVersion: SUPPORTED_MOLD_SCHEMA,
+  const isRemoteWorkspace = input.slots?.workspace?.kind === 'remote-url';
+  const pluginCategory: PluginCategory = isRemoteWorkspace ? 'plugin' : 'custom';
+
+  let normalizedPackManifest: PackManifest | null = null;
+  let finalCards: PackCardDef[] = [];
+
+  if (rawNormalizedCards.length > 0) {
+    const manifestCandidate = {
+      schemaVersion: SUPPORTED_MOLD_SCHEMA,
+      id: input.id,
+      name: input.name,
+      category: pluginCategory,
+      icon: resolvedIcon,
+      ...(input.iconAsset ? { iconAsset: input.iconAsset } : {}),
+      accentToken: resolvedAccent,
+      description: input.description,
+      ...(input.aesthetic ? { aesthetic: input.aesthetic } : {}),
+      crossPackLinks: input.crossPackLinks,
+      cards: rawNormalizedCards
+    };
+
+    const manifestCheck = PackManifestSchema.safeParse(manifestCandidate);
+    if (!manifestCheck.success) {
+      throw new SpaceOperationError('VALIDATION_ERROR', manifestCheck.error.message, {
+        issues: manifestCheck.error.issues,
+        correctionHint:
+          'Ensure plugin card definitions conform to PackCardDefSchema and .md dataFiles are only used for "markdown-note" cards.'
+      });
+    }
+
+    const normalizedCustom = normalizeCustomPackManifest(manifestCheck.data, {
+      explicitSizes,
+      explicitHomeFeatured,
+      explicitAccent: input.accentToken !== undefined,
+      autoPlaceOnBento: input.autoPlaceOnBento
+    });
+    normalizedPackManifest = PackManifestSchema.parse({
+      ...normalizedCustom,
+      category: pluginCategory
+    });
+    finalCards = normalizedPackManifest.cards;
+  }
+
+  const pluginManifest = PluginManifestSchema.parse({
+    schemaVersion: PLUGIN_SCHEMA_VERSION,
     id: input.id,
     name: input.name,
-    category: 'custom' as const,
+    version: input.version,
+    category: pluginCategory,
     icon: resolvedIcon,
     ...(input.iconAsset ? { iconAsset: input.iconAsset } : {}),
     accentToken: resolvedAccent,
     description: input.description,
-    ...(input.aesthetic ? { aesthetic: input.aesthetic } : {}),
+    ...(normalizedPackManifest?.aesthetic
+      ? { aesthetic: normalizedPackManifest.aesthetic }
+      : input.aesthetic
+        ? { aesthetic: input.aesthetic }
+        : {}),
     crossPackLinks: input.crossPackLinks,
-    cards: rawNormalizedCards
-  };
-
-  const manifestCheck = PackManifestSchema.safeParse(manifestCandidate);
-  if (!manifestCheck.success) {
-    throw new SpaceOperationError('VALIDATION_ERROR', manifestCheck.error.message, {
-      issues: manifestCheck.error.issues,
-      correctionHint:
-        'Ensure pack manifest conforms to PackManifestSchema and .md dataFiles are only used for "markdown-note" cards.'
-    });
-  }
-
-  const normalizedManifest = normalizeCustomPackManifest(manifestCheck.data, {
-    explicitSizes,
-    explicitHomeFeatured,
-    explicitAccent: input.accentToken !== undefined,
-    autoPlaceOnBento: input.autoPlaceOnBento
+    connectorRefs: input.connectorRefs,
+    slots: {
+      nav: input.slots?.nav ?? (isRemoteWorkspace ? 'primary' : 'pack'),
+      ...(input.slots?.navLabel ? { navLabel: input.slots.navLabel } : {}),
+      navOrder: input.slots?.navOrder ?? (isRemoteWorkspace ? 50 : 100),
+      workspace: input.slots?.workspace ?? {
+        kind: 'molds',
+        useProxy: false,
+        allowPopups: true,
+        allowForms: true,
+        allowDownloads: true
+      },
+      bentoCards: finalCards,
+      kb: input.slots?.kb ?? {
+        enabled: true,
+        defaultSourceType: `${input.id}-note`,
+        defaultTags: [input.name]
+      },
+      settingsSchema: input.slots?.settingsSchema ?? []
+    },
+    permissions: ['cards:write:self', 'kb:write:self']
   });
 
   // Validate every card's initialData BEFORE touching disk (zero-pollution guarantee)
   const validatedPayloads: Array<{ card: PackCardDef; payload: AnyMoldPayload }> = [];
   for (let i = 0; i < input.cards.length; i += 1) {
     const rawCard = input.cards[i];
-    const cardDef = normalizedManifest.cards[i];
+    const cardDef = finalCards[i];
     const payloadInput =
       rawCard.initialData !== undefined
         ? rawCard.initialData
-        : buildEmptyMoldPayload(cardDef, normalizedManifest.id);
+        : buildEmptyMoldPayload(cardDef, pluginManifest.id);
     const dataCheck = validateMoldPayload(cardDef.mold, payloadInput);
     if (!dataCheck.success) {
       throw new SpaceOperationError(
@@ -1846,31 +1831,43 @@ export async function createCustomPackInSpace(
       seedMode: options?.seedMode ?? (isCleanStartSpace(spaceDir) ? 'empty' : 'defaults')
     });
 
-    const manifestPath = resolveSafeChild(
-      spaceDir,
-      'custom-packs',
-      `${normalizedManifest.id}.json`
-    );
-    await atomicWriteJson(manifestPath, normalizedManifest);
+    await writeUserPluginManifest(spaceDir, pluginManifest);
+    // Clean up any legacy custom-pack JSON with the same ID so `plugins/<id>/plugin.json` is the sole definition
+    await fs
+      .rm(resolveSafeChild(spaceDir, 'custom-packs', `${pluginManifest.id}.json`), {
+        force: true
+      })
+      .catch(() => undefined);
+
+    const shouldEnable = input.enableImmediately !== false;
+    const { statesFile } = await readPluginStatesFile(spaceDir);
+    await writePluginStatesFile(spaceDir, {
+      ...statesFile.states,
+      [pluginManifest.id]: {
+        ...(statesFile.states[pluginManifest.id] ?? {}),
+        enabled: shouldEnable,
+        updatedAt: new Date().toISOString()
+      }
+    });
 
     const writtenDataFiles: string[] = [];
     for (const { card, payload } of validatedPayloads) {
       const dataPath = resolveSafeChild(
         spaceDir,
         'data',
-        normalizedManifest.id,
+        pluginManifest.id,
         card.dataFile
       );
       await writeCardDataFile(dataPath, card, payload);
-      writtenDataFiles.push(path.join('data', normalizedManifest.id, card.dataFile));
+      writtenDataFiles.push(path.join('data', pluginManifest.id, card.dataFile));
     }
 
     let layout: Layout | undefined;
     let placedBentoCards: BentoCardPlacement[] = [];
-    const shouldEnable = input.enableImmediately !== false;
-    const shouldAutoPlace = shouldEnable && input.autoPlaceOnBento !== false;
+    const shouldAutoPlace =
+      shouldEnable && input.autoPlaceOnBento !== false && normalizedPackManifest !== null;
 
-    if (shouldEnable) {
+    if (shouldEnable && normalizedPackManifest) {
       const layoutPath = resolveSafeChild(spaceDir, 'layout.json');
       const existingRaw = await fs.readFile(layoutPath, 'utf-8');
       const existingLayout = LayoutSchema.parse(JSON.parse(existingRaw));
@@ -1878,22 +1875,22 @@ export async function createCustomPackInSpace(
       if (shouldAutoPlace) {
         const planned = planCustomPackBentoPlacements(
           existingLayout.bentoCards,
-          normalizedManifest,
+          normalizedPackManifest,
           { fallbackFirstCard: true }
         );
         placedBentoCards = planned.addedPlacements;
         const updated = await applyLayoutUpdate(repoRoot, spaceDir, {
-          enablePacks: [normalizedManifest.id],
+          enablePacks: [pluginManifest.id],
           bentoCards: planned.nextBentoCards
         });
         layout = updated.layout;
       } else {
-        const validCardIds = new Set(normalizedManifest.cards.map((c) => c.id));
+        const validCardIds = new Set(normalizedPackManifest.cards.map((c) => c.id));
         const prunedBentoCards = existingLayout.bentoCards.filter(
-          (c) => c.packId !== normalizedManifest.id || validCardIds.has(c.cardId)
+          (c) => c.packId !== pluginManifest.id || validCardIds.has(c.cardId)
         );
         const updated = await applyLayoutUpdate(repoRoot, spaceDir, {
-          enablePacks: [normalizedManifest.id],
+          enablePacks: [pluginManifest.id],
           bentoCards: prunedBentoCards
         });
         layout = updated.layout;
@@ -1902,9 +1899,11 @@ export async function createCustomPackInSpace(
 
     return {
       ok: true,
-      packId: normalizedManifest.id,
-      manifest: normalizedManifest,
-      manifestPath: path.join('custom-packs', `${normalizedManifest.id}.json`),
+      packId: pluginManifest.id,
+      pluginId: pluginManifest.id,
+      manifest: normalizedPackManifest,
+      pluginManifest,
+      manifestPath: path.join('plugins', pluginManifest.id, 'plugin.json'),
       dataFiles: writtenDataFiles,
       enabled: shouldEnable,
       autoPlaced: shouldAutoPlace && placedBentoCards.length > 0,
@@ -1939,6 +1938,31 @@ export interface CatalogResponse {
       homeFeatured: boolean;
     }>;
   }>;
+  plugins?: Array<{
+    id: string;
+    schemaVersion: string;
+    name: string;
+    version: string;
+    category: PluginCategory;
+    source: PluginSource;
+    enabled: boolean;
+    editable: boolean;
+    icon: string;
+    iconAsset?: string;
+    accentToken: z.infer<typeof AccentTokenSchema>;
+    description: string;
+    connectorRefs: string[];
+    slots: {
+      nav: z.infer<typeof PluginNavSlotSchema>;
+      navLabel?: string;
+      navOrder: number;
+      workspaceKind: PluginWorkspaceConfig['kind'];
+      externalUrl?: string;
+      cardCount: number;
+      kbEnabled: boolean;
+      settingsSchema: PluginSettingField[];
+    };
+  }>;
   themes?: Array<{
     id: string;
     name: string;
@@ -1953,7 +1977,7 @@ export interface CatalogResponse {
 export async function listCatalog(
   repoRoot: string,
   spaceDir?: string,
-  section: 'all' | 'molds' | 'packs' | 'themes' = 'all'
+  section: 'all' | 'molds' | 'packs' | 'plugins' | 'themes' = 'all'
 ): Promise<CatalogResponse> {
   const result: CatalogResponse = {};
 
@@ -1986,6 +2010,38 @@ export async function listCatalog(
         homeFeatured: c.homeFeatured
       }))
     }));
+  }
+
+  if (section === 'all' || section === 'plugins') {
+    const { plugins } = await listAvailablePluginsWithWarnings(repoRoot, spaceDir);
+    result.plugins = plugins.map((p) => {
+      const ws = p.manifest.slots.workspace;
+      return {
+        id: p.manifest.id,
+        schemaVersion: p.manifest.schemaVersion,
+        name: p.manifest.name,
+        version: p.manifest.version,
+        category: resolvePluginCategory(p.manifest, p.source),
+        source: p.source,
+        enabled: p.enabled,
+        editable: p.source === 'registered',
+        icon: p.manifest.icon,
+        ...(p.manifest.iconAsset ? { iconAsset: p.manifest.iconAsset } : {}),
+        accentToken: p.manifest.accentToken,
+        description: p.manifest.description,
+        connectorRefs: p.manifest.connectorRefs,
+        slots: {
+          nav: p.state.navOverride ?? p.manifest.slots.nav,
+          ...(p.manifest.slots.navLabel ? { navLabel: p.manifest.slots.navLabel } : {}),
+          navOrder: p.manifest.slots.navOrder,
+          workspaceKind: ws?.kind ?? 'molds',
+          ...(ws?.kind === 'remote-url' && ws.url ? { externalUrl: ws.url } : {}),
+          cardCount: p.manifest.slots.bentoCards.length,
+          kbEnabled: p.manifest.slots.kb?.enabled !== false,
+          settingsSchema: p.manifest.slots.settingsSchema
+        }
+      };
+    });
   }
 
   if (section === 'all' || section === 'themes') {

@@ -86,7 +86,7 @@ export async function initSpace(
   }
 
   const fileCount = await copyExampleTree(exampleDir, resolvedSpaceDir);
-  await fs.mkdir(path.join(resolvedSpaceDir, 'custom-packs'), { recursive: true });
+  await fs.mkdir(path.join(resolvedSpaceDir, 'plugins'), { recursive: true });
   await fs.mkdir(path.join(resolvedSpaceDir, 'data'), { recursive: true });
 
   // Upgrade seeded copy's schemaVersion to CURRENT_SCHEMA_VERSION while leaving my-space.example untouched
