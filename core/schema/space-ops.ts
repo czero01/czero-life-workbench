@@ -814,7 +814,7 @@ export async function seedPackDefaultsIfMissing(
   return seededFiles;
 }
 
-const DEFAULT_CORE_PACKS = ['core-focus', 'core-inbox'] as const;
+const DEFAULT_CORE_PACKS = ['core-focus', 'core-inbox', 'core-obsidian'] as const;
 
 export function createMinimalProfile(overrides?: Partial<Profile>): Profile {
   const nickname = overrides?.nickname?.trim() || '工作台主人';
@@ -1081,6 +1081,15 @@ export async function applyLayoutUpdate(
       return { layout, profile: existingProfile, seededFiles: [] };
     }
 
+    const existingEnabledSet = new Set(existingLayout.enabledPacks);
+    const existingCardKeySet = new Set(
+      existingLayout.bentoCards.map((c) => `${c.packId}:${c.cardId}`)
+    );
+    const existingKnownPackIds = new Set<string>([
+      ...existingLayout.enabledPacks,
+      ...existingLayout.bentoCards.map((c) => c.packId)
+    ]);
+
     // Compute next enabledPacks with deduplication
     let nextEnabledPacks = update.enabledPacks
       ? deduplicateStrings(update.enabledPacks)
@@ -1097,6 +1106,20 @@ export async function applyLayoutUpdate(
       nextEnabledPacks = nextEnabledPacks.filter((id) => !disableSet.has(id));
     }
 
+    // Track packs that are explicitly targeted or newly introduced by this update.
+    // Stale pack/card IDs merely inherited from an older layout.json (e.g. after a plugin
+    // was uninstalled or simplified) are pruned gracefully instead of blocking all updates.
+    const strictPackIds = new Set<string>([
+      ...(update.enablePacks ?? []),
+      ...(update.disablePacks ?? []).filter((id) => !existingKnownPackIds.has(id)),
+      ...(update.updateCard ? [update.updateCard.packId] : []),
+      ...Object.keys(update.packOverrides ?? {}),
+      ...(update.enabledPacks ?? []).filter((id) => !existingEnabledSet.has(id)),
+      ...(update.bentoCards ?? [])
+        .filter((c) => !existingCardKeySet.has(`${c.packId}:${c.cardId}`))
+        .map((c) => c.packId)
+    ]);
+
     // Validate every referenced pack & build lookup map BEFORE writing anything
     const packMap = new Map<string, PackLookupResult>();
     const packIdsToValidate = deduplicateStrings([
@@ -1111,24 +1134,35 @@ export async function applyLayoutUpdate(
     for (const packId of packIdsToValidate) {
       const lookup = await resolvePackManifest(repoRoot, spaceDir, packId);
       if (!lookup) {
-        const available = await listAvailablePacks(repoRoot, spaceDir);
-        throw new SpaceOperationError(
-          'UNKNOWN_PACK',
-          `Pack/plugin "${packId}" was not found in plugins/, plugins/installed/, or my-space/plugins/.`,
-          {
-            statusCode: 404,
-            correctionHint: `Available packs: ${
-              available.map((p) => p.manifest.id).join(', ') || '(none)'
-            }`
-          }
-        );
+        if (strictPackIds.has(packId)) {
+          const available = await listAvailablePacks(repoRoot, spaceDir);
+          throw new SpaceOperationError(
+            'UNKNOWN_PACK',
+            `Pack/plugin "${packId}" was not found in plugins/, plugins/installed/, or my-space/plugins/.`,
+            {
+              statusCode: 404,
+              correctionHint: `Available packs: ${
+                available.map((p) => p.manifest.id).join(', ') || '(none)'
+              }`
+            }
+          );
+        }
+        continue;
       }
       packMap.set(packId, lookup);
     }
 
-    const assertCardExists = (packId: string, cardId: string): void => {
+    // Prune stale inherited pack IDs that no longer exist on disk
+    nextEnabledPacks = nextEnabledPacks.filter((id) => packMap.has(id));
+
+    const hasValidCard = (packId: string, cardId: string): boolean => {
       const pack = packMap.get(packId);
-      if (!pack || !pack.manifest.cards.some((c) => c.id === cardId)) {
+      return Boolean(pack && pack.manifest.cards.some((c) => c.id === cardId));
+    };
+
+    const assertCardExists = (packId: string, cardId: string): void => {
+      if (!hasValidCard(packId, cardId)) {
+        const pack = packMap.get(packId);
         const validCards = pack?.manifest.cards.map((c) => c.id).join(', ') || '(none)';
         throw new SpaceOperationError(
           'UNKNOWN_CARD',
@@ -1146,8 +1180,13 @@ export async function applyLayoutUpdate(
       const seenKeys = new Set<string>();
       nextBentoCards = [];
       for (const card of update.bentoCards) {
-        assertCardExists(card.packId, card.cardId);
         const key = `${card.packId}:${card.cardId}`;
+        if (!hasValidCard(card.packId, card.cardId)) {
+          if (existingCardKeySet.has(key)) {
+            continue;
+          }
+          assertCardExists(card.packId, card.cardId);
+        }
         if (!seenKeys.has(key)) {
           seenKeys.add(key);
           nextBentoCards.push({
@@ -1162,7 +1201,7 @@ export async function applyLayoutUpdate(
     } else {
       const enabledSet = new Set(nextEnabledPacks);
       nextBentoCards = existingLayout.bentoCards
-        .filter((c) => enabledSet.has(c.packId))
+        .filter((c) => enabledSet.has(c.packId) && hasValidCard(c.packId, c.cardId))
         .map((c) => ({ ...c }));
 
       // Add newly enabled pack's homeFeatured cards if absent
@@ -1407,10 +1446,27 @@ export async function applyLayoutUpdate(
     }
 
     const allKnownPacks = await listAvailablePacks(repoRoot, spaceDir);
+    const allPluginsScan = await listAvailablePluginsWithWarnings(repoRoot, spaceDir);
+    const explicitlyMentioned = new Set([
+      ...(update.enablePacks ?? []),
+      ...(update.disablePacks ?? []),
+      ...(update.enabledPacks ?? [])
+    ]);
+    const preserveUnsetIds = new Set(
+      allPluginsScan.plugins
+        .filter(
+          (p) =>
+            p.source === 'official' &&
+            p.manifest.slots.workspace?.kind === 'builtin' &&
+            !explicitlyMentioned.has(p.manifest.id)
+        )
+        .map((p) => p.manifest.id)
+    );
     await syncPluginEnabledStatesWithLayout(
       spaceDir,
       nextLayout.enabledPacks,
-      allKnownPacks.map((p) => p.manifest.id)
+      allKnownPacks.map((p) => p.manifest.id),
+      { preserveUnsetIds }
     );
 
     return {
@@ -1469,6 +1525,14 @@ export const CustomPackInputSchema = z
         path: ['slots', 'workspace', 'kind'],
         message:
           'Local static bundle plugins ("local-bundle") must be placed under plugins/installed/<id>/ with a plugin.json manifest.'
+      });
+    }
+    if (wsKind === 'builtin') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['slots', 'workspace', 'kind'],
+        message:
+          'Built-in native workspaces ("builtin") are reserved for official core plugins.'
       });
     }
     if (wsKind === 'molds' && val.cards.length === 0) {

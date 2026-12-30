@@ -105,9 +105,22 @@ async function readApiError(res: Response, fallback: string): Promise<string> {
     const text = await res.text();
     if (!text) return `${fallback} (${res.status})`;
     try {
-      const json = JSON.parse(text) as { message?: string; error?: string };
-      if (json.message) return `${fallback}: ${json.message}`;
-      if (json.error) return `${fallback}: ${json.error}`;
+      const json = JSON.parse(text) as { message?: unknown; error?: unknown };
+      if (typeof json.message === 'string' && json.message.trim()) {
+        return `${fallback}: ${json.message}`;
+      }
+      if (typeof json.error === 'string' && json.error.trim()) {
+        return `${fallback}: ${json.error}`;
+      }
+      if (
+        json.error &&
+        typeof json.error === 'object' &&
+        'message' in json.error &&
+        typeof (json.error as { message?: unknown }).message === 'string' &&
+        (json.error as { message: string }).message.trim()
+      ) {
+        return `${fallback}: ${(json.error as { message: string }).message}`;
+      }
     } catch {
       // plain text fallback
     }

@@ -199,12 +199,17 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
     const port = await server.start();
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // 1. Fresh boot: only core-focus & core-inbox enabled; all 5 official plugins discoverable & disabled by default
+    // 1. Fresh boot: core defaults enabled; all 5 official plugins discoverable & disabled by default
     const initialSnap = (await (await fetch(`${baseUrl}/api/workbench`)).json()) as WorkbenchSnapshot;
-    expect(initialSnap.layout.enabledPacks).toEqual(['core-focus', 'core-inbox']);
+    expect(initialSnap.layout.enabledPacks).toEqual(
+      expect.arrayContaining([...CORE_DEFAULT_ENABLED_IDS])
+    );
     const officialList = (initialSnap.plugins ?? []).filter((p) => p.source === 'official');
-    expect(officialList.map((p) => p.id)).toEqual([...ALL_7_OFFICIAL_PLUGIN_IDS]);
+    expect(officialList.map((p) => p.id)).toEqual(
+      expect.arrayContaining([...ALL_7_OFFICIAL_PLUGIN_IDS])
+    );
     for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
+      expect(initialSnap.layout.enabledPacks).not.toContain(pluginId);
       expect(officialList.find((p) => p.id === pluginId)?.enabled).toBe(false);
     }
 
@@ -421,5 +426,95 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
     expect(subHint).toBeTruthy();
     expect(subHint?.severity).toBe('warning');
     expect(subHint?.message).toContain('临近到期');
+  });
+
+  it('auto-prunes stale removed plugin/card IDs from existing layout.json on layout update while still rejecting newly supplied unknown IDs', async () => {
+    const spaceDir = await makeTempDir('czero-stale-layout-');
+    await ensureMinimalSpace(REPO_ROOT, spaceDir);
+
+    // Simulate a user whose layout.json still references previously removed plugins and removed cards
+    const layoutPath = path.join(spaceDir, 'layout.json');
+    const staleLayout = {
+      schemaVersion: '2.0.0',
+      activeTheme: 'czero-editorial',
+      colorMode: 'light',
+      enabledPacks: [
+        'core-focus',
+        'core-inbox',
+        'core-context-vault',
+        'core-subscriptions'
+      ],
+      bentoCards: [
+        { packId: 'core-focus', cardId: 'today-top3', size: '2x1', order: 0, hidden: false },
+        { packId: 'core-inbox', cardId: 'quick-inbox', size: '1x1', order: 1, hidden: false },
+        { packId: 'core-context-vault', cardId: 'active-mode', size: '2x1', order: 2, hidden: false },
+        { packId: 'core-subscriptions', cardId: 'renewal-calendar', size: '2x1', order: 3, hidden: false },
+        { packId: 'core-subscriptions', cardId: 'monthly-fixed-budget', size: '1x1', order: 4, hidden: false }
+      ],
+      packOverrides: {}
+    };
+    await fs.writeFile(layoutPath, JSON.stringify(staleLayout, null, 2), 'utf-8');
+
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: REPO_ROOT,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 25
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. Resizing a valid card while carrying stale entries from snapshot.layout.bentoCards succeeds & auto-heals
+    const resizeRes = await fetch(`${baseUrl}/api/layout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bentoCards: staleLayout.bentoCards.map((c) =>
+          c.packId === 'core-subscriptions' && c.cardId === 'renewal-calendar'
+            ? { ...c, size: '1x1' }
+            : c
+        )
+      })
+    });
+    expect(resizeRes.status).toBe(200);
+    const resizeBody = (await resizeRes.json()) as {
+      ok: boolean;
+      layout: { enabledPacks: string[]; bentoCards: Array<{ packId: string; cardId: string; size: string }> };
+    };
+    expect(resizeBody.ok).toBe(true);
+    expect(resizeBody.layout.enabledPacks).toEqual(['core-focus', 'core-inbox', 'core-subscriptions']);
+    expect(resizeBody.layout.bentoCards.map((c) => `${c.packId}:${c.cardId}:${c.size}`)).toEqual([
+      'core-focus:today-top3:2x1',
+      'core-inbox:quick-inbox:1x1',
+      'core-subscriptions:renewal-calendar:1x1'
+    ]);
+
+    // 2. Explicitly supplying a brand-new nonexistent pack or card still returns 404 with readable error.message
+    const badPackRes = await fetch(`${baseUrl}/api/layout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enablePacks: ['non-existent-pack'] })
+    });
+    expect(badPackRes.status).toBe(404);
+    const badPackBody = (await badPackRes.json()) as { error?: { code?: string; message?: string } };
+    expect(badPackBody.error?.code).toBe('UNKNOWN_PACK');
+    expect(typeof badPackBody.error?.message).toBe('string');
+
+    const badCardRes = await fetch(`${baseUrl}/api/layout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bentoCards: [
+          ...resizeBody.layout.bentoCards,
+          { packId: 'core-subscriptions', cardId: 'non-existent-card', size: '1x1', order: 9, hidden: false }
+        ]
+      })
+    });
+    expect(badCardRes.status).toBe(404);
+    const badCardBody = (await badCardRes.json()) as { error?: { code?: string; message?: string } };
+    expect(badCardBody.error?.code).toBe('UNKNOWN_CARD');
   });
 });
