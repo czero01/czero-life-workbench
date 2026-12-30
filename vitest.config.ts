@@ -46,7 +46,8 @@ export default defineConfig({
             'tests/onboarding-flow.test.tsx',
             'tests/pack-icon-system.test.tsx',
             'tests/jarvis-handoff.test.tsx',
-            'tests/kb-reader-ui.test.tsx'
+            'tests/kb-reader-ui.test.tsx',
+            'tests/vault-ui.test.tsx'
           ]
         }
       }

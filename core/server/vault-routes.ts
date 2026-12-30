@@ -4,6 +4,7 @@ import {
   VaultAutoLockMinutesSchema,
   VaultCategorySchema,
   VaultError,
+  VaultPlaintextExportFormatSchema,
   type VaultSessionManager
 } from '../vault/index.js';
 import {
@@ -46,6 +47,12 @@ const RestoreBackupBodySchema = z.object({
   envelope: z.unknown(),
   masterPassword: z.string(),
   overwriteExisting: z.boolean().optional()
+});
+
+const ExportPlaintextBodySchema = z.object({
+  masterPassword: z.string(),
+  acknowledgePlaintextRisk: z.boolean(),
+  format: VaultPlaintextExportFormatSchema.optional()
 });
 
 function sendVaultJson(
@@ -335,6 +342,28 @@ export async function handleVaultApiRequest(
       sendVaultJson(res, 200, {
         ok: true,
         ...backup
+      });
+      return true;
+    }
+
+    // POST /api/vault/export-plaintext (requires master password re-verification + explicit risk ack)
+    if (method === 'POST' && pathname === '/api/vault/export-plaintext') {
+      const body = await readJsonBody(req);
+      const parsed = ExportPlaintextBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendVaultError(
+          res,
+          400,
+          'VALIDATION_ERROR',
+          parsed.error.issues[0]?.message ?? '导出明文参数无效，请提供主密码并确认安全风险提示。',
+          { issues: parsed.error.issues }
+        );
+        return true;
+      }
+      const exported = await vaultManager.exportPlaintext(token, parsed.data);
+      sendVaultJson(res, 200, {
+        ok: true,
+        ...exported
       });
       return true;
     }

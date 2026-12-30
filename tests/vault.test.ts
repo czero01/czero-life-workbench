@@ -379,6 +379,136 @@ describe('Vault HTTP Routes, Loopback Enforcement & Anti-CSRF', () => {
         'cf_secret_token_99887766'
       );
 
+      // Plaintext export requires explicit risk acknowledgement
+      const noAckRes = await fetch(`${baseUrl}/api/vault/export-plaintext`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [VAULT_SESSION_HEADER]: sessionToken
+        },
+        body: JSON.stringify({
+          masterPassword: 'Loopback-Vault-Key!2026',
+          acknowledgePlaintextRisk: false,
+          format: 'txt'
+        })
+      });
+      expect(noAckRes.status).toBe(400);
+
+      // Plaintext export re-verifies master password (rejects wrong password even with valid session token)
+      const wrongPwdExportRes = await fetch(`${baseUrl}/api/vault/export-plaintext`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [VAULT_SESSION_HEADER]: sessionToken
+        },
+        body: JSON.stringify({
+          masterPassword: 'Wrong-Master-Password!2026',
+          acknowledgePlaintextRisk: true,
+          format: 'json'
+        })
+      });
+      expect(wrongPwdExportRes.status).toBe(401);
+      expect(wrongPwdExportRes.headers.get('cache-control')).toContain('no-store');
+
+      // Plaintext export blocked on LAN & cross-site
+      simulatedRemoteIp = '192.168.1.50';
+      const lanExportRes = await fetch(`${baseUrl}/api/vault/export-plaintext`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [VAULT_SESSION_HEADER]: sessionToken
+        },
+        body: JSON.stringify({
+          masterPassword: 'Loopback-Vault-Key!2026',
+          acknowledgePlaintextRisk: true,
+          format: 'json'
+        })
+      });
+      expect(lanExportRes.status).toBe(403);
+      simulatedRemoteIp = '127.0.0.1';
+
+      // Plaintext export succeeds across txt, csv, and json with valid master password + risk ack
+      for (const format of ['txt', 'csv', 'json'] as const) {
+        const exportRes = await fetch(`${baseUrl}/api/vault/export-plaintext`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            [VAULT_SESSION_HEADER]: sessionToken
+          },
+          body: JSON.stringify({
+            masterPassword: 'Loopback-Vault-Key!2026',
+            acknowledgePlaintextRisk: true,
+            format
+          })
+        });
+        expect(exportRes.status).toBe(200);
+        expect(exportRes.headers.get('cache-control')).toContain('no-store');
+        const exported = (await exportRes.json()) as {
+          ok: true;
+          format: string;
+          filename: string;
+          mimeType: string;
+          content: string;
+          entryCount: number;
+        };
+        expect(exported.format).toBe(format);
+        expect(exported.filename).toMatch(
+          new RegExp(`^czero-vault-plaintext-\\d{8}-\\d{6}\\.vault\\.plain\\.${format}$`)
+        );
+        expect(exported.entryCount).toBe(1);
+        expect(exported.content).toContain('Cloudflare API Token');
+        expect(exported.content).toContain('cf_secret_token_99887766');
+        if (format === 'json') {
+          const parsed = JSON.parse(exported.content) as {
+            format: string;
+            warning: string;
+            entries: Array<{ secretValue: string }>;
+          };
+          expect(parsed.format).toBe('czero-vault-plaintext-v1');
+          expect(parsed.warning).toContain('PLAINTEXT');
+          expect(parsed.entries[0]?.secretValue).toBe('cf_secret_token_99887766');
+        }
+        if (format === 'csv') {
+          expect(exported.content.startsWith('\uFEFFid,title,category')).toBe(true);
+        }
+      }
+
+      // Server NEVER writes any plaintext file to disk in spaceDir or .vault
+      const vaultDirFiles = await fs.readdir(resolveVaultDir(spaceDir));
+      expect(vaultDirFiles).toEqual(['vault.enc.json']);
+      const onDiskText = await fs.readFile(resolveVaultFilePath(spaceDir), 'utf-8');
+      expect(onDiskText).not.toContain('cf_secret_token_99887766');
+
+      // Brute-force lockout also protects plaintext export password confirmation
+      for (let i = 0; i < 5; i += 1) {
+        const failRes = await fetch(`${baseUrl}/api/vault/export-plaintext`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            [VAULT_SESSION_HEADER]: sessionToken
+          },
+          body: JSON.stringify({
+            masterPassword: `Bad-Guess-${i}-2026`,
+            acknowledgePlaintextRisk: true,
+            format: 'txt'
+          })
+        });
+        expect(failRes.status).toBe(401);
+      }
+      const rateLimitedExport = await fetch(`${baseUrl}/api/vault/export-plaintext`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [VAULT_SESSION_HEADER]: sessionToken
+        },
+        body: JSON.stringify({
+          masterPassword: 'Loopback-Vault-Key!2026',
+          acknowledgePlaintextRisk: true,
+          format: 'txt'
+        })
+      });
+      expect(rateLimitedExport.status).toBe(429);
+
       const lockRes = await fetch(`${baseUrl}/api/vault/lock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', [VAULT_SESSION_HEADER]: sessionToken },
@@ -386,11 +516,25 @@ describe('Vault HTTP Routes, Loopback Enforcement & Anti-CSRF', () => {
       });
       expect(lockRes.status).toBe(200);
 
-      // Listing after lock fails with 401 VAULT_LOCKED
+      // Listing and plaintext export after lock both fail with 401 VAULT_LOCKED
       const afterLockRes = await fetch(`${baseUrl}/api/vault/entries`, {
         headers: { [VAULT_SESSION_HEADER]: sessionToken }
       });
       expect(afterLockRes.status).toBe(401);
+
+      const exportAfterLockRes = await fetch(`${baseUrl}/api/vault/export-plaintext`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [VAULT_SESSION_HEADER]: sessionToken
+        },
+        body: JSON.stringify({
+          masterPassword: 'Loopback-Vault-Key!2026',
+          acknowledgePlaintextRisk: true,
+          format: 'txt'
+        })
+      });
+      expect(exportAfterLockRes.status).toBe(401);
     } finally {
       vaultManager.lockAndZero('test-done');
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -404,6 +548,12 @@ describe('Absolute AI & Local Pipeline Privacy Isolation', () => {
     expect(isIgnoredWatchPath('/tmp/my-space/.vault/vault.enc.json')).toBe(true);
     expect(isIgnoredWatchPath('/tmp/my-space/.vault')).toBe(true);
     expect(isIgnoredWatchPath('/tmp/my-space/backup.vault.enc.json')).toBe(true);
+    expect(
+      isIgnoredWatchPath('/tmp/my-space/czero-vault-plaintext-20261230-160000.vault.plain.txt')
+    ).toBe(true);
+    expect(
+      isIgnoredWatchPath('/tmp/my-space/czero-vault-plaintext-20261230-160000.vault.plain.json')
+    ).toBe(true);
     expect(isIgnoredWatchPath('/tmp/my-space/chat-sessions.json')).toBe(true);
     expect(isIgnoredWatchPath('/tmp/my-space/scheduler-state.json')).toBe(true);
     expect(isIgnoredWatchPath('/tmp/my-space/data/core-focus/today-top3.json')).toBe(false);
@@ -412,6 +562,12 @@ describe('Absolute AI & Local Pipeline Privacy Isolation', () => {
     expect(isBackupExcludedEntry('.vault', '.vault')).toBe(true);
     expect(isBackupExcludedEntry('vault.enc.json', '.vault/vault.enc.json')).toBe(true);
     expect(isBackupExcludedEntry('export.vault.enc.json', 'export.vault.enc.json')).toBe(true);
+    expect(
+      isBackupExcludedEntry(
+        'czero-vault-plaintext-20261230-160000.vault.plain.csv',
+        'czero-vault-plaintext-20261230-160000.vault.plain.csv'
+      )
+    ).toBe(true);
 
     const spaceDir = await makeTempDir();
     await fs.writeFile(path.join(spaceDir, 'profile.json'), '{"ok":true}\n');
@@ -420,12 +576,17 @@ describe('Absolute AI & Local Pipeline Privacy Isolation', () => {
       mode: 0o600
     });
     await fs.writeFile(path.join(spaceDir, 'my-backup.vault.enc.json'), '{"secret":"enc"}');
+    await fs.writeFile(
+      path.join(spaceDir, 'czero-vault-plaintext-20261230-160000.vault.plain.txt'),
+      'PLAINTEXT'
+    );
 
     const snap = await snapshotSpace(spaceDir);
     const backedUp = await fs.readdir(snap.backupDir);
     expect(backedUp).toContain('profile.json');
     expect(backedUp).not.toContain('.vault');
     expect(backedUp).not.toContain('my-backup.vault.enc.json');
+    expect(backedUp).not.toContain('czero-vault-plaintext-20261230-160000.vault.plain.txt');
   });
 
   it('blocks .vault in KB canonical store, supports compact search (includeRawText: false) and chunk-scoped getDocument', async () => {
@@ -489,6 +650,10 @@ describe('Absolute AI & Local Pipeline Privacy Isolation', () => {
     await fs.mkdir(path.join(docsDir, '.vault'), { recursive: true });
     await fs.writeFile(path.join(docsDir, '.vault', 'vault.enc.json'), '{"format":"czero-vault-v1"}');
     await fs.writeFile(path.join(docsDir, 'exported.vault.enc.json'), '{"format":"czero-vault-v1"}');
+    await fs.writeFile(
+      path.join(docsDir, 'czero-vault-plaintext-20261230-160000.vault.plain.txt'),
+      'sk-secret-must-never-be-indexed'
+    );
     await fs.writeFile(path.join(docsDir, 'safe-note.md'), '# 正常笔记\n今天完成了重构。');
     await fs.symlink(path.join(vaultDir, 'vault.enc.json'), path.join(docsDir, 'linked.json'));
 
@@ -508,6 +673,9 @@ describe('Absolute AI & Local Pipeline Privacy Isolation', () => {
     // 2. agent-logs sensitive path filter blocks .vault + Antigravity sensitive files
     expect(isSensitiveAgentFilePath('/Users/test/my-space/.vault/vault.enc.json')).toBe(true);
     expect(isSensitiveAgentFilePath('/Users/test/backup.vault.enc.json')).toBe(true);
+    expect(
+      isSensitiveAgentFilePath('/Users/test/czero-vault-plaintext-20261230-160000.vault.plain.json')
+    ).toBe(true);
     expect(isSensitiveAgentFilePath('/Users/test/.gemini/antigravity/mcp_oauth_tokens.json')).toBe(true);
     expect(isSensitiveAgentFilePath('/Users/test/.gemini/antigravity/byok-secrets.json')).toBe(true);
     expect(isSensitiveAgentFilePath('/Users/test/.gemini/antigravity/conversations/abc.pb')).toBe(true);

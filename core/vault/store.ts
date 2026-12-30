@@ -27,12 +27,15 @@ import {
   VaultEntryPatchInputSchema,
   VaultError,
   VaultMasterPasswordSchema,
+  VaultPlaintextExportFormatSchema,
   type VaultBackupResult,
   type VaultCategory,
   type VaultEncryptedEnvelope,
   type VaultEntry,
   type VaultEntryRevealResult,
   type VaultEntrySummary,
+  type VaultPlaintextExportFormat,
+  type VaultPlaintextExportResult,
   type VaultPlaintextPayload,
   type VaultStatusSnapshot,
   type VaultUnlockResult
@@ -148,9 +151,9 @@ function generateEntryId(): string {
   return `sec-${stamp}-${rand}`;
 }
 
-function formatBackupFilename(date: Date): string {
+function formatTimestampCompact(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
-  const stamp = [
+  return [
     date.getFullYear(),
     pad(date.getMonth() + 1),
     pad(date.getDate()),
@@ -159,7 +162,145 @@ function formatBackupFilename(date: Date): string {
     pad(date.getMinutes()),
     pad(date.getSeconds())
   ].join('');
-  return `czero-vault-backup-${stamp}.vault.enc.json`;
+}
+
+function formatBackupFilename(date: Date): string {
+  return `czero-vault-backup-${formatTimestampCompact(date)}.vault.enc.json`;
+}
+
+function formatPlaintextExportFilename(
+  date: Date,
+  format: VaultPlaintextExportFormat
+): string {
+  return `czero-vault-plaintext-${formatTimestampCompact(date)}.vault.plain.${format}`;
+}
+
+const PLAINTEXT_CATEGORY_LABELS: Record<VaultCategory, string> = {
+  'api-key': 'API Key',
+  password: '账号密码',
+  token: 'Token / 令牌',
+  'ssh-cert': 'SSH / 证书',
+  'recovery-note': '恢复备忘'
+};
+
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+function serializePlaintextEntries(
+  entries: readonly VaultEntry[],
+  format: VaultPlaintextExportFormat,
+  exportedAt: string
+): { mimeType: string; content: string } {
+  if (format === 'json') {
+    const doc = {
+      warning:
+        'HIGH RISK SENSITIVE PLAINTEXT EXPORT — Contains unencrypted secrets. Do NOT upload to cloud drives, share, or store in AI-accessible directories. Delete permanently after use.',
+      format: 'czero-vault-plaintext-v1',
+      exportedAt,
+      entryCount: entries.length,
+      entries: entries.map((e) => ({
+        id: e.id,
+        title: e.title,
+        category: e.category,
+        ...(e.username ? { username: e.username } : {}),
+        secretValue: e.secretValue,
+        ...(e.serviceUrl ? { serviceUrl: e.serviceUrl } : {}),
+        tags: [...e.tags],
+        favorite: Boolean(e.favorite),
+        ...(e.notes ? { notes: e.notes } : {}),
+        createdAt: e.createdAt,
+        updatedAt: e.updatedAt
+      }))
+    };
+    return {
+      mimeType: 'application/json;charset=utf-8',
+      content: `${JSON.stringify(doc, null, 2)}\n`
+    };
+  }
+
+  if (format === 'csv') {
+    const header = [
+      'id',
+      'title',
+      'category',
+      'username',
+      'secretValue',
+      'serviceUrl',
+      'tags',
+      'favorite',
+      'notes',
+      'createdAt',
+      'updatedAt'
+    ];
+    const rows = entries.map((e) =>
+      [
+        e.id,
+        e.title,
+        e.category,
+        e.username ?? '',
+        e.secretValue,
+        e.serviceUrl ?? '',
+        e.tags.join('; '),
+        e.favorite ? 'true' : 'false',
+        e.notes ?? '',
+        e.createdAt,
+        e.updatedAt
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    return {
+      mimeType: 'text/csv;charset=utf-8',
+      // UTF-8 BOM ensures Excel / Numbers displays Chinese columns cleanly
+      content: `\uFEFF${[header.join(','), ...rows].join('\r\n')}\r\n`
+    };
+  }
+
+  const lines: string[] = [
+    '========================================================================',
+    '[高危敏感文件] C-Zero 本地密钥库明文导出（未加密）',
+    `导出时间：${exportedAt}`,
+    `条目总数：${entries.length}`,
+    '警告：本文件包含未加密的账号密码、API Key、Token 与私钥明文。',
+    '      严禁放入云盘同步目录、my-space/ 或任何 AI 可访问目录。',
+    '      使用或离线抄录完成后，请立即彻底删除并清空废纸篓！',
+    '========================================================================',
+    ''
+  ];
+
+  if (entries.length === 0) {
+    lines.push('（当前密钥库暂无条目）');
+  } else {
+    entries.forEach((e, index) => {
+      lines.push(`--- [${index + 1}/${entries.length}] ${e.title} ---`);
+      lines.push(`分类：${PLAINTEXT_CATEGORY_LABELS[e.category] ?? e.category} (${e.category})`);
+      if (e.username) lines.push(`账号 / 标识：${e.username}`);
+      if (e.secretValue.includes('\n')) {
+        lines.push('密钥 / 密码明文：');
+        lines.push(e.secretValue);
+      } else {
+        lines.push(`密钥 / 密码明文：${e.secretValue}`);
+      }
+      if (e.serviceUrl) lines.push(`服务地址：${e.serviceUrl}`);
+      if (e.tags.length > 0) lines.push(`标签：${e.tags.join(', ')}`);
+      if (e.favorite) lines.push('常用标记：是');
+      if (e.notes) {
+        lines.push('私密备注：');
+        lines.push(e.notes);
+      }
+      lines.push(`更新时间：${e.updatedAt}`);
+      lines.push('');
+    });
+  }
+
+  return {
+    mimeType: 'text/plain;charset=utf-8',
+    content: `${lines.join('\n')}\n`
+  };
 }
 
 export interface VaultSessionManagerOptions {
@@ -873,6 +1014,109 @@ export class VaultSessionManager {
       return {
         filename: formatBackupFilename(new Date(this.nowMs())),
         envelope
+      };
+    });
+  }
+
+  /**
+   * Exports all vault entries in plaintext strictly AFTER:
+   * 1. Validating the active RAM session token,
+   * 2. Requiring explicit risk acknowledgment (`acknowledgePlaintextRisk: true`),
+   * 3. Re-verifying the user's current master password against the encrypted disk envelope
+   *    (with full brute-force lockout enforcement and immediate buffer zeroing).
+   *
+   * Zero plaintext ever touches disk on the server side.
+   */
+  async exportPlaintext(
+    token: string | null | undefined,
+    input: {
+      masterPassword: string;
+      acknowledgePlaintextRisk: boolean;
+      format?: VaultPlaintextExportFormat;
+    }
+  ): Promise<VaultPlaintextExportResult> {
+    return this.runSerialized(async () => {
+      this.assertAuthorizedSession(token);
+
+      const now = this.nowMs();
+      if (this.lockoutUntilMs > now) {
+        const retryAfterSeconds = Math.max(
+          1,
+          Math.ceil((this.lockoutUntilMs - now) / 1000)
+        );
+        throw new VaultError(
+          'RATE_LIMITED',
+          `主密码连续验证失败次数过多，请在 ${retryAfterSeconds} 秒后重试。`,
+          429,
+          { retryAfterSeconds }
+        );
+      }
+
+      if (input.acknowledgePlaintextRisk !== true) {
+        throw new VaultError(
+          'VALIDATION_ERROR',
+          '导出明文前必须勾选确认已了解明文泄露风险。',
+          400
+        );
+      }
+
+      if (typeof input.masterPassword !== 'string' || input.masterPassword.length === 0) {
+        throw new VaultError(
+          'VALIDATION_ERROR',
+          '请输入当前锁定密码（主密码）以二次确认导出明文。',
+          400
+        );
+      }
+
+      const formatCheck = VaultPlaintextExportFormatSchema.safeParse(
+        input.format ?? 'json'
+      );
+      if (!formatCheck.success) {
+        throw new VaultError(
+          'VALIDATION_ERROR',
+          '不支持的明文导出格式，请选择 txt、csv 或 json。',
+          400,
+          { issues: formatCheck.error.issues }
+        );
+      }
+
+      const diskEnvelope = await readEncryptedEnvelopeFromDisk(this.spaceDir);
+      if (!diskEnvelope) {
+        throw new VaultError('VAULT_NOT_INITIALIZED', '尚未初始化本地密钥库。', 404);
+      }
+
+      const pwdBuf = Buffer.from(input.masterPassword, 'utf-8');
+      try {
+        await decryptVaultEnvelope(diskEnvelope, pwdBuf);
+        this.failedUnlockAttempts = 0;
+        this.lockoutUntilMs = 0;
+      } catch (err) {
+        if (err instanceof VaultError && err.code === 'INVALID_PASSWORD') {
+          this.failedUnlockAttempts += 1;
+          if (this.failedUnlockAttempts >= MAX_UNLOCK_FAILURES) {
+            this.lockoutUntilMs = this.nowMs() + UNLOCK_LOCKOUT_MS;
+            this.failedUnlockAttempts = 0;
+          }
+        }
+        throw err;
+      } finally {
+        zeroBuffer(pwdBuf);
+      }
+
+      const exportDate = new Date(this.nowMs());
+      const exportedAt = exportDate.toISOString();
+      const format = formatCheck.data;
+      const entries = this.payload!.entries;
+      const { mimeType, content } = serializePlaintextEntries(entries, format, exportedAt);
+
+      return {
+        format,
+        filename: formatPlaintextExportFilename(exportDate, format),
+        mimeType,
+        content,
+        exportedAt,
+        entryCount: entries.length,
+        expiresAt: new Date(this.expiresAtMs!).toISOString()
       };
     });
   }

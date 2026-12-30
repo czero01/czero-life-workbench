@@ -18,11 +18,14 @@ function formatTimestamp(date: Date): string {
 }
 
 export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
+  const lowerName = name.toLowerCase();
   if (
     name === '.backups' ||
     name === '.secrets' ||
     name === '.vault' ||
-    name.endsWith('.vault.enc.json') ||
+    lowerName.endsWith('.vault.enc.json') ||
+    /\.vault\.plain\.[a-z0-9]+$/.test(lowerName) ||
+    lowerName.startsWith('czero-vault-plaintext-') ||
     name.startsWith('.tmp-') ||
     name.includes('.tmp-')
   ) {
@@ -31,12 +34,14 @@ export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
 
   const normalizedRel = relPath?.replace(/\\/g, '/');
   if (normalizedRel) {
+    const lowerRel = normalizedRel.toLowerCase();
     if (
       normalizedRel === '.secrets' ||
       normalizedRel.startsWith('.secrets/') ||
       normalizedRel === '.vault' ||
       normalizedRel.startsWith('.vault/') ||
-      normalizedRel.endsWith('.vault.enc.json') ||
+      lowerRel.endsWith('.vault.enc.json') ||
+      /\.vault\.plain\.[a-z0-9]+$/.test(lowerRel) ||
       normalizedRel === 'kb/index.sqlite' ||
       normalizedRel.startsWith('kb/index.sqlite-') ||
       normalizedRel.startsWith('kb/index.sqlite.')

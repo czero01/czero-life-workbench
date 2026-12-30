@@ -28,6 +28,10 @@ export const VAULT_CATEGORIES = [
 export const VaultCategorySchema = z.enum(VAULT_CATEGORIES);
 export type VaultCategory = z.infer<typeof VaultCategorySchema>;
 
+export const VAULT_PLAINTEXT_EXPORT_FORMATS = ['json', 'csv', 'txt'] as const;
+export const VaultPlaintextExportFormatSchema = z.enum(VAULT_PLAINTEXT_EXPORT_FORMATS);
+export type VaultPlaintextExportFormat = z.infer<typeof VaultPlaintextExportFormatSchema>;
+
 export const VaultAutoLockMinutesSchema = z
   .number()
   .int()
@@ -191,6 +195,16 @@ export interface VaultUnlockResult {
 export interface VaultBackupResult {
   filename: string;
   envelope: VaultEncryptedEnvelope;
+}
+
+export interface VaultPlaintextExportResult {
+  format: VaultPlaintextExportFormat;
+  filename: string;
+  mimeType: string;
+  content: string;
+  exportedAt: string;
+  entryCount: number;
+  expiresAt: string;
 }
 
 export type VaultErrorCode =

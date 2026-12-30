@@ -32,7 +32,14 @@ const HARD_EXCLUDES = new Set(['.secrets', '.vault', '.git', '.ssh', '.gnupg', '
 function isProtectedLocalDocsName(name: string): boolean {
   const lower = name.toLowerCase();
   if (HARD_EXCLUDES.has(name) || HARD_EXCLUDES.has(lower)) return true;
-  if (lower === 'vault.enc.json' || lower.endsWith('.vault.enc.json')) return true;
+  if (
+    lower === 'vault.enc.json' ||
+    lower.endsWith('.vault.enc.json') ||
+    /\.vault\.plain\.[a-z0-9]+$/.test(lower) ||
+    lower.startsWith('czero-vault-plaintext-')
+  ) {
+    return true;
+  }
   return false;
 }
 

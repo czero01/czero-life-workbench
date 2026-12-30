@@ -67,6 +67,19 @@ export interface VaultBackupResponse {
   envelope: Record<string, unknown>;
 }
 
+export type VaultPlaintextExportFormat = 'json' | 'csv' | 'txt';
+
+export interface VaultPlaintextExportResponse {
+  ok: true;
+  format: VaultPlaintextExportFormat;
+  filename: string;
+  mimeType: string;
+  content: string;
+  exportedAt: string;
+  entryCount: number;
+  expiresAt: string;
+}
+
 export interface VaultEntryCreatePayload {
   title: string;
   category: VaultCategory;
@@ -291,6 +304,21 @@ export function changeVaultMasterPassword(
 
 export function exportVaultBackup(token: string): Promise<VaultBackupResponse> {
   return vaultFetchJson<VaultBackupResponse>('/api/vault/backup', { token });
+}
+
+export function exportVaultPlaintext(
+  token: string,
+  payload: {
+    masterPassword: string;
+    acknowledgePlaintextRisk: boolean;
+    format: VaultPlaintextExportFormat;
+  }
+): Promise<VaultPlaintextExportResponse> {
+  return vaultFetchJson<VaultPlaintextExportResponse>('/api/vault/export-plaintext', {
+    method: 'POST',
+    token,
+    body: payload
+  });
 }
 
 export function restoreVaultBackup(payload: {

@@ -31,12 +31,15 @@ export function isIgnoredWatchPath(filePath: string): boolean {
     return true;
   }
   const baseName = path.posix.basename(normalized);
+  const lowerBase = baseName.toLowerCase();
   if (
     baseName.startsWith('.tmp-') ||
     baseName.includes('.tmp-') ||
     baseName === 'chat-sessions.json' ||
     baseName === 'scheduler-state.json' ||
-    baseName.endsWith('.vault.enc.json')
+    lowerBase.endsWith('.vault.enc.json') ||
+    /\.vault\.plain\.[a-z0-9]+$/.test(lowerBase) ||
+    lowerBase.startsWith('czero-vault-plaintext-')
   ) {
     return true;
   }

@@ -30,6 +30,7 @@ import {
   createVaultEntry,
   deleteVaultEntry,
   exportVaultBackup,
+  exportVaultPlaintext,
   fetchVaultStatus,
   generateCryptographicSecret,
   initVault,
@@ -42,6 +43,7 @@ import {
   updateVaultSettings,
   type VaultCategory,
   type VaultEntrySummary,
+  type VaultPlaintextExportFormat,
   type VaultStatusResponse
 } from '../hooks/useVaultApi.js';
 
@@ -71,6 +73,17 @@ const ALL_CATEGORIES: readonly VaultCategory[] = [
   'token',
   'ssh-cert',
   'recovery-note'
+];
+
+const PLAINTEXT_EXPORT_FORMATS: ReadonlyArray<{
+  id: VaultPlaintextExportFormat;
+  label: string;
+  ext: string;
+  desc: string;
+}> = [
+  { id: 'txt', label: '纯文本清单', ext: '.txt', desc: '直观易读，适合离线查看或打印纸质备份' },
+  { id: 'csv', label: '表格文件', ext: '.csv', desc: '适合 Excel / Numbers 或迁移到其他密码工具' },
+  { id: 'json', label: '完整结构', ext: '.json', desc: '完整保留多行证书、标签与原始字段' }
 ];
 
 interface RevealedEntryState {
@@ -180,16 +193,25 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const [restoreOverwrite, setRestoreOverwrite] = useState(false);
   const [restoring, setRestoring] = useState(false);
 
+  // Plaintext export modal (requires master password re-verification + explicit risk ack)
+  const [plaintextExportOpen, setPlaintextExportOpen] = useState(false);
+  const [plaintextFormat, setPlaintextFormat] = useState<VaultPlaintextExportFormat>('txt');
+  const [plaintextPassword, setPlaintextPassword] = useState('');
+  const [plaintextShowPwd, setPlaintextShowPwd] = useState(false);
+  const [plaintextAckRisk, setPlaintextAckRisk] = useState(false);
+  const [plaintextError, setPlaintextError] = useState<string | null>(null);
+  const [exportingPlaintext, setExportingPlaintext] = useState(false);
+
   const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, durationMs = 3200) => {
     setToast(msg);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
-    }, 3200);
+    }, durationMs);
   }, []);
 
   const clearEphemeralSecrets = useCallback(() => {
@@ -202,6 +224,11 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     setNextPwd('');
     setNextPwdConfirm('');
     setRestorePassword('');
+    setPlaintextPassword('');
+    setPlaintextAckRisk(false);
+    setPlaintextShowPwd(false);
+    setPlaintextError(null);
+    setPlaintextExportOpen(false);
   }, []);
 
   // Immediately wipe any revealed plaintext secrets when user switches away from Vault cabin
@@ -437,6 +464,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       clearEphemeralSecrets();
       setEntryModalOpen(false);
       setChangePwdOpen(false);
+      setPlaintextExportOpen(false);
       setStatus((prev) =>
         prev
           ? { ...prev, unlocked: false, lockedReason: 'manual', expiresAt: null, remainingSeconds: 0 }
@@ -678,6 +706,85 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       showToast(`已导出加密备份 ${res.filename}（仅含 AES-256-GCM 密文）`);
     } catch (err) {
       handleApiError(err);
+    }
+  };
+
+  const openPlaintextExportModal = () => {
+    setPlaintextFormat('txt');
+    setPlaintextPassword('');
+    setPlaintextShowPwd(false);
+    setPlaintextAckRisk(false);
+    setPlaintextError(null);
+    setPlaintextExportOpen(true);
+  };
+
+  const closePlaintextExportModal = () => {
+    if (exportingPlaintext) return;
+    setPlaintextExportOpen(false);
+    setPlaintextPassword('');
+    setPlaintextShowPwd(false);
+    setPlaintextAckRisk(false);
+    setPlaintextError(null);
+  };
+
+  const handleExportPlaintextSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionToken || exportingPlaintext) return;
+    setPlaintextError(null);
+    setErrorMsg(null);
+    if (!plaintextAckRisk) {
+      setPlaintextError('导出明文前，请先勾选确认已阅读并理解安全风险提示。');
+      return;
+    }
+    if (!plaintextPassword) {
+      setPlaintextError('请输入当前锁定密码（主密码）以二次确认。');
+      return;
+    }
+    setExportingPlaintext(true);
+    try {
+      const res = await exportVaultPlaintext(sessionToken, {
+        masterPassword: plaintextPassword,
+        acknowledgePlaintextRisk: true,
+        format: plaintextFormat
+      });
+      const blob = new Blob([res.content], { type: res.mimeType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = res.filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      setExpiresAtMs(Date.parse(res.expiresAt));
+      setPlaintextExportOpen(false);
+      setPlaintextPassword('');
+      setPlaintextShowPwd(false);
+      setPlaintextAckRisk(false);
+      setPlaintextError(null);
+      showToast(
+        `已导出未加密明文文件 ${res.filename}（共 ${res.entryCount} 条）— 请离线保管并在用完后立即彻底删除！`,
+        6500
+      );
+    } catch (err) {
+      if (
+        err instanceof VaultApiError &&
+        err.code !== 'VAULT_LOCKED' &&
+        err.code !== 'INVALID_SESSION' &&
+        err.code !== 'LOOPBACK_ONLY' &&
+        err.code !== 'CROSS_SITE_FORBIDDEN'
+      ) {
+        if (err.code === 'RATE_LIMITED' && err.retryAfterSeconds) {
+          setRateLimitUntilMs(Date.now() + err.retryAfterSeconds * 1000);
+        }
+        setPlaintextError(err.message);
+      } else {
+        setPlaintextExportOpen(false);
+        handleApiError(err);
+      }
+    } finally {
+      setExportingPlaintext(false);
     }
   };
 
@@ -1130,6 +1237,14 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               >
                 <Download size={14} aria-hidden="true" />
                 导出加密备份
+              </button>
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact cz-btn-danger-outline"
+                onClick={openPlaintextExportModal}
+              >
+                <ShieldAlert size={14} aria-hidden="true" />
+                导出明文
               </button>
               <button
                 type="button"
@@ -1769,6 +1884,184 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                   }
                 >
                   {restoring ? '正在校验解密并恢复…' : '验证并恢复密钥库'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 4: Export Plaintext Secrets (High-Risk with Mandatory Master Password Re-verification) */}
+      {plaintextExportOpen && (
+        <div
+          className="cz-backdrop is-center rail-popup"
+          role="dialog"
+          aria-modal="true"
+          aria-label="导出明文密码（高危操作）"
+          onClick={closePlaintextExportModal}
+        >
+          <div className="cz-modal cz-shell-modal cz-vault-modal is-plaintext-export" onClick={(e) => e.stopPropagation()}>
+            <div className="cz-panel-header">
+              <div>
+                <div className="cz-section-mini-label cz-vault-danger-label">
+                  HIGH RISK · PLAINTEXT EXPORT
+                </div>
+                <h2 className="cz-cabin-title">导出明文密码（高危操作）</h2>
+              </div>
+              <button
+                type="button"
+                className="cz-btn cz-close-btn"
+                aria-label="关闭导出明文窗口"
+                disabled={exportingPlaintext}
+                onClick={closePlaintextExportModal}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form
+              className="cz-panel-body cz-vault-modal-form"
+              onSubmit={(e) => void handleExportPlaintextSubmit(e)}
+            >
+              <div className="cz-vault-danger-box" role="alert">
+                <ShieldAlert size={20} aria-hidden="true" />
+                <div>
+                  <strong>高危安全提醒：即将导出未加密的明文密码文件</strong>
+                  <ul>
+                    <li>
+                      导出文件<strong>没有任何加密保护</strong>，包含当前密钥库全部{' '}
+                      <strong className="cz-mono-num">{entries.length}</strong>{' '}
+                      条密钥、账号密码、SSH 私钥与私密备注明文，任何人或程序打开即可直接读取。
+                    </li>
+                    <li>
+                      <strong>严禁</strong>保存到 <code>my-space/</code>、Obsidian / 本地笔记目录、iCloud / 网盘云同步文件夹或任何 AI 助手可访问路径。
+                    </li>
+                    <li>
+                      仅建议用于离线纸质抄录或临时迁移；<strong>使用后请立即永久删除该文件并清空废纸篓</strong>。
+                    </li>
+                    <li>
+                      若只需日常备份本工作台，强烈建议改用安全的「导出加密备份（<code>.vault.enc.json</code>）」。
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <div className="cz-vault-field">
+                <label>选择明文导出格式</label>
+                <div className="cz-vault-format-grid" role="radiogroup" aria-label="明文导出格式">
+                  {PLAINTEXT_EXPORT_FORMATS.map((opt) => (
+                    <label
+                      key={opt.id}
+                      className={`cz-vault-format-option${plaintextFormat === opt.id ? ' is-selected' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="vault-plaintext-format"
+                        value={opt.id}
+                        checked={plaintextFormat === opt.id}
+                        onChange={() => setPlaintextFormat(opt.id)}
+                      />
+                      <div>
+                        <strong>
+                          {opt.label} <code className="cz-mono-num">{opt.ext}</code>
+                        </strong>
+                        <span>{opt.desc}</span>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className="cz-vault-field">
+                <label htmlFor="vault-plaintext-pwd">确认锁定密码（主密码） *</label>
+                <div className="cz-vault-pwd-input-wrap">
+                  <input
+                    id="vault-plaintext-pwd"
+                    type={plaintextShowPwd ? 'text' : 'password'}
+                    className="cz-input cz-mono-num"
+                    autoComplete="current-password"
+                    spellCheck={false}
+                    autoFocus
+                    placeholder="请重新输入当前主密码，验证通过后才会导出明文"
+                    value={plaintextPassword}
+                    disabled={exportingPlaintext || rateLimitSeconds > 0}
+                    onChange={(e) => {
+                      setPlaintextPassword(e.target.value);
+                      if (plaintextError) setPlaintextError(null);
+                    }}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="cz-vault-eye-btn"
+                    aria-label={plaintextShowPwd ? '隐藏主密码' : '显示主密码'}
+                    onClick={() => setPlaintextShowPwd((v) => !v)}
+                  >
+                    {plaintextShowPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              {plaintextError && (
+                <div className="cz-inline-toast is-error" role="alert">
+                  <span>{plaintextError}</span>
+                </div>
+              )}
+
+              {rateLimitSeconds > 0 && (
+                <div className="cz-inline-toast is-error" role="status">
+                  主密码连续错误过多，请等待 <strong className="cz-mono-num">{rateLimitSeconds}s</strong> 后再试。
+                </div>
+              )}
+
+              <label className="cz-vault-ack-check cz-vault-ack-danger">
+                <input
+                  id="vault-plaintext-ack"
+                  type="checkbox"
+                  checked={plaintextAckRisk}
+                  onChange={(e) => {
+                    setPlaintextAckRisk(e.target.checked);
+                    if (plaintextError) setPlaintextError(null);
+                  }}
+                />
+                <span>
+                  我已明确知晓导出的文件为<strong>未加密明文</strong>，承诺不存入云同步或 AI 可访问目录，并在使用后立即彻底删除
+                </span>
+              </label>
+
+              <div className="cz-shell-modal-actions">
+                <button
+                  type="button"
+                  className="cz-btn"
+                  disabled={exportingPlaintext}
+                  onClick={closePlaintextExportModal}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="cz-btn"
+                  disabled={exportingPlaintext}
+                  onClick={() => {
+                    closePlaintextExportModal();
+                    void handleExportBackup();
+                  }}
+                >
+                  <Download size={14} aria-hidden="true" />
+                  改用加密备份
+                </button>
+                <button
+                  type="submit"
+                  className="cz-btn cz-btn-danger-solid"
+                  disabled={
+                    exportingPlaintext ||
+                    !plaintextAckRisk ||
+                    !plaintextPassword ||
+                    rateLimitSeconds > 0
+                  }
+                >
+                  <ShieldAlert size={14} aria-hidden="true" />
+                  {exportingPlaintext ? '正在校验主密码并导出…' : '确认密码并导出明文'}
                 </button>
               </div>
             </form>
