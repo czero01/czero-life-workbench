@@ -45,6 +45,7 @@ export default defineConfig({
             'tests/voice.test.ts',
             'tests/mold-editors.test.tsx',
             'tests/desk-shell-ux.test.tsx',
+            'tests/desk-weather.test.tsx',
             'tests/packs-cabin-synergy.test.tsx',
             'tests/custom-module-aesthetics.test.tsx',
             'tests/onboarding-flow.test.tsx',

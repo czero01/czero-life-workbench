@@ -1,9 +1,11 @@
 import * as T from 'three';
+import type { Sky } from '../utils/weather.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 export interface Studio {
   focus: (index: number) => void;
   celebrate: () => void;
+  setSky: (sky?: Sky) => void;
   dispose: () => void;
 }
 
@@ -194,6 +196,30 @@ export function createStudio(canvas: HTMLCanvasElement): Studio {
   const dots = [[185,192,11,orange],[642,90,18,orange],[62,113,9,ink],[418,215,9,purple]] as const;
   dots.forEach(([x,y,r,c])=>ball(root,c,x,y,0,r));
 
+  let sky: Sky | undefined;
+  let umbrellas: T.Group[] = [];
+  function makeUmbrellas() {
+    const canopy = new T.SphereGeometry(1, 64, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+    const pos = canopy.getAttribute('position');
+    for (let j = 0; j < pos.count; j++) {
+      const angle = Math.atan2(pos.getZ(j), pos.getX(j));
+      const dip = (1 + Math.cos(8 * angle)) * .095 * (1 - pos.getY(j)) ** 2;
+      pos.setY(j, pos.getY(j) - dip);
+    }
+    canopy.computeVertexNormals();
+    return people.map((person, i) => {
+      const umbrella = place(root, new T.Group(), person.position.x, 0, -12);
+      const radius = [62, 85, 66][i];
+      const color = ['#ffba34', '#45baba', '#ff836e'][i];
+      const roof = place(umbrella, new T.Mesh(canopy, clay(color)));
+      roof.scale.set(radius, 32, radius);
+      roof.rotation.x = .1;
+      ball(umbrella, ink, 0, 33, 0, 7, 10, 7);
+      stroke(umbrella, ink, [0, 0, 0], [0, -61, 0], 2.1);
+      return umbrella;
+    });
+  }
+
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   let active=-1, visible=true, request=0, last=-100, elapsed=0, jump=-10;
   let px=0, py=0, mx=0, my=0;
@@ -222,12 +248,57 @@ export function createStudio(canvas: HTMLCanvasElement): Studio {
       const u=still ? 1 : T.MathUtils.clamp((t-i*.085)/.67,0,1);
       const appear=1-Math.pow(1-u,3)*Math.cos(u*5.5);
       const hop=Math.abs(Math.sin(beat*Math.PI*1.8))*beat;
-      const dy=Math.sin(a)*4+lift[i]*12+hop*33;
+      // Layer each reaction over the normal entrance, pointer tracking and task celebration.
+      const phase = t * 2.4 - i * .8;
+      let bounce = 0, lean = 0, look = 0, tilt = 0, eyesOpen = 1;
+      switch (sky) {
+        case 'sun':
+          bounce = 13 * Math.max(0, Math.sin(phase)) ** 3;
+          lean = .1 * Math.sin(phase);
+          break;
+        case 'night':
+          tilt = .09 * Math.cos(phase * .5);
+          eyesOpen = active === i ? 1 : .15 + .85 * Math.max(0, Math.sin(phase * .45)) ** 2;
+          break;
+        case 'cloud':
+          bounce = 7 * Math.sin(phase * .55);
+          look = .19 * Math.sin(phase * .55);
+          tilt = -.13;
+          break;
+        case 'rain':
+        case 'storm': {
+          const startle = sky === 'storm' ? Math.max(0, 1 - ((t + 4 - i * .07) % 4) * 1.7) : 0;
+          lean = .09 * Math.sin(phase) + startle * .12 * Math.sin(t * 34);
+          bounce = 4 * Math.cos(phase) + 14 * startle;
+          eyesOpen = 1 - startle * .85;
+          break;
+        }
+        case 'snow':
+          tilt = -.18 + .08 * Math.sin(phase);
+          lean = .15 * Math.cos(phase * .6);
+          bounce = 7 * Math.abs(Math.sin(phase));
+          break;
+        case 'fog':
+          look = .38 * Math.sin(phase * .7);
+          eyesOpen = .76 + .24 * Math.sin(phase);
+          break;
+        case 'wind':
+          lean = -.22 - .11 * Math.sin(phase * 1.5);
+          look = -.16;
+          break;
+      }
+      const dy=Math.sin(a)*4+lift[i]*12+hop*33+bounce;
       p.scale.setScalar(.76+.24*appear+lift[i]*.055);
       p.position.y=baseline[i]+dy+60*(1-appear);
-      p.rotation.set(-.12+(still?0:my*.09),[.32,-.33,-.3][i]+(still?0:mx*.19),[.13,-.10,-.16][i]+.046*Math.sin(a)+hop*.15);
+      p.rotation.set(-.12+tilt+(still?0:my*.09), [.32,-.33,-.3][i]+look+(still?0:mx*.19),
+        [.13,-.10,-.16][i]+.046*Math.sin(a)+hop*.15+lean);
+      const umbrella = umbrellas[i];
+      if (umbrella?.visible) {
+        umbrella.position.y = Math.min(238, p.position.y + [82, 98, 67][i]);
+        umbrella.rotation.z = [.1, -.06, -.12][i] + lean * .7;
+      }
       const blink=(t+i*1.1)%4.7;
-      faces[i].scale.y=blink>4.51 ? .1+.9*Math.abs((blink-4.605)/.095) : 1;
+      faces[i].scale.y=blink>4.51 ? .1+.9*Math.abs((blink-4.605)/.095) : eyesOpen;
       shadows[i].material.opacity=.17-dy*.002;
     });
     check.rotation.set(.11,-.33+Math.sin(t*.9)*.12,.3+Math.cos(t)*.065);
@@ -268,6 +339,14 @@ export function createStudio(canvas: HTMLCanvasElement): Studio {
   return {
     focus: i => { active=i; },
     celebrate: () => { jump=elapsed; },
+    setSky(next) {
+      sky = next;
+      const wet = sky === 'rain' || sky === 'storm';
+      if (wet && !umbrellas.length) umbrellas = makeUmbrellas();
+      umbrellas.forEach(umbrella => { umbrella.visible = wet; });
+      check.visible = memo.visible = !wet;
+      resume();
+    },
     dispose() {
       cancelAnimationFrame(request);
       resizeObserver.disconnect();

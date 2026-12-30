@@ -5,6 +5,8 @@ import type { Profile } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import { fetchAgentsStatus } from '../hooks/useV2Api.js';
 import type { AgentsStatusResponse } from '../types/v2.js';
+import type { Sky } from '../utils/weather.js';
+import { WeatherSky } from './WeatherSky.js';
 import type { Studio } from './studio.js';
 
 const characters = [
@@ -13,7 +15,8 @@ const characters = [
   { id: 'core-inbox', label: '灵感记录', x: 76, y: 64, kind: 'pack' as const }
 ];
 
-export function DeskScene({ onSelect, onOpenJarvisChat, enabled, completed, packs }: {
+export function DeskScene({ onSelect, onOpenJarvisChat, enabled, completed, packs, sky }: {
+  sky?: Sky;
   onSelect?: (id: string, source: HTMLElement) => void;
   onOpenJarvisChat?: () => void;
   enabled: string[];
@@ -23,6 +26,9 @@ export function DeskScene({ onSelect, onOpenJarvisChat, enabled, completed, pack
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<Studio | null>(null);
   const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (ready) scene.current?.setSky(sky);
+  }, [ready, sky]);
   const previous = useRef(completed);
   const packNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -62,7 +68,8 @@ export function DeskScene({ onSelect, onOpenJarvisChat, enabled, completed, pack
     };
   }, []);
 
-  return <div className="desk-scene" role="group" aria-label="板块快捷入口">
+  return <div className="desk-scene" role="group" aria-label="板块快捷入口" data-sky={sky}>
+    {sky && <WeatherSky sky={sky} />}
     {!ready && <img src="/studio.webp" alt="" />}
     <canvas ref={canvas} aria-hidden="true" />
     {characters.map(({ id, label, x, y, kind }, i) => {

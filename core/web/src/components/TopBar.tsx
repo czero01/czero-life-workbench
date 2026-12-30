@@ -12,6 +12,8 @@ import type { Profile } from '../../../schema/profile.js';
 import type { ResolvedPack, ResolvedTheme } from '../../../schema/workbench.js';
 import type { SpaceResetOptions, SpaceResetResponse } from '../hooks/useWorkbench.js';
 import type { CabinId } from '../types/v2.js';
+import { DeskWeather } from './DeskWeather.js';
+import { useDeskWeather } from '../hooks/useDeskWeather.js';
 import { DeskScene } from './DeskScene.js';
 import { ExternalAgentConnection } from './ExternalAgentConnection.js';
 import {
@@ -65,6 +67,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
   onOpenProfileAppearance, onOpenCleanStart
 }) => {
+  const deskWeather = useDeskWeather(activeCabin === 'desk');
   const [now, setNow] = useState(() => new Date());
   const [menu, setMenu] = useState(false);
   const profileMenu = useRef<HTMLDivElement>(null);
@@ -325,10 +328,13 @@ export const TopBar: React.FC<TopBarProps> = ({
     )}
     {activeCabin==='desk' && <section className="desk-hero" aria-label="今日概览">
       <div className="hero-copy">
-        <div className="hero-date">
-          {night ? <Moon size={17} fill="currentColor" /> : <Sun size={19} fill="currentColor" />}
-          <time>{now.toLocaleDateString('zh-CN',{month:'long',day:'numeric'})} {now.toLocaleDateString('zh-CN',{weekday:'long'})}</time>
-          <i /> <time>{now.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})}</time>
+        <div className="hero-meta">
+          <div className="hero-date">
+            {night ? <Moon size={17} fill="currentColor" /> : <Sun size={19} fill="currentColor" />}
+            <time>{now.toLocaleDateString('zh-CN',{month:'long',day:'numeric'})} {now.toLocaleDateString('zh-CN',{weekday:'long'})}</time>
+            <i /> <time>{now.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})}</time>
+          </div>
+          <DeskWeather {...deskWeather} />
         </div>
         <h1 className={isLongGreeting ? 'is-long-greeting' : undefined}>
           {greeting}
@@ -344,7 +350,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         )}
       </div>
-      <DeskScene enabled={enabledPackIds} packs={packs} onSelect={(id, source) => onSelectPack?.(id, undefined, source)} onOpenJarvisChat={onOpenJarvisChat} completed={done} />
+      <DeskScene sky={deskWeather.weather?.sky} enabled={enabledPackIds} packs={packs} onSelect={(id, source) => onSelectPack?.(id, undefined, source)} onOpenJarvisChat={onOpenJarvisChat} completed={done} />
     </section>}
   </>;
 };
