@@ -288,9 +288,26 @@ export const localDocsAdapter: ConnectorAdapter = {
         cfg.extensions,
         cfg.excludePatterns,
         cfg.maxBytes,
-        cfg.maxFilesPerSync * 4,
+        Math.max(cfg.maxFilesPerSync * 40, 10_000),
         context.spaceDir
       );
+
+      // Prioritize newly added / modified files (newest first) so periodic incremental
+      // syncs always capture fresh edits even in large vaults exceeding maxFilesPerSync.
+      files.sort((a, b) => {
+        const aPrev = prevFiles[a.fullPath];
+        const bPrev = prevFiles[b.fullPath];
+        const aUnchanged =
+          context.mode === 'incremental' &&
+          Boolean(aPrev && aPrev.mtimeMs === a.mtimeMs && aPrev.size === a.size);
+        const bUnchanged =
+          context.mode === 'incremental' &&
+          Boolean(bPrev && bPrev.mtimeMs === b.mtimeMs && bPrev.size === b.size);
+        if (aUnchanged !== bUnchanged) {
+          return aUnchanged ? 1 : -1;
+        }
+        return b.mtimeMs - a.mtimeMs;
+      });
 
       for (const item of files) {
         if (documents.length >= cfg.maxFilesPerSync) break;

@@ -404,8 +404,90 @@ describe('connectors/agent-logs — End-to-End ConnectorManager & FTS5 KB Integr
       expect(sync2.ok).toBe(true);
       expect(sync2.stats.added).toBe(0);
       expect(sync2.stats.updated).toBe(0);
+
+      // Adding a brand-new session file is picked up on the next incremental sync
+      await fs.writeFile(
+        path.join(codexSub, 'rollout-2.jsonl'),
+        [
+          JSON.stringify({
+            type: 'event_msg',
+            timestamp: '2026-03-13T09:00:00Z',
+            payload: { type: 'user_message', message: '新增会话定时同步回归测试' }
+          }),
+          JSON.stringify({
+            type: 'event_msg',
+            timestamp: '2026-03-13T09:00:05Z',
+            payload: { type: 'agent_message', message: '确认新会话能够被定时增量同步自动拉取。' }
+          })
+        ].join('\n'),
+        'utf-8'
+      );
+      const sync3 = await manager.syncConnector('agent-logs', { ingestDocuments: ingest });
+      expect(sync3.ok).toBe(true);
+      expect(sync3.stats.added).toBe(1);
     } finally {
       kb.close();
     }
+  });
+
+  it('infers antigravity hint for explicit brain directories, skips internal json & transcript_full, and captures new sessions', async () => {
+    const spaceDir = await makeTempDir('czero-al-agy-space-');
+    const fakeHome = await makeTempDir('czero-al-agy-home-');
+    const brainDir = path.join(fakeHome, '.gemini', 'antigravity', 'brain');
+    const convA = path.join(brainDir, 'conv-aaa', '.system_generated', 'logs');
+    await fs.mkdir(convA, { recursive: true });
+
+    await fs.writeFile(
+      path.join(convA, 'transcript.jsonl'),
+      [
+        JSON.stringify({ role: 'user', content: '请帮我设计个人知识库定时同步方案' }),
+        JSON.stringify({ role: 'assistant', content: '建议使用 TieredScheduler 配合增量游标。' })
+      ].join('\n'),
+      'utf-8'
+    );
+    // Internal metadata & full duplicate transcript should be skipped when antigravity hint is inferred
+    await fs.writeFile(
+      path.join(convA, 'transcript_full.jsonl'),
+      JSON.stringify({ role: 'user', content: 'duplicate full transcript' }) + '\n',
+      'utf-8'
+    );
+    await fs.writeFile(
+      path.join(brainDir, 'conv-aaa', 'metadata.json'),
+      JSON.stringify({ messages: [{ role: 'user', content: 'internal metadata json' }] }),
+      'utf-8'
+    );
+
+    const manager = new ConnectorManager({ spaceDir });
+    await manager.saveConnectorConfig('agent-logs', {
+      enabled: true,
+      settings: {
+        directories: [brainDir],
+        lookbackDays: 0,
+        redactSecrets: true
+      }
+    });
+
+    const { docs, ingest } = createMemoryIngestor();
+    const sync1 = await manager.syncConnector('agent-logs', { ingestDocuments: ingest });
+    expect(sync1.ok).toBe(true);
+    expect(sync1.stats.added).toBe(1);
+    expect(Array.from(docs.values())[0]?.title).toContain('个人知识库定时同步');
+
+    // Add a newly created Antigravity conversation and verify incremental sync immediately ingests it
+    const convB = path.join(brainDir, 'conv-zzz', '.system_generated', 'logs');
+    await fs.mkdir(convB, { recursive: true });
+    await fs.writeFile(
+      path.join(convB, 'transcript.jsonl'),
+      [
+        JSON.stringify({ role: 'user', content: '新对话是否会自动入库？' }),
+        JSON.stringify({ role: 'assistant', content: '是的，按设定间隔增量同步。' })
+      ].join('\n'),
+      'utf-8'
+    );
+
+    const sync2 = await manager.syncConnector('agent-logs', { ingestDocuments: ingest });
+    expect(sync2.ok).toBe(true);
+    expect(sync2.stats.added).toBe(1);
+    expect(docs.size).toBe(2);
   });
 });

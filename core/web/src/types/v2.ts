@@ -574,10 +574,69 @@ export interface OnboardingPackSummary {
   enabled: boolean;
 }
 
+export interface OnboardingConfiguredExtraFolder {
+  id: string;
+  name: string;
+  path: string;
+  displayPath: string;
+}
+
+export interface OnboardingConfiguredConnectorItem {
+  id: string;
+  name: string;
+  category: ConnectorCategory;
+  configured: boolean;
+  enabled: boolean;
+  intervalMinutes: number;
+  defaultIntervalMinutes: number;
+  status: ConnectorSummary['status'];
+  lastSyncAt?: string;
+  lastError?: string;
+  totalSyncedDocs: number;
+  hasSecret: boolean;
+  accountHint?: string;
+}
+
+export interface OnboardingConfiguredSources {
+  localDocs: {
+    configured: boolean;
+    enabled: boolean;
+    intervalMinutes: number;
+    defaultIntervalMinutes: number;
+    directories: string[];
+    extraFolders: OnboardingConfiguredExtraFolder[];
+    lastSyncAt?: string;
+    totalSyncedDocs: number;
+  };
+  agentLogs: {
+    configured: boolean;
+    enabled: boolean;
+    intervalMinutes: number;
+    defaultIntervalMinutes: number;
+    sources: string[];
+    extraDirectories: string[];
+    lastSyncAt?: string;
+    totalSyncedDocs: number;
+  };
+  industryRadar: {
+    configured: boolean;
+    enabled: boolean;
+    intervalMinutes: number;
+    defaultIntervalMinutes: number;
+    presetIds: string[];
+    customRssUrls: string[];
+    customKeywords: string[];
+    lastSyncAt?: string;
+    totalSyncedDocs: number;
+  };
+  otherConnectors: OnboardingConfiguredConnectorItem[];
+}
+
 export interface OnboardingDiscoveryResponse {
   ok: true;
   discoveredAt: string;
   discovery: LocalDiscoveryResult;
+  configuredSources?: OnboardingConfiguredSources;
   kbStats: KbStats;
   connectorHealth: ConnectorHealthSummary;
   packs: {

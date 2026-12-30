@@ -9,7 +9,10 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  Clock,
   Copy,
+  FolderPlus,
+  Mail,
   MessageSquare,
   RefreshCw,
   Rss,
@@ -21,12 +24,15 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import {
+  checkLocalPath,
   copyTextToClipboard,
   fetchAgentsStatus,
   fetchOnboardingDiscovery,
   fetchOnboardingPrompts,
   linkLocalAgent,
+  saveConnectorConfig,
   streamChatTurn,
+  syncConnector,
   updateAgentPreferences
 } from '../hooks/useV2Api.js';
 import type {
@@ -38,6 +44,7 @@ import type {
   DetectedAgentInfo,
   LinkAgentResponse,
   LocalAgentId,
+  OnboardingConfiguredExtraFolder,
   OnboardingDiscoveryResponse,
   OnboardingPromptId,
   ThinkingDepth
@@ -69,9 +76,122 @@ interface InlineTurn {
 
 const STEP_META = [
   { step: 1, title: '连接 AI', heading: '选择你的 AI 助手', hint: '连接后，助手就能帮你整理资料、定制工作台。' },
-  { step: 2, title: '接入知识库', heading: '想让 AI 了解哪些资料？', hint: '勾选要接入的来源，或直接告诉助手资料放在哪里。' },
+  { step: 2, title: '接入知识库', heading: '想让 AI 了解哪些资料？', hint: '勾选要持续同步的文件夹与信息源，并设置后台定时同步频率。' },
   { step: 3, title: '定制桌面', heading: '你想在桌面上看到什么？', hint: '选几个感兴趣的主题，助手会为你添加相应的模块。' }
 ] as const;
+
+const SYNC_INTERVAL_OPTIONS: ReadonlyArray<{
+  value: number;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: 0, label: '仅手动同步', shortLabel: '手动同步' },
+  { value: 15, label: '每 15 分钟自动同步', shortLabel: '每 15 分钟' },
+  { value: 30, label: '每 30 分钟自动同步', shortLabel: '每 30 分钟' },
+  { value: 60, label: '每 1 小时自动同步', shortLabel: '每 1 小时' },
+  { value: 120, label: '每 2 小时自动同步', shortLabel: '每 2 小时' },
+  { value: 360, label: '每 6 小时自动同步', shortLabel: '每 6 小时' },
+  { value: 1440, label: '每天自动同步一次', shortLabel: '每天一次' }
+];
+
+function formatSyncIntervalShort(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes <= 0) return '手动同步';
+  const preset = SYNC_INTERVAL_OPTIONS.find((opt) => opt.value === minutes);
+  if (preset) return preset.shortLabel;
+  if (minutes % 60 === 0) return `每 ${minutes / 60} 小时`;
+  return `每 ${minutes} 分钟`;
+}
+
+function getIntervalSelectOptions(currentMinutes: number) {
+  if (SYNC_INTERVAL_OPTIONS.some((opt) => opt.value === currentMinutes)) {
+    return SYNC_INTERVAL_OPTIONS;
+  }
+  const safe = Math.max(0, Math.floor(currentMinutes));
+  return [
+    ...SYNC_INTERVAL_OPTIONS,
+    {
+      value: safe,
+      label: `每 ${safe} 分钟自动同步`,
+      shortLabel: `每 ${safe} 分钟`
+    }
+  ];
+}
+
+function areStringSetsEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setB = new Set(b);
+  return a.every((item) => setB.has(item));
+}
+
+interface SavedKnowledgeSnapshot {
+  localDocsConfigured: boolean;
+  localDirs: string[];
+  agentLogsConfigured: boolean;
+  agentIds: string[];
+  extraAgentDirs: string[];
+  radarConfigured: boolean;
+  radarPresetIds: string[];
+  customRadarUrls: string[];
+  customRadarKeywords: string[];
+  intervals: Record<string, number>;
+  otherEnabled: Record<string, boolean>;
+}
+
+const EMPTY_SAVED_KNOWLEDGE: SavedKnowledgeSnapshot = {
+  localDocsConfigured: false,
+  localDirs: [],
+  agentLogsConfigured: false,
+  agentIds: [],
+  extraAgentDirs: [],
+  radarConfigured: false,
+  radarPresetIds: [],
+  customRadarUrls: [],
+  customRadarKeywords: [],
+  intervals: {
+    'local-docs': 30,
+    'agent-logs': 60,
+    'industry-radar': 120
+  },
+  otherEnabled: {}
+};
+
+function buildSavedKnowledgeSnapshot(
+  disc: OnboardingDiscoveryResponse | null
+): SavedKnowledgeSnapshot {
+  const cfg = disc?.configuredSources;
+  if (!cfg) {
+    return {
+      ...EMPTY_SAVED_KNOWLEDGE,
+      intervals: { ...EMPTY_SAVED_KNOWLEDGE.intervals },
+      otherEnabled: {}
+    };
+  }
+  const intervals: Record<string, number> = {
+    'local-docs': cfg.localDocs.intervalMinutes,
+    'agent-logs': cfg.agentLogs.intervalMinutes,
+    'industry-radar': cfg.industryRadar.intervalMinutes
+  };
+  const otherEnabled: Record<string, boolean> = {};
+  for (const conn of cfg.otherConnectors) {
+    intervals[conn.id] = conn.intervalMinutes;
+    if (conn.configured) {
+      otherEnabled[conn.id] = conn.enabled;
+    }
+  }
+  return {
+    localDocsConfigured: cfg.localDocs.configured,
+    localDirs: [...cfg.localDocs.directories],
+    agentLogsConfigured: cfg.agentLogs.configured,
+    agentIds: [...cfg.agentLogs.sources],
+    extraAgentDirs: [...cfg.agentLogs.extraDirectories],
+    radarConfigured: cfg.industryRadar.configured,
+    radarPresetIds: [...cfg.industryRadar.presetIds],
+    customRadarUrls: [...cfg.industryRadar.customRssUrls],
+    customRadarKeywords: [...cfg.industryRadar.customKeywords],
+    intervals,
+    otherEnabled
+  };
+}
 
 const KNOWLEDGE_QUICK_INTENTS: Array<{ id: string; label: string; prompt: string }> = [
   {
@@ -180,8 +300,29 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   const [showOthers, setShowOthers] = useState(false);
   const [prefMessage, setPrefMessage] = useState<string | null>(null);
 
-  // Step 2 state: discovered source selection + embedded agent conversation / GUI copy
-  const [selectedSources, setSelectedSources] = useState<string[]>([]);
+  // Step 2 state: persistent source configuration + sync intervals + embedded agent conversation / GUI copy
+  const [savedKnowledge, setSavedKnowledge] = useState<SavedKnowledgeSnapshot>(() => ({
+    ...EMPTY_SAVED_KNOWLEDGE,
+    intervals: { ...EMPTY_SAVED_KNOWLEDGE.intervals },
+    otherEnabled: {}
+  }));
+  const [selectedLocalDirs, setSelectedLocalDirs] = useState<string[]>([]);
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
+  const [selectedRadarPresetIds, setSelectedRadarPresetIds] = useState<string[]>([]);
+  const [syncIntervals, setSyncIntervals] = useState<Record<string, number>>({
+    'local-docs': 30,
+    'agent-logs': 60,
+    'industry-radar': 120
+  });
+  const [otherEnabledMap, setOtherEnabledMap] = useState<Record<string, boolean>>({});
+  const [addedCustomFolders, setAddedCustomFolders] = useState<OnboardingConfiguredExtraFolder[]>([]);
+  const [customFolderDraft, setCustomFolderDraft] = useState('');
+  const [addingFolder, setAddingFolder] = useState(false);
+  const [customFolderError, setCustomFolderError] = useState<string | null>(null);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [savingKnowledge, setSavingKnowledge] = useState(false);
+  const [knowledgeSaveStatus, setKnowledgeSaveStatus] = useState<string | null>(null);
+  const [knowledgeSaveError, setKnowledgeSaveError] = useState<string | null>(null);
   const [knowledgeInput, setKnowledgeInput] = useState('');
   const [knowledgeTurns, setKnowledgeTurns] = useState<InlineTurn[]>([]);
   const [knowledgeModeOverride, setKnowledgeModeOverride] = useState<'cli' | 'gui' | null>(null);
@@ -252,6 +393,32 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     if (showOthers) optionsRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [showOthers]);
 
+  const hydrateKnowledgeFromDiscovery = useCallback(
+    (disc: OnboardingDiscoveryResponse, preserveExpanded = false) => {
+      const snap = buildSavedKnowledgeSnapshot(disc);
+      setSavedKnowledge(snap);
+      setSelectedLocalDirs(snap.localDirs);
+      setSelectedAgentIds(snap.agentIds);
+      setSelectedRadarPresetIds(snap.radarPresetIds);
+      setSyncIntervals(snap.intervals);
+      setOtherEnabledMap(snap.otherEnabled);
+      setAddedCustomFolders([]);
+      setCustomFolderError(null);
+      if (!preserveExpanded) {
+        const configuredOthersCount = (disc.configuredSources?.otherConnectors ?? []).filter(
+          (c) => c.configured
+        ).length;
+        setExpandedGroups({
+          'local-docs': snap.localDirs.length > 0,
+          'agent-logs': snap.agentIds.length > 0,
+          'industry-radar': snap.radarPresetIds.length > 0,
+          other: configuredOthersCount > 0
+        });
+      }
+    },
+    []
+  );
+
   const loadBootstrap = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
@@ -282,6 +449,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
 
     if (discRes.status === 'fulfilled') {
       setDiscovery(discRes.value);
+      hydrateKnowledgeFromDiscovery(discRes.value, false);
     } else if (
       agentsRes.status === 'fulfilled' &&
       isStaleBackendNotFoundError(discRes.reason)
@@ -299,7 +467,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       setLoadError(STALE_BACKEND_404_HINT);
     }
     setLoading(false);
-  }, []);
+  }, [hydrateKnowledgeFromDiscovery]);
 
   useEffect(() => {
     if (!open) return;
@@ -307,6 +475,10 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     setShowOthers(false);
     setLinkResult(null);
     setPrefMessage(null);
+    setKnowledgeSaveStatus(null);
+    setKnowledgeSaveError(null);
+    setCustomFolderDraft('');
+    setCustomFolderError(null);
     setKnowledgeModeOverride(null);
     setHobbyModeOverride(null);
     void loadBootstrap();
@@ -318,14 +490,14 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       if (e.key === 'Escape') {
         if (streamingStep !== null) {
           abortRef.current?.abort();
-        } else if (!linkingAgentId && !savingPrefFor) {
+        } else if (!linkingAgentId && !savingPrefFor && !savingKnowledge) {
           onClose({ completed: false });
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, streamingStep, linkingAgentId, savingPrefFor, onClose]);
+  }, [open, streamingStep, linkingAgentId, savingPrefFor, savingKnowledge, onClose]);
 
   useEffect(() => {
     return () => {
@@ -511,10 +683,86 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     }
   };
 
-  const toggleSourceTag = (tag: string) => {
-    setSelectedSources((prev) =>
-      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag]
+  const toggleLocalDir = (dirPath: string) => {
+    setKnowledgeSaveStatus(null);
+    setKnowledgeSaveError(null);
+    setSelectedLocalDirs((prev) =>
+      prev.includes(dirPath) ? prev.filter((item) => item !== dirPath) : [...prev, dirPath]
     );
+  };
+
+  const toggleAgentLogSource = (agentId: string) => {
+    setKnowledgeSaveStatus(null);
+    setKnowledgeSaveError(null);
+    setSelectedAgentIds((prev) =>
+      prev.includes(agentId) ? prev.filter((item) => item !== agentId) : [...prev, agentId]
+    );
+  };
+
+  const toggleRadarPreset = (presetId: string) => {
+    setKnowledgeSaveStatus(null);
+    setKnowledgeSaveError(null);
+    setSelectedRadarPresetIds((prev) =>
+      prev.includes(presetId) ? prev.filter((item) => item !== presetId) : [...prev, presetId]
+    );
+  };
+
+  const updateSyncInterval = (connectorId: string, minutes: number) => {
+    setKnowledgeSaveStatus(null);
+    setKnowledgeSaveError(null);
+    setSyncIntervals((prev) => ({ ...prev, [connectorId]: minutes }));
+  };
+
+  const toggleOtherConnectorEnabled = (connectorId: string) => {
+    setKnowledgeSaveStatus(null);
+    setKnowledgeSaveError(null);
+    setOtherEnabledMap((prev) => ({ ...prev, [connectorId]: !prev[connectorId] }));
+  };
+
+  const toggleGroupOpen = (groupKey: string) => {
+    setExpandedGroups((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }));
+  };
+
+  const handleAddCustomFolder = async () => {
+    const trimmed = customFolderDraft.trim();
+    if (!trimmed || addingFolder) return;
+    setAddingFolder(true);
+    setCustomFolderError(null);
+    try {
+      const check = await checkLocalPath(trimmed);
+      if (!check.exists || !check.isDirectory) {
+        setCustomFolderError('未找到该文件夹，请确认路径存在且为文件夹。');
+        return;
+      }
+      const resolved = check.resolvedPath;
+      const knownPaths = new Set<string>([
+        ...(discovery?.discovery.obsidianVaults ?? []).map((v) => v.path),
+        ...(discovery?.discovery.localDocsFolders ?? []).map((d) => d.path),
+        ...(discovery?.configuredSources?.localDocs.extraFolders ?? []).map((f) => f.path),
+        ...addedCustomFolders.map((f) => f.path)
+      ]);
+      if (!knownPaths.has(resolved)) {
+        const parts = resolved.split(/[/\\]/).filter(Boolean);
+        const name = parts[parts.length - 1] || check.displayPath || resolved;
+        setAddedCustomFolders((prev) => [
+          ...prev,
+          {
+            id: `added-local-${Date.now()}`,
+            name,
+            path: resolved,
+            displayPath: check.displayPath || resolved
+          }
+        ]);
+      }
+      setSelectedLocalDirs((prev) => (prev.includes(resolved) ? prev : [...prev, resolved]));
+      setCustomFolderDraft('');
+      setKnowledgeSaveStatus(null);
+      setKnowledgeSaveError(null);
+    } catch (err) {
+      setCustomFolderError(err instanceof Error ? err.message : '校验文件夹路径失败');
+    } finally {
+      setAddingFolder(false);
+    }
   };
 
   const toggleHobbyTag = (tag: string) => {
@@ -523,19 +771,257 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     );
   };
 
+  const selectedSourceLabelsForPrompt = useMemo(() => {
+    const labels: string[] = [];
+    const discovered = discovery?.discovery;
+    const vaultMap = new Map((discovered?.obsidianVaults ?? []).map((v) => [v.path, v]));
+    const folderMap = new Map((discovered?.localDocsFolders ?? []).map((d) => [d.path, d]));
+    const extraMap = new Map(
+      [
+        ...(discovery?.configuredSources?.localDocs.extraFolders ?? []),
+        ...addedCustomFolders
+      ].map((f) => [f.path, f])
+    );
+    for (const dir of selectedLocalDirs) {
+      const vault = vaultMap.get(dir);
+      if (vault) {
+        labels.push(`Obsidian:${vault.displayPath || vault.path || vault.name}`);
+        continue;
+      }
+      const folder = folderMap.get(dir);
+      if (folder) {
+        labels.push(`文档目录:${folder.displayPath || folder.path || folder.name}`);
+        continue;
+      }
+      const extra = extraMap.get(dir);
+      labels.push(`文档目录:${extra?.displayPath || dir}`);
+    }
+    const agentMap = new Map((discovered?.agentLogSources ?? []).map((a) => [a.agentId, a]));
+    for (const agentId of selectedAgentIds) {
+      const src = agentMap.get(agentId);
+      labels.push(src ? `Agent日志:${src.agentName} (${src.displayPath})` : `Agent日志:${agentId}`);
+    }
+    const presetMap = new Map((discovered?.externalFeedPresets ?? []).map((f) => [f.id, f]));
+    for (const presetId of selectedRadarPresetIds) {
+      const preset = presetMap.get(presetId);
+      labels.push(preset ? `外部资讯:${preset.name}[${preset.id}]` : `外部资讯:${presetId}`);
+    }
+    return labels;
+  }, [discovery, addedCustomFolders, selectedLocalDirs, selectedAgentIds, selectedRadarPresetIds]);
+
+  const localDocsDirty = useMemo(() => {
+    if (!areStringSetsEqual(selectedLocalDirs, savedKnowledge.localDirs)) return true;
+    const active = savedKnowledge.localDocsConfigured || selectedLocalDirs.length > 0;
+    return active && (syncIntervals['local-docs'] ?? 30) !== (savedKnowledge.intervals['local-docs'] ?? 30);
+  }, [selectedLocalDirs, syncIntervals, savedKnowledge]);
+
+  const agentLogsDirty = useMemo(() => {
+    if (!areStringSetsEqual(selectedAgentIds, savedKnowledge.agentIds)) return true;
+    const active = savedKnowledge.agentLogsConfigured || selectedAgentIds.length > 0;
+    return active && (syncIntervals['agent-logs'] ?? 60) !== (savedKnowledge.intervals['agent-logs'] ?? 60);
+  }, [selectedAgentIds, syncIntervals, savedKnowledge]);
+
+  const radarDirty = useMemo(() => {
+    if (!areStringSetsEqual(selectedRadarPresetIds, savedKnowledge.radarPresetIds)) return true;
+    const active = savedKnowledge.radarConfigured || selectedRadarPresetIds.length > 0;
+    return active && (syncIntervals['industry-radar'] ?? 120) !== (savedKnowledge.intervals['industry-radar'] ?? 120);
+  }, [selectedRadarPresetIds, syncIntervals, savedKnowledge]);
+
+  const dirtyOtherConnectorIds = useMemo(() => {
+    const others = discovery?.configuredSources?.otherConnectors ?? [];
+    return others
+      .filter((conn) => conn.configured)
+      .filter((conn) => {
+        const nextInterval = syncIntervals[conn.id] ?? conn.intervalMinutes;
+        const savedInterval = savedKnowledge.intervals[conn.id] ?? conn.intervalMinutes;
+        const nextEnabled = otherEnabledMap[conn.id] ?? conn.enabled;
+        const savedEnabled = savedKnowledge.otherEnabled[conn.id] ?? conn.enabled;
+        return nextInterval !== savedInterval || nextEnabled !== savedEnabled;
+      })
+      .map((conn) => conn.id);
+  }, [discovery, syncIntervals, otherEnabledMap, savedKnowledge]);
+
+  const hasKnowledgeChanges =
+    localDocsDirty || agentLogsDirty || radarDirty || dirtyOtherConnectorIds.length > 0;
+
+  const handleSaveKnowledgeSources = async () => {
+    if (savingKnowledge || !hasKnowledgeChanges) return;
+    setSavingKnowledge(true);
+    setKnowledgeSaveStatus(null);
+    setKnowledgeSaveError(null);
+
+    try {
+      const connectorsToSync: string[] = [];
+      let savedCount = 0;
+
+      if (localDocsDirty) {
+        const enabled = selectedLocalDirs.length > 0;
+        const dirsChanged = !areStringSetsEqual(selectedLocalDirs, savedKnowledge.localDirs);
+        await saveConnectorConfig('local-docs', {
+          enabled,
+          intervalMinutes: syncIntervals['local-docs'] ?? 30,
+          settings: {
+            directories: selectedLocalDirs
+          }
+        });
+        savedCount += 1;
+        if (enabled && (dirsChanged || !savedKnowledge.localDocsConfigured)) {
+          connectorsToSync.push('local-docs');
+        }
+      }
+
+      if (agentLogsDirty) {
+        const discoveredAgents = discovery?.discovery.agentLogSources ?? [];
+        const dirByAgentId = new Map(discoveredAgents.map((a) => [a.agentId, a.path]));
+        const nextDirs = Array.from(
+          new Set([
+            ...selectedAgentIds
+              .map((id) => dirByAgentId.get(id))
+              .filter((p): p is string => Boolean(p)),
+            ...savedKnowledge.extraAgentDirs
+          ])
+        );
+        const enabled = selectedAgentIds.length > 0 || savedKnowledge.extraAgentDirs.length > 0;
+        const sourcesChanged = !areStringSetsEqual(selectedAgentIds, savedKnowledge.agentIds);
+        await saveConnectorConfig('agent-logs', {
+          enabled,
+          intervalMinutes: syncIntervals['agent-logs'] ?? 60,
+          settings: {
+            sources: selectedAgentIds,
+            directories: nextDirs,
+            redactSecrets: true
+          }
+        });
+        savedCount += 1;
+        if (enabled && (sourcesChanged || !savedKnowledge.agentLogsConfigured)) {
+          connectorsToSync.push('agent-logs');
+        }
+      }
+
+      if (radarDirty) {
+        const presets = discovery?.discovery.externalFeedPresets ?? [];
+        const chosenPresets = presets.filter((p) => selectedRadarPresetIds.includes(p.id));
+        const nextUrls = Array.from(
+          new Set([
+            ...chosenPresets.flatMap((p) => p.rssUrls ?? []),
+            ...savedKnowledge.customRadarUrls
+          ])
+        );
+        const nextKeywords = Array.from(
+          new Set([
+            ...chosenPresets.flatMap((p) => p.keywords ?? []),
+            ...savedKnowledge.customRadarKeywords
+          ])
+        );
+        const enabled = nextUrls.length > 0 || nextKeywords.length > 0;
+        const presetsChanged = !areStringSetsEqual(
+          selectedRadarPresetIds,
+          savedKnowledge.radarPresetIds
+        );
+        await saveConnectorConfig('industry-radar', {
+          enabled,
+          intervalMinutes: syncIntervals['industry-radar'] ?? 120,
+          settings: {
+            rssUrls: nextUrls,
+            keywords: nextKeywords
+          }
+        });
+        savedCount += 1;
+        if (enabled && (presetsChanged || !savedKnowledge.radarConfigured)) {
+          connectorsToSync.push('industry-radar');
+        }
+      }
+
+      for (const connId of dirtyOtherConnectorIds) {
+        const nextEnabled = otherEnabledMap[connId] ?? true;
+        const nextInterval = syncIntervals[connId] ?? 30;
+        await saveConnectorConfig(connId, {
+          enabled: nextEnabled,
+          intervalMinutes: nextInterval
+        });
+        savedCount += 1;
+        if (nextEnabled && !savedKnowledge.otherEnabled[connId]) {
+          connectorsToSync.push(connId);
+        }
+      }
+
+      let totalAdded = 0;
+      let totalUpdated = 0;
+      const syncWarnings: string[] = [];
+
+      for (const connId of connectorsToSync) {
+        try {
+          const synced = await syncConnector(connId, 'incremental');
+          if (synced.ok) {
+            totalAdded += synced.stats?.added ?? 0;
+            totalUpdated += synced.stats?.updated ?? 0;
+          } else {
+            syncWarnings.push(`${connId}: ${synced.error ?? synced.summary ?? '同步未完成'}`);
+          }
+        } catch (err) {
+          syncWarnings.push(
+            `${connId}: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      }
+
+      const freshDisc = await fetchOnboardingDiscovery().catch(() => null);
+      if (freshDisc?.configuredSources) {
+        setDiscovery(freshDisc);
+        hydrateKnowledgeFromDiscovery(freshDisc, true);
+      } else {
+        if (freshDisc) setDiscovery(freshDisc);
+        // Fallback when a test stub omits configuredSources
+        const nextSnap: SavedKnowledgeSnapshot = {
+          ...savedKnowledge,
+          localDocsConfigured: savedKnowledge.localDocsConfigured || localDocsDirty,
+          localDirs: [...selectedLocalDirs],
+          agentLogsConfigured: savedKnowledge.agentLogsConfigured || agentLogsDirty,
+          agentIds: [...selectedAgentIds],
+          radarConfigured: savedKnowledge.radarConfigured || radarDirty,
+          radarPresetIds: [...selectedRadarPresetIds],
+          intervals: { ...syncIntervals },
+          otherEnabled: { ...otherEnabledMap }
+        };
+        setSavedKnowledge(nextSnap);
+      }
+
+      onWorkbenchMutated();
+
+      if (connectorsToSync.length > 0) {
+        const syncNote =
+          totalAdded > 0 || totalUpdated > 0
+            ? `新增 ${totalAdded} 篇、更新 ${totalUpdated} 篇`
+            : '已是最新状态';
+        const warnText = syncWarnings.length > 0 ? `（部分同步提醒：${syncWarnings.join('；')}）` : '';
+        setKnowledgeSaveStatus(
+          `已保存 ${savedCount} 项配置并完成增量同步（${syncNote}），后续将按设定频率后台自动同步。${warnText}`
+        );
+      } else {
+        setKnowledgeSaveStatus(
+          `已保存 ${savedCount} 项配置与定时同步频率，后续将按新周期在后台自动同步。`
+        );
+      }
+    } catch (err) {
+      setKnowledgeSaveError(err instanceof Error ? err.message : '保存知识库配置失败');
+    } finally {
+      setSavingKnowledge(false);
+    }
+  };
+
   const composeKnowledgeGuiPrompt = useMemo(() => {
     const base =
       prompts['knowledge-onboarding']?.copyPrompt ||
       `${FALLBACK_KNOWLEDGE_SYSTEM_PROMPT}\n\n请帮我扫描并接入本地知识源。`;
     const extras: string[] = [];
-    if (selectedSources.length > 0) {
-      extras.push(`请只接入以下已选来源：${selectedSources.join('、')}`);
+    if (selectedSourceLabelsForPrompt.length > 0) {
+      extras.push(`保留现有配置，并同步以下来源：${selectedSourceLabelsForPrompt.join('、')}`);
     }
     if (knowledgeInput.trim()) {
       extras.push(`补充说明：${knowledgeInput.trim()}`);
     }
     return extras.length > 0 ? `${base}\n\n### 我的补充需求\n${extras.join('\n')}` : base;
-  }, [prompts, selectedSources, knowledgeInput]);
+  }, [prompts, selectedSourceLabelsForPrompt, knowledgeInput]);
 
   const composeHobbyGuiPrompt = useMemo(() => {
     const base =
@@ -567,8 +1053,8 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       (targetStep === 2 ? FALLBACK_KNOWLEDGE_SYSTEM_PROMPT : FALLBACK_HOBBY_SYSTEM_PROMPT);
 
     let fullUserMessage = trimmed;
-    if (targetStep === 2 && selectedSources.length > 0) {
-      fullUserMessage = `${trimmed}\n\n（已选来源：${selectedSources.join('、')}）`;
+    if (targetStep === 2 && selectedSourceLabelsForPrompt.length > 0) {
+      fullUserMessage = `${trimmed}\n\n（当前已选来源：${selectedSourceLabelsForPrompt.join('、')}）`;
     }
     if (targetStep === 3 && selectedHobbies.length > 0) {
       fullUserMessage = `${trimmed}\n\n（已选兴趣：${selectedHobbies.join('、')}）`;
@@ -666,8 +1152,12 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       });
       if (!errText) {
         if (targetStep === 2) {
-          setSelectedSources([]);
           setKnowledgeInput('');
+          const freshDisc = await fetchOnboardingDiscovery().catch(() => null);
+          if (freshDisc) {
+            setDiscovery(freshDisc);
+            hydrateKnowledgeFromDiscovery(freshDisc, true);
+          }
         } else {
           setSelectedHobbies([]);
           setHobbyInput('');
@@ -731,7 +1221,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     );
   };
 
-  const busy = Boolean(linkingAgentId || savingPrefFor || streamingStep);
+  const busy = Boolean(linkingAgentId || savingPrefFor || streamingStep || savingKnowledge);
   const current = STEP_META[step - 1];
   const savedModel = activeAgent ? agentPrefs.defaultModels[activeAgent.id] ?? '' : '';
   const savedThinkingDepth: ThinkingDepth = activeAgent
@@ -740,37 +1230,66 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
         'auto')
     : 'auto';
   const sources = discovery?.discovery;
-  const groups = [
-    {
-      label: '笔记与文档',
-      icon: BookOpen,
-      items: [
-        ...(sources?.obsidianVaults ?? []).map((v) => ({
-          tag: `Obsidian:${v.displayPath || v.path || v.name}`,
-          name: v.name,
-          hint: [v.displayPath, v.estimatedMarkdownFiles && `约 ${v.estimatedMarkdownFiles} 篇`].filter(Boolean).join(' · ')
-        })),
-        ...(sources?.localDocsFolders ?? []).map((d) => ({
-          tag: `文档目录:${d.displayPath || d.path || d.name}`, name: d.name, hint: d.displayPath
-        }))
-      ]
-    },
-    {
-      label: 'AI 对话记录',
-      icon: MessageSquare,
-      items: (sources?.agentLogSources ?? []).map((a) => ({
-        tag: `Agent日志:${a.agentName} (${a.displayPath})`, name: a.agentName,
-        hint: a.estimatedSessions ? `${a.estimatedSessions} 次对话` : a.displayPath
+  const configuredExtraFolders = discovery?.configuredSources?.localDocs.extraFolders ?? [];
+  const otherConnectors = discovery?.configuredSources?.otherConnectors ?? [];
+  const configuredOtherConnectors = otherConnectors.filter((c) => c.configured);
+  const unconfiguredOtherConnectors = otherConnectors.filter((c) => !c.configured);
+
+  const localDocItems = [
+    ...(sources?.obsidianVaults ?? []).map((v) => ({
+      key: v.path,
+      name: v.name,
+      hint: [v.displayPath, v.estimatedMarkdownFiles && `约 ${v.estimatedMarkdownFiles} 篇`]
+        .filter(Boolean)
+        .join(' · ')
+    })),
+    ...(sources?.localDocsFolders ?? []).map((d) => ({
+      key: d.path,
+      name: d.name,
+      hint: d.displayPath
+    })),
+    ...configuredExtraFolders.map((f) => ({
+      key: f.path,
+      name: f.name,
+      hint: f.displayPath
+    })),
+    ...addedCustomFolders
+      .filter(
+        (f) =>
+          !(sources?.obsidianVaults ?? []).some((v) => v.path === f.path) &&
+          !(sources?.localDocsFolders ?? []).some((d) => d.path === f.path) &&
+          !configuredExtraFolders.some((e) => e.path === f.path)
+      )
+      .map((f) => ({
+        key: f.path,
+        name: f.name,
+        hint: f.displayPath
       }))
-    },
-    {
-      label: '资讯订阅',
-      icon: Rss,
-      items: (sources?.externalFeedPresets ?? []).map((f) => ({
-        tag: `外部资讯:${f.name}[${f.id}]`, name: f.name, hint: f.category
-      }))
-    }
   ];
+
+  const agentLogItems = (sources?.agentLogSources ?? []).map((a) => ({
+    key: a.agentId,
+    name: a.agentName,
+    hint: a.estimatedSessions ? `${a.estimatedSessions} 次对话` : a.displayPath
+  }));
+
+  const radarItems = (sources?.externalFeedPresets ?? []).map((f) => ({
+    key: f.id,
+    name: f.name,
+    hint: f.category
+  }));
+
+  const totalSelectedCount =
+    selectedLocalDirs.length +
+    selectedAgentIds.length +
+    selectedRadarPresetIds.length +
+    configuredOtherConnectors.filter((c) => otherEnabledMap[c.id] ?? c.enabled).length;
+
+  const totalSavedActiveCount =
+    savedKnowledge.localDirs.length +
+    savedKnowledge.agentIds.length +
+    savedKnowledge.radarPresetIds.length +
+    configuredOtherConnectors.filter((c) => savedKnowledge.otherEnabled[c.id] ?? c.enabled).length;
 
   const isKnowledge = step === 2;
   const input = isKnowledge ? knowledgeInput : hobbyInput;
@@ -779,12 +1298,19 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   const setMode = isKnowledge ? setKnowledgeModeOverride : setHobbyModeOverride;
   const prompt = isKnowledge ? composeKnowledgeGuiPrompt : composeHobbyGuiPrompt;
   const copyKey = isKnowledge ? 'gui-kb-prompt' : 'gui-hobby-prompt';
-  const hasRequest = Boolean(input.trim() || (isKnowledge ? selectedSources : selectedHobbies).length);
+  const hasRequest = isKnowledge
+    ? Boolean(knowledgeInput.trim())
+    : Boolean(hobbyInput.trim() || selectedHobbies.length);
   const agentName = activeAgent?.available ? activeAgent.name : 'AI 助手';
   const manual = isKnowledge ? onOpenConnectors : onOpenManualHobbyStudio;
   const next = () => step === 3 ? onClose({ completed: true }) : setStep(step === 1 ? 2 : 3);
   const needsLink = activeAgent && !activeAgent.mcpLinked;
-  const showAction = step === 1 ? needsLink : !direct || hasRequest;
+  const showAction =
+    step === 1
+      ? needsLink
+      : isKnowledge
+        ? hasKnowledgeChanges || !direct || hasRequest
+        : !direct || hasRequest;
   const continueLabel = step === 3 ? '完成，回到桌面' : '下一步';
 
   const chooseAgent = (id: LocalAgentId) => {
@@ -954,50 +1480,299 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     </>
   );
 
-  const renderKnowledge = () => (
-    <>
-      <div className="cz-onboard-row">
-        <span>已选 {selectedSources.length} 项</span>
-        <span>知识库 {kbDocCount} 篇 · {connectorsConfiguredCount} 个来源</span>
+  const renderSyncIntervalRow = (
+    connectorId: string,
+    labelText: string,
+    ariaLabel: string,
+    fallbackMinutes: number
+  ) => {
+    const value = syncIntervals[connectorId] ?? fallbackMinutes;
+    const options = getIntervalSelectOptions(value);
+    return (
+      <div className="cz-onboard-sync-row">
+        <span className="cz-onboard-sync-label">
+          <Clock size={13} aria-hidden="true" />
+          {labelText}
+        </span>
+        <select
+          className="cz-select cz-onboard-interval-select"
+          aria-label={ariaLabel}
+          value={value}
+          disabled={busy}
+          onChange={(e) => updateSyncInterval(connectorId, Number(e.target.value))}
+        >
+          {options.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
       </div>
-      {groups.map(({ label, icon: Icon, items }) => {
-        const count = items.filter(({ tag }) => selectedSources.includes(tag)).length;
-        return (
-          <details key={label} className="cz-onboard-sources">
-            <summary>
-              <Icon size={17} /> {label}
-              <small>{count ? `已选 ${count} / ${items.length}` : `${items.length} 项`}</small>
+    );
+  };
+
+  const renderKnowledge = () => {
+    const sourceGroups: Array<{
+      id: 'local-docs' | 'agent-logs' | 'industry-radar';
+      label: string;
+      icon: React.ComponentType<{ size?: number }>;
+      items: Array<{ key: string; name: string; hint?: string }>;
+      selectedKeys: string[];
+      savedKeys: string[];
+      onToggle: (key: string) => void;
+      syncLabel: string;
+      defaultInterval: number;
+      allowAddFolder?: boolean;
+    }> = [
+      {
+        id: 'local-docs',
+        label: '笔记与文档',
+        icon: BookOpen,
+        items: localDocItems,
+        selectedKeys: selectedLocalDirs,
+        savedKeys: savedKnowledge.localDirs,
+        onToggle: toggleLocalDir,
+        syncLabel: '文档新增/修改自动同步',
+        defaultInterval: 30,
+        allowAddFolder: true
+      },
+      {
+        id: 'agent-logs',
+        label: 'AI 对话记录',
+        icon: MessageSquare,
+        items: agentLogItems,
+        selectedKeys: selectedAgentIds,
+        savedKeys: savedKnowledge.agentIds,
+        onToggle: toggleAgentLogSource,
+        syncLabel: '新会话自动同步',
+        defaultInterval: 60
+      },
+      {
+        id: 'industry-radar',
+        label: '资讯订阅',
+        icon: Rss,
+        items: radarItems,
+        selectedKeys: selectedRadarPresetIds,
+        savedKeys: savedKnowledge.radarPresetIds,
+        onToggle: toggleRadarPreset,
+        syncLabel: '资讯定时拉取',
+        defaultInterval: 120
+      }
+    ];
+
+    const summaryLeftText = hasKnowledgeChanges
+      ? `已选 ${totalSelectedCount} 项 · 有未保存修改`
+      : totalSavedActiveCount > 0
+        ? `已接入 ${totalSavedActiveCount} 项 · 后台定时自动同步`
+        : `已选 ${totalSelectedCount} 项`;
+
+    return (
+      <>
+        <div className="cz-onboard-row">
+          <span>{summaryLeftText}</span>
+          <span>知识库 {kbDocCount} 篇 · {connectorsConfiguredCount} 个来源</span>
+        </div>
+        {sourceGroups.map((group) => {
+          const Icon = group.icon;
+          const selectedCount = group.items.filter((item) =>
+            group.selectedKeys.includes(item.key)
+          ).length;
+          const savedCount = group.items.filter((item) =>
+            group.savedKeys.includes(item.key)
+          ).length;
+          const interval = syncIntervals[group.id] ?? group.defaultInterval;
+          const summaryMeta =
+            savedCount > 0 && selectedCount === savedCount
+              ? `已接入 ${savedCount} 项 · ${formatSyncIntervalShort(interval)}`
+              : selectedCount > 0
+                ? `已选 ${selectedCount} / ${group.items.length} · ${formatSyncIntervalShort(interval)}`
+                : `${group.items.length} 项`;
+
+          return (
+            <details
+              key={group.id}
+              className="cz-onboard-sources"
+              open={Boolean(expandedGroups[group.id])}
+            >
+              <summary
+                onClick={(e) => {
+                  e.preventDefault();
+                  toggleGroupOpen(group.id);
+                }}
+              >
+                <Icon size={17} /> {group.label}
+                <small className={savedCount > 0 ? 'is-configured' : undefined}>
+                  {summaryMeta}
+                </small>
+                <ChevronDown size={15} />
+              </summary>
+              {group.items.length === 0 && <p>暂无可选来源，可以在下方添加或补充。</p>}
+              {group.items.map(({ key, name, hint }) => {
+                const checked = group.selectedKeys.includes(key);
+                const isSaved = group.savedKeys.includes(key);
+                return (
+                  <label key={key} className={isSaved ? 'is-saved' : undefined}>
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={checked}
+                      onChange={() => group.onToggle(key)}
+                    />
+                    <span className="cz-onboard-source-name">{name}</span>
+                    {isSaved && <em className="cz-onboard-saved-tag">已接入</em>}
+                    {hint && <small title={hint}>{hint}</small>}
+                  </label>
+                );
+              })}
+              {group.allowAddFolder && (
+                <div className="cz-onboard-add-folder">
+                  <div className="cz-onboard-field">
+                    <input
+                      className="cz-input cz-input-compact"
+                      aria-label="添加其他文件夹路径"
+                      placeholder="添加其他文件夹路径，如 ~/Documents/Notes"
+                      value={customFolderDraft}
+                      disabled={busy || addingFolder}
+                      onChange={(e) => {
+                        setCustomFolderDraft(e.target.value);
+                        if (customFolderError) setCustomFolderError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleAddCustomFolder();
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact"
+                      disabled={busy || addingFolder || !customFolderDraft.trim()}
+                      onClick={() => void handleAddCustomFolder()}
+                    >
+                      <FolderPlus size={13} /> {addingFolder ? '校验中…' : '添加文件夹'}
+                    </button>
+                  </div>
+                  {customFolderError && (
+                    <span role="alert" className="cz-onboard-inline-error">
+                      {customFolderError}
+                    </span>
+                  )}
+                </div>
+              )}
+              {renderSyncIntervalRow(
+                group.id,
+                group.syncLabel,
+                `${group.label}自动同步频率`,
+                group.defaultInterval
+              )}
+            </details>
+          );
+        })}
+        {otherConnectors.length > 0 && (
+          <details
+            className="cz-onboard-sources"
+            open={Boolean(expandedGroups.other)}
+          >
+            <summary
+              onClick={(e) => {
+                e.preventDefault();
+                toggleGroupOpen('other');
+              }}
+            >
+              <Mail size={17} /> 邮箱与其他信息源
+              <small className={configuredOtherConnectors.length > 0 ? 'is-configured' : undefined}>
+                {configuredOtherConnectors.length > 0
+                  ? `已接入 ${configuredOtherConnectors.length} 项`
+                  : `${otherConnectors.length} 项可配置`}
+              </small>
               <ChevronDown size={15} />
             </summary>
-            {items.length === 0 && <p>暂无可选来源，可以在下方补充。</p>}
-            {items.map(({ tag, name, hint }) => (
-              <label key={tag}>
-                <input type="checkbox" disabled={busy} checked={selectedSources.includes(tag)} onChange={() => toggleSourceTag(tag)} />
-                <span>{name}</span>
-                {hint && <small title={hint}>{hint}</small>}
-              </label>
+            {configuredOtherConnectors.map((conn) => {
+              const enabled = otherEnabledMap[conn.id] ?? conn.enabled;
+              const interval = syncIntervals[conn.id] ?? conn.intervalMinutes;
+              const options = getIntervalSelectOptions(interval);
+              return (
+                <div key={conn.id} className="cz-onboard-connector-row">
+                  <label className="cz-onboard-connector-toggle">
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={enabled}
+                      onChange={() => toggleOtherConnectorEnabled(conn.id)}
+                    />
+                    <span className="cz-onboard-source-name">{conn.name}</span>
+                    <em className="cz-onboard-saved-tag">已接入</em>
+                    {conn.accountHint && (
+                      <small title={conn.accountHint}>{conn.accountHint}</small>
+                    )}
+                  </label>
+                  <select
+                    className="cz-select cz-onboard-interval-select"
+                    aria-label={`${conn.name}自动同步频率`}
+                    value={interval}
+                    disabled={busy || !enabled}
+                    onChange={(e) => updateSyncInterval(conn.id, Number(e.target.value))}
+                  >
+                    {options.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
+            {unconfiguredOtherConnectors.length > 0 && (
+              <div className="cz-onboard-other-footer">
+                <span>
+                  还可配置：{unconfiguredOtherConnectors.slice(0, 3).map((c) => c.name).join('、')}
+                  {unconfiguredOtherConnectors.length > 3 ? '等' : ''}
+                </span>
+                {onOpenConnectors && (
+                  <button
+                    type="button"
+                    className="cz-onboard-link"
+                    disabled={busy}
+                    onClick={() => {
+                      onClose({ completed: false });
+                      onOpenConnectors();
+                    }}
+                  >
+                    前往配置授权 <ArrowRight size={13} />
+                  </button>
+                )}
+              </div>
+            )}
+          </details>
+        )}
+        {knowledgeSaveStatus && (
+          <p className="cz-onboard-success" role="status">
+            {knowledgeSaveStatus}
+          </p>
+        )}
+        {knowledgeSaveError && (
+          <div role="alert">{knowledgeSaveError}</div>
+        )}
+        {direct && (
+          <details className="cz-onboard-intents">
+            <summary>快捷接入 <ChevronDown size={14} /></summary>
+            {KNOWLEDGE_QUICK_INTENTS.map((intent) => (
+              <button key={intent.id} type="button" className="cz-onboard-link" disabled={busy}
+                onClick={() => setKnowledgeInput(intent.prompt)}>
+                {intent.label}
+              </button>
             ))}
           </details>
-        );
-      })}
-      {direct && (
-        <details className="cz-onboard-intents">
-          <summary>快捷接入 <ChevronDown size={14} /></summary>
-          {KNOWLEDGE_QUICK_INTENTS.map((intent) => (
-            <button key={intent.id} type="button" className="cz-onboard-link" disabled={busy}
-              onClick={() => setKnowledgeInput(intent.prompt)}>
-              {intent.label}
-            </button>
-          ))}
-        </details>
-      )}
-      {knowledgeUpdatedLive && (
-        <p className="cz-onboard-success" role="status">
-          知识库已更新，新增 {Math.max(0, kbDelta)} 篇文档、{Math.max(0, connDelta)} 个来源。
-        </p>
-      )}
-    </>
-  );
+        )}
+        {knowledgeUpdatedLive && !knowledgeSaveStatus && (
+          <p className="cz-onboard-success" role="status">
+            知识库已更新，新增 {Math.max(0, kbDelta)} 篇文档、{Math.max(0, connDelta)} 个来源。
+          </p>
+        )}
+      </>
+    );
+  };
 
   const renderHobbies = () => (
     <>
@@ -1071,6 +1846,18 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
         </button>
       );
     }
+    if (isKnowledge && hasKnowledgeChanges) {
+      return (
+        <button
+          type="button"
+          className="cz-btn is-primary"
+          disabled={busy || loading}
+          onClick={() => void handleSaveKnowledgeSources()}
+        >
+          {savingKnowledge ? '正在保存并同步…' : '保存并同步'} <Check size={16} />
+        </button>
+      );
+    }
     if (step !== 1 && !direct) {
       return (
         <button type="button" className="cz-btn is-primary" disabled={busy || loading}
@@ -1083,7 +1870,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       return (
         <button type="button" className="cz-btn is-primary" disabled={busy || loading}
           onClick={() => void runEmbeddedAgentTurn(step, input.trim() || (isKnowledge
-            ? '请只接入我勾选的来源，同步到知识库后汇报结果。'
+            ? '请保留我已有的数据源配置，并按补充需求接入新的知识库来源后汇报结果。'
             : '请根据我勾选的兴趣定制桌面，已有模块直接启用，其他主题请创建专属模块并放上桌面。'))}>
           {isKnowledge ? '接入知识库' : '定制桌面'} <ArrowRight size={16} />
         </button>

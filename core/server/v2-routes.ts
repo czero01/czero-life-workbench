@@ -25,10 +25,13 @@ import {
 import {
   type ConnectorManager,
   ConnectorNotFoundError,
+  type ConnectorSummary,
   ConnectorValidationError,
   type ImportedFilePayload,
   type IngestDocumentsFn,
-  discoverLocalKnowledgeSources
+  type LocalDiscoveryResult,
+  discoverLocalKnowledgeSources,
+  formatDisplayPath as formatDiscoveryDisplayPath
 } from '../connectors/index.js';
 import {
   type DeleteByConnectorResult,
@@ -385,6 +388,230 @@ function formatAgentPreferencesPayload(savedPrefs?: AgentPreferences) {
   };
 }
 
+function parseSettingStringList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item).trim()).filter(Boolean);
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value
+      .split(/[\r\n,]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function parseSettingUrlList(value: unknown): string[] {
+  const items = Array.isArray(value)
+    ? value.map((item) => String(item).trim())
+    : typeof value === 'string'
+      ? value.split(/\r?\n/).map((item) => item.trim())
+      : [];
+  return items.filter((item) => /^https?:\/\//i.test(item));
+}
+
+function normalizeLocalPathWithHome(rawPath: string, homeDir: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return '';
+  if (trimmed === '~') return path.resolve(homeDir);
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.resolve(path.join(homeDir, trimmed.slice(2)));
+  }
+  return path.resolve(trimmed);
+}
+
+function normalizeFeedUrlForMatch(url: string): string {
+  return url.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+function extractSafeConnectorAccountHint(connector: ConnectorSummary): string | undefined {
+  const settings = connector.settings ?? {};
+  if (connector.id === 'email-imap') {
+    const email = typeof settings.email === 'string' ? settings.email.trim() : '';
+    if (email) return email;
+    const provider = typeof settings.provider === 'string' ? settings.provider.trim() : '';
+    return provider || undefined;
+  }
+  if (connector.id === 'work-collab') {
+    const provider = typeof settings.provider === 'string' ? settings.provider.trim() : '';
+    return provider || undefined;
+  }
+  if (connector.id === 'creator-accounts') {
+    const platform = typeof settings.platform === 'string' ? settings.platform.trim() : '';
+    return platform || undefined;
+  }
+  return undefined;
+}
+
+export function buildOnboardingConfiguredSources(
+  discovery: LocalDiscoveryResult,
+  connectors: ConnectorSummary[],
+  homeDir: string = os.homedir()
+) {
+  const byId = new Map(connectors.map((c) => [c.id, c]));
+
+  // 1. local-docs (Obsidian vaults + local folders + custom configured folders)
+  const localDocsConn = byId.get('local-docs');
+  const discoveredLocalPathSet = new Set<string>([
+    ...discovery.obsidianVaults.map((v) => path.resolve(v.path)),
+    ...discovery.localDocsFolders.map((d) => path.resolve(d.path))
+  ]);
+  const savedLocalDirs: string[] = [];
+  const seenLocalDirs = new Set<string>();
+  for (const raw of parseSettingStringList(localDocsConn?.settings?.directories)) {
+    const resolved = normalizeLocalPathWithHome(raw, homeDir);
+    if (!resolved || seenLocalDirs.has(resolved)) continue;
+    seenLocalDirs.add(resolved);
+    savedLocalDirs.push(resolved);
+  }
+  const activeLocalDirs =
+    localDocsConn?.configured && localDocsConn.enabled ? savedLocalDirs : [];
+  const extraFolders = savedLocalDirs
+    .filter((dir) => !discoveredLocalPathSet.has(dir))
+    .map((dir, index) => ({
+      id: `configured-local-${index}`,
+      name: path.basename(dir) || dir,
+      path: dir,
+      displayPath: formatDiscoveryDisplayPath(dir, homeDir)
+    }));
+
+  // 2. agent-logs (Codex / Claude Code / Antigravity / Cursor / OpenCode / Gemini CLI)
+  const agentLogsConn = byId.get('agent-logs');
+  const rawAgentSources = parseSettingStringList(agentLogsConn?.settings?.sources).map((s) =>
+    s.toLowerCase()
+  );
+  const rawAgentDirs = Array.from(
+    new Set(
+      parseSettingStringList(agentLogsConn?.settings?.directories)
+        .map((dir) => normalizeLocalPathWithHome(dir, homeDir))
+        .filter(Boolean)
+    )
+  );
+  const discoveredAgentPathMap = new Map(
+    discovery.agentLogSources.map((src) => [path.resolve(src.path), src.agentId])
+  );
+  const matchedAgentIds: string[] = [];
+  if (agentLogsConn?.configured && agentLogsConn.enabled) {
+    const rawSourceSet = new Set(rawAgentSources);
+    const rawDirSet = new Set(rawAgentDirs);
+    const implicitAll = rawSourceSet.size === 0 && rawDirSet.size === 0;
+    for (const src of discovery.agentLogSources) {
+      if (
+        implicitAll ||
+        rawSourceSet.has(src.agentId.toLowerCase()) ||
+        rawDirSet.has(path.resolve(src.path))
+      ) {
+        matchedAgentIds.push(src.agentId);
+      }
+    }
+    for (const id of rawAgentSources) {
+      if (!matchedAgentIds.includes(id)) {
+        matchedAgentIds.push(id);
+      }
+    }
+  }
+  const extraAgentDirs = rawAgentDirs.filter((dir) => !discoveredAgentPathMap.has(dir));
+
+  // 3. industry-radar (RSS presets + custom URLs/keywords)
+  const radarConn = byId.get('industry-radar');
+  const rawRadarUrls = parseSettingUrlList(radarConn?.settings?.rssUrls);
+  const rawRadarKeywords = parseSettingStringList(radarConn?.settings?.keywords);
+  const normalizedRadarUrlSet = new Set(rawRadarUrls.map(normalizeFeedUrlForMatch));
+  const matchedPresetIds: string[] = [];
+  const coveredUrls = new Set<string>();
+  const coveredKeywords = new Set<string>();
+
+  if (radarConn?.configured && radarConn.enabled) {
+    for (const preset of discovery.externalFeedPresets) {
+      if (
+        preset.rssUrls.length > 0 &&
+        preset.rssUrls.every((url) => normalizedRadarUrlSet.has(normalizeFeedUrlForMatch(url)))
+      ) {
+        matchedPresetIds.push(preset.id);
+        for (const url of preset.rssUrls) {
+          coveredUrls.add(normalizeFeedUrlForMatch(url));
+        }
+        for (const kw of preset.keywords) {
+          coveredKeywords.add(kw.trim().toLowerCase());
+        }
+      }
+    }
+  }
+
+  const customRssUrls = rawRadarUrls.filter(
+    (url) => !coveredUrls.has(normalizeFeedUrlForMatch(url))
+  );
+  const customKeywords = rawRadarKeywords.filter(
+    (kw) => !coveredKeywords.has(kw.trim().toLowerCase())
+  );
+
+  // 4. Other connectors (email-imap, work-collab, chat-stream, creator-accounts, calendar-bills, ...)
+  const primaryOnboardingIds = new Set(['local-docs', 'agent-logs', 'industry-radar']);
+  const otherConnectors = connectors
+    .filter((conn) => !primaryOnboardingIds.has(conn.id))
+    .map((conn) => {
+      const accountHint = extractSafeConnectorAccountHint(conn);
+      return {
+        id: conn.id,
+        name: conn.manifest.name,
+        category: conn.manifest.category,
+        configured: conn.configured,
+        enabled: conn.enabled,
+        intervalMinutes: conn.intervalMinutes,
+        defaultIntervalMinutes: conn.manifest.defaultIntervalMinutes,
+        status: conn.status,
+        ...(conn.lastSyncAt ? { lastSyncAt: conn.lastSyncAt } : {}),
+        ...(conn.lastError ? { lastError: conn.lastError } : {}),
+        totalSyncedDocs: conn.totalSyncedDocs,
+        hasSecret: conn.secrets.hasSecret,
+        ...(accountHint ? { accountHint } : {})
+      };
+    })
+    .sort((a, b) => {
+      if (a.configured !== b.configured) return a.configured ? -1 : 1;
+      if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+      return 0;
+    });
+
+  return {
+    localDocs: {
+      configured: Boolean(localDocsConn?.configured),
+      enabled: Boolean(localDocsConn?.enabled),
+      intervalMinutes:
+        localDocsConn?.intervalMinutes ?? localDocsConn?.manifest.defaultIntervalMinutes ?? 30,
+      defaultIntervalMinutes: localDocsConn?.manifest.defaultIntervalMinutes ?? 30,
+      directories: activeLocalDirs,
+      extraFolders,
+      ...(localDocsConn?.lastSyncAt ? { lastSyncAt: localDocsConn.lastSyncAt } : {}),
+      totalSyncedDocs: localDocsConn?.totalSyncedDocs ?? 0
+    },
+    agentLogs: {
+      configured: Boolean(agentLogsConn?.configured),
+      enabled: Boolean(agentLogsConn?.enabled),
+      intervalMinutes:
+        agentLogsConn?.intervalMinutes ?? agentLogsConn?.manifest.defaultIntervalMinutes ?? 60,
+      defaultIntervalMinutes: agentLogsConn?.manifest.defaultIntervalMinutes ?? 60,
+      sources: matchedAgentIds,
+      extraDirectories: extraAgentDirs,
+      ...(agentLogsConn?.lastSyncAt ? { lastSyncAt: agentLogsConn.lastSyncAt } : {}),
+      totalSyncedDocs: agentLogsConn?.totalSyncedDocs ?? 0
+    },
+    industryRadar: {
+      configured: Boolean(radarConn?.configured),
+      enabled: Boolean(radarConn?.enabled),
+      intervalMinutes:
+        radarConn?.intervalMinutes ?? radarConn?.manifest.defaultIntervalMinutes ?? 120,
+      defaultIntervalMinutes: radarConn?.manifest.defaultIntervalMinutes ?? 120,
+      presetIds: matchedPresetIds,
+      customRssUrls,
+      customKeywords,
+      ...(radarConn?.lastSyncAt ? { lastSyncAt: radarConn.lastSyncAt } : {}),
+      totalSyncedDocs: radarConn?.totalSyncedDocs ?? 0
+    },
+    otherConnectors
+  };
+}
+
 export async function handleV2ApiRequest(
   ctx: V2RouteContext,
   req: IncomingMessage,
@@ -549,6 +776,13 @@ export async function handleV2ApiRequest(
         enabled: parsed.data.enabled,
         intervalMinutes: parsed.data.intervalMinutes
       });
+      await ctx.scheduler
+        .syncConnectorScheduleState(connectorId, {
+          enabled: connector.enabled,
+          intervalMinutes: connector.intervalMinutes,
+          lastSyncedAt: connector.lastSyncAt ?? null
+        })
+        .catch(() => undefined);
       const healthSummary = await ctx.connectorManager.getHealthSummary();
       ctx.broadcastEvent('connector-updated', {
         connectorId,
@@ -576,6 +810,13 @@ export async function handleV2ApiRequest(
         deleteSecrets: true,
         deleteCursor
       });
+      await ctx.scheduler
+        .syncConnectorScheduleState(connectorId, {
+          enabled: false,
+          intervalMinutes: 0,
+          remove: true
+        })
+        .catch(() => undefined);
 
       let purgeResult: DeleteByConnectorResult | undefined;
       let kbStats: KbStats | undefined;
@@ -675,6 +916,17 @@ export async function handleV2ApiRequest(
         ctx.connectorManager.getConnector(connectorId),
         getSafeKbStats(ctx.kb)
       ]);
+      await ctx.scheduler
+        .syncConnectorScheduleState(connectorId, {
+          enabled: connector?.enabled ?? true,
+          intervalMinutes: connector?.intervalMinutes ?? 0,
+          lastSyncedAt: runResult.syncedAt,
+          lastStatus: runResult.ok ? 'success' : 'error',
+          lastAdded: runResult.stats.added,
+          lastUpdated: runResult.stats.updated,
+          ...(runResult.error ? { lastError: runResult.error } : {})
+        })
+        .catch(() => undefined);
       const nowIso = new Date().toISOString();
       ctx.broadcastEvent('connector-synced', {
         connectorId,
@@ -1334,14 +1586,21 @@ export async function handleV2ApiRequest(
   // =========================================================================
   if (method === 'GET' && pathname === '/api/onboarding/discovery') {
     if (!enforceLoopback(ctx, req, res)) return true;
-    const [discovery, kbStats, connectorHealth, availablePacks, spaceState] =
+    const [discovery, kbStats, connectors, connectorHealth, availablePacks, spaceState] =
       await Promise.all([
         discoverLocalKnowledgeSources({ spaceDir: ctx.spaceDir }),
         getSafeKbStats(ctx.kb),
+        ctx.connectorManager.listConnectors(),
         ctx.connectorManager.getHealthSummary(),
         listAvailablePacks(ctx.repoRoot, ctx.spaceDir),
         readSpaceProfileAndLayoutSafe(ctx.spaceDir)
       ]);
+
+    const configuredSources = buildOnboardingConfiguredSources(
+      discovery,
+      connectors,
+      os.homedir()
+    );
 
     const enabledSet = new Set(spaceState.enabledPacks);
     const officialPacks = availablePacks
@@ -1372,6 +1631,7 @@ export async function handleV2ApiRequest(
       ok: true,
       discoveredAt: discovery.scannedAt,
       discovery,
+      configuredSources,
       kbStats,
       connectorHealth,
       packs: {

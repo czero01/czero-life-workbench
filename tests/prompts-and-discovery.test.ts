@@ -3,9 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  ConnectorManager,
   EXTERNAL_FEED_PRESETS,
   discoverLocalKnowledgeSources
 } from '../core/connectors/index.js';
+import { buildOnboardingConfiguredSources } from '../core/server/v2-routes.js';
 import {
   CARD_VISUAL_TONES,
   MODULE_AESTHETIC_STYLES,
@@ -277,5 +279,77 @@ describe('core/prompts — Module Design Spec & Onboarding Prompt Playbook Engin
     expect(single.systemPrompt).toContain('路亚钓鱼');
     expect(single.copyPrompt).toContain('路亚钓鱼');
     expect(single.suggestedUserMessage).toContain('路亚钓鱼');
+  });
+
+  it('builds configured onboarding source bindings with normalized ~ paths, extra folders, presets, and masked email summaries', async () => {
+    const fakeHome = await makeTempDir('czero-bind-home-');
+    const spaceDir = await makeTempDir('czero-bind-space-');
+    const vaultDir = path.join(fakeHome, 'code', 'personal-notes');
+    const customDir = path.join(fakeHome, 'work', 'design-specs');
+    const agyDir = path.join(fakeHome, '.gemini', 'antigravity', 'brain', 'c1');
+    await fs.mkdir(vaultDir, { recursive: true });
+    await fs.mkdir(customDir, { recursive: true });
+    await fs.mkdir(agyDir, { recursive: true });
+    await fs.writeFile(path.join(vaultDir, 'readme.md'), '# Notes', 'utf-8');
+    await fs.writeFile(path.join(agyDir, 'transcript.jsonl'), '{}\n', 'utf-8');
+
+    const obsidianCfgDir = path.join(fakeHome, 'Library', 'Application Support', 'obsidian');
+    await fs.mkdir(obsidianCfgDir, { recursive: true });
+    await fs.writeFile(
+      path.join(obsidianCfgDir, 'obsidian.json'),
+      JSON.stringify({ vaults: { v1: { path: vaultDir, open: true } } }),
+      'utf-8'
+    );
+
+    const manager = new ConnectorManager({ spaceDir });
+    await manager.saveConnectorConfig('local-docs', {
+      enabled: true,
+      intervalMinutes: 15,
+      settings: { directories: ['~/code/personal-notes', customDir] }
+    });
+    await manager.saveConnectorConfig('agent-logs', {
+      enabled: true,
+      intervalMinutes: 60,
+      settings: {
+        sources: ['antigravity'],
+        directories: [path.join(fakeHome, '.gemini', 'antigravity', 'brain')]
+      }
+    });
+    await manager.saveConnectorConfig('email-imap', {
+      enabled: true,
+      intervalMinutes: 30,
+      settings: { provider: '163', email: 'demo@163.com' },
+      secrets: { authCode: 'SUPER-SECRET-AUTH-CODE' }
+    });
+
+    const [discovery, connectors] = await Promise.all([
+      discoverLocalKnowledgeSources({ homeDir: fakeHome, platform: 'darwin', spaceDir }),
+      manager.listConnectors()
+    ]);
+
+    const configured = buildOnboardingConfiguredSources(discovery, connectors, fakeHome);
+    expect(configured.localDocs.enabled).toBe(true);
+    expect(configured.localDocs.intervalMinutes).toBe(15);
+    expect(configured.localDocs.directories).toEqual([
+      path.resolve(vaultDir),
+      path.resolve(customDir)
+    ]);
+    expect(configured.localDocs.extraFolders).toHaveLength(1);
+    expect(configured.localDocs.extraFolders[0]?.path).toBe(path.resolve(customDir));
+    expect(configured.localDocs.extraFolders[0]?.displayPath).toBe('~/work/design-specs');
+
+    expect(configured.agentLogs.enabled).toBe(true);
+    expect(configured.agentLogs.sources).toEqual(['antigravity']);
+    expect(configured.agentLogs.intervalMinutes).toBe(60);
+
+    const emailItem = configured.otherConnectors.find((c) => c.id === 'email-imap');
+    expect(emailItem).toMatchObject({
+      configured: true,
+      enabled: true,
+      intervalMinutes: 30,
+      hasSecret: true,
+      accountHint: 'demo@163.com'
+    });
+    expect(JSON.stringify(configured)).not.toContain('SUPER-SECRET-AUTH-CODE');
   });
 });

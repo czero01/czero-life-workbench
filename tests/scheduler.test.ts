@@ -261,4 +261,42 @@ describe('core/scheduler Layer B: new-data gate, daily CLI circuit breaker, and 
     expect(tick3.briefingOutcome?.status).toBe('success');
     expect(runBriefingMock).toHaveBeenCalledTimes(2);
   });
+
+  it('recomputes connector nextDueAt immediately when intervalMinutes or enabled state changes', async () => {
+    const spaceDir = await makeTempDir('czero-sched-resync-');
+    const fixedNow = new Date('2026-12-30T08:00:00.000Z');
+
+    const scheduler = createTieredScheduler({
+      spaceDir,
+      now: () => fixedNow,
+      tickIntervalMs: 0,
+      getConnectorSchedules: () => [],
+      runConnectorSync: async () => ({ ok: true, added: 0, updated: 0 })
+    });
+
+    await scheduler.syncConnectorScheduleState('email-imap', {
+      enabled: true,
+      intervalMinutes: 30,
+      lastSyncedAt: '2026-12-30T07:45:00.000Z',
+      lastStatus: 'success'
+    });
+    let state = await scheduler.getState();
+    expect(state.connectorStates['email-imap']?.nextDueAt).toBe('2026-12-30T08:15:00.000Z');
+
+    // Change frequency to every 15 minutes -> nextDueAt immediately adjusts to 08:00
+    await scheduler.syncConnectorScheduleState('email-imap', {
+      enabled: true,
+      intervalMinutes: 15
+    });
+    state = await scheduler.getState();
+    expect(state.connectorStates['email-imap']?.nextDueAt).toBe('2026-12-30T08:00:00.000Z');
+
+    // Switch to manual-only (0) -> nextDueAt clears to null
+    await scheduler.syncConnectorScheduleState('email-imap', {
+      enabled: true,
+      intervalMinutes: 0
+    });
+    state = await scheduler.getState();
+    expect(state.connectorStates['email-imap']?.nextDueAt).toBeNull();
+  });
 });

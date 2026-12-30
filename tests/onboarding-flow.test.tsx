@@ -531,6 +531,92 @@ function installOnboardingMockNetwork(
     if (urlStr === '/api/connectors' && method === 'GET') {
       return json({ ok: true, connectors: [], healthSummary: discovery.connectorHealth });
     }
+    const connectorConfigMatch = /^\/api\/connectors\/([^/]+)\/config$/.exec(urlStr);
+    if (connectorConfigMatch && method === 'POST') {
+      const connId = decodeURIComponent(connectorConfigMatch[1]);
+      const req = (body ?? {}) as {
+        enabled?: boolean;
+        intervalMinutes?: number;
+        settings?: Record<string, unknown>;
+      };
+      if (discovery.configuredSources) {
+        if (connId === 'local-docs') {
+          const dirs = Array.isArray(req.settings?.directories)
+            ? (req.settings.directories as string[])
+            : discovery.configuredSources.localDocs.directories;
+          discovery.configuredSources.localDocs.configured = true;
+          discovery.configuredSources.localDocs.enabled = req.enabled ?? true;
+          discovery.configuredSources.localDocs.intervalMinutes =
+            req.intervalMinutes ?? discovery.configuredSources.localDocs.intervalMinutes;
+          discovery.configuredSources.localDocs.directories =
+            discovery.configuredSources.localDocs.enabled ? dirs : [];
+          const knownSet = new Set([
+            ...discovery.discovery.obsidianVaults.map((v) => v.path),
+            ...discovery.discovery.localDocsFolders.map((d) => d.path)
+          ]);
+          discovery.configuredSources.localDocs.extraFolders = dirs
+            .filter((d) => !knownSet.has(d))
+            .map((d, idx) => ({
+              id: `extra-${idx}`,
+              name: d.split('/').pop() || d,
+              path: d,
+              displayPath: d.replace('/Users/demo', '~')
+            }));
+        } else if (connId === 'agent-logs') {
+          const srcs = Array.isArray(req.settings?.sources)
+            ? (req.settings.sources as string[])
+            : discovery.configuredSources.agentLogs.sources;
+          discovery.configuredSources.agentLogs.configured = true;
+          discovery.configuredSources.agentLogs.enabled = req.enabled ?? true;
+          discovery.configuredSources.agentLogs.intervalMinutes =
+            req.intervalMinutes ?? discovery.configuredSources.agentLogs.intervalMinutes;
+          discovery.configuredSources.agentLogs.sources =
+            discovery.configuredSources.agentLogs.enabled ? srcs : [];
+        } else {
+          const target = discovery.configuredSources.otherConnectors.find((c) => c.id === connId);
+          if (target) {
+            target.configured = true;
+            if (req.enabled !== undefined) target.enabled = req.enabled;
+            if (req.intervalMinutes !== undefined) target.intervalMinutes = req.intervalMinutes;
+          }
+        }
+      }
+      return json({
+        ok: true,
+        connector: {
+          id: connId,
+          configured: true,
+          enabled: req.enabled ?? true,
+          intervalMinutes: req.intervalMinutes ?? 30,
+          settings: req.settings ?? {}
+        },
+        healthSummary: discovery.connectorHealth
+      });
+    }
+    const connectorSyncMatch = /^\/api\/connectors\/([^/]+)\/sync$/.exec(urlStr);
+    if (connectorSyncMatch && method === 'POST') {
+      const connId = decodeURIComponent(connectorSyncMatch[1]);
+      return json({
+        ok: true,
+        connectorId: connId,
+        mode: 'incremental',
+        syncedAt: new Date().toISOString(),
+        stats: { fetched: 3, added: 2, updated: 1, skipped: 0 },
+        summary: '增量同步完成'
+      });
+    }
+    if (urlStr === '/api/system/check-path' && method === 'POST') {
+      const req = (body ?? {}) as { path?: string };
+      const raw = (req.path ?? '').trim();
+      const resolved = raw.startsWith('~/') ? `/Users/demo/${raw.slice(2)}` : raw;
+      return json({
+        ok: true,
+        exists: !raw.includes('missing'),
+        isDirectory: !raw.includes('missing'),
+        resolvedPath: resolved,
+        displayPath: resolved.replace('/Users/demo', '~')
+      });
+    }
     if (urlStr.startsWith('/api/agents/models?') && method === 'GET') {
       const params = new URL(urlStr, 'http://localhost').searchParams;
       const agentId = params.get('agentId');
@@ -826,12 +912,34 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     expect(ui.getByText(/config\.toml\.bak\.20261230/)).toBeTruthy();
     fireEvent.click(ui.getByRole('button', { name: '下一步' }));
 
-    // A source selection alone is sufficient. Nothing is sent until the user submits.
+    // Step 2: selecting a folder + sync interval directly persists to connector config and triggers incremental sync.
     expect(ui.getByText('Codex 对话记录')).toBeTruthy();
     expect(ui.getByText('AI 与科技前沿')).toBeTruthy();
     fireEvent.click(ui.getByText('笔记与文档'));
     fireEvent.click(ui.getByRole('checkbox', { name: /SecondBrain 笔记库/ }));
+    fireEvent.change(ui.getByLabelText('笔记与文档自动同步频率'), { target: { value: '15' } });
+    expect(net.calls.some((call) => call.url === '/api/connectors/local-docs/config')).toBe(false);
     expect(net.calls.some((call) => call.url === '/api/chat/stream')).toBe(false);
+    fireEvent.click(ui.getByRole('button', { name: '保存并同步' }));
+    await waitFor(() => {
+      const cfgCall = net.calls.find(
+        (c) => c.method === 'POST' && c.url === '/api/connectors/local-docs/config'
+      );
+      expect(cfgCall?.body).toMatchObject({
+        enabled: true,
+        intervalMinutes: 15,
+        settings: { directories: ['/Users/demo/Documents/SecondBrain'] }
+      });
+      expect(
+        net.calls.some((c) => c.method === 'POST' && c.url === '/api/connectors/local-docs/sync')
+      ).toBe(true);
+      expect(within(modal).getByText(/已保存 1 项配置并完成增量同步/)).toBeTruthy();
+    });
+
+    // Natural-language supplemental requests still invoke the embedded AI assistant playbook.
+    fireEvent.change(ui.getByLabelText('补充资料来源'), {
+      target: { value: '帮我再扫描一下工作笔记子目录' }
+    });
     fireEvent.click(ui.getByRole('button', { name: '接入知识库' }));
     await waitFor(() => {
       expect(within(modal).getByText(/已完成扫描并为你接入 SecondBrain 笔记库/)).toBeTruthy();
@@ -919,7 +1027,9 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     fireEvent.click(ui.getByRole('tab', { name: '接入知识库' }));
     fireEvent.click(ui.getByText('快捷接入'));
     fireEvent.click(ui.getByRole('button', { name: '接入我的 Obsidian 笔记库' }));
-    expect((ui.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Obsidian');
+    expect(
+      (ui.getByRole('textbox', { name: '补充资料来源' }) as HTMLTextAreaElement).value
+    ).toContain('Obsidian');
     expect(net.calls.some((call) => call.url === '/api/chat/stream')).toBe(false);
   });
 
@@ -1326,5 +1436,141 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
         '检测到后台工作台服务仍是旧版本（接口返回 404），请重启工作台服务后再点击「重试探测」。'
       )
     ).toBeTruthy();
+  });
+
+  it('hydrates saved folders, agent logs, and email auto-sync intervals on reopen and persists custom folders & interval edits', async () => {
+    const snap = await buildOnboardingSnapshot();
+    const agentsStatus = createMockAgentsStatus();
+    const discovery = createMockDiscovery();
+    discovery.configuredSources = {
+      localDocs: {
+        configured: true,
+        enabled: true,
+        intervalMinutes: 30,
+        defaultIntervalMinutes: 30,
+        directories: ['/Users/demo/Documents/SecondBrain', '/Users/demo/work/specs'],
+        extraFolders: [
+          {
+            id: 'configured-local-0',
+            name: 'specs',
+            path: '/Users/demo/work/specs',
+            displayPath: '~/work/specs'
+          }
+        ],
+        totalSyncedDocs: 42
+      },
+      agentLogs: {
+        configured: true,
+        enabled: true,
+        intervalMinutes: 60,
+        defaultIntervalMinutes: 60,
+        sources: ['antigravity'],
+        extraDirectories: [],
+        totalSyncedDocs: 120
+      },
+      industryRadar: {
+        configured: false,
+        enabled: false,
+        intervalMinutes: 120,
+        defaultIntervalMinutes: 120,
+        presetIds: [],
+        customRssUrls: [],
+        customKeywords: [],
+        totalSyncedDocs: 0
+      },
+      otherConnectors: [
+        {
+          id: 'email-imap',
+          name: '邮箱收件箱 (IMAP)',
+          category: 'email',
+          configured: true,
+          enabled: true,
+          intervalMinutes: 30,
+          defaultIntervalMinutes: 30,
+          status: 'ok',
+          totalSyncedDocs: 18,
+          hasSecret: true,
+          accountHint: 'demo@163.com'
+        }
+      ]
+    };
+
+    const net = installOnboardingMockNetwork(
+      snap,
+      agentsStatus,
+      discovery,
+      createMockPrompts()
+    );
+    restoreNet = net.restore;
+
+    render(
+      <ZeroBarrierOnboardingModal
+        open
+        initialStep={2}
+        packs={snap.packs}
+        enabledPackIds={['core-focus']}
+        kbDocCount={180}
+        connectorsConfiguredCount={3}
+        onClose={vi.fn()}
+        onWorkbenchMutated={vi.fn()}
+        onOpenConnectors={vi.fn()}
+      />
+    );
+
+    const modal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
+    const ui = within(modal);
+
+    // Pre-configured folders, agent logs, and email connector are immediately hydrated and checked
+    await waitFor(() => {
+      expect((ui.getByRole('checkbox', { name: /SecondBrain 笔记库/ }) as HTMLInputElement).checked).toBe(true);
+      expect((ui.getByRole('checkbox', { name: /specs/ }) as HTMLInputElement).checked).toBe(true);
+      expect((ui.getByRole('checkbox', { name: /Antigravity 对话记录/ }) as HTMLInputElement).checked).toBe(true);
+      expect((ui.getByRole('checkbox', { name: /邮箱收件箱/ }) as HTMLInputElement).checked).toBe(true);
+    });
+    expect(ui.getByText(/已接入 4 项 · 后台定时自动同步/)).toBeTruthy();
+    expect((ui.getByLabelText('邮箱收件箱 (IMAP)自动同步频率') as HTMLSelectElement).value).toBe('30');
+
+    // Add a custom folder and change email auto-sync interval to 15 minutes
+    fireEvent.change(ui.getByLabelText('添加其他文件夹路径'), {
+      target: { value: '~/notes/projects' }
+    });
+    fireEvent.click(ui.getByRole('button', { name: /添加文件夹/ }));
+    await waitFor(() => {
+      expect((ui.getByRole('checkbox', { name: /projects/ }) as HTMLInputElement).checked).toBe(true);
+    });
+    fireEvent.change(ui.getByLabelText('邮箱收件箱 (IMAP)自动同步频率'), {
+      target: { value: '15' }
+    });
+
+    fireEvent.click(ui.getByRole('button', { name: '保存并同步' }));
+
+    await waitFor(() => {
+      const localSave = net.calls.find(
+        (c) => c.method === 'POST' && c.url === '/api/connectors/local-docs/config'
+      );
+      expect(localSave?.body).toMatchObject({
+        enabled: true,
+        intervalMinutes: 30,
+        settings: {
+          directories: [
+            '/Users/demo/Documents/SecondBrain',
+            '/Users/demo/work/specs',
+            '/Users/demo/notes/projects'
+          ]
+        }
+      });
+
+      const emailSave = net.calls.find(
+        (c) => c.method === 'POST' && c.url === '/api/connectors/email-imap/config'
+      );
+      expect(emailSave?.body).toEqual({
+        enabled: true,
+        intervalMinutes: 15
+      });
+
+      expect(ui.getByText(/已保存 2 项配置并完成增量同步/)).toBeTruthy();
+      expect((ui.getByLabelText('邮箱收件箱 (IMAP)自动同步频率') as HTMLSelectElement).value).toBe('15');
+      expect((ui.getByRole('checkbox', { name: /projects/ }) as HTMLInputElement).checked).toBe(true);
+    });
   });
 });

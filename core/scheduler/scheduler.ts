@@ -194,6 +194,68 @@ export class TieredScheduler {
   }
 
   /**
+   * Synchronize a connector's persisted scheduler metadata (e.g. after saving
+   * intervalMinutes / enabled settings, deleting config, or finishing a manual sync)
+   * so `scheduler-state.json` immediately reflects the updated nextDueAt cadence.
+   */
+  async syncConnectorScheduleState(
+    connectorId: string,
+    options: {
+      enabled: boolean;
+      intervalMinutes: number;
+      lastSyncedAt?: string | null;
+      lastStatus?: 'idle' | 'running' | 'success' | 'skipped' | 'error';
+      lastAdded?: number;
+      lastUpdated?: number;
+      lastError?: string;
+      remove?: boolean;
+    }
+  ): Promise<void> {
+    const nowDate = this.now();
+    await this.mutateState((state) => {
+      if (options.remove) {
+        delete state.connectorStates[connectorId];
+        return;
+      }
+
+      const prev = state.connectorStates[connectorId];
+      const effectiveLastSync = pickLatestIso(
+        options.lastSyncedAt ?? null,
+        prev?.lastSyncedAt ?? null
+      );
+
+      let nextDueAt: string | null = null;
+      if (options.enabled && options.intervalMinutes > 0) {
+        const baseMs = effectiveLastSync
+          ? Date.parse(effectiveLastSync)
+          : nowDate.getTime();
+        const safeBaseMs = Number.isNaN(baseMs) ? nowDate.getTime() : baseMs;
+        nextDueAt = new Date(
+          safeBaseMs + options.intervalMinutes * 60_000
+        ).toISOString();
+      }
+
+      state.connectorStates[connectorId] = {
+        connectorId,
+        lastSyncedAt: effectiveLastSync,
+        lastAttemptAt:
+          options.lastSyncedAt ?? prev?.lastAttemptAt ?? effectiveLastSync,
+        lastStatus: options.lastStatus ?? prev?.lastStatus ?? 'idle',
+        lastAdded: options.lastAdded ?? prev?.lastAdded ?? 0,
+        lastUpdated: options.lastUpdated ?? prev?.lastUpdated ?? 0,
+        ...(options.lastError !== undefined
+          ? { lastError: options.lastError }
+          : options.lastStatus === 'success'
+            ? {}
+            : prev?.lastError
+              ? { lastError: prev.lastError }
+              : {}),
+        nextDueAt
+      };
+    });
+  }
+
+  /**
    * Layer A (0 AI tokens): Execute a single connector incremental sync with strict
    * non-overlapping concurrency protection per connectorId.
    */

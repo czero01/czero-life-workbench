@@ -61,6 +61,29 @@ function normalizeStringList(value: unknown): string[] {
   return [];
 }
 
+function inferAgentHintFromPath(dirPath: string): AgentLogPlatformId | undefined {
+  const norm = dirPath.replace(/\\/g, '/').toLowerCase();
+  if (norm.includes('/.gemini/antigravity/') || norm.endsWith('/antigravity/brain')) {
+    return 'antigravity';
+  }
+  if (norm.includes('/.codex/')) {
+    return 'codex';
+  }
+  if (norm.includes('/.claude/')) {
+    return 'claude-code';
+  }
+  if (norm.includes('/opencode/')) {
+    return 'opencode';
+  }
+  if (norm.includes('/cursor/')) {
+    return 'cursor';
+  }
+  if (norm.includes('/.gemini/')) {
+    return 'gemini-cli';
+  }
+  return undefined;
+}
+
 export async function resolveAgentLogTargets(
   settings: Record<string, unknown>,
   options?: { homeDir?: string; platform?: NodeJS.Platform }
@@ -72,13 +95,17 @@ export async function resolveAgentLogTargets(
   const rawSources = normalizeStringList(settings.sources).map((s) => s.toLowerCase());
 
   const targets: AgentLogTargetDir[] = [];
-  const seen = new Set<string>();
+  const targetByPath = new Map<string, AgentLogTargetDir>();
 
   for (const dir of explicitDirs) {
     const resolved = path.resolve(dir);
-    if (seen.has(resolved)) continue;
-    seen.add(resolved);
-    targets.push({ dir: resolved });
+    if (targetByPath.has(resolved)) continue;
+    const entry: AgentLogTargetDir = {
+      dir: resolved,
+      agentHint: inferAgentHintFromPath(resolved)
+    };
+    targetByPath.set(resolved, entry);
+    targets.push(entry);
   }
 
   // If explicit directories were NOT supplied (or sources were explicitly requested), discover matching local agent logs
@@ -95,11 +122,18 @@ export async function resolveAgentLogTargets(
       platform: options?.platform ?? process.platform
     });
     for (const src of discovered.agentLogSources) {
-      if (!requestedSources.has(src.agentId)) continue;
       const resolved = path.resolve(src.path);
-      if (seen.has(resolved)) continue;
-      seen.add(resolved);
-      targets.push({ dir: resolved, agentHint: src.agentId });
+      const existing = targetByPath.get(resolved);
+      if (existing) {
+        if (!existing.agentHint) {
+          existing.agentHint = src.agentId;
+        }
+        continue;
+      }
+      if (!requestedSources.has(src.agentId)) continue;
+      const entry: AgentLogTargetDir = { dir: resolved, agentHint: src.agentId };
+      targetByPath.set(resolved, entry);
+      targets.push(entry);
     }
   }
 
@@ -143,6 +177,26 @@ async function scanAgentLogFiles(
         entries = await fs.readdir(currentDir, { withFileTypes: true });
       } catch {
         return;
+      }
+
+      // At the root of a session archive (e.g. ~/.gemini/antigravity/brain or ~/.codex/sessions),
+      // prioritize recently modified subdirectories so fresh sessions are visited first even in large archives.
+      if (depth === 0 && entries.length > 1) {
+        const enriched = await Promise.all(
+          entries.map(async (entry) => {
+            if (!entry.isDirectory() || entry.isSymbolicLink()) {
+              return { entry, mtimeMs: Number.MAX_SAFE_INTEGER };
+            }
+            try {
+              const s = await fs.stat(path.join(currentDir, entry.name));
+              return { entry, mtimeMs: s.mtimeMs };
+            } catch {
+              return { entry, mtimeMs: 0 };
+            }
+          })
+        );
+        enriched.sort((a, b) => b.mtimeMs - a.mtimeMs);
+        entries = enriched.map((item) => item.entry);
       }
 
       for (const entry of entries) {
@@ -279,13 +333,29 @@ export const agentLogsAdapter: ConnectorAdapter = {
     const files = await scanAgentLogFiles(targets, {
       maxBytes: limits.maxBytes,
       cutoffMs: limits.cutoffMs,
-      maxScan: limits.maxSessionsPerSync * 4
+      maxScan: Math.max(limits.maxSessionsPerSync * 40, 20_000)
     });
 
     const prevFiles: Record<string, FileCursorEntry> =
       context.mode === 'full' || !cursor.files || typeof cursor.files !== 'object'
         ? {}
         : { ...(cursor.files as Record<string, FileCursorEntry>) };
+
+    // Always evaluate newly added / updated sessions ahead of unchanged ones
+    files.sort((a, b) => {
+      const aPrev = prevFiles[a.fullPath];
+      const bPrev = prevFiles[b.fullPath];
+      const aUnchanged =
+        context.mode === 'incremental' &&
+        Boolean(aPrev && aPrev.mtimeMs === a.mtimeMs && aPrev.size === a.size);
+      const bUnchanged =
+        context.mode === 'incremental' &&
+        Boolean(bPrev && bPrev.mtimeMs === b.mtimeMs && bPrev.size === b.size);
+      if (aUnchanged !== bUnchanged) {
+        return aUnchanged ? 1 : -1;
+      }
+      return b.mtimeMs - a.mtimeMs;
+    });
 
     const nextFiles: Record<string, FileCursorEntry> = { ...prevFiles };
     const documents: IngestedDocument[] = [];
