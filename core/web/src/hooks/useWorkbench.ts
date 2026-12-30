@@ -151,7 +151,8 @@ export function useWorkbench(): UseWorkbenchResult {
   const [v2Events, setV2Events] = useState<V2SseCounters>({
     connectors: 0,
     kb: 0,
-    scheduler: 0
+    scheduler: 0,
+    plugins: 0
   });
 
   const refresh = useCallback(async () => {
@@ -213,12 +214,20 @@ export function useWorkbench(): UseWorkbenchResult {
         connectors: prev.connectors + 1
       }));
     };
+    const handlePluginUpdated = () => {
+      setV2Events((prev) => ({
+        ...prev,
+        plugins: (prev.plugins ?? 0) + 1
+      }));
+      void refresh();
+    };
 
     eventSource.addEventListener('workbench-update', handleUpdate);
     eventSource.addEventListener('connector-updated', handleConnectorUpdated);
     eventSource.addEventListener('connector-synced', handleConnectorSynced);
     eventSource.addEventListener('kb-updated', handleKbUpdated);
     eventSource.addEventListener('scheduler-event', handleSchedulerEvent);
+    eventSource.addEventListener('plugin-updated', handlePluginUpdated);
 
     return () => {
       eventSource.removeEventListener('workbench-update', handleUpdate);
@@ -226,6 +235,7 @@ export function useWorkbench(): UseWorkbenchResult {
       eventSource.removeEventListener('connector-synced', handleConnectorSynced);
       eventSource.removeEventListener('kb-updated', handleKbUpdated);
       eventSource.removeEventListener('scheduler-event', handleSchedulerEvent);
+      eventSource.removeEventListener('plugin-updated', handlePluginUpdated);
       eventSource.close();
       setLiveConnected(false);
     };

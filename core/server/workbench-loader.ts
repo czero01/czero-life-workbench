@@ -10,20 +10,24 @@ import {
   ProfileSchema,
   type ResolvedCard,
   type ResolvedPack,
+  type ResolvedPlugin,
   type ResolvedTheme,
   type WorkbenchSnapshot,
   buildCrossPackSynergyHints,
   buildDefaultLayout,
   buildDefaultMoldPayload,
   buildEmptyMoldPayload,
+  buildResolvedPlugin,
   createMinimalProfile,
   ensureMinimalSpace,
   isCleanStartProfile,
   listAvailablePacksWithWarnings,
+  listAvailablePluginsWithWarnings,
   listAvailableThemesWithWarnings,
   readCardDataFile,
   resolveSafeChild
 } from '../schema/index.js';
+import { getPluginTokenMeta } from '../plugins/tokens.js';
 
 export function hasInitializedSpace(spaceDir: string): boolean {
   return (
@@ -195,10 +199,14 @@ export async function loadWorkbenchSnapshot(
                 warnings.push(`Default card "${packId}/${cardDef.id}": ${error}`);
               }
             }
+          } else if (packLookup.source === 'plugin') {
+            data = buildEmptyMoldPayload(cardDef, packId);
           } else if (isEnabled) {
             error = `Missing card data file: data/${packId}/${cardDef.dataFile}`;
             warnings.push(`Card "${packId}/${cardDef.id}": ${error}`);
           }
+        } else if (packLookup.source === 'plugin') {
+          data = buildEmptyMoldPayload(cardDef, packId);
         } else if (isEnabled) {
           error = `Missing card data file: data/${packId}/${cardDef.dataFile}`;
           warnings.push(`Card "${packId}/${cardDef.id}": ${error}`);
@@ -242,10 +250,23 @@ export async function loadWorkbenchSnapshot(
     resolvedPacks.push({
       manifest: packLookup.manifest,
       source: packLookup.source,
+      ...(packLookup.source === 'plugin' ? { pluginId: packId } : {}),
       customTitle: override?.customTitle,
       accentOverride: override?.accentOverride,
       cards
     });
+  }
+
+  const pluginScan = await listAvailablePluginsWithWarnings(
+    repoRoot,
+    effectiveSpaceDir ?? undefined
+  );
+  const resolvedPlugins: ResolvedPlugin[] = [];
+  for (const pluginLookup of pluginScan.plugins) {
+    const tokenMeta = effectiveSpaceDir
+      ? await getPluginTokenMeta(effectiveSpaceDir, pluginLookup.manifest.id)
+      : { hasToken: false };
+    resolvedPlugins.push(buildResolvedPlugin(pluginLookup, tokenMeta));
   }
 
   const enabledPacks = resolvedPacks.filter((p) => enabledSet.has(p.manifest.id));
@@ -263,6 +284,7 @@ export async function loadWorkbenchSnapshot(
     activeTheme,
     themes,
     packs: resolvedPacks,
+    plugins: resolvedPlugins,
     crossPackSynergyHints,
     warnings,
     timestamp: new Date().toISOString()

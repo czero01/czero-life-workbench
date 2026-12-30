@@ -6,11 +6,13 @@ import {
 } from 'lucide-react';
 import type { ColorMode } from '../../../schema/layout.js';
 import type { ChecklistPayload } from '../../../schema/molds.js';
+import type { ResolvedPlugin } from '../../../schema/plugin.js';
 import type { Profile } from '../../../schema/profile.js';
 import type { ResolvedPack, ResolvedTheme } from '../../../schema/workbench.js';
 import type { SpaceResetOptions, SpaceResetResponse } from '../hooks/useWorkbench.js';
 import type { CabinId } from '../types/v2.js';
 import { DeskScene } from './DeskScene.js';
+import { resolvePackIconComponent } from './PackMark.js';
 import { WorkbenchSidebar } from './WorkbenchSidebar.js';
 
 export interface TopBarProps {
@@ -19,6 +21,7 @@ export interface TopBarProps {
   isDemoFallback: boolean;
   liveConnected: boolean;
   packs?: ResolvedPack[];
+  plugins?: ResolvedPlugin[];
   enabledPackIds?: string[];
   activeCabin?: CabinId;
   kbDocCount?: number;
@@ -27,6 +30,7 @@ export interface TopBarProps {
   attachedCount?: number;
   onChangeCabin?: (cabin: CabinId, source?: HTMLElement) => void;
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
+  onSelectPlugin?: (pluginId: string, source?: HTMLElement) => void;
   onOpenHobbyStudio?: () => void;
   onOpenZeroBarrierOnboarding?: (step?: 1 | 2 | 3) => void;
   onOpenFirstRunTour?: () => void;
@@ -46,9 +50,9 @@ const tabs = [
 ] as const;
 
 export const TopBar: React.FC<TopBarProps> = ({
-  profile, mobile = false, isDemoFallback, liveConnected, packs = [], enabledPackIds = [],
+  profile, mobile = false, isDemoFallback, liveConnected, packs = [], plugins = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
-  onChangeCabin, onSelectPack, onOpenHobbyStudio, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
+  onChangeCabin, onSelectPack, onSelectPlugin, onOpenHobbyStudio, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
   onOpenProfileAppearance, onOpenCleanStart
 }) => {
@@ -98,6 +102,44 @@ export const TopBar: React.FC<TopBarProps> = ({
     const byId = new Map(packs.map(pack => [pack.manifest.id, pack]));
     return enabledPackIds.flatMap(id => byId.get(id) ?? []);
   }, [packs, enabledPackIds]);
+
+  const primaryPlugins = useMemo(
+    () => plugins.filter((p) => p.enabled && p.effectiveNav === 'primary'),
+    [plugins]
+  );
+
+  const extraPackPlugins = useMemo(() => {
+    const packIds = new Set(enabledPacks.map((p) => p.manifest.id));
+    return plugins.filter(
+      (p) => p.enabled && p.effectiveNav === 'pack' && !packIds.has(p.id)
+    );
+  }, [plugins, enabledPacks]);
+
+  const navTabs = useMemo(() => {
+    const coreEntries = tabs.map((t) => ({
+      id: t.id as CabinId,
+      label: t.label,
+      ariaLabel: t.ariaLabel,
+      title: t.title,
+      icon: t.icon,
+      plugin: null as ResolvedPlugin | null
+    }));
+    const pluginEntries = primaryPlugins.map((plugin) => ({
+      id: `plugin:${plugin.id}` as CabinId,
+      label: plugin.effectiveNavLabel,
+      ariaLabel: plugin.effectiveNavLabel,
+      title: `${plugin.manifest.name} · 外部插件工作舱`,
+      icon: resolvePackIconComponent({
+        id: plugin.id,
+        icon: plugin.manifest.icon,
+        name: plugin.manifest.name,
+        description: plugin.manifest.description
+      }),
+      plugin
+    }));
+    return [...coreEntries, ...pluginEntries];
+  }, [primaryPlugins]);
+
   const todo = enabledPacks.find(p => p.manifest.id === 'core-focus')?.cards.find(c => c.id === 'today-top3');
   const items = (todo?.data as ChecklistPayload | null)?.groups?.flatMap(g=>g.items) ?? [];
   const done = items.filter(item=>item.checked).length;
@@ -115,42 +157,49 @@ export const TopBar: React.FC<TopBarProps> = ({
       <strong>C-Zero</strong><span>LifeOS</span>
     </button>
   );
-  const tabIndex = tabs.findIndex(tab => tab.id === activeCabin);
+  const tabIndex = navTabs.findIndex(tab => tab.id === activeCabin);
   const navigation = (
     <nav className={mobile ? 'site-tabs' : 'rail-tabs'} role="tablist" aria-label="四大工作舱导航"
       aria-orientation={mobile ? 'horizontal' : 'vertical'}
-      style={{ '--tab-index': tabIndex, '--tab-count': tabs.length } as React.CSSProperties}
+      data-has-active={tabIndex >= 0 ? 'true' : 'false'}
+      style={{ '--tab-index': Math.max(0, tabIndex), '--tab-count': navTabs.length } as React.CSSProperties}
       onKeyDown={event => {
         if (event.altKey || event.metaKey || event.ctrlKey || event.currentTarget.querySelector('[aria-describedby="tour-description"]')) return;
         const next = mobile ? 'ArrowRight' : 'ArrowDown';
         const prev = mobile ? 'ArrowLeft' : 'ArrowUp';
-        const index = event.key === next ? (tabIndex + 1) % tabs.length
-          : event.key === prev ? (tabIndex + tabs.length - 1) % tabs.length
-          : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1;
+        const cur = tabIndex >= 0 ? tabIndex : 0;
+        const index = event.key === next ? (cur + 1) % navTabs.length
+          : event.key === prev ? (cur + navTabs.length - 1) % navTabs.length
+          : event.key === 'Home' ? 0 : event.key === 'End' ? navTabs.length - 1 : -1;
         if (index < 0) return;
         event.preventDefault();
-        event.currentTarget.querySelectorAll('button')[index].focus();
-        onChangeCabin?.(tabs[index].id);
+        event.currentTarget.querySelectorAll('button')[index]?.focus();
+        onChangeCabin?.(navTabs[index].id);
       }}>
-      {tabs.map(({ id, label, ariaLabel, title, icon: Icon }) => {
+      {navTabs.map(({ id, label, ariaLabel, title, icon: Icon, plugin }) => {
         const count = id === 'knowledge' ? kbDocCount : id === 'connectors' ? connectorsConfiguredCount : undefined;
         const detail =
-          id === 'vault'
-            ? vaultUnlocked
-              ? '已解锁 · 本机隔离'
-              : 'AI 隔离 · 本地加密'
-            : count === undefined
-              ? undefined
-              : id === 'knowledge'
-                ? count + ' 篇文档'
-                : '已接入 ' + count + ' 个数据源';
+          plugin
+            ? plugin.effectiveWorkspace?.kind === 'local-bundle'
+              ? '本地扩展包'
+              : '外部系统插件'
+            : id === 'vault'
+              ? vaultUnlocked
+                ? '已解锁 · 本机隔离'
+                : 'AI 隔离 · 本地加密'
+              : count === undefined
+                ? undefined
+                : id === 'knowledge'
+                  ? count + ' 篇文档'
+                  : '已接入 ' + count + ' 个数据源';
         return (
-          <button key={id} data-tour={id} type="button" role="tab" aria-selected={activeCabin === id}
-            tabIndex={activeCabin === id ? 0 : -1} aria-label={ariaLabel} title={title} aria-description={detail}
+          <button key={id} data-tour={plugin ? undefined : id} data-plugin-nav={plugin?.id} type="button" role="tab" aria-selected={activeCabin === id}
+            tabIndex={activeCabin === id || (tabIndex < 0 && id === 'desk') ? 0 : -1} aria-label={ariaLabel} title={title} aria-description={detail}
             data-hint={label} data-detail={detail} onClick={event => onChangeCabin?.(id, event.currentTarget)}>
             <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
             {!mobile && count !== undefined && <small key={count}>{count}</small>}
             {!mobile && id === 'vault' && vaultUnlocked && <small>已解锁</small>}
+            {!mobile && plugin && <small>插件</small>}
           </button>
         );
       })}
@@ -213,7 +262,10 @@ export const TopBar: React.FC<TopBarProps> = ({
       </header>
     ) : (
       <WorkbenchSidebar brand={brand} tools={tools} packs={enabledPacks}
-        onSelectPack={onSelectPack} onOpenPackManager={onOpenPackManager}>
+        extraPackPlugins={extraPackPlugins}
+        onSelectPack={onSelectPack}
+        onSelectPlugin={onSelectPlugin}
+        onOpenPackManager={onOpenPackManager}>
         {navigation}
       </WorkbenchSidebar>
     )}

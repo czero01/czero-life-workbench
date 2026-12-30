@@ -3,6 +3,7 @@ import {
   Check, ChevronDown, Layers3, PanelLeftClose, PanelLeftOpen, Plus, SlidersHorizontal, Waves
 } from 'lucide-react';
 import type { ChecklistPayload } from '../../../schema/molds.js';
+import type { ResolvedPlugin } from '../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import { useNarrowDesktop } from '../hooks/useMobileLayout.js';
 import { resolvePackIconComponent } from './PackMark.js';
@@ -12,7 +13,9 @@ interface SidebarProps {
   children: React.ReactNode;
   tools: React.ReactNode;
   packs: ResolvedPack[];
+  extraPackPlugins?: ResolvedPlugin[];
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
+  onSelectPlugin?: (pluginId: string, source?: HTMLElement) => void;
   onOpenPackManager: () => void;
 }
 
@@ -105,7 +108,16 @@ function CompletionTide({ done, total }: { done: number; total: number }) {
   );
 }
 
-export function WorkbenchSidebar({ brand, children, tools, packs, onSelectPack, onOpenPackManager }: SidebarProps) {
+export function WorkbenchSidebar({
+  brand,
+  children,
+  tools,
+  packs,
+  extraPackPlugins = [],
+  onSelectPack,
+  onSelectPlugin,
+  onOpenPackManager
+}: SidebarProps) {
   const narrow = useNarrowDesktop();
   const [folded, setFolded] = useState(() => readPreference(collapsedKey) === true);
   const [overlay, setOverlay] = useState(false);
@@ -252,7 +264,7 @@ export function WorkbenchSidebar({ brand, children, tools, packs, onSelectPack, 
 
         <div className="rail-packs">
           <button type="button" className="rail-group" aria-label="我的板块" aria-expanded={!collapsed && packsOpen}
-            aria-controls="rail-pack-list" data-hint="我的板块" data-detail={packs.length + ' 个'}
+            aria-controls="rail-pack-list" data-hint="我的板块" data-detail={(packs.length + extraPackPlugins.length) + ' 个'}
             onClick={event => {
               const group = event.currentTarget;
               if (collapsed || !packsOpen) {
@@ -262,7 +274,7 @@ export function WorkbenchSidebar({ brand, children, tools, packs, onSelectPack, 
               if (collapsed) changeWidth();
               setPacksOpen(collapsed || !packsOpen);
             }}>
-            <Layers3 size={18} /><span>我的板块</span><small>{packs.length}</small><ChevronDown size={15} />
+            <Layers3 size={18} /><span>我的板块</span><small>{packs.length + extraPackPlugins.length}</small><ChevronDown size={15} />
           </button>
           <div className="rail-fold" id="rail-pack-list" inert={collapsed || !packsOpen}
             aria-hidden={collapsed || !packsOpen}>
@@ -274,6 +286,15 @@ export function WorkbenchSidebar({ brand, children, tools, packs, onSelectPack, 
                   <i style={{ background: `var(--cz-pack-${pack.accentOverride ?? pack.manifest.accentToken})` }} />
                   <span>{pack.customTitle || pack.manifest.name}</span>
                   <small>{pack.cards.length}</small>
+                </button>
+              ))}
+              {extraPackPlugins.map(plugin => (
+                <button type="button" key={`plugin:${plugin.id}`} className="rail-pack"
+                  aria-label={`${plugin.effectiveNavLabel}，外部插件`}
+                  onClick={event => onSelectPlugin?.(plugin.id, event.currentTarget)}>
+                  <i style={{ background: `var(--cz-pack-${plugin.manifest.accentToken})` }} />
+                  <span>{plugin.effectiveNavLabel}</span>
+                  <small>插件</small>
                 </button>
               ))}
               <button type="button" className="rail-pack" onClick={onOpenPackManager}>

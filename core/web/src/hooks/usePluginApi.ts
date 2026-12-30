@@ -1,0 +1,255 @@
+import type { AccentToken } from '../../../schema/ids.js';
+import type { CardSize } from '../../../schema/layout.js';
+import type { MoldId } from '../../../schema/molds.js';
+import type {
+  PluginHealthResult,
+  PluginNavSlot,
+  PluginWorkspaceKind,
+  ResolvedPlugin
+} from '../../../schema/plugin.js';
+
+export interface PluginCardRegistrationInput {
+  id: string;
+  title: string;
+  subtitle?: string;
+  mold: MoldId;
+  defaultSize?: CardSize;
+  homeFeatured?: boolean;
+  description?: string;
+}
+
+export interface RegisterPluginRequest {
+  id: string;
+  name: string;
+  version?: string;
+  icon?: string;
+  accentToken?: AccentToken;
+  description: string;
+  slots: {
+    nav: PluginNavSlot;
+    navLabel?: string;
+    navOrder?: number;
+    workspace?: {
+      kind: PluginWorkspaceKind;
+      url?: string;
+      healthUrl?: string;
+      useProxy?: boolean;
+      offlineHint?: string;
+      openExternalLabel?: string;
+    };
+    bentoCards?: PluginCardRegistrationInput[];
+    kb?: {
+      enabled: boolean;
+      defaultSourceType?: string;
+      defaultTags?: string[];
+    };
+  };
+  enabled?: boolean;
+  autoPlaceOnBento?: boolean;
+}
+
+export interface UpdatePluginRequest {
+  enabled?: boolean;
+  name?: string;
+  description?: string;
+  icon?: string;
+  accentToken?: AccentToken;
+  nav?: PluginNavSlot;
+  navLabel?: string | null;
+  url?: string;
+  healthUrl?: string | null;
+  useProxy?: boolean;
+  offlineHint?: string | null;
+  bentoCards?: PluginCardRegistrationInput[];
+}
+
+export interface PluginsListResponse {
+  ok: true;
+  plugins: ResolvedPlugin[];
+  warnings: string[];
+}
+
+export interface RegisterPluginResponse {
+  ok: true;
+  plugin: ResolvedPlugin;
+  ingestToken: string;
+  layoutSynced: boolean;
+}
+
+export interface UpdatePluginResponse {
+  ok: true;
+  plugin: ResolvedPlugin;
+  layoutSynced: boolean;
+}
+
+export interface RotatePluginTokenResponse {
+  ok: true;
+  plugin: ResolvedPlugin;
+  ingestToken: string;
+}
+
+async function parseApiError(res: Response, fallback: string): Promise<string> {
+  try {
+    const text = await res.text();
+    if (!text) return `${fallback} (${res.status})`;
+    const parsed = JSON.parse(text) as {
+      message?: string;
+      error?: string | { message?: string };
+    };
+    if (typeof parsed.error === 'object' && parsed.error?.message) {
+      return parsed.error.message;
+    }
+    if (typeof parsed.error === 'string') {
+      return parsed.error;
+    }
+    if (parsed.message) {
+      return parsed.message;
+    }
+    return `${fallback} (${res.status}): ${text.slice(0, 180)}`;
+  } catch {
+    return `${fallback} (${res.status})`;
+  }
+}
+
+export async function fetchPlugins(): Promise<PluginsListResponse> {
+  const res = await fetch('/api/plugins', {
+    headers: { Accept: 'application/json' }
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '加载插件列表失败'));
+  }
+  return (await res.json()) as PluginsListResponse;
+}
+
+export async function registerPluginApi(
+  payload: RegisterPluginRequest
+): Promise<RegisterPluginResponse> {
+  const res = await fetch('/api/plugins', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '注册插件失败'));
+  }
+  return (await res.json()) as RegisterPluginResponse;
+}
+
+export async function updatePluginApi(
+  pluginId: string,
+  patch: UpdatePluginRequest
+): Promise<UpdatePluginResponse> {
+  const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(patch)
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '更新插件配置失败'));
+  }
+  return (await res.json()) as UpdatePluginResponse;
+}
+
+export async function deletePluginApi(
+  pluginId: string
+): Promise<{ ok: true; pluginId: string }> {
+  const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}`, {
+    method: 'DELETE',
+    headers: { Accept: 'application/json' }
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '移除插件失败'));
+  }
+  return (await res.json()) as { ok: true; pluginId: string };
+}
+
+export async function rotatePluginTokenApi(
+  pluginId: string
+): Promise<RotatePluginTokenResponse> {
+  const res = await fetch(
+    `/api/plugins/${encodeURIComponent(pluginId)}/token/rotate`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json' }
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '重置插件 Token 失败'));
+  }
+  return (await res.json()) as RotatePluginTokenResponse;
+}
+
+export async function checkPluginHealthApi(
+  pluginId: string
+): Promise<PluginHealthResult> {
+  const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/health`, {
+    headers: { Accept: 'application/json' }
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '探测插件状态失败'));
+  }
+  return (await res.json()) as PluginHealthResult;
+}
+
+export function buildPluginIngestCurlExample(
+  plugin: ResolvedPlugin,
+  token = '<YOUR_PLUGIN_TOKEN>'
+): string {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'http://127.0.0.1:4310';
+  const firstCard = plugin.manifest.slots.bentoCards[0];
+  const sampleBody: Record<string, unknown> = {};
+  if (firstCard) {
+    sampleBody.cards = [
+      {
+        cardId: firstCard.id,
+        operation: 'replace',
+        payload:
+          firstCard.mold === 'metric-trend'
+            ? {
+                title: firstCard.title,
+                metricName: firstCard.title,
+                unit: '次',
+                chartType: 'line',
+                points: [{ date: '12-30', value: 1200 }]
+              }
+            : firstCard.mold === 'markdown-note'
+              ? {
+                  title: firstCard.title,
+                  content: '来自外部系统的最新摘要内容。',
+                  tags: plugin.manifest.slots.kb?.defaultTags ?? []
+                }
+              : {
+                  title: firstCard.title,
+                  showProgress: true,
+                  groups: [
+                    {
+                      id: 'main',
+                      label: '同步事项',
+                      items: [
+                        {
+                          id: 'item-1',
+                          text: '来自外部系统的最新任务',
+                          checked: false,
+                          priority: 'high'
+                        }
+                      ]
+                    }
+                  ]
+                }
+      }
+    ];
+  }
+  sampleBody.documents = [
+    {
+      externalId: `${plugin.id}-sample-1`,
+      title: `${plugin.manifest.name} · 同步文档示例`,
+      content: `# ${plugin.manifest.name}\n\n这里是由外部系统推送进本地知识库的 Markdown 正文。`,
+      tags: plugin.manifest.slots.kb?.defaultTags ?? [plugin.manifest.name]
+    }
+  ];
+
+  return `curl -X POST "${origin}${plugin.ingestEndpoint}" \\\n  -H "Authorization: Bearer ${token}" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(sampleBody, null, 2)}'`;
+}

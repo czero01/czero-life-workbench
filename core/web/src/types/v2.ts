@@ -1,4 +1,14 @@
-export type CabinId = 'desk' | 'connectors' | 'knowledge' | 'vault' | 'autopilot';
+export type CoreCabinId = 'desk' | 'connectors' | 'knowledge' | 'vault' | 'autopilot';
+export type PluginCabinId = `plugin:${string}`;
+export type CabinId = CoreCabinId | PluginCabinId;
+
+export function isPluginCabinId(cabin: CabinId): cabin is PluginCabinId {
+  return cabin.startsWith('plugin:');
+}
+
+export function extractPluginIdFromCabin(cabin: CabinId): string | null {
+  return isPluginCabinId(cabin) ? cabin.slice('plugin:'.length) : null;
+}
 
 export type WizardFieldType =
   | 'text'
@@ -978,4 +988,5 @@ export interface V2SseCounters {
   connectors: number;
   kb: number;
   scheduler: number;
+  plugins?: number;
 }

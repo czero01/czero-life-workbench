@@ -27,7 +27,8 @@ export default defineConfig({
             'tests/packs-domain-empty.test.ts',
             'tests/vault.test.ts',
             'tests/vault-bills.test.ts',
-            'tests/privacy-isolation.test.ts'
+            'tests/privacy-isolation.test.ts',
+            'tests/plugins.test.ts'
           ]
         }
       },
@@ -49,7 +50,8 @@ export default defineConfig({
             'tests/jarvis-handoff.test.tsx',
             'tests/kb-reader-ui.test.tsx',
             'tests/vault-ui.test.tsx',
-            'tests/vault-bills-ui.test.tsx'
+            'tests/vault-bills-ui.test.tsx',
+            'tests/plugins-ui.test.tsx'
           ]
         }
       }

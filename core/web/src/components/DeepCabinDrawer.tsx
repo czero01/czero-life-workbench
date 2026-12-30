@@ -23,16 +23,21 @@ import {
   resolveCardAesthetic,
   resolvePackAesthetic
 } from '../../../schema/pack.js';
+import type { ResolvedPlugin } from '../../../schema/plugin.js';
 import type { ResolvedCard, ResolvedPack } from '../../../schema/workbench.js';
+import { PluginWorkspaceHost } from './PluginWorkspaceHost.js';
 import '../styles/cabin-drawer.css';
 
 export interface DeepCabinDrawerProps {
   pack: ResolvedPack | null;
+  plugin?: ResolvedPlugin | null;
   allPacks: ResolvedPack[];
   initialCardId?: string;
   origin?: CabinOrigin;
   onClose: () => void;
   onSwitchPack: (packId: string) => void;
+  onOpenPluginCabin?: (pluginId: string) => void;
+  onOpenPluginManager?: () => void;
   onToggleItem: MoldToggleHandler;
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
@@ -88,11 +93,14 @@ function renderCabinPackMark(pack: ResolvedPack, size: 'md' | 'hero' = 'md') {
 
 export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   pack,
+  plugin,
   allPacks,
   initialCardId,
   origin,
   onClose: dismiss,
   onSwitchPack,
+  onOpenPluginCabin,
+  onOpenPluginManager,
   onToggleItem,
   onMutateCard,
   actionContext,
@@ -408,6 +416,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                 </div>
               )}
               {pack.source === 'installed' && <small>扩展包</small>}
+              {pack.source === 'plugin' && <small>外部插件</small>}
               <h2><span className={!initialCardId ? 'cabin-subject' : undefined}>{packTitle}</span></h2>
               {query
                 ? <p role="status">找到 {filteredCards.length} 张卡片</p>
@@ -501,6 +510,26 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               onNavigateTab={drawerActionContext?.onNavigateTab}
             />
           )}
+
+          {!query &&
+            plugin &&
+            plugin.workspaceSrc &&
+            plugin.effectiveWorkspace?.kind !== 'molds' && (
+              <PluginWorkspaceHost
+                plugin={plugin}
+                pack={pack}
+                variant="drawer"
+                onOpenPluginManager={onOpenPluginManager}
+                onOpenFullCabin={
+                  onOpenPluginCabin
+                    ? (pid) => {
+                        dismiss();
+                        onOpenPluginCabin(pid);
+                      }
+                    : undefined
+                }
+              />
+            )}
 
           {filteredCards.length === 0 && (
             <div className="cabin-empty">

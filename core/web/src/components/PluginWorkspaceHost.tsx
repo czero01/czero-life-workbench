@@ -1,0 +1,397 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  Layers3,
+  Loader2,
+  Plug,
+  RefreshCw,
+  Settings2,
+  WifiOff
+} from 'lucide-react';
+import {
+  MoldRenderer,
+  type MoldActionContext,
+  type MoldMutationHandler,
+  type MoldToggleHandler
+} from '../../../molds/index.js';
+import type {
+  PluginHealthResult,
+  ResolvedPlugin
+} from '../../../schema/plugin.js';
+import type { ResolvedPack } from '../../../schema/workbench.js';
+import { checkPluginHealthApi } from '../hooks/usePluginApi.js';
+import { PackMark } from './PackMark.js';
+import '../styles/plugins.css';
+
+export interface PluginWorkspaceHostProps {
+  plugin: ResolvedPlugin;
+  pack?: ResolvedPack | null;
+  variant?: 'cabin' | 'drawer';
+  onOpenPluginManager?: () => void;
+  onOpenFullCabin?: (pluginId: string) => void;
+  onToggleItem?: MoldToggleHandler;
+  onMutateCard?: MoldMutationHandler;
+  actionContext?: MoldActionContext;
+}
+
+function buildSandboxAttribute(plugin: ResolvedPlugin): string {
+  const ws = plugin.effectiveWorkspace;
+  if (!ws || ws.kind === 'molds') {
+    return 'allow-scripts';
+  }
+  const tokens = ['allow-scripts'];
+
+  // CRITICAL SECURITY ISOLATION:
+  // Only grant allow-same-origin for cross-origin remote-url embeds so the external web app
+  // can access ITS OWN origin storage/cookies while remaining strictly isolated from the
+  // workbench origin (which holds Vault sessions & loopback admin APIs).
+  // local-bundle and proxy-routed frames share the workbench origin, so keep them opaque!
+  if (ws.kind === 'remote-url' && !ws.useProxy && ws.url) {
+    let isCrossOrigin = true;
+    try {
+      const targetOrigin = new URL(ws.url).origin;
+      if (typeof window !== 'undefined' && window.location?.origin === targetOrigin) {
+        isCrossOrigin = false;
+      }
+    } catch {
+      isCrossOrigin = false;
+    }
+    if (isCrossOrigin) {
+      tokens.push('allow-same-origin');
+    }
+  }
+
+  if (ws.allowForms !== false) tokens.push('allow-forms');
+  if (ws.allowPopups !== false) tokens.push('allow-popups');
+  if (ws.allowDownloads !== false) tokens.push('allow-downloads');
+  return tokens.join(' ');
+}
+
+function modeBadgeLabel(plugin: ResolvedPlugin): string {
+  const kind = plugin.effectiveWorkspace?.kind;
+  if (kind === 'remote-url') {
+    return plugin.effectiveWorkspace?.useProxy ? '外部服务 · 代理通道' : '外部服务';
+  }
+  if (kind === 'local-bundle') {
+    return '本地扩展包';
+  }
+  return '卡片插件';
+}
+
+export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
+  plugin,
+  pack,
+  variant = 'cabin',
+  onOpenPluginManager,
+  onOpenFullCabin,
+  onToggleItem,
+  onMutateCard,
+  actionContext
+}) => {
+  const [health, setHealth] = useState<PluginHealthResult | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [iframeKey, setIframeKey] = useState(0);
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [forceEmbed, setForceEmbed] = useState(false);
+  const [activeTab, setActiveTab] = useState<'workspace' | 'cards'>('workspace');
+
+  const hasExternalWorkspace = Boolean(
+    plugin.workspaceSrc &&
+      plugin.effectiveWorkspace &&
+      plugin.effectiveWorkspace.kind !== 'molds'
+  );
+  const hasCards = Boolean(pack && pack.cards.length > 0);
+  const sandboxAttr = useMemo(() => buildSandboxAttribute(plugin), [plugin]);
+
+  const runHealthCheck = useCallback(async () => {
+    setChecking(true);
+    try {
+      const res = await checkPluginHealthApi(plugin.id);
+      setHealth(res);
+    } catch (err) {
+      setHealth({
+        ok: false,
+        pluginId: plugin.id,
+        online: false,
+        kind: plugin.effectiveWorkspace?.kind ?? 'molds',
+        latencyMs: 0,
+        checkedAt: new Date().toISOString(),
+        message: err instanceof Error ? err.message : '健康检查失败'
+      });
+    } finally {
+      setChecking(false);
+    }
+  }, [plugin.id, plugin.effectiveWorkspace?.kind]);
+
+  useEffect(() => {
+    setForceEmbed(false);
+    setIframeLoaded(false);
+    setActiveTab(hasExternalWorkspace ? 'workspace' : 'cards');
+    void runHealthCheck();
+  }, [plugin.id, plugin.workspaceSrc, hasExternalWorkspace, runHealthCheck]);
+
+  const handleReloadFrame = () => {
+    setIframeLoaded(false);
+    setIframeKey((k) => k + 1);
+    void runHealthCheck();
+  };
+
+  const isOffline =
+    hasExternalWorkspace &&
+    health !== null &&
+    !health.online &&
+    !forceEmbed;
+
+  const accentStyle = {
+    '--cz-plugin-accent': `var(--cz-pack-${plugin.manifest.accentToken})`
+  } as React.CSSProperties;
+
+  return (
+    <section
+      className={`cz-plugin-host is-${variant}`}
+      style={accentStyle}
+      aria-label={`${plugin.manifest.name}插件工作区`}
+    >
+      <header className="cz-plugin-host-header">
+        <div className="cz-plugin-host-identity">
+          <PackMark
+            id={plugin.id}
+            icon={plugin.manifest.icon}
+            iconAsset={plugin.manifest.iconAsset}
+            name={plugin.manifest.name}
+            description={plugin.manifest.description}
+            size={variant === 'drawer' ? 'sm' : 'md'}
+          />
+          <div className="cz-plugin-host-titles">
+            <div className="cz-plugin-host-title-row">
+              {variant === 'cabin' ? (
+                <h2>{plugin.manifest.name}</h2>
+              ) : (
+                <strong>{plugin.manifest.name}</strong>
+              )}
+              <span className="cz-plugin-mode-badge">{modeBadgeLabel(plugin)}</span>
+              <span
+                className={`cz-plugin-status-pill${
+                  checking
+                    ? ' is-checking'
+                    : health?.online
+                      ? ' is-online'
+                      : health
+                        ? ' is-offline'
+                        : ''
+                }`}
+                role="status"
+              >
+                {checking ? (
+                  <>
+                    <Loader2 size={12} className="cz-spin" aria-hidden="true" />
+                    <span>探测中</span>
+                  </>
+                ) : health?.online ? (
+                  <>
+                    <CheckCircle2 size={12} aria-hidden="true" />
+                    <span>
+                      在线
+                      {health.latencyMs > 0 ? ` · ${health.latencyMs}ms` : ''}
+                    </span>
+                  </>
+                ) : health ? (
+                  <>
+                    <WifiOff size={12} aria-hidden="true" />
+                    <span>离线</span>
+                  </>
+                ) : (
+                  <>
+                    <Plug size={12} aria-hidden="true" />
+                    <span>待探测</span>
+                  </>
+                )}
+              </span>
+            </div>
+            {variant === 'cabin' && (
+              <p className="cz-plugin-host-desc">
+                {plugin.manifest.description}
+                {plugin.lastIngestAt && (
+                  <span className="cz-plugin-last-ingest">
+                    · 最近同步 {new Date(plugin.lastIngestAt).toLocaleString('zh-CN')}
+                  </span>
+                )}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="cz-plugin-host-actions">
+          {variant === 'cabin' && hasExternalWorkspace && hasCards && (
+            <div className="cz-plugin-view-switch" role="tablist" aria-label="插件视图切换">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'workspace'}
+                className={`cz-btn cz-btn-compact${activeTab === 'workspace' ? ' is-active' : ''}`}
+                onClick={() => setActiveTab('workspace')}
+              >
+                外部系统
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'cards'}
+                className={`cz-btn cz-btn-compact${activeTab === 'cards' ? ' is-active' : ''}`}
+                onClick={() => setActiveTab('cards')}
+              >
+                <Layers3 size={13} aria-hidden="true" />
+                <span>摘要卡片 ({pack?.cards.length ?? 0})</span>
+              </button>
+            </div>
+          )}
+
+          {hasExternalWorkspace && (
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact"
+              onClick={handleReloadFrame}
+              disabled={checking}
+              title="重新探测外部服务并刷新页面"
+            >
+              <RefreshCw size={13} className={checking ? 'cz-spin' : undefined} aria-hidden="true" />
+              <span>刷新</span>
+            </button>
+          )}
+
+          {variant === 'drawer' && onOpenFullCabin && (
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact is-primary"
+              onClick={() => onOpenFullCabin(plugin.id)}
+            >
+              <span>全屏打开</span>
+            </button>
+          )}
+
+          {plugin.externalUrl && (
+            <a
+              className="cz-btn cz-btn-compact"
+              href={plugin.externalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLink size={13} aria-hidden="true" />
+              <span>{plugin.effectiveWorkspace?.openExternalLabel || '新窗口打开'}</span>
+            </a>
+          )}
+
+          {onOpenPluginManager && (
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact"
+              onClick={onOpenPluginManager}
+              title="管理插件配置与数据推送 Token"
+            >
+              <Settings2 size={13} aria-hidden="true" />
+              <span>插件设置</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {activeTab === 'cards' && pack ? (
+        <div className="cz-plugin-cards-view">
+          {pack.cards.map((card) => (
+            <section key={card.id} className="cz-plugin-summary-card">
+              <div className="cz-plugin-summary-card-head">
+                <h3>{card.title}</h3>
+                {card.subtitle && <p>{card.subtitle}</p>}
+              </div>
+              <MoldRenderer
+                packId={pack.manifest.id}
+                card={card}
+                compact={false}
+                onToggleItem={onToggleItem}
+                onMutateCard={onMutateCard}
+                actionContext={actionContext}
+              />
+            </section>
+          ))}
+        </div>
+      ) : hasExternalWorkspace && plugin.workspaceSrc ? (
+        <div className="cz-plugin-stage">
+          {isOffline ? (
+            <div className="cz-plugin-offline-card" role="status">
+              <div className="cz-plugin-offline-icon" aria-hidden="true">
+                <AlertTriangle size={26} />
+              </div>
+              <h3>外部插件服务当前未启动或不可达</h3>
+              <p className="cz-plugin-offline-msg">
+                {health?.message || '无法连接到插件地址'}
+              </p>
+              {plugin.effectiveWorkspace?.offlineHint && (
+                <p className="cz-plugin-offline-hint">
+                  提示：{plugin.effectiveWorkspace.offlineHint}
+                </p>
+              )}
+              {plugin.externalUrl && (
+                <code className="cz-plugin-offline-url">{plugin.externalUrl}</code>
+              )}
+              <div className="cz-plugin-offline-actions">
+                <button
+                  type="button"
+                  className="cz-btn is-primary"
+                  onClick={() => void runHealthCheck()}
+                  disabled={checking}
+                >
+                  {checking ? (
+                    <Loader2 size={14} className="cz-spin" aria-hidden="true" />
+                  ) : (
+                    <RefreshCw size={14} aria-hidden="true" />
+                  )}
+                  <span>重新探测连接</span>
+                </button>
+                <button
+                  type="button"
+                  className="cz-btn"
+                  onClick={() => setForceEmbed(true)}
+                >
+                  仍然尝试加载页面
+                </button>
+                {hasCards && variant === 'cabin' && (
+                  <button
+                    type="button"
+                    className="cz-btn"
+                    onClick={() => setActiveTab('cards')}
+                  >
+                    查看已同步的摘要卡片
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              {!iframeLoaded && (
+                <div className="cz-plugin-frame-loading" aria-live="polite">
+                  <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                  <span>正在加载「{plugin.manifest.name}」工作区…</span>
+                </div>
+              )}
+              <iframe
+                key={`${plugin.id}:${plugin.workspaceSrc}:${iframeKey}`}
+                className={`cz-plugin-iframe${iframeLoaded ? ' is-loaded' : ''}`}
+                src={plugin.workspaceSrc}
+                title={`${plugin.manifest.name} 外部工作区`}
+                sandbox={sandboxAttr}
+                referrerPolicy="no-referrer"
+                onLoad={() => setIframeLoaded(true)}
+              />
+            </>
+          )}
+        </div>
+      ) : (
+        <div className="cz-plugin-offline-card">
+          <p>该插件当前未配置独立外部工作区页面，请在「摘要卡片」或工作台首页查看同步数据。</p>
+        </div>
+      )}
+    </section>
+  );
+};

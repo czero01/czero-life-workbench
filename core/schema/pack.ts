@@ -145,7 +145,7 @@ export const PackManifestSchema = z.object({
   schemaVersion: z.string().default(SUPPORTED_MOLD_SCHEMA),
   id: safeIdSchema,
   name: z.string().min(1).max(50),
-  category: z.enum(['core', 'official', 'custom']),
+  category: z.enum(['core', 'official', 'custom', 'plugin']),
   icon: z.string().min(1).max(32),
   iconAsset: safePackIconAssetSchema.optional(),
   accentToken: AccentTokenSchema.default('coral'),
@@ -230,9 +230,11 @@ export function resolvePackAesthetic(
   const defaultBadge =
     manifest.category === 'custom'
       ? '定制模块'
-      : manifest.category === 'core'
-        ? '核心舱'
-        : '生活模块';
+      : manifest.category === 'plugin'
+        ? '外置插件'
+        : manifest.category === 'core'
+          ? '核心舱'
+          : '生活模块';
   return {
     style,
     badgeLabel: manifest.aesthetic?.badgeLabel?.trim() || defaultBadge,

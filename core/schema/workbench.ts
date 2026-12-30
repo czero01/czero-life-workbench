@@ -2,10 +2,11 @@ import type { AccentToken } from './ids.js';
 import type { Layout } from './layout.js';
 import type { MoldId, MoldPayloadMap, RecipeStepsPayload } from './molds.js';
 import type { PackManifest } from './pack.js';
+import type { ResolvedPlugin } from './plugin.js';
 import type { Profile } from './profile.js';
 import type { ThemeManifest } from './theme.js';
 
-export type PackSource = 'core' | 'official' | 'installed' | 'custom';
+export type PackSource = 'core' | 'official' | 'installed' | 'custom' | 'plugin';
 export type ThemeSource = 'official' | 'installed';
 
 export interface ResolvedCard<M extends MoldId = MoldId> {
@@ -24,6 +25,7 @@ export interface ResolvedCard<M extends MoldId = MoldId> {
 export interface ResolvedPack {
   manifest: PackManifest;
   source: PackSource;
+  pluginId?: string;
   customTitle?: string;
   accentOverride?: AccentToken;
   cards: ResolvedCard[];
@@ -51,6 +53,7 @@ export interface WorkbenchSnapshot {
   activeTheme: ResolvedTheme | null;
   themes: ResolvedTheme[];
   packs: ResolvedPack[];
+  plugins?: ResolvedPlugin[];
   crossPackSynergyHints: CrossPackSynergyHint[];
   warnings: string[];
   timestamp: string;

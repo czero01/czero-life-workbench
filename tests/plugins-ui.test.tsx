@@ -1,0 +1,353 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Layout } from '../core/schema/layout.js';
+import type { ResolvedPlugin } from '../core/schema/plugin.js';
+import type { Profile } from '../core/schema/profile.js';
+import type { ResolvedPack } from '../core/schema/workbench.js';
+import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.js';
+import { PluginWorkspaceHost } from '../core/web/src/components/PluginWorkspaceHost.js';
+import { TopBar } from '../core/web/src/components/TopBar.js';
+
+function makeRemotePlugin(overrides?: Partial<ResolvedPlugin>): ResolvedPlugin {
+  return {
+    id: 'creator-studio',
+    source: 'registered',
+    enabled: true,
+    manifest: {
+      schemaVersion: '1.0.0',
+      id: 'creator-studio',
+      name: '自媒体运营台',
+      version: '1.0.0',
+      icon: 'cinema',
+      accentToken: 'coral',
+      description: '外部自媒体运营系统',
+      crossPackLinks: [],
+      slots: {
+        nav: 'primary',
+        navLabel: '自媒体运营',
+        navOrder: 10,
+        workspace: {
+          kind: 'remote-url',
+          url: 'http://127.0.0.1:5200',
+          healthUrl: '/health',
+          useProxy: false,
+          offlineHint: '请先启动本地 5200 端口服务',
+          allowPopups: true,
+          allowForms: true,
+          allowDownloads: true
+        },
+        bentoCards: [
+          {
+            id: 'publish-queue',
+            title: '本周发布排期',
+            mold: 'checklist-card',
+            dataFile: 'publish-queue.json',
+            defaultSize: '2x1',
+            homeFeatured: true
+          }
+        ]
+      },
+      permissions: ['cards:write:self', 'kb:write:self']
+    },
+    effectiveNav: 'primary',
+    effectiveNavLabel: '自媒体运营',
+    effectiveWorkspace: {
+      kind: 'remote-url',
+      url: 'http://127.0.0.1:5200',
+      healthUrl: '/health',
+      useProxy: false,
+      offlineHint: '请先启动本地 5200 端口服务',
+      allowPopups: true,
+      allowForms: true,
+      allowDownloads: true
+    },
+    workspaceSrc: 'http://127.0.0.1:5200',
+    externalUrl: 'http://127.0.0.1:5200',
+    ingestEndpoint: '/api/plugins/creator-studio/ingest',
+    healthEndpoint: '/api/plugins/creator-studio/health',
+    hasIngestToken: true,
+    ingestTokenPreview: 'czp_1234••••abcd',
+    cardCount: 1,
+    editable: true,
+    ...overrides
+  };
+}
+
+function makeLocalBundlePlugin(): ResolvedPlugin {
+  return {
+    id: 'local-clipper',
+    source: 'installed',
+    enabled: true,
+    manifest: {
+      schemaVersion: '1.0.0',
+      id: 'local-clipper',
+      name: '本地剪藏',
+      version: '1.0.0',
+      icon: 'craft',
+      accentToken: 'teal',
+      description: '本地静态扩展包',
+      crossPackLinks: [],
+      slots: {
+        nav: 'pack',
+        navOrder: 50,
+        workspace: {
+          kind: 'local-bundle',
+          bundleEntry: 'web/index.html',
+          useProxy: false,
+          allowPopups: true,
+          allowForms: true,
+          allowDownloads: true
+        },
+        bentoCards: []
+      },
+      permissions: ['cards:write:self', 'kb:write:self']
+    },
+    effectiveNav: 'pack',
+    effectiveNavLabel: '本地剪藏',
+    effectiveWorkspace: {
+      kind: 'local-bundle',
+      bundleEntry: 'web/index.html',
+      useProxy: false,
+      allowPopups: true,
+      allowForms: true,
+      allowDownloads: true
+    },
+    workspaceSrc: '/api/plugins/local-clipper/assets/web/index.html',
+    externalUrl: null,
+    ingestEndpoint: '/api/plugins/local-clipper/ingest',
+    healthEndpoint: '/api/plugins/local-clipper/health',
+    hasIngestToken: false,
+    cardCount: 0,
+    editable: false
+  };
+}
+
+const SAMPLE_PROFILE: Profile = {
+  schemaVersion: '2.0.0',
+  nickname: '测试用户',
+  greeting: '你好，测试用户',
+  bio: '',
+  lifeTags: [],
+  preferences: {
+    locale: 'zh-CN',
+    timezone: 'Asia/Shanghai',
+    currencySymbol: '¥',
+    weekStartsOn: 'monday'
+  },
+  crossPackConstraints: {
+    dietaryRestrictions: [],
+    hasPets: false,
+    petNames: []
+  }
+};
+
+const SAMPLE_LAYOUT: Layout = {
+  schemaVersion: '2.0.0',
+  activeTheme: 'czero-editorial',
+  colorMode: 'light',
+  enabledPacks: ['core-focus'],
+  bentoCards: [],
+  packOverrides: {}
+};
+
+const SAMPLE_PACK: ResolvedPack = {
+  manifest: {
+    schemaVersion: '1.0.0',
+    id: 'core-focus',
+    name: '今日主焦',
+    category: 'core',
+    icon: 'calendar',
+    accentToken: 'coral',
+    description: '专注今天的三件要事',
+    crossPackLinks: [],
+    cards: [
+      {
+        id: 'today-top3',
+        title: '今日三件要事',
+        mold: 'checklist-card',
+        dataFile: 'today-top3.json',
+        defaultSize: '2x1',
+        homeFeatured: true
+      }
+    ]
+  },
+  source: 'core',
+  cards: [
+    {
+      id: 'today-top3',
+      title: '今日三件要事',
+      mold: 'checklist-card',
+      dataFile: 'today-top3.json',
+      defaultSize: '2x1',
+      homeFeatured: true,
+      data: {
+        title: '今日三件要事',
+        showProgress: true,
+        groups: [{ id: 'g1', label: '今日', items: [] }]
+      }
+    }
+  ]
+};
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', () => {
+  it('mounts primary-nav plugins into TopBar navigation tabs and 0-card pack plugins into sidebar packs', () => {
+    const onChangeCabin = vi.fn();
+    const onSelectPlugin = vi.fn();
+    const primaryPlugin = makeRemotePlugin();
+    const packPlugin = makeLocalBundlePlugin();
+
+    render(
+      <TopBar
+        profile={SAMPLE_PROFILE}
+        isDemoFallback={false}
+        liveConnected={true}
+        packs={[SAMPLE_PACK]}
+        plugins={[primaryPlugin, packPlugin]}
+        enabledPackIds={['core-focus']}
+        activeCabin="desk"
+        onChangeCabin={onChangeCabin}
+        onSelectPlugin={onSelectPlugin}
+        onOpenLanQr={() => undefined}
+        onOpenPackManager={() => undefined}
+      />
+    );
+
+    const primaryTab = screen.getByRole('tab', { name: '自媒体运营' });
+    expect(primaryTab).toBeInTheDocument();
+    fireEvent.click(primaryTab);
+    expect(onChangeCabin).toHaveBeenCalledWith('plugin:creator-studio', expect.anything());
+
+    const sidebarPackPluginBtn = screen.getByRole('button', { name: /本地剪藏，外部插件/ });
+    expect(sidebarPackPluginBtn).toBeInTheDocument();
+    fireEvent.click(sidebarPackPluginBtn);
+    expect(onSelectPlugin).toHaveBeenCalledWith('local-clipper', expect.anything());
+  });
+
+  it('renders cross-origin remote-url iframe when online, isolates local-bundle without allow-same-origin, and shows offline fallback when down', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          pluginId: 'creator-studio',
+          online: true,
+          kind: 'remote-url',
+          statusCode: 200,
+          latencyMs: 12,
+          checkedAt: new Date().toISOString(),
+          message: '外部服务在线（HTTP 200，12ms）'
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const plugin = makeRemotePlugin();
+    const { rerender } = render(<PluginWorkspaceHost plugin={plugin} variant="cabin" />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/在线 · 12ms/)).toBeInTheDocument();
+    });
+
+    const iframe = screen.getByTitle('自媒体运营台 外部工作区') as HTMLIFrameElement;
+    expect(iframe.getAttribute('src')).toBe('http://127.0.0.1:5200');
+    expect(iframe.getAttribute('sandbox')).toContain('allow-scripts');
+    expect(iframe.getAttribute('sandbox')).toContain('allow-same-origin');
+
+    // Local bundle MUST omit allow-same-origin so same-origin bundle scripts remain strictly isolated from parent Vault
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          pluginId: 'local-clipper',
+          online: true,
+          kind: 'local-bundle',
+          latencyMs: 2,
+          checkedAt: new Date().toISOString(),
+          message: '本地静态包入口 web/index.html 就绪'
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    rerender(<PluginWorkspaceHost plugin={makeLocalBundlePlugin()} variant="cabin" />);
+    await waitFor(() => {
+      const localFrame = screen.getByTitle('本地剪藏 外部工作区') as HTMLIFrameElement;
+      expect(localFrame.getAttribute('sandbox')).toContain('allow-scripts');
+      expect(localFrame.getAttribute('sandbox')).not.toContain('allow-same-origin');
+    });
+
+    // Offline state shows helpful offlineHint & force-load override
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          pluginId: 'creator-studio',
+          online: false,
+          kind: 'remote-url',
+          latencyMs: 5,
+          checkedAt: new Date().toISOString(),
+          message: '外部服务离线或不可达：ECONNREFUSED'
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    rerender(<PluginWorkspaceHost plugin={plugin} variant="cabin" />);
+    await waitFor(() => {
+      expect(screen.getByText('外部插件服务当前未启动或不可达')).toBeInTheDocument();
+      expect(screen.getByText(/请先启动本地 5200 端口服务/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '仍然尝试加载页面' }));
+    expect(screen.getByTitle('自媒体运营台 外部工作区')).toBeInTheDocument();
+  });
+
+  it('registers an external plugin via PackManagerDrawer with creator preset and displays one-time ingest token', async () => {
+    const registeredPlugin = makeRemotePlugin();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          plugin: registeredPlugin,
+          ingestToken: 'czp_test_secret_token_999988887777',
+          layoutSynced: true
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const onRefreshWorkbench = vi.fn();
+
+    render(
+      <PackManagerDrawer
+        open={true}
+        initialTab="plugins"
+        layout={SAMPLE_LAYOUT}
+        packs={[SAMPLE_PACK]}
+        plugins={[]}
+        onClose={() => undefined}
+        onUpdateLayout={async () => undefined}
+        onRefreshWorkbench={onRefreshWorkbench}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /接入外部系统/ }));
+    fireEvent.click(screen.getByRole('button', { name: /一键预填：自媒体运营/ }));
+    fireEvent.click(screen.getByRole('button', { name: /保存并启用插件/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText('czp_test_secret_token_999988887777')).toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/plugins',
+      expect.objectContaining({ method: 'POST' })
+    );
+    expect(onRefreshWorkbench).toHaveBeenCalledTimes(1);
+  });
+});

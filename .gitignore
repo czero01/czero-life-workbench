@@ -10,6 +10,9 @@ themes/installed/*
 connectors/installed/*
 !connectors/installed/.gitkeep
 !connectors/installed/README.md
+plugins/installed/*
+!plugins/installed/.gitkeep
+!plugins/installed/README.md
 .DS_Store
 *.log
 .env

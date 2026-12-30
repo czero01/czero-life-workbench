@@ -41,6 +41,11 @@ import {
   safePackIconAssetSchema,
   validatePackIconAssetBytes
 } from './pack-icons.js';
+import { pluginToPackManifest } from './plugin.js';
+import {
+  listAvailablePluginsWithWarnings,
+  resolvePluginLookup
+} from './plugin-ops.js';
 import {
   SecurityError,
   atomicWriteFile,
@@ -223,6 +228,26 @@ export async function listAvailablePacksWithWarnings(
     }
   }
 
+  const pluginScan = await listAvailablePluginsWithWarnings(repoRoot, spaceDir);
+  warnings.push(...pluginScan.warnings);
+  for (const pluginLookup of pluginScan.plugins) {
+    if (!pluginLookup.enabled) continue;
+    const projected = pluginToPackManifest(pluginLookup.manifest, pluginLookup.source);
+    if (!projected) continue;
+    if (packsById.has(projected.id)) {
+      warnings.push(
+        `Plugin "${projected.id}" collides with an existing pack ID and its Bento cards were skipped.`
+      );
+      continue;
+    }
+    packsById.set(projected.id, {
+      manifest: projected,
+      source: 'plugin',
+      packDir: pluginLookup.pluginDir,
+      manifestPath: pluginLookup.manifestPath
+    });
+  }
+
   return {
     packs: Array.from(packsById.values()),
     warnings
@@ -294,6 +319,19 @@ export async function resolvePackManifest(
       };
     } catch {
       continue;
+    }
+  }
+
+  const pluginLookup = await resolvePluginLookup(repoRoot, spaceDir, packId);
+  if (pluginLookup) {
+    const projected = pluginToPackManifest(pluginLookup.manifest, pluginLookup.source);
+    if (projected) {
+      return {
+        manifest: projected,
+        source: 'plugin',
+        packDir: pluginLookup.pluginDir,
+        manifestPath: pluginLookup.manifestPath
+      };
     }
   }
 

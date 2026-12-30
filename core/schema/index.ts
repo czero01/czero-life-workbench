@@ -7,6 +7,8 @@ export * from './layout.js';
 export * from './molds.js';
 export * from './pack-icons.js';
 export * from './pack.js';
+export * from './plugin.js';
+export * from './plugin-ops.js';
 export * from './theme.js';
 export * from './workbench.js';
 export * from './space-ops.js';

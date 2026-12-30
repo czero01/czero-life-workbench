@@ -24,6 +24,10 @@ import {
 } from '../kb/index.js';
 import { createCustomPack, upsertCardData } from '../mcp-server/store.js';
 import {
+  type PluginManager,
+  createPluginManager
+} from '../plugins/index.js';
+import {
   type TieredScheduler,
   type TieredSchedulerOptions,
   createTieredScheduler
@@ -68,6 +72,7 @@ import {
 } from './http-utils.js';
 import { detectLanInfo } from './lan.js';
 import { handlePackIconRequest } from './pack-icon-routes.js';
+import { handlePluginApiRequest } from './plugin-routes.js';
 import { resetWorkbenchSpace } from './space-reset.js';
 import { handleVaultApiRequest } from './vault-routes.js';
 import { handleVoice } from './voice.js';
@@ -94,6 +99,7 @@ export interface CreateWorkbenchServerOptions {
   schedulerTickIntervalMs?: number;
   runBriefing?: TieredSchedulerOptions['runBriefing'];
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
+  pluginFetch?: typeof fetch;
 }
 
 export interface WorkbenchServerHandle {
@@ -106,6 +112,7 @@ export interface WorkbenchServerHandle {
   broadcastEvent: (eventName: string, data: unknown) => void;
   kb: KnowledgeBase;
   connectorManager: ConnectorManager;
+  pluginManager: PluginManager;
   scheduler: TieredScheduler;
   vaultManager: VaultSessionManager;
 }
@@ -174,6 +181,13 @@ export function createWorkbenchServer(
       skipped: res.skipped
     };
   };
+
+  const pluginManager = createPluginManager({
+    repoRoot,
+    spaceDir,
+    ingestDocuments,
+    fetchFn: options.pluginFetch
+  });
 
   const broadcastEvent = (eventName: string, data: unknown): void => {
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -900,6 +914,28 @@ export function createWorkbenchServer(
       if (handledPackIcon) {
         return;
       }
+      const handledPlugin = await handlePluginApiRequest({
+        req,
+        res,
+        method,
+        pathname,
+        searchParams,
+        pluginManager,
+        ensureInitializedSpace: async () => {
+          if (!hasInitializedSpace(spaceDir)) {
+            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+          }
+        },
+        broadcastWorkbenchUpdate: (reason, relPath) => {
+          watcher?.scheduleBroadcast(reason, relPath ?? null);
+        },
+        broadcastEvent,
+        resolveRemoteAddress: options.resolveRemoteAddress,
+        proxyFetch: options.pluginFetch
+      });
+      if (handledPlugin) {
+        return;
+      }
       const handledV2 = await handleV2ApiRequest(
         v2RouteContext,
         req,
@@ -1027,6 +1063,12 @@ export function createWorkbenchServer(
             relPath: normalizedRel,
             timestamp: evt.timestamp
           });
+        } else if (normalizedRel.startsWith('plugins/')) {
+          broadcastEvent('plugin-updated', {
+            reason: evt.reason,
+            relPath: normalizedRel,
+            timestamp: evt.timestamp
+          });
         }
       }
     });
@@ -1135,6 +1177,7 @@ export function createWorkbenchServer(
     broadcastEvent,
     kb,
     connectorManager,
+    pluginManager,
     scheduler,
     vaultManager
   };

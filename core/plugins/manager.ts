@@ -1,0 +1,1077 @@
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import type { IngestDocumentsFn, IngestedDocument } from '../connectors/types.js';
+import { upsertCardData } from '../mcp-server/store.js';
+import {
+  AccentTokenSchema,
+  CardSizeSchema,
+  CardToneSchema,
+  CrossPackLinkSchema,
+  MoldIdSchema,
+  PackAestheticSchema,
+  type PackCardDef,
+  PackCardDefSchema,
+  PLUGIN_SCHEMA_VERSION,
+  type PluginHealthResult,
+  type PluginIngestStats,
+  PluginKbSlotConfigSchema,
+  type PluginLookupResult,
+  type PluginManifest,
+  PluginManifestSchema,
+  PluginNavSlotSchema,
+  PluginPermissionSchema,
+  type PluginRegistryFile,
+  PluginRegistryFileSchema,
+  type PluginStateOverride,
+  PluginWorkspaceConfigSchema,
+  RESERVED_PLUGIN_IDS,
+  type ResolvedPlugin,
+  SecurityError,
+  SpaceOperationError,
+  applyLayoutUpdate,
+  atomicWriteJson,
+  buildEmptyMoldPayload,
+  buildResolvedPlugin,
+  isCleanStartSpace,
+  isHttpOrHttpsUrl,
+  isSafeHealthUrl,
+  listAvailablePacks,
+  listAvailablePluginsWithWarnings,
+  planCustomPackBentoPlacements,
+  pluginToPackManifest,
+  readPluginRegistryFile,
+  resolvePluginHealthTargetUrl,
+  resolvePluginLookup,
+  resolveSafeChild,
+  safeFileNameSchema,
+  safeIdSchema,
+  safePackIconAssetSchema,
+  withSpaceLock,
+  writeCardDataFile
+} from '../schema/index.js';
+import {
+  deletePluginTokenRecord,
+  generatePluginIngestToken,
+  getPluginTokenMeta,
+  verifyPluginIngestToken,
+  writePluginTokenRecord
+} from './tokens.js';
+
+export const PluginCardInputSchema = z.object({
+  id: safeIdSchema,
+  title: z.string().trim().min(1).max(60),
+  subtitle: z.string().trim().max(120).optional(),
+  eyebrow: z.string().trim().max(32).optional(),
+  tone: CardToneSchema.optional(),
+  mold: MoldIdSchema,
+  dataFile: safeFileNameSchema.optional(),
+  defaultSize: CardSizeSchema.default('1x1'),
+  homeFeatured: z.boolean().default(true),
+  description: z.string().trim().max(200).optional()
+});
+
+export const RegisterPluginInputSchema = z.object({
+  id: safeIdSchema,
+  name: z.string().trim().min(1).max(50),
+  version: z.string().trim().min(1).max(32).default('1.0.0'),
+  icon: z.string().trim().min(1).max(32).default('module'),
+  iconAsset: safePackIconAssetSchema.optional(),
+  accentToken: AccentTokenSchema.default('indigo'),
+  description: z.string().trim().min(1).max(240),
+  author: z.string().trim().max(80).optional(),
+  homepage: z
+    .string()
+    .trim()
+    .refine((v) => isHttpOrHttpsUrl(v), 'homepage must be http:// or https://')
+    .optional(),
+  aesthetic: PackAestheticSchema.optional(),
+  crossPackLinks: z.array(CrossPackLinkSchema).default([]),
+  slots: z.object({
+    nav: PluginNavSlotSchema.default('primary'),
+    navLabel: z.string().trim().min(1).max(24).optional(),
+    navOrder: z.number().int().min(0).max(999).default(100),
+    workspace: PluginWorkspaceConfigSchema.optional(),
+    bentoCards: z.array(PluginCardInputSchema).max(12).default([]),
+    kb: PluginKbSlotConfigSchema.optional()
+  }),
+  permissions: z
+    .array(PluginPermissionSchema)
+    .default(['cards:write:self', 'kb:write:self']),
+  enabled: z.boolean().default(true),
+  autoPlaceOnBento: z.boolean().default(true)
+});
+
+export type RegisterPluginInput = z.infer<typeof RegisterPluginInputSchema>;
+
+export const UpdatePluginInputSchema = z.object({
+  enabled: z.boolean().optional(),
+  name: z.string().trim().min(1).max(50).optional(),
+  description: z.string().trim().min(1).max(240).optional(),
+  icon: z.string().trim().min(1).max(32).optional(),
+  accentToken: AccentTokenSchema.optional(),
+  nav: PluginNavSlotSchema.optional(),
+  navLabel: z.string().trim().max(24).nullable().optional(),
+  url: z
+    .string()
+    .trim()
+    .refine((v) => isHttpOrHttpsUrl(v), 'url must be http:// or https://')
+    .optional(),
+  healthUrl: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || isSafeHealthUrl(v), 'healthUrl must be http(s) URL or /path')
+    .nullable()
+    .optional(),
+  useProxy: z.boolean().optional(),
+  offlineHint: z.string().trim().max(300).nullable().optional(),
+  bentoCards: z.array(PluginCardInputSchema).max(12).optional(),
+  kb: PluginKbSlotConfigSchema.optional()
+});
+
+export type UpdatePluginInput = z.infer<typeof UpdatePluginInputSchema>;
+
+export const PluginIngestCardItemSchema = z.object({
+  cardId: safeIdSchema,
+  operation: z.enum(['replace', 'merge', 'append', 'toggle']).default('replace'),
+  payload: z.unknown()
+});
+
+export const PluginIngestDocItemSchema = z.object({
+  externalId: z.string().trim().min(1).max(512),
+  title: z.string().trim().min(1).max(300),
+  content: z.string().min(1).max(200_000),
+  sourceType: z.string().trim().min(1).max(64).optional(),
+  author: z.string().trim().max(160).optional(),
+  participants: z.array(z.string().trim().min(1).max(160)).max(200).optional(),
+  occurredAt: z.string().trim().min(4).max(64).optional(),
+  tags: z.array(z.string().trim().min(1).max(80)).max(64).optional(),
+  sourceUrl: z.string().trim().max(1024).optional(),
+  meta: z.record(z.unknown()).optional()
+});
+
+export const PluginIngestBodySchema = z
+  .object({
+    cards: z.array(PluginIngestCardItemSchema).max(24).default([]),
+    documents: z.array(PluginIngestDocItemSchema).max(100).default([])
+  })
+  .refine(
+    (b) => b.cards.length > 0 || b.documents.length > 0,
+    'Ingest payload must contain at least one entry in "cards" or "documents".'
+  );
+
+export type PluginIngestBody = z.infer<typeof PluginIngestBodySchema>;
+
+export interface PluginIngestResult {
+  ok: true;
+  pluginId: string;
+  ingestedAt: string;
+  stats: PluginIngestStats;
+  updatedCardIds: string[];
+}
+
+export interface PluginManagerOptions {
+  repoRoot: string;
+  spaceDir: string;
+  ingestDocuments: IngestDocumentsFn;
+  fetchFn?: typeof fetch;
+}
+
+const ASSET_MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.map': 'application/json; charset=utf-8'
+};
+
+function normalizeBentoCardsInput(
+  cards: ReadonlyArray<z.infer<typeof PluginCardInputSchema>>
+): PackCardDef[] {
+  return cards.map((card) => {
+    const dataFile =
+      card.dataFile ??
+      (card.mold === 'markdown-note' ? `${card.id}.md` : `${card.id}.json`);
+    return PackCardDefSchema.parse({
+      id: card.id,
+      title: card.title,
+      ...(card.subtitle ? { subtitle: card.subtitle } : {}),
+      ...(card.eyebrow ? { eyebrow: card.eyebrow } : {}),
+      ...(card.tone ? { tone: card.tone } : {}),
+      mold: card.mold,
+      dataFile,
+      defaultSize: card.defaultSize ?? '1x1',
+      homeFeatured: card.homeFeatured ?? true,
+      ...(card.description ? { description: card.description } : {})
+    });
+  });
+}
+
+function hasSpaceLayout(spaceDir: string): boolean {
+  return (
+    fsSync.existsSync(path.join(spaceDir, 'profile.json')) &&
+    fsSync.existsSync(path.join(spaceDir, 'layout.json'))
+  );
+}
+
+export class PluginManager {
+  private readonly repoRoot: string;
+  private readonly spaceDir: string;
+  private readonly ingestDocuments: IngestDocumentsFn;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(options: PluginManagerOptions) {
+    this.repoRoot = path.resolve(options.repoRoot);
+    this.spaceDir = path.resolve(options.spaceDir);
+    this.ingestDocuments = options.ingestDocuments;
+    this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+  }
+
+  private resolveRegistryPath(): string {
+    return resolveSafeChild(this.spaceDir, 'plugins', 'registry.json');
+  }
+
+  private async readRegistry(): Promise<PluginRegistryFile> {
+    const { registry } = await readPluginRegistryFile(this.spaceDir);
+    return registry;
+  }
+
+  private async writeRegistry(registry: PluginRegistryFile): Promise<void> {
+    const validated = PluginRegistryFileSchema.parse({
+      ...registry,
+      schemaVersion: PLUGIN_SCHEMA_VERSION,
+      updatedAt: new Date().toISOString()
+    });
+    await atomicWriteJson(this.resolveRegistryPath(), validated);
+  }
+
+  async listPlugins(): Promise<{ plugins: ResolvedPlugin[]; warnings: string[] }> {
+    const { plugins: lookups, warnings } = await listAvailablePluginsWithWarnings(
+      this.repoRoot,
+      this.spaceDir
+    );
+    const resolved: ResolvedPlugin[] = [];
+    for (const lookup of lookups) {
+      const tokenMeta = await getPluginTokenMeta(this.spaceDir, lookup.manifest.id);
+      resolved.push(buildResolvedPlugin(lookup, tokenMeta));
+    }
+    return { plugins: resolved, warnings };
+  }
+
+  async getPluginLookup(pluginId: string): Promise<PluginLookupResult | null> {
+    return resolvePluginLookup(this.repoRoot, this.spaceDir, pluginId);
+  }
+
+  async getPlugin(pluginId: string): Promise<ResolvedPlugin | null> {
+    const lookup = await this.getPluginLookup(pluginId);
+    if (!lookup) return null;
+    const tokenMeta = await getPluginTokenMeta(this.spaceDir, lookup.manifest.id);
+    return buildResolvedPlugin(lookup, tokenMeta);
+  }
+
+  private async seedMissingPluginCardData(manifest: PluginManifest): Promise<void> {
+    if (manifest.slots.bentoCards.length === 0) return;
+    for (const card of manifest.slots.bentoCards) {
+      const targetPath = resolveSafeChild(
+        this.spaceDir,
+        'data',
+        manifest.id,
+        card.dataFile
+      );
+      if (fsSync.existsSync(targetPath)) continue;
+      const initialPayload = buildEmptyMoldPayload(card, manifest.id);
+      await writeCardDataFile(targetPath, card, initialPayload);
+    }
+  }
+
+  private async syncPluginLayoutMembership(
+    manifest: PluginManifest,
+    source: PluginLookupResult['source'],
+    enabled: boolean,
+    autoPlaceOnBento = true
+  ): Promise<boolean> {
+    if (!hasSpaceLayout(this.spaceDir)) {
+      return false;
+    }
+
+    const layoutPath = resolveSafeChild(this.spaceDir, 'layout.json');
+    let currentLayoutRaw: {
+      enabledPacks?: string[];
+      bentoCards?: Array<{
+        packId: string;
+        cardId: string;
+        size: '1x1' | '2x1' | '2x2';
+        order: number;
+        hidden: boolean;
+      }>;
+    };
+    try {
+      currentLayoutRaw = JSON.parse(await fs.readFile(layoutPath, 'utf-8'));
+    } catch {
+      return false;
+    }
+
+    const enabledPacks = Array.isArray(currentLayoutRaw.enabledPacks)
+      ? currentLayoutRaw.enabledPacks
+      : [];
+    const bentoCards = Array.isArray(currentLayoutRaw.bentoCards)
+      ? currentLayoutRaw.bentoCards
+      : [];
+
+    const hasCards = manifest.slots.bentoCards.length > 0;
+
+    if (enabled && hasCards) {
+      await this.seedMissingPluginCardData(manifest);
+      const projected = pluginToPackManifest(manifest, source);
+      if (!projected) return false;
+
+      const patch: Parameters<typeof applyLayoutUpdate>[2] = {
+        enablePacks: [manifest.id],
+        seedMode: isCleanStartSpace(this.spaceDir) ? 'empty' : 'defaults'
+      };
+      if (autoPlaceOnBento) {
+        const planned = planCustomPackBentoPlacements(bentoCards, projected, {
+          fallbackFirstCard: false
+        });
+        patch.bentoCards = planned.nextBentoCards;
+      }
+      await applyLayoutUpdate(this.repoRoot, this.spaceDir, patch);
+      return true;
+    }
+
+    // Disabling or 0-card plugin: remove from enabledPacks & bentoCards cleanly if present
+    const isInEnabled = enabledPacks.includes(manifest.id);
+    const hasBentoEntries = bentoCards.some((c) => c.packId === manifest.id);
+    if (!isInEnabled && !hasBentoEntries) {
+      return false;
+    }
+
+    const remainingEnabled = enabledPacks.filter((id) => id !== manifest.id);
+    if (remainingEnabled.length === 0) {
+      // Never leave enabledPacks empty; keep core-focus as safety fallback
+      remainingEnabled.push('core-focus');
+    }
+
+    await applyLayoutUpdate(this.repoRoot, this.spaceDir, {
+      enabledPacks: remainingEnabled,
+      bentoCards: bentoCards.filter((c) => c.packId !== manifest.id)
+    });
+    return true;
+  }
+
+  async registerPlugin(rawInput: unknown): Promise<{
+    plugin: ResolvedPlugin;
+    ingestToken: string;
+    layoutSynced: boolean;
+  }> {
+    const parsed = RegisterPluginInputSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+        {
+          statusCode: 400,
+          issues: parsed.error.issues,
+          correctionHint:
+            '检查插件 ID（小写字母/数字/短横线）、工作区地址（http/https）和卡片配置。'
+        }
+      );
+    }
+
+    const input = parsed.data;
+    if (RESERVED_PLUGIN_IDS.has(input.id)) {
+      throw new SpaceOperationError(
+        'PLUGIN_ID_CONFLICT',
+        `Plugin ID "${input.id}" is reserved by the workbench kernel.`,
+        { statusCode: 409 }
+      );
+    }
+
+    if (input.slots.workspace?.kind === 'local-bundle') {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        'Local static bundle plugins ("local-bundle") must be placed under plugins/installed/<id>/ with a plugin.json manifest.',
+        { statusCode: 400 }
+      );
+    }
+
+    return withSpaceLock(this.spaceDir, async () => {
+      const existingPacks = await listAvailablePacks(this.repoRoot, this.spaceDir);
+      if (existingPacks.some((p) => p.manifest.id === input.id && p.source !== 'plugin')) {
+        throw new SpaceOperationError(
+          'PLUGIN_ID_CONFLICT',
+          `Plugin ID "${input.id}" collides with an existing pack.`,
+          { statusCode: 409 }
+        );
+      }
+
+      const existingPlugin = await this.getPluginLookup(input.id);
+      if (existingPlugin) {
+        throw new SpaceOperationError(
+          'PLUGIN_ID_CONFLICT',
+          `Plugin "${input.id}" already exists (source: ${existingPlugin.source}).`,
+          { statusCode: 409 }
+        );
+      }
+
+      const normalizedCards = normalizeBentoCardsInput(input.slots.bentoCards);
+      const manifest = PluginManifestSchema.parse({
+        schemaVersion: PLUGIN_SCHEMA_VERSION,
+        id: input.id,
+        name: input.name,
+        version: input.version,
+        icon: input.icon,
+        ...(input.iconAsset ? { iconAsset: input.iconAsset } : {}),
+        accentToken: input.accentToken,
+        description: input.description,
+        ...(input.author ? { author: input.author } : {}),
+        ...(input.homepage ? { homepage: input.homepage } : {}),
+        ...(input.aesthetic ? { aesthetic: input.aesthetic } : {}),
+        crossPackLinks: input.crossPackLinks,
+        slots: {
+          nav: input.slots.nav,
+          ...(input.slots.navLabel ? { navLabel: input.slots.navLabel } : {}),
+          navOrder: input.slots.navOrder,
+          ...(input.slots.workspace ? { workspace: input.slots.workspace } : {}),
+          bentoCards: normalizedCards,
+          ...(input.slots.kb ? { kb: input.slots.kb } : {})
+        },
+        permissions: input.permissions
+      });
+
+      const registry = await this.readRegistry();
+      const now = new Date().toISOString();
+      const nextRegistry: PluginRegistryFile = {
+        ...registry,
+        registered: {
+          ...registry.registered,
+          [manifest.id]: manifest
+        },
+        states: {
+          ...registry.states,
+          [manifest.id]: {
+            enabled: input.enabled,
+            updatedAt: now
+          }
+        }
+      };
+
+      await this.writeRegistry(nextRegistry);
+
+      const ingestToken = generatePluginIngestToken();
+      await writePluginTokenRecord(this.spaceDir, manifest.id, ingestToken);
+
+      const layoutSynced = await this.syncPluginLayoutMembership(
+        manifest,
+        'registered',
+        input.enabled,
+        input.autoPlaceOnBento
+      );
+
+      const plugin = await this.getPlugin(manifest.id);
+      if (!plugin) {
+        throw new SpaceOperationError(
+          'INTERNAL_ERROR',
+          `Failed to load newly registered plugin "${manifest.id}".`,
+          { statusCode: 500 }
+        );
+      }
+
+      return { plugin, ingestToken, layoutSynced };
+    });
+  }
+
+  async updatePlugin(
+    pluginId: string,
+    rawPatch: unknown
+  ): Promise<{ plugin: ResolvedPlugin; layoutSynced: boolean }> {
+    const idCheck = safeIdSchema.safeParse(pluginId);
+    if (!idCheck.success) {
+      throw new SpaceOperationError('VALIDATION_ERROR', `Invalid plugin ID "${pluginId}".`, {
+        statusCode: 400
+      });
+    }
+
+    const parsed = UpdatePluginInputSchema.safeParse(rawPatch);
+    if (!parsed.success) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+        { statusCode: 400, issues: parsed.error.issues }
+      );
+    }
+    const patch = parsed.data;
+
+    return withSpaceLock(this.spaceDir, async () => {
+      const lookup = await this.getPluginLookup(pluginId);
+      if (!lookup) {
+        throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+          statusCode: 404
+        });
+      }
+
+      const registry = await this.readRegistry();
+      const now = new Date().toISOString();
+      const prevState: PluginStateOverride = registry.states[pluginId] ?? {
+        enabled: lookup.enabled
+      };
+      const nextEnabled = patch.enabled ?? prevState.enabled;
+
+      const nextState: PluginStateOverride = {
+        ...prevState,
+        enabled: nextEnabled,
+        updatedAt: now
+      };
+
+      let updatedManifest = lookup.manifest;
+
+      if (lookup.source === 'registered') {
+        const nextCards =
+          patch.bentoCards !== undefined
+            ? normalizeBentoCardsInput(patch.bentoCards)
+            : lookup.manifest.slots.bentoCards;
+
+        let nextWorkspace = lookup.manifest.slots.workspace
+          ? { ...lookup.manifest.slots.workspace }
+          : undefined;
+
+        if (nextWorkspace && nextWorkspace.kind === 'remote-url') {
+          if (patch.url !== undefined) nextWorkspace.url = patch.url;
+          if (patch.healthUrl === null || patch.healthUrl === '') {
+            delete nextWorkspace.healthUrl;
+          } else if (patch.healthUrl !== undefined) {
+            nextWorkspace.healthUrl = patch.healthUrl;
+          }
+          if (patch.useProxy !== undefined) nextWorkspace.useProxy = patch.useProxy;
+          if (patch.offlineHint === null || patch.offlineHint === '') {
+            delete nextWorkspace.offlineHint;
+          } else if (patch.offlineHint !== undefined) {
+            nextWorkspace.offlineHint = patch.offlineHint;
+          }
+        } else if (!nextWorkspace && patch.url) {
+          nextWorkspace = {
+            kind: 'remote-url',
+            url: patch.url,
+            ...(patch.healthUrl ? { healthUrl: patch.healthUrl } : {}),
+            useProxy: patch.useProxy ?? false,
+            ...(patch.offlineHint ? { offlineHint: patch.offlineHint } : {}),
+            allowPopups: true,
+            allowForms: true,
+            allowDownloads: true
+          };
+        }
+
+        const nextSlots = {
+          ...lookup.manifest.slots,
+          ...(patch.nav !== undefined ? { nav: patch.nav } : {}),
+          ...(patch.navLabel === null || patch.navLabel === ''
+            ? { navLabel: undefined }
+            : patch.navLabel !== undefined
+              ? { navLabel: patch.navLabel }
+              : {}),
+          ...(nextWorkspace ? { workspace: nextWorkspace } : {}),
+          bentoCards: nextCards,
+          ...(patch.kb !== undefined ? { kb: patch.kb } : {})
+        };
+
+        updatedManifest = PluginManifestSchema.parse({
+          ...lookup.manifest,
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.description !== undefined ? { description: patch.description } : {}),
+          ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
+          ...(patch.accentToken !== undefined ? { accentToken: patch.accentToken } : {}),
+          slots: nextSlots
+        });
+
+        // Clear redundant overrides on registered plugins since manifest holds canonical values
+        delete nextState.navOverride;
+        delete nextState.navLabelOverride;
+        delete nextState.urlOverride;
+        delete nextState.healthUrlOverride;
+        delete nextState.useProxyOverride;
+
+        registry.registered[pluginId] = updatedManifest;
+      } else {
+        // Installed / official plugins store user overrides in states
+        if (patch.nav !== undefined) nextState.navOverride = patch.nav;
+        if (patch.navLabel === null || patch.navLabel === '') {
+          delete nextState.navLabelOverride;
+        } else if (patch.navLabel !== undefined) {
+          nextState.navLabelOverride = patch.navLabel;
+        }
+        if (patch.url !== undefined) nextState.urlOverride = patch.url;
+        if (patch.healthUrl === null || patch.healthUrl === '') {
+          delete nextState.healthUrlOverride;
+        } else if (patch.healthUrl !== undefined) {
+          nextState.healthUrlOverride = patch.healthUrl;
+        }
+        if (patch.useProxy !== undefined) nextState.useProxyOverride = patch.useProxy;
+      }
+
+      registry.states[pluginId] = nextState;
+      await this.writeRegistry(registry);
+
+      const layoutSynced = await this.syncPluginLayoutMembership(
+        updatedManifest,
+        lookup.source,
+        nextEnabled,
+        true
+      );
+
+      const plugin = await this.getPlugin(pluginId);
+      if (!plugin) {
+        throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+          statusCode: 404
+        });
+      }
+      return { plugin, layoutSynced };
+    });
+  }
+
+  async unregisterPlugin(pluginId: string): Promise<{ ok: true; pluginId: string }> {
+    const idCheck = safeIdSchema.safeParse(pluginId);
+    if (!idCheck.success) {
+      throw new SpaceOperationError('VALIDATION_ERROR', `Invalid plugin ID "${pluginId}".`, {
+        statusCode: 400
+      });
+    }
+
+    return withSpaceLock(this.spaceDir, async () => {
+      const lookup = await this.getPluginLookup(pluginId);
+      if (!lookup) {
+        throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+          statusCode: 404
+        });
+      }
+      if (lookup.source !== 'registered') {
+        throw new SpaceOperationError(
+          'PLUGIN_NOT_REMOVABLE',
+          `Directory plugin "${pluginId}" (${lookup.source}) cannot be deleted via API; disable it or remove its folder in plugins/installed/${pluginId}.`,
+          { statusCode: 400 }
+        );
+      }
+
+      const registry = await this.readRegistry();
+      delete registry.registered[pluginId];
+      delete registry.states[pluginId];
+      await this.writeRegistry(registry);
+
+      await deletePluginTokenRecord(this.spaceDir, pluginId);
+      await this.syncPluginLayoutMembership(lookup.manifest, lookup.source, false, false);
+
+      return { ok: true, pluginId };
+    });
+  }
+
+  async rotateIngestToken(
+    pluginId: string
+  ): Promise<{ plugin: ResolvedPlugin; ingestToken: string }> {
+    const lookup = await this.getPluginLookup(pluginId);
+    if (!lookup) {
+      throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+        statusCode: 404
+      });
+    }
+    const ingestToken = generatePluginIngestToken();
+    await writePluginTokenRecord(this.spaceDir, pluginId, ingestToken);
+    const plugin = await this.getPlugin(pluginId);
+    if (!plugin) {
+      throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+        statusCode: 404
+      });
+    }
+    return { plugin, ingestToken };
+  }
+
+  async checkHealth(pluginId: string): Promise<PluginHealthResult> {
+    const startedAt = Date.now();
+    const checkedAt = new Date().toISOString();
+    const lookup = await this.getPluginLookup(pluginId);
+    if (!lookup) {
+      throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+        statusCode: 404
+      });
+    }
+
+    const tokenMeta = await getPluginTokenMeta(this.spaceDir, pluginId);
+    const resolved = buildResolvedPlugin(lookup, tokenMeta);
+    const ws = resolved.effectiveWorkspace;
+
+    if (!ws || ws.kind === 'molds') {
+      return {
+        ok: true,
+        pluginId,
+        online: true,
+        kind: 'molds',
+        latencyMs: Date.now() - startedAt,
+        checkedAt,
+        message: '内置模具视图就绪'
+      };
+    }
+
+    if (ws.kind === 'local-bundle') {
+      try {
+        const entry = ws.bundleEntry ?? 'web/index.html';
+        await this.resolveLocalBundleAsset(pluginId, entry);
+        return {
+          ok: true,
+          pluginId,
+          online: true,
+          kind: 'local-bundle',
+          targetUrl: resolved.workspaceSrc ?? undefined,
+          latencyMs: Date.now() - startedAt,
+          checkedAt,
+          message: `本地静态包入口 ${entry} 就绪`
+        };
+      } catch (err) {
+        return {
+          ok: true,
+          pluginId,
+          online: false,
+          kind: 'local-bundle',
+          latencyMs: Date.now() - startedAt,
+          checkedAt,
+          message: err instanceof Error ? err.message : '本地静态包入口文件缺失'
+        };
+      }
+    }
+
+    const targetUrl = resolvePluginHealthTargetUrl(ws);
+    if (!targetUrl) {
+      return {
+        ok: true,
+        pluginId,
+        online: false,
+        kind: 'remote-url',
+        latencyMs: Date.now() - startedAt,
+        checkedAt,
+        message: '未配置有效的外部服务 URL'
+      };
+    }
+
+    try {
+      const response = await this.fetchFn(targetUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: AbortSignal.timeout(4000)
+      });
+      const latencyMs = Date.now() - startedAt;
+      const status = response.status;
+      // Drain body quietly to avoid dangling sockets
+      await response.body?.cancel?.().catch(() => undefined);
+
+      if (status >= 200 && status < 400) {
+        return {
+          ok: true,
+          pluginId,
+          online: true,
+          kind: 'remote-url',
+          targetUrl,
+          statusCode: status,
+          latencyMs,
+          checkedAt,
+          message: `外部服务在线（HTTP ${status}，${latencyMs}ms）`
+        };
+      }
+
+      if (status === 401 || status === 403) {
+        return {
+          ok: true,
+          pluginId,
+          online: true,
+          kind: 'remote-url',
+          targetUrl,
+          statusCode: status,
+          latencyMs,
+          checkedAt,
+          message: `外部服务在线（需认证，HTTP ${status}）`
+        };
+      }
+
+      return {
+        ok: true,
+        pluginId,
+        online: false,
+        kind: 'remote-url',
+        targetUrl,
+        statusCode: status,
+        latencyMs,
+        checkedAt,
+        message: `外部服务返回异常状态（HTTP ${status}）`
+      };
+    } catch (err) {
+      const latencyMs = Date.now() - startedAt;
+      const reason =
+        err instanceof Error && err.name === 'TimeoutError'
+          ? '连接超时（4s）'
+          : err instanceof Error
+            ? err.message
+            : '无法连接到外部服务';
+      return {
+        ok: true,
+        pluginId,
+        online: false,
+        kind: 'remote-url',
+        targetUrl,
+        latencyMs,
+        checkedAt,
+        message: `外部服务离线或不可达：${reason}`
+      };
+    }
+  }
+
+  async resolveLocalBundleAsset(
+    pluginId: string,
+    relAssetPath: string
+  ): Promise<{ filePath: string; contentType: string }> {
+    const lookup = await this.getPluginLookup(pluginId);
+    if (!lookup) {
+      throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+        statusCode: 404
+      });
+    }
+    if (!lookup.pluginDir || lookup.manifest.slots.workspace?.kind !== 'local-bundle') {
+      throw new SpaceOperationError(
+        'NOT_LOCAL_BUNDLE',
+        `Plugin "${pluginId}" is not a local-bundle plugin.`,
+        { statusCode: 400 }
+      );
+    }
+
+    const cleaned = relAssetPath.replace(/^\/+/, '').trim();
+    if (!cleaned || cleaned.includes('\0') || cleaned.includes('\\')) {
+      throw new SecurityError(`Invalid plugin asset path "${relAssetPath}".`);
+    }
+
+    const segments = cleaned.split('/');
+    for (const seg of segments) {
+      if (!seg || seg === '.' || seg === '..' || seg.startsWith('.')) {
+        throw new SecurityError(`Unsafe plugin asset segment "${seg}".`);
+      }
+    }
+    if (segments.length === 1 && segments[0] === 'plugin.json') {
+      throw new SecurityError('Direct access to plugin.json via assets endpoint is forbidden.');
+    }
+
+    const candidate = resolveSafeChild(lookup.pluginDir, ...segments);
+    let realBase: string;
+    let realTarget: string;
+    try {
+      [realBase, realTarget] = await Promise.all([
+        fs.realpath(lookup.pluginDir),
+        fs.realpath(candidate)
+      ]);
+    } catch {
+      throw new SpaceOperationError(
+        'ASSET_NOT_FOUND',
+        `Asset "${cleaned}" not found for plugin "${pluginId}".`,
+        { statusCode: 404 }
+      );
+    }
+
+    const basePrefix = realBase.endsWith(path.sep) ? realBase : realBase + path.sep;
+    if (!realTarget.startsWith(basePrefix)) {
+      throw new SecurityError(`Plugin asset symlink escapes directory of "${pluginId}".`);
+    }
+
+    const stat = await fs.stat(realTarget);
+    if (!stat.isFile()) {
+      throw new SpaceOperationError(
+        'ASSET_NOT_FOUND',
+        `Asset "${cleaned}" is not a file.`,
+        { statusCode: 404 }
+      );
+    }
+
+    const ext = path.extname(realTarget).toLowerCase();
+    return {
+      filePath: realTarget,
+      contentType: ASSET_MIME_TYPES[ext] ?? 'application/octet-stream'
+    };
+  }
+
+  async ingest(
+    pluginId: string,
+    token: string | null | undefined,
+    rawBody: unknown
+  ): Promise<PluginIngestResult> {
+    const idCheck = safeIdSchema.safeParse(pluginId);
+    if (!idCheck.success) {
+      throw new SpaceOperationError('VALIDATION_ERROR', `Invalid plugin ID "${pluginId}".`, {
+        statusCode: 400
+      });
+    }
+
+    const lookup = await this.getPluginLookup(pluginId);
+    if (!lookup) {
+      throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+        statusCode: 404
+      });
+    }
+
+    const tokenOk = await verifyPluginIngestToken(this.spaceDir, pluginId, token);
+    if (!tokenOk) {
+      throw new SpaceOperationError(
+        'INVALID_PLUGIN_TOKEN',
+        `Invalid or missing ingest token for plugin "${pluginId}".`,
+        { statusCode: 401 }
+      );
+    }
+
+    if (!lookup.enabled) {
+      throw new SpaceOperationError(
+        'PLUGIN_DISABLED',
+        `Plugin "${pluginId}" is currently disabled.`,
+        { statusCode: 403 }
+      );
+    }
+
+    const parsedBody = PluginIngestBodySchema.safeParse(rawBody);
+    if (!parsedBody.success) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        parsedBody.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+        { statusCode: 400, issues: parsedBody.error.issues }
+      );
+    }
+
+    const body = parsedBody.data;
+    const perms = new Set(lookup.manifest.permissions);
+
+    if (body.cards.length > 0 && !perms.has('cards:write:self')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have "cards:write:self" permission.`,
+        { statusCode: 403 }
+      );
+    }
+    if (body.documents.length > 0) {
+      if (!perms.has('kb:write:self')) {
+        throw new SpaceOperationError(
+          'PERMISSION_DENIED',
+          `Plugin "${pluginId}" does not have "kb:write:self" permission.`,
+          { statusCode: 403 }
+        );
+      }
+      if (lookup.manifest.slots.kb && lookup.manifest.slots.kb.enabled === false) {
+        throw new SpaceOperationError(
+          'KB_INGEST_DISABLED',
+          `Knowledge base ingestion is disabled for plugin "${pluginId}".`,
+          { statusCode: 403 }
+        );
+      }
+    }
+
+    const allowedCardIds = new Set(lookup.manifest.slots.bentoCards.map((c) => c.id));
+    for (const cardUpdate of body.cards) {
+      if (!allowedCardIds.has(cardUpdate.cardId)) {
+        throw new SpaceOperationError(
+          'UNKNOWN_CARD',
+          `Card "${cardUpdate.cardId}" is not declared in plugin "${pluginId}" slots.bentoCards.`,
+          {
+            statusCode: 404,
+            correctionHint: `Declared cards: ${Array.from(allowedCardIds).join(', ') || '(none)'}`
+          }
+        );
+      }
+    }
+
+    const updatedCardIds: string[] = [];
+    for (const cardUpdate of body.cards) {
+      await upsertCardData(
+        { repoRoot: this.repoRoot, spaceDir: this.spaceDir },
+        {
+          packId: pluginId,
+          cardId: cardUpdate.cardId,
+          operation: cardUpdate.operation,
+          payload: cardUpdate.payload
+        }
+      );
+      updatedCardIds.push(cardUpdate.cardId);
+    }
+
+    let kbAdded = 0;
+    let kbUpdated = 0;
+    let kbSkipped = 0;
+    const nowIso = new Date().toISOString();
+
+    if (body.documents.length > 0) {
+      const kbCfg = lookup.manifest.slots.kb;
+      const defaultSourceType = kbCfg?.defaultSourceType ?? 'plugin-note';
+      const defaultTags = kbCfg?.defaultTags ?? [];
+
+      const docsToIngest: IngestedDocument[] = body.documents.map((doc) => {
+        const mergedTags = Array.from(
+          new Set([...defaultTags, ...(doc.tags ?? [])])
+        ).slice(0, 64);
+        return {
+          connectorId: pluginId,
+          sourceType: doc.sourceType ?? defaultSourceType,
+          externalId: doc.externalId,
+          title: doc.title,
+          content: doc.content,
+          ...(doc.author ? { author: doc.author } : {}),
+          ...(doc.participants ? { participants: doc.participants } : {}),
+          occurredAt: doc.occurredAt ?? nowIso,
+          ...(mergedTags.length > 0 ? { tags: mergedTags } : {}),
+          ...(doc.sourceUrl ? { sourceUrl: doc.sourceUrl } : {}),
+          meta: {
+            ...(doc.meta ?? {}),
+            pluginId,
+            pluginName: lookup.manifest.name
+          }
+        };
+      });
+
+      const res = await this.ingestDocuments(docsToIngest);
+      kbAdded = res.added;
+      kbUpdated = res.updated;
+      kbSkipped = res.skipped;
+    }
+
+    const stats: PluginIngestStats = {
+      cardsUpdated: updatedCardIds.length,
+      kbAdded,
+      kbUpdated,
+      kbSkipped
+    };
+
+    await withSpaceLock(this.spaceDir, async () => {
+      const registry = await this.readRegistry();
+      const prevState = registry.states[pluginId] ?? { enabled: lookup.enabled };
+      registry.states[pluginId] = {
+        ...prevState,
+        lastIngestAt: nowIso,
+        lastIngestStats: stats,
+        updatedAt: nowIso
+      };
+      await this.writeRegistry(registry);
+    });
+
+    return {
+      ok: true,
+      pluginId,
+      ingestedAt: nowIso,
+      stats,
+      updatedCardIds
+    };
+  }
+}
+
+export function createPluginManager(options: PluginManagerOptions): PluginManager {
+  return new PluginManager(options);
+}

@@ -17,6 +17,7 @@ import { KbDocReaderDrawer } from './components/KbDocReaderDrawer.js';
 import { KnowledgeExplorer } from './components/KnowledgeExplorer.js';
 import { LanQrModal } from './components/LanQrModal.js';
 import { PackManagerDrawer } from './components/PackManagerDrawer.js';
+import { PluginWorkspaceHost } from './components/PluginWorkspaceHost.js';
 import {
   CleanStartModal,
   ProfileAppearanceModal,
@@ -33,7 +34,12 @@ import {
   useWorkbench,
   type SpaceResetOptions
 } from './hooks/useWorkbench.js';
-import type { AttachedKbSnippet, CabinId, CliAdapterId } from './types/v2.js';
+import {
+  extractPluginIdFromCabin,
+  type AttachedKbSnippet,
+  type CabinId,
+  type CliAdapterId
+} from './types/v2.js';
 
 export const App: React.FC = () => {
   const {
@@ -51,10 +57,15 @@ export const App: React.FC = () => {
     fetchLanInfo
   } = useWorkbench();
 
-  // Cabin Navigation (including strictly local-only AI-isolated Vault cabin)
-  const [activeCabin, setActiveCabin] = useState<CabinId>(() =>
-    window.location.hash === '#vault' ? 'vault' : 'desk'
-  );
+  // Cabin Navigation (including strictly local-only AI-isolated Vault cabin & dynamic plugin cabins)
+  const [activeCabin, setActiveCabin] = useState<CabinId>(() => {
+    if (window.location.hash === '#vault') return 'vault';
+    if (window.location.hash.startsWith('#plugin/')) {
+      const pid = window.location.hash.slice('#plugin/'.length).trim();
+      if (pid) return `plugin:${pid}`;
+    }
+    return 'desk';
+  });
   // In-memory only vault session token (NEVER persisted to storage; vault secrets remain 100% AI-isolated)
   const [vaultSessionToken, setVaultSessionToken] = useState<string | null>(null);
   const [vaultInitialSection, setVaultInitialSection] = useState<VaultCabinSection | null>(null);
@@ -90,6 +101,21 @@ export const App: React.FC = () => {
   } | null>(null);
 
   function openCabin(packId: string, cardId?: string, source?: HTMLElement) {
+    // If clicking a primary-nav external plugin from Bento, jump straight to its full workspace cabin
+    const matchedPlugin = snapshot?.plugins?.find(
+      (p) => p.id === packId && p.enabled
+    );
+    if (
+      !selectedCabin &&
+      matchedPlugin &&
+      matchedPlugin.effectiveNav === 'primary' &&
+      matchedPlugin.workspaceSrc &&
+      matchedPlugin.effectiveWorkspace?.kind !== 'molds'
+    ) {
+      navigate(`plugin:${matchedPlugin.id}`, source);
+      return;
+    }
+
     if (selectedCabin?.packId === packId && selectedCabin.cardId === cardId) return;
     const rawOrigin = source && cabinOrigin(source);
     if (selectedCabin) {
@@ -104,6 +130,7 @@ export const App: React.FC = () => {
 
   const [lanModalOpen, setLanModalOpen] = useState(false);
   const [packManagerOpen, setPackManagerOpen] = useState(false);
+  const [packManagerInitialTab, setPackManagerInitialTab] = useState<'packs' | 'plugins'>('packs');
   const [hobbyModalOpen, setHobbyModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -247,6 +274,12 @@ export const App: React.FC = () => {
       if (window.location.hash === '#vault') {
         setSelectedCabin(null);
         setActiveCabin('vault');
+      } else if (window.location.hash.startsWith('#plugin/')) {
+        const pid = window.location.hash.slice('#plugin/'.length).trim();
+        if (pid) {
+          setSelectedCabin(null);
+          setActiveCabin(`plugin:${pid}`);
+        }
       }
       if (window.location.hash === '#onboarding') {
         setOnboardingStep(1);
@@ -661,6 +694,22 @@ export const App: React.FC = () => {
     );
   }, [snapshot, selectedCabin]);
 
+  const plugins = snapshot?.plugins ?? [];
+  const selectedPackPlugin = useMemo(() => {
+    if (!selectedPack) return null;
+    return plugins.find((p) => p.id === selectedPack.manifest.id) ?? null;
+  }, [plugins, selectedPack]);
+
+  const activePluginId = extractPluginIdFromCabin(activeCabin);
+  const activePlugin = useMemo(() => {
+    if (!activePluginId) return null;
+    return plugins.find((p) => p.id === activePluginId) ?? null;
+  }, [plugins, activePluginId]);
+  const activePluginPack = useMemo(() => {
+    if (!activePluginId || !snapshot) return null;
+    return snapshot.packs.find((p) => p.manifest.id === activePluginId) ?? null;
+  }, [snapshot, activePluginId]);
+
   if (loading && !snapshot) {
     return (
       <div className="cz-app-shell">
@@ -718,6 +767,7 @@ export const App: React.FC = () => {
           liveConnected={liveConnected}
           attachedCount={attachedSnippets.length}
           packs={snapshot.packs}
+          plugins={plugins}
           enabledPackIds={snapshot.layout.enabledPacks}
           activeCabin={activeCabin}
           kbDocCount={kbDocCount}
@@ -726,12 +776,16 @@ export const App: React.FC = () => {
           mobile={mobile}
           onChangeCabin={navigate}
           onSelectPack={openCabin}
+          onSelectPlugin={(pluginId, source) => navigate(`plugin:${pluginId}`, source)}
           onOpenHobbyStudio={() => setHobbyModalOpen(true)}
           onOpenZeroBarrierOnboarding={openZeroBarrierOnboarding}
           onOpenFirstRunTour={() => setTourOpen(true)}
           onOpenJarvisChat={() => setChatOpen(true)}
           onOpenLanQr={() => setLanModalOpen(true)}
-          onOpenPackManager={() => setPackManagerOpen(true)}
+          onOpenPackManager={() => {
+            setPackManagerInitialTab('packs');
+            setPackManagerOpen(true);
+          }}
           onOpenProfileAppearance={() => setProfileModalOpen(true)}
           onOpenCleanStart={() => setResetModalOpen(true)}
         />
@@ -856,6 +910,52 @@ export const App: React.FC = () => {
             />
           )}
 
+          {/* Dynamic Plugin Workspace Cabin */}
+          {activePluginId && (
+            activePlugin && activePlugin.enabled ? (
+              <PluginWorkspaceHost
+                plugin={activePlugin}
+                pack={activePluginPack}
+                variant="cabin"
+                onOpenPluginManager={() => {
+                  setPackManagerInitialTab('plugins');
+                  setPackManagerOpen(true);
+                }}
+                onToggleItem={(packId, cardId, itemId, nextChecked) =>
+                  toggleChecklistItem(packId, cardId, itemId, nextChecked)
+                }
+                onMutateCard={upsertCardData}
+                actionContext={moldActionContext}
+              />
+            ) : (
+              <div className="cz-plugin-offline-card" role="status">
+                <h3>插件「{activePluginId}」未启用或不存在</h3>
+                <p className="cz-plugin-offline-msg">
+                  可在「板块与插件管理 → 外部插件」中重新启用或注册该插件。
+                </p>
+                <div className="cz-plugin-offline-actions">
+                  <button
+                    type="button"
+                    className="cz-btn is-primary"
+                    onClick={() => navigate('desk')}
+                  >
+                    返回工作台
+                  </button>
+                  <button
+                    type="button"
+                    className="cz-btn"
+                    onClick={() => {
+                      setPackManagerInitialTab('plugins');
+                      setPackManagerOpen(true);
+                    }}
+                  >
+                    管理外部插件
+                  </button>
+                </div>
+              </div>
+            )
+          )}
+
           <footer className="studio-footer">
             <span>C-Zero LifeOS</span>
             <button type="button" onClick={() => openZeroBarrierOnboarding(1)}>AI 一键开箱</button>
@@ -941,11 +1041,18 @@ export const App: React.FC = () => {
 
         <DeepCabinDrawer
           pack={selectedPack}
+          plugin={selectedPackPlugin}
           allPacks={snapshot.packs}
           initialCardId={selectedCabin?.cardId}
           origin={selectedCabin?.origin}
           onClose={() => setSelectedCabin(null)}
           onSwitchPack={packId => setSelectedCabin({ packId, origin: selectedCabin?.origin })}
+          onOpenPluginCabin={(pluginId) => navigate(`plugin:${pluginId}`)}
+          onOpenPluginManager={() => {
+            setSelectedCabin(null);
+            setPackManagerInitialTab('plugins');
+            setPackManagerOpen(true);
+          }}
           onToggleItem={(packId, cardId, itemId, nextChecked) =>
             toggleChecklistItem(packId, cardId, itemId, nextChecked)
           }
@@ -964,12 +1071,16 @@ export const App: React.FC = () => {
 
         <PackManagerDrawer
           open={packManagerOpen}
+          initialTab={packManagerInitialTab}
           layout={snapshot.layout}
           packs={snapshot.packs}
+          plugins={plugins}
           isCleanStart={isCleanStart}
           profileConstraints={snapshot.profile.crossPackConstraints}
           onClose={() => setPackManagerOpen(false)}
           onUpdateLayout={updateLayout}
+          onRefreshWorkbench={refresh}
+          onOpenPluginWorkspace={(pluginId) => navigate(`plugin:${pluginId}`)}
         />
 
         <ProfileAppearanceModal

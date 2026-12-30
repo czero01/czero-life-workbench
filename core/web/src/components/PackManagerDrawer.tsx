@@ -1,21 +1,27 @@
-import { ImagePlus, Loader2 } from 'lucide-react';
+import { ImagePlus, Layers3, Loader2, Plug } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import type { BentoCardPlacement, CardSize, Layout } from '../../../schema/layout.js';
 import { PACK_ICON_MAX_BYTES } from '../../../schema/pack-icons.js';
+import type { ResolvedPlugin } from '../../../schema/plugin.js';
 import type { CrossPackConstraints } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import type { LayoutPatchPayload } from '../hooks/useWorkbench.js';
 import { PackMark } from './PackMark.js';
+import { PluginManagerPanel } from './PluginManagerPanel.js';
 import { SheetHandle } from './SheetHandle.js';
 
 export interface PackManagerDrawerProps {
   open: boolean;
+  initialTab?: 'packs' | 'plugins';
   layout: Layout;
   packs: ResolvedPack[];
+  plugins?: ResolvedPlugin[];
   isCleanStart?: boolean;
   profileConstraints?: Partial<CrossPackConstraints>;
   onClose: () => void;
   onUpdateLayout: (patch: LayoutPatchPayload) => Promise<void>;
+  onRefreshWorkbench?: () => Promise<void> | void;
+  onOpenPluginWorkspace?: (pluginId: string) => void;
   onPackIconUploaded?: () => Promise<void> | void;
 }
 
@@ -38,14 +44,19 @@ function readFileAsBase64(file: File): Promise<string> {
 
 export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   open,
+  initialTab = 'packs',
   layout,
   packs,
+  plugins = [],
   isCleanStart = false,
   profileConstraints,
   onClose,
   onUpdateLayout,
+  onRefreshWorkbench,
+  onOpenPluginWorkspace,
   onPackIconUploaded
 }) => {
+  const [activeTab, setActiveTab] = useState<'packs' | 'plugins'>(initialTab);
   const [uploadingPackId, setUploadingPackId] = useState<string | null>(null);
   const [uploadedAssets, setUploadedAssets] = useState<
     Record<string, { iconAsset: string; version: number }>
@@ -59,6 +70,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    setActiveTab(initialTab);
     setUploadNotice(null);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -67,10 +79,11 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  }, [open, initialTab, onClose]);
 
   if (!open) return null;
 
+  const nonPluginPacks = packs.filter((p) => p.source !== 'plugin');
   const enabledSet = new Set(layout.enabledPacks);
 
   const handleTogglePack = async (packId: string) => {
@@ -223,13 +236,45 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
             <div className="cz-section-mini-label">
               工作台编排 · 已开启 <span className="cz-mono-num">{layout.enabledPacks.length}</span> /{' '}
               <span className="cz-mono-num">{packs.length}</span> 个板块
+              {plugins.length > 0 && (
+                <>
+                  {' '}
+                  · 外部插件 <span className="cz-mono-num">{plugins.length}</span> 个
+                </>
+              )}
             </div>
-            <h2 className="cz-cabin-title">板块管理</h2>
+            <h2 className="cz-cabin-title">板块与插件管理</h2>
             <p className="bento-card-subtitle">
-              {isCleanStart
-                ? '选择要显示的板块和卡片，至少保留一个板块。新开启的板块默认空白起步，不会混入示例数据。'
-                : '选择要显示的板块和卡片，至少保留一个板块。'}
+              {activeTab === 'plugins'
+                ? '挂载独立外部系统或本地静态扩展包，按需分配到左侧工作舱与首页摘要卡。'
+                : isCleanStart
+                  ? '选择要显示的板块和卡片，至少保留一个板块。新开启的板块默认空白起步，不会混入示例数据。'
+                  : '选择要显示的板块和卡片，至少保留一个板块。'}
             </p>
+            <div className="cz-pm-tabs" role="tablist" aria-label="板块与插件管理切换">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'packs'}
+                className={`cz-pm-tab${activeTab === 'packs' ? ' is-active' : ''}`}
+                onClick={() => setActiveTab('packs')}
+              >
+                <Layers3 size={14} aria-hidden="true" />
+                <span>板块编排</span>
+                <small>{nonPluginPacks.length}</small>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'plugins'}
+                className={`cz-pm-tab${activeTab === 'plugins' ? ' is-active' : ''}`}
+                onClick={() => setActiveTab('plugins')}
+              >
+                <Plug size={14} aria-hidden="true" />
+                <span>外部插件</span>
+                <small>{plugins.length}</small>
+              </button>
+            </div>
           </div>
           <button
             type="button"
@@ -242,7 +287,21 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
         </div>
 
         <div className="cz-panel-body">
-          {packs.map((pack) => {
+          {activeTab === 'plugins' ? (
+            <PluginManagerPanel
+              plugins={plugins}
+              onRefreshWorkbench={() => onRefreshWorkbench?.()}
+              onOpenPluginWorkspace={
+                onOpenPluginWorkspace
+                  ? (pid) => {
+                      onClose();
+                      onOpenPluginWorkspace(pid);
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            nonPluginPacks.map((pack) => {
             const isEnabled = enabledSet.has(pack.manifest.id);
             const isLastEnabled = isEnabled && layout.enabledPacks.length <= 1;
             const accentToken = pack.accentOverride ?? pack.manifest.accentToken;
@@ -398,7 +457,8 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                 )}
               </section>
             );
-          })}
+          })
+          )}
         </div>
       </aside>
     </div>

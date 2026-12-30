@@ -1,0 +1,547 @@
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { resolveRepoRoot, type WorkbenchSnapshot } from '../core/schema/index.js';
+import {
+  createWorkbenchServer,
+  type WorkbenchServerHandle
+} from '../core/server/app.js';
+
+const REPO_ROOT = resolveRepoRoot(import.meta.url);
+
+const tempDirs: string[] = [];
+const activeServers: WorkbenchServerHandle[] = [];
+const externalServers: http.Server[] = [];
+
+async function makeTempDir(prefix = 'czero-plugin-test-'): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function startMockExternalService(): Promise<{
+  server: http.Server;
+  url: string;
+  receivedHeaders: Array<http.IncomingHttpHeaders>;
+  close: () => Promise<void>;
+}> {
+  const receivedHeaders: Array<http.IncomingHttpHeaders> = [];
+  const server = http.createServer((req, res) => {
+    receivedHeaders.push(req.headers);
+    if (req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, service: 'creator-ops' }));
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'"
+    });
+    res.end('<html><body><h1>Creator Studio Live</h1></body></html>');
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  externalServers.push(server);
+  const addr = server.address() as AddressInfo;
+  const close = () =>
+    new Promise<void>((resolve) => {
+      if (!server.listening) {
+        resolve();
+        return;
+      }
+      server.close(() => resolve());
+    });
+
+  return {
+    server,
+    url: `http://127.0.0.1:${addr.port}`,
+    receivedHeaders,
+    close
+  };
+}
+
+afterEach(async () => {
+  while (activeServers.length > 0) {
+    const srv = activeServers.pop()!;
+    await srv.close().catch(() => undefined);
+  }
+  while (externalServers.length > 0) {
+    const ext = externalServers.pop()!;
+    if (ext.listening) {
+      await new Promise<void>((resolve) => ext.close(() => resolve()));
+    }
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Proxy)', () => {
+  it('supports full lifecycle of a remote-url external plugin: register, health probe, scoped ingest (Bento cards + KB), proxy, toggle, rotate token, and unregister', async () => {
+    const spaceDir = await makeTempDir();
+    const ext = await startMockExternalService();
+    let simulatedRemoteIp: string | undefined = '127.0.0.1';
+
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: REPO_ROOT,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 25,
+      resolveRemoteAddress: (req) => simulatedRemoteIp ?? req.socket.remoteAddress
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. Reject reserved plugin ID
+    const reservedRes = await fetch(`${baseUrl}/api/plugins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'vault',
+        name: 'Bad Plugin',
+        description: 'Should be rejected',
+        slots: {
+          nav: 'primary',
+          workspace: { kind: 'remote-url', url: ext.url }
+        }
+      })
+    });
+    expect(reservedRes.status).toBe(409);
+
+    // 2. Reject non-loopback registration
+    simulatedRemoteIp = '192.168.1.50';
+    const lanRegisterRes = await fetch(`${baseUrl}/api/plugins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'creator-studio',
+        name: '自媒体运营台',
+        description: '外部自媒体运营系统',
+        slots: {
+          nav: 'primary',
+          workspace: { kind: 'remote-url', url: ext.url }
+        }
+      })
+    });
+    expect(lanRegisterRes.status).toBe(403);
+    simulatedRemoteIp = '127.0.0.1';
+
+    // 3. Register creator-studio external system plugin with primary nav + 2 Bento summary cards
+    const createRes = await fetch(`${baseUrl}/api/plugins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'creator-studio',
+        name: '自媒体运营台',
+        icon: 'cinema',
+        accentToken: 'coral',
+        description: '本地自媒体运营工作台插件',
+        slots: {
+          nav: 'primary',
+          navLabel: '自媒体运营',
+          navOrder: 10,
+          workspace: {
+            kind: 'remote-url',
+            url: ext.url,
+            healthUrl: '/health',
+            useProxy: false,
+            offlineHint: '请启动本地自媒体服务'
+          },
+          bentoCards: [
+            {
+              id: 'publish-queue',
+              title: '本周发布排期',
+              mold: 'checklist-card',
+              defaultSize: '2x1',
+              homeFeatured: true
+            },
+            {
+              id: 'views-trend',
+              title: '近 7 天播放趋势',
+              mold: 'metric-trend',
+              defaultSize: '1x1',
+              homeFeatured: true
+            }
+          ],
+          kb: {
+            enabled: true,
+            defaultSourceType: 'creator-post',
+            defaultTags: ['自媒体']
+          }
+        }
+      })
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      ok: boolean;
+      plugin: {
+        id: string;
+        enabled: boolean;
+        effectiveNav: string;
+        effectiveNavLabel: string;
+        workspaceSrc: string;
+        hasIngestToken: boolean;
+        ingestTokenPreview: string;
+        cardCount: number;
+      };
+      ingestToken: string;
+      layoutSynced: boolean;
+    };
+    expect(created.ok).toBe(true);
+    expect(created.plugin.id).toBe('creator-studio');
+    expect(created.plugin.effectiveNav).toBe('primary');
+    expect(created.plugin.effectiveNavLabel).toBe('自媒体运营');
+    expect(created.plugin.workspaceSrc).toBe(ext.url);
+    expect(created.plugin.hasIngestToken).toBe(true);
+    expect(created.plugin.cardCount).toBe(2);
+    expect(created.ingestToken.startsWith('czp_')).toBe(true);
+    expect(created.layoutSynced).toBe(true);
+
+    // 4. Verify plaintext token is NEVER exposed in GET /api/plugins or GET /api/workbench
+    const listText = await (await fetch(`${baseUrl}/api/plugins`)).text();
+    expect(listText).not.toContain(created.ingestToken);
+
+    const wbRes = await fetch(`${baseUrl}/api/workbench`);
+    const wbText = await wbRes.text();
+    expect(wbText).not.toContain(created.ingestToken);
+    const snapshot = JSON.parse(wbText) as WorkbenchSnapshot;
+    expect(snapshot.plugins?.some((p) => p.id === 'creator-studio' && p.enabled)).toBe(true);
+    expect(snapshot.layout.enabledPacks).toContain('creator-studio');
+    const projectedPack = snapshot.packs.find((p) => p.manifest.id === 'creator-studio');
+    expect(projectedPack?.source).toBe('plugin');
+    expect(projectedPack?.cards.length).toBe(2);
+    expect(projectedPack?.cards.every((c) => !c.error && c.data !== null)).toBe(true);
+
+    // 5. Health probe while external service is running
+    const onlineHealth = (await (
+      await fetch(`${baseUrl}/api/plugins/creator-studio/health`)
+    ).json()) as { online: boolean; statusCode: number };
+    expect(onlineHealth.online).toBe(true);
+    expect(onlineHealth.statusCode).toBe(200);
+
+    // 6. Ingest rejects invalid token
+    const badTokenRes = await fetch(`${baseUrl}/api/plugins/creator-studio/ingest`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer czp_invalid_token_value',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        documents: [
+          { externalId: 'd1', title: 'Test', content: 'Body' }
+        ]
+      })
+    });
+    expect(badTokenRes.status).toBe(401);
+
+    // 7. Ingest updates Bento card + writes KB doc with valid token
+    const ingestRes = await fetch(`${baseUrl}/api/plugins/creator-studio/ingest`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${created.ingestToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        cards: [
+          {
+            cardId: 'publish-queue',
+            operation: 'replace',
+            payload: {
+              title: '本周发布排期',
+              showProgress: true,
+              groups: [
+                {
+                  id: 'week',
+                  label: '待发内容',
+                  items: [
+                    {
+                      id: 'video-1',
+                      text: '发布：个人工作台插件化实测',
+                      checked: false,
+                      priority: 'high'
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        documents: [
+          {
+            externalId: 'post-101',
+            title: '爆款视频复盘：AI 工作台架构',
+            content: '这条视频在小红书和 B 站获得 2.4 万收藏，评论区高频询问插件槽位设计。',
+            tags: ['爆款复盘']
+          }
+        ]
+      })
+    });
+    expect(ingestRes.status).toBe(200);
+    const ingestJson = (await ingestRes.json()) as {
+      ok: boolean;
+      stats: { cardsUpdated: number; kbAdded: number };
+      updatedCardIds: string[];
+    };
+    expect(ingestJson.ok).toBe(true);
+    expect(ingestJson.stats.cardsUpdated).toBe(1);
+    expect(ingestJson.stats.kbAdded).toBe(1);
+    expect(ingestJson.updatedCardIds).toEqual(['publish-queue']);
+
+    // Verify Bento card updated in snapshot
+    const wbAfterIngest = (await (await fetch(`${baseUrl}/api/workbench`)).json()) as WorkbenchSnapshot;
+    const queueCard = wbAfterIngest.packs
+      .find((p) => p.manifest.id === 'creator-studio')
+      ?.cards.find((c) => c.id === 'publish-queue');
+    expect(JSON.stringify(queueCard?.data)).toContain('发布：个人工作台插件化实测');
+
+    // Verify KB search finds the ingested document under connectorId = 'creator-studio'
+    const kbHits = await server.kb.search({
+      query: '插件槽位设计',
+      connectorIds: ['creator-studio']
+    });
+    expect(kbHits.hits.length).toBe(1);
+    expect(kbHits.hits[0].title).toBe('爆款视频复盘：AI 工作台架构');
+    expect(kbHits.hits[0].tags).toContain('自媒体');
+    expect(kbHits.hits[0].tags).toContain('爆款复盘');
+
+    // 8. Ingest rejects undeclared cardId
+    const badCardRes = await fetch(`${baseUrl}/api/plugins/creator-studio/ingest`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${created.ingestToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        cards: [{ cardId: 'non-existent', operation: 'replace', payload: {} }]
+      })
+    });
+    expect(badCardRes.status).toBe(404);
+
+    // 9. Proxy is blocked when useProxy=false, works and strips X-Frame-Options & vault header when enabled
+    const proxyBlocked = await fetch(`${baseUrl}/api/plugins/creator-studio/proxy/`);
+    expect(proxyBlocked.status).toBe(403);
+
+    const enableProxyRes = await fetch(`${baseUrl}/api/plugins/creator-studio`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ useProxy: true, nav: 'pack' })
+    });
+    expect(enableProxyRes.status).toBe(200);
+    const updatedAfterPatch = (await enableProxyRes.json()) as {
+      plugin: { effectiveNav: string; workspaceSrc: string };
+    };
+    expect(updatedAfterPatch.plugin.effectiveNav).toBe('pack');
+    expect(updatedAfterPatch.plugin.workspaceSrc).toBe('/api/plugins/creator-studio/proxy/');
+
+    const proxiedRes = await fetch(`${baseUrl}/api/plugins/creator-studio/proxy/`, {
+      headers: { 'x-czero-vault-session': 'secret-vault-token-must-be-stripped' }
+    });
+    expect(proxiedRes.status).toBe(200);
+    expect(proxiedRes.headers.get('x-frame-options')).toBeNull();
+    expect(proxiedRes.headers.get('content-security-policy') ?? '').not.toContain('frame-ancestors');
+    const proxiedHtml = await proxiedRes.text();
+    expect(proxiedHtml).toContain('Creator Studio Live');
+    // Upstream must NEVER receive vault session header
+    const lastHeaders = ext.receivedHeaders[ext.receivedHeaders.length - 1];
+    expect(lastHeaders['x-czero-vault-session']).toBeUndefined();
+
+    // 10. Rotate token invalidates old token and activates new token
+    const rotateRes = await fetch(`${baseUrl}/api/plugins/creator-studio/token/rotate`, {
+      method: 'POST'
+    });
+    expect(rotateRes.status).toBe(200);
+    const rotated = (await rotateRes.json()) as { ingestToken: string };
+    expect(rotated.ingestToken).not.toBe(created.ingestToken);
+
+    const oldTokenTry = await fetch(`${baseUrl}/api/plugins/creator-studio/ingest`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${created.ingestToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        documents: [{ externalId: 'd2', title: 'Old', content: 'Should fail' }]
+      })
+    });
+    expect(oldTokenTry.status).toBe(401);
+
+    const newTokenTry = await fetch(`${baseUrl}/api/plugins/creator-studio/ingest`, {
+      method: 'POST',
+      headers: {
+        'X-CZero-Plugin-Token': rotated.ingestToken,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        documents: [{ externalId: 'd2', title: 'Rotated OK', content: 'Accepted with new token' }]
+      })
+    });
+    expect(newTokenTry.status).toBe(200);
+
+    // 11. Disable plugin -> blocks ingest & removes from enabledPacks
+    const disableRes = await fetch(`${baseUrl}/api/plugins/creator-studio`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: false })
+    });
+    expect(disableRes.status).toBe(200);
+
+    const disabledIngest = await fetch(`${baseUrl}/api/plugins/creator-studio/ingest`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${rotated.ingestToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        documents: [{ externalId: 'd3', title: 'Blocked', content: 'Disabled' }]
+      })
+    });
+    expect(disabledIngest.status).toBe(403);
+
+    // 12. Shut down external service -> health probe reports offline cleanly
+    await ext.close();
+    const offlineHealth = (await (
+      await fetch(`${baseUrl}/api/plugins/creator-studio/health`)
+    ).json()) as { online: boolean; message: string };
+    expect(offlineHealth.online).toBe(false);
+    expect(offlineHealth.message).toContain('离线');
+
+    // 13. Unregister plugin cleans up registry and secret token file
+    const delRes = await fetch(`${baseUrl}/api/plugins/creator-studio`, {
+      method: 'DELETE'
+    });
+    expect(delRes.status).toBe(200);
+
+    const afterDel = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
+      plugins: unknown[];
+    };
+    expect(afterDel.plugins).toEqual([]);
+    await expect(
+      fs.access(path.join(spaceDir, '.secrets', 'plugin-creator-studio.json'))
+    ).rejects.toThrow();
+  });
+
+  it('loads local-bundle directory plugin from plugins/installed/, serves assets safely, and blocks traversal/manifest leaks', async () => {
+    const fakeRepo = await makeTempDir('czero-plugin-repo-');
+    const spaceDir = await makeTempDir('czero-plugin-space-');
+
+    // Minimal package.json + packs/core-focus + themes/czero-editorial so workbench boots cleanly in isolated temp repo
+    await fs.writeFile(
+      path.join(fakeRepo, 'package.json'),
+      JSON.stringify({ name: 'czero-life-workbench' }),
+      'utf-8'
+    );
+    await fs.cp(
+      path.join(REPO_ROOT, 'packs', 'core-focus'),
+      path.join(fakeRepo, 'packs', 'core-focus'),
+      { recursive: true }
+    );
+    await fs.cp(
+      path.join(REPO_ROOT, 'themes', 'czero-editorial'),
+      path.join(fakeRepo, 'themes', 'czero-editorial'),
+      { recursive: true }
+    );
+
+    // Install a local-bundle plugin inside plugins/installed/local-clipper/
+    const pluginDir = path.join(fakeRepo, 'plugins', 'installed', 'local-clipper');
+    await fs.mkdir(path.join(pluginDir, 'web'), { recursive: true });
+    await fs.writeFile(
+      path.join(pluginDir, 'plugin.json'),
+      JSON.stringify(
+        {
+          schemaVersion: '1.0.0',
+          id: 'local-clipper',
+          name: '本地剪藏工作台',
+          version: '1.0.0',
+          icon: 'craft',
+          accentToken: 'teal',
+          description: '托管在本地的静态扩展包插件',
+          slots: {
+            nav: 'pack',
+            workspace: {
+              kind: 'local-bundle',
+              bundleEntry: 'web/index.html'
+            },
+            bentoCards: []
+          }
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+    await fs.writeFile(
+      path.join(pluginDir, 'web', 'index.html'),
+      '<!doctype html><html><body><h1>Local Clipper Bundle</h1></body></html>',
+      'utf-8'
+    );
+
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: fakeRepo,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 25
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Listed as installed local-bundle plugin
+    const listRes = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
+      plugins: Array<{
+        id: string;
+        source: string;
+        workspaceSrc: string;
+        editable: boolean;
+      }>;
+    };
+    expect(listRes.plugins).toHaveLength(1);
+    expect(listRes.plugins[0]).toMatchObject({
+      id: 'local-clipper',
+      source: 'installed',
+      workspaceSrc: '/api/plugins/local-clipper/assets/web/index.html',
+      editable: false
+    });
+
+    // Health check confirms entry exists
+    const health = (await (
+      await fetch(`${baseUrl}/api/plugins/local-clipper/health`)
+    ).json()) as { online: boolean; kind: string };
+    expect(health.online).toBe(true);
+    expect(health.kind).toBe('local-bundle');
+
+    // Static asset serves cleanly with security headers
+    const assetRes = await fetch(`${baseUrl}/api/plugins/local-clipper/assets/web/index.html`);
+    expect(assetRes.status).toBe(200);
+    expect(assetRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(assetRes.headers.get('content-security-policy')).toContain("frame-ancestors 'self'");
+    expect(await assetRes.text()).toContain('Local Clipper Bundle');
+
+    // Direct access to plugin.json is blocked
+    const manifestRes = await fetch(`${baseUrl}/api/plugins/local-clipper/assets/plugin.json`);
+    expect(manifestRes.status).toBe(403);
+
+    // Path traversal is blocked
+    const escapeRes = await fetch(
+      `${baseUrl}/api/plugins/local-clipper/assets/..%2F..%2Fpackage.json`
+    );
+    expect([400, 403, 404]).toContain(escapeRes.status);
+
+    // Directory plugin cannot be deleted via DELETE API
+    const delRes = await fetch(`${baseUrl}/api/plugins/local-clipper`, {
+      method: 'DELETE'
+    });
+    expect(delRes.status).toBe(400);
+  });
+});
