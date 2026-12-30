@@ -4,7 +4,8 @@ import {
   THINKING_DEPTH_OPTIONS
 } from './AgentModelPicker.js';
 import { useTheme } from '../../../theme-runtime/index.js';
-import { FeishuSyncPanel } from './FeishuSyncPanel.js';
+import { useMobileLayout } from '../hooks/useMobileLayout.js';
+import { FeishuSyncPanel, resolveFeishuSyncBadgeInfo, type FeishuSyncBadgeSummary } from './FeishuSyncPanel.js';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
 import { UpdaterSettingsPanel } from './UpdaterSettingsPanel.js';
 import {
@@ -12,7 +13,11 @@ import {
   updateVaultLanPolicy,
   type VaultLanPolicyResponse
 } from '../hooks/useVaultApi.js';
-import { ArrowRight, Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, Wifi, WifiOff } from 'lucide-react';
+import {
+  Activity, ArrowRight, ArrowUpCircle, Bot, ChevronDown, Cloud, CodeXml, Link2, Monitor, Moon,
+  Palette, Puzzle, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Sun, Wifi, WifiOff,
+  type LucideIcon
+} from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   copyTextToClipboard,
@@ -42,6 +47,7 @@ import type {
 export interface AutopilotMcpHubProps {
   sseTick?: number;
   syncTick?: number;
+  syncSummary?: FeishuSyncBadgeSummary | null;
   vaultTick?: number;
   agentTick?: number;
   updaterTick?: number;
@@ -66,10 +72,10 @@ export interface AutopilotMcpHubProps {
   onOpenZeroBarrierOnboarding?: (step?: 1 | 2 | 3) => void;
 }
 
-const COLOR_MODE_OPTIONS: Array<{ id: 'light' | 'dark' | 'system'; label: string }> = [
-  { id: 'light', label: '浅色' },
-  { id: 'dark', label: '深色' },
-  { id: 'system', label: '跟随系统' }
+const COLOR_MODE_OPTIONS: Array<{ id: 'light' | 'dark' | 'system'; label: string; icon: LucideIcon }> = [
+  { id: 'light', label: '浅色', icon: Sun },
+  { id: 'dark', label: '深色', icon: Moon },
+  { id: 'system', label: '跟随系统', icon: Monitor }
 ];
 
 const DOCTOR_STATUS_LABEL: Record<DoctorCheckStatus, string> = {
@@ -87,8 +93,44 @@ const OVERALL_STATUS_META: Record<
   error: { label: '存在待修复项', className: 'is-error' }
 };
 
+// Keep panels mounted while collapsed so drafts and connection checks survive rotation.
+function SettingsGroup({ title, icon: Icon, status, panel = 'full', label = title, joinNext, children }: React.PropsWithChildren<{
+  title: string;
+  icon: LucideIcon;
+  status?: string;
+  panel?: 'full' | 'half' | 'custom';
+  label?: string;
+  joinNext?: boolean;
+}>) {
+  const mobile = useMobileLayout();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details
+      className="cz-settings-group"
+      data-join-next={joinNext}
+      open={!mobile || expanded}
+      onToggle={(event) => {
+        if (mobile) setExpanded(event.currentTarget.open);
+      }}
+    >
+      <summary>
+        <Icon size={19} aria-hidden="true" />
+        <strong>{title}</strong>
+        {status && <span>{status}</span>}
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      {panel === 'custom' ? children : (
+        <section className={panel === 'full' ? 'cz-v2-panel cz-panel-span-2' : 'cz-v2-panel'} aria-label={label}>
+          {children}
+        </section>
+      )}
+    </details>
+  );
+}
+
 export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   syncTick = 0,
+  syncSummary = null,
   vaultTick = 0,
   agentTick = 0,
   updaterTick = 0,
@@ -370,6 +412,12 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     }
   };
 
+  const mobile = useMobileLayout();
+  const AgentCard = mobile ? 'details' : 'div';
+  const AgentHeading = mobile ? 'summary' : 'div';
+  const syncLabel = syncSummary
+    ? syncSummary.configured ? resolveFeishuSyncBadgeInfo(syncSummary).label : '未连接'
+    : undefined;
   const selectedTheme = themes.find((theme) => theme.id === selectedThemeId) ?? themes[0];
   const showThemePicker = themes.some((theme) => theme.id !== selectedThemeId);
   const selectedMcpCard =
@@ -378,7 +426,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     null;
 
   return (
-    <main className="cz-main cz-v2-cabin" aria-label="工作台设置">
+    <main className="cz-main cz-v2-cabin cz-settings" aria-label="工作台设置">
       <div className="cz-cabin-page-head">
         <div>
           <h2 className="cz-cabin-page-title">工作台设置</h2>
@@ -390,26 +438,28 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
             <>
               <button
                 type="button"
-                className="cz-btn is-primary"
+                className={mobile ? 'cz-btn' : 'cz-btn is-primary'}
                 onClick={() => onOpenZeroBarrierOnboarding(2)}
               >
                 <Sparkles size={15} aria-hidden="true" />
-                <span>AI 对话接入知识库</span>
-                <ArrowRight size={14} aria-hidden="true" />
+                <span>{mobile ? '接入知识库' : 'AI 对话接入知识库'}</span>
+                {!mobile && <ArrowRight size={14} aria-hidden="true" />}
               </button>
               <button
                 type="button"
                 className="cz-btn"
                 onClick={() => onOpenZeroBarrierOnboarding(3)}
               >
-                <span>现场定制爱好模块</span>
+                {mobile && <Puzzle size={16} aria-hidden="true" />}
+                <span>{mobile ? '定制桌面' : '现场定制爱好模块'}</span>
               </button>
               <button
                 type="button"
                 className="cz-btn"
                 onClick={() => onOpenZeroBarrierOnboarding(1)}
               >
-                <span>管理 Agent 关联</span>
+                {mobile && <Link2 size={16} aria-hidden="true" />}
+                <span>{mobile ? '关联助手' : '管理 Agent 关联'}</span>
               </button>
             </>
           )}
@@ -418,7 +468,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
             className="cz-btn"
             onClick={() => void loadAll()}
           >
-            ↻ 重新体检与刷新
+            {mobile ? <><RefreshCw size={16} aria-hidden="true" />重新体检</> : '↻ 重新体检与刷新'}
           </button>
         </div>
       </div>
@@ -465,6 +515,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                       }`}
                       onClick={() => void handleApplyThemePatch({ colorMode: opt.id })}
                     >
+                      {mobile && <opt.icon size={15} aria-hidden="true" />}
                       {opt.label}
                     </button>
                   ))}
@@ -503,9 +554,12 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
 
           {/* LAN Access & Vault Sync Policy */}
           {vaultLanPolicy && (
-            <section
-              className="cz-v2-panel cz-panel-span-2"
-              aria-label="局域网访问与实时同步"
+            <SettingsGroup
+              joinNext
+              title="局域网与密钥库"
+              label="局域网访问与实时同步"
+              icon={vaultLanPolicy.allowLanAccess ? Wifi : WifiOff}
+              status={vaultLanPolicy.allowLanAccess ? '已开启' : '已关闭'}
             >
               <div className="cz-v2-panel-head">
                 <div>
@@ -569,19 +623,27 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                   {vaultLanFeedback.text}
                 </div>
               )}
-            </section>
+            </SettingsGroup>
           )}
 
           {/* Feishu Cloud Sync Panel (Token Auto-Refresh, Storage Usage & Encrypted Sync) */}
-          <FeishuSyncPanel
-            syncTick={syncTick}
-            vaultUnlocked={vaultUnlocked}
-            onStatusChange={onFeishuSyncStatusChange}
-            onWorkbenchMutated={onWorkbenchMutated}
-          />
+          <SettingsGroup title="飞书云空间同步" icon={Cloud} status={syncLabel} panel="custom">
+            <FeishuSyncPanel
+              syncTick={syncTick}
+              vaultUnlocked={vaultUnlocked}
+              onStatusChange={onFeishuSyncStatusChange}
+              onWorkbenchMutated={onWorkbenchMutated}
+            />
+          </SettingsGroup>
 
           {/* 1. Live Doctor Diagnostics */}
-          <section className="cz-v2-panel" aria-label="运行环境">
+          <SettingsGroup
+            title="运行环境"
+            icon={Activity}
+            panel="half"
+            joinNext
+            status={doctor ? OVERALL_STATUS_META[doctor.overallStatus].label : undefined}
+          >
             <div className="cz-v2-panel-head">
               <div>
                 <h3 className="cz-v2-panel-title">运行环境</h3>
@@ -651,10 +713,16 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
             ) : (
               <div className="cz-muted-text">暂未加载体检结果。</div>
             )}
-          </section>
+          </SettingsGroup>
 
           {/* 3. Local CLI & GUI Agent Detection + One-Click MCP Linking */}
-          <section className="cz-v2-panel" aria-label="本机 AI 引擎">
+          <SettingsGroup
+            title="本机 AI 引擎"
+            icon={Bot}
+            panel="half"
+            joinNext
+            status={agentsStatus ? `已关联 ${agentsStatus.linkedCount} 个` : undefined}
+          >
             <div className="cz-v2-panel-head">
               <div>
                 <h3 className="cz-v2-panel-title">本机 AI 引擎</h3>
@@ -705,11 +773,11 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                       'auto';
                     const isLinking = linkingAgentId === agent.id;
                     return (
-                      <div
+                      <AgentCard
                         key={agent.id}
                         className={`cz-cli-card${agent.available ? ' is-available' : ''}`}
                       >
-                        <div className="cz-cli-card-top">
+                        <AgentHeading className="cz-cli-card-top">
                           <div>
                             <strong>{agent.name}</strong>
                             <span className="cz-muted-text">
@@ -733,7 +801,8 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                                 ? '已就绪 · 待关联'
                                 : '未安装'}
                           </span>
-                        </div>
+                          {mobile && <ChevronDown size={16} aria-hidden="true" />}
+                        </AgentHeading>
 
                         <div className="cz-cli-card-meta">
                           {agent.version && (
@@ -807,11 +876,11 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                                 onClick={() => onOpenChatWithAdapter(agent.cliAdapterId!)}
                               >
                                 <Bot size={13} aria-hidden="true" />
-                                <span>用 {agent.name} 开启对话 →</span>
+                                <span>{mobile ? '开启对话' : `用 ${agent.name} 开启对话 →`}</span>
                               </button>
                             )}
                         </div>
-                      </div>
+                      </AgentCard>
                     );
                   })}
               </div>
@@ -874,12 +943,13 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
             ) : (
               <div className="cz-muted-text">正在探测本机 CLI 工具...</div>
             )}
-          </section>
+          </SettingsGroup>
 
           {/* 4. 6-Client Copyable MCP Config Hub */}
-          <section
-            className="cz-v2-panel cz-panel-span-2"
-            aria-label="MCP 客户端配置"
+          <SettingsGroup
+            title="MCP 客户端配置"
+            icon={CodeXml}
+            status={mcpConfigs ? `${mcpConfigs.clients.length} 个客户端` : undefined}
           >
             <div className="cz-v2-panel-head">
               <div>
@@ -934,7 +1004,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                     <div className="cz-mcp-code-wrap">
                       <div className="cz-mcp-code-toolbar">
                         <span className="cz-mono-num">
-                          czero-workbench (11 MCP Tools)
+                          {mobile ? 'czero-workbench' : 'czero-workbench (11 MCP Tools)'}
                         </span>
                         <button
                           type="button"
@@ -990,19 +1060,18 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
             ) : (
               <div className="cz-muted-text">暂未加载 MCP 配置模板。</div>
             )}
-          </section>
+          </SettingsGroup>
 
           {/* 4b. Workbench Self-Update & Transparent Telemetry Controls */}
-          <UpdaterSettingsPanel
-            updaterTick={updaterTick}
-            onWorkbenchMutated={onWorkbenchMutated}
-          />
+          <SettingsGroup title="版本更新与匿名统计" icon={ArrowUpCircle} panel="custom" joinNext>
+            <UpdaterSettingsPanel
+              updaterTick={updaterTick}
+              onWorkbenchMutated={onWorkbenchMutated}
+            />
+          </SettingsGroup>
 
           {/* 5. Workspace Data & Clean-Start Reset */}
-          <section
-            className="cz-v2-panel cz-panel-span-2"
-            aria-label="数据空间与重置"
-          >
+          <SettingsGroup title="数据空间与重置" icon={RotateCcw}>
             <div className="cz-v2-panel-head">
               <div>
                 <h3 className="cz-v2-panel-title cz-panel-title-inline">
@@ -1102,7 +1171,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                 </div>
               </div>
             )}
-          </section>
+          </SettingsGroup>
         </div>
       )}
     </main>

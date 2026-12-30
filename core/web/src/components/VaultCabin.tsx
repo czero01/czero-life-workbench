@@ -1,3 +1,4 @@
+import { useMobileLayout } from '../hooks/useMobileLayout.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -143,6 +144,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   onConsumeInitialSection,
   onBillsPolicySync
 }) => {
+  const mobile = useMobileLayout();
   const [status, setStatus] = useState<VaultStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [togglingLanPolicy, setTogglingLanPolicy] = useState(false);
@@ -1025,7 +1027,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           </div>
           <h2 className="cz-cabin-page-title">本地加密密钥库</h2>
           <p className="cz-cabin-page-desc">
-            统一收纳 API Key、账号密码、Token、SSH 私钥、恢复备忘，并可用同一主密码加密存放微信/支付宝个人账单。密钥条目对 AI 始终 100% 物理隔离；加密账单支持由你自主开关 AI 只读授权。
+            {mobile
+              ? '用同一主密码加密保管密钥和账单。AI 无法读取密钥，账单可单独授权只读。'
+              : '统一收纳 API Key、账号密码、Token、SSH 私钥、恢复备忘，并可用同一主密码加密存放微信/支付宝个人账单。密钥条目对 AI 始终 100% 物理隔离；加密账单支持由你自主开关 AI 只读授权。'}
           </p>
         </div>
 
@@ -1182,7 +1186,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                   className="cz-input cz-mono-num"
                   autoComplete="new-password"
                   spellCheck={false}
-                  placeholder="输入至少 8 位主密码，或点击上方生成随机主密钥"
+                  placeholder={mobile ? '至少 8 位主密码' : '输入至少 8 位主密码，或点击上方生成随机主密钥'}
                   value={initPassword}
                   onChange={(e) => setInitPassword(e.target.value)}
                   required

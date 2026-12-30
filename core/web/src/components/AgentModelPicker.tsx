@@ -149,7 +149,7 @@ export function AgentThinkingDepthPicker({
         title={`思考深度：${active.label} — ${active.hint}`}
       >
         <Brain size={13} aria-hidden="true" />
-        <span>思考：{active.shortLabel}</span>
+        <span><span className="j-depth-prefix">思考：</span>{active.shortLabel}</span>
         <ChevronDown size={12} aria-hidden="true" />
         <select
           aria-label="选择思考深度"

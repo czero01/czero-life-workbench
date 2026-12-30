@@ -33,6 +33,13 @@ import {
 import { FeishuSetup } from './FeishuSetup.js';
 import { formatRelativeTime } from '../utils/safeHighlight.js';
 
+export function revealFeishuSync() {
+  const panel = document.getElementById('feishu-sync');
+  const group = panel?.closest('details');
+  if (group) group.open = true;
+  panel?.scrollIntoView?.({ block: 'start' });
+}
+
 export interface FeishuSyncPanelProps {
   syncTick?: number;
   vaultUnlocked?: boolean;
@@ -401,7 +408,7 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
 
   useEffect(() => {
     if (!loading && window.location.hash === '#feishu-sync') {
-      document.getElementById('feishu-sync')?.scrollIntoView?.({ block: 'start' });
+      revealFeishuSync();
     }
   }, [loading]);
 

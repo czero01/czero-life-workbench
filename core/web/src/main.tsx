@@ -9,6 +9,7 @@ import './styles/studio.css';
 import './styles/jarvis.css';
 import './styles/voice.css';
 import './styles/mobile.css';
+import './styles/mobile-cabins.css';
 import './styles/sidebar.css';
 
 const rootElement = document.getElementById('root');

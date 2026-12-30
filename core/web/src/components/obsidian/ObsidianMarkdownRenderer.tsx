@@ -431,6 +431,11 @@ function renderObsidianMarkdownToHtml(
         return `<blockquote class="obs-quote">${rendered}</blockquote>\n`;
       },
 
+      // The task label below supplies the interactive checkbox.
+      checkbox() {
+        return '';
+      },
+
       listitem(item) {
         const body = this.parser.parse(item.tokens);
         if (item.task) {

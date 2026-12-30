@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMobileLayout } from '../../hooks/useMobileLayout.js';
 import {
   AlertTriangle,
   Bold,
@@ -317,8 +318,20 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   const [viewMode, setViewMode] = useState<ViewMode>(defaultEditorMode);
 
   // Panels & overlays
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  const mobile = useMobileLayout();
+  const [desktopLeft, setDesktopLeft] = useState(true);
+  const [desktopRight, setDesktopRight] = useState(true);
+  const [mobilePanel, setMobilePanel] = useState<'left' | 'right' | null>(null);
+  const leftOpen = mobile ? mobilePanel === 'left' : desktopLeft;
+  const rightOpen = mobile ? mobilePanel === 'right' : desktopRight;
+  const setLeftOpen = useCallback((open: boolean) => {
+    if (mobile) setMobilePanel(open ? 'left' : null);
+    else setDesktopLeft(open);
+  }, [mobile]);
+  const setRightOpen = (open: boolean) => {
+    if (mobile) setMobilePanel(open ? 'right' : null);
+    else setDesktopRight(open);
+  };
   const [leftTab, setLeftTab] = useState<LeftPanelTab>('files');
   const [rightTab, setRightTab] = useState<RightPanelTab>('outline');
   const [propsExpanded, setPropsExpanded] = useState(false);
@@ -445,6 +458,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
         if (prev.some((t) => t.id === notePath)) return prev;
         return [...prev, { id: notePath, kind: 'note', title: cleanTitle, path: notePath }];
       });
+      setMobilePanel(null);
       setActiveTabId(notePath);
       setEditingTitle(null);
 
@@ -823,7 +837,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     setLeftOpen(true);
     setLeftTab('search');
     setSearchTag(tag);
-  }, []);
+  }, [setLeftOpen]);
 
   // Open Global Graph Tab
   const openGlobalGraphTab = useCallback(() => {
@@ -831,6 +845,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
       if (prev.some((t) => t.id === '__graph__')) return prev;
       return [...prev, { id: '__graph__', kind: 'graph', title: '关系图谱' }];
     });
+    setMobilePanel(null);
     setActiveTabId('__graph__');
   }, []);
 
@@ -870,11 +885,12 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
         if (lightbox) setLightbox(null);
         else if (switcherOpen) setSwitcherOpen(false);
         else if (dialog) setDialog(null);
+        else setMobilePanel(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightbox, switcherOpen, dialog]);
+  }, [lightbox, switcherOpen, dialog, setLeftOpen]);
 
   // Quick Switcher filtered candidates
   const switcherMatches = useMemo(() => {
@@ -1079,6 +1095,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
 
   // Jump to Outline Heading
   const handleOutlineClick = (heading: { slug: string; line: number }) => {
+    setMobilePanel(null);
     if (viewMode === 'reading') {
       const el = readingScrollRef.current?.querySelector<HTMLElement>(
         `[data-obs-slug="${CSS.escape(heading.slug)}"]`
@@ -1625,7 +1642,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
             type="button"
             className={`obs-icon-btn${leftOpen ? ' is-active' : ''}`}
             title={leftOpen ? '收起左侧文件栏' : '展开左侧文件栏'}
-            onClick={() => setLeftOpen((v) => !v)}
+            onClick={() => setLeftOpen(!leftOpen)}
           >
             <PanelLeft size={15} />
           </button>
@@ -1713,7 +1730,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
               type="button"
               className={`obs-icon-btn${rightOpen ? ' is-active' : ''}`}
               title={rightOpen ? '收起右侧大纲与反链栏' : '展开右侧大纲与反链栏'}
-              onClick={() => setRightOpen((v) => !v)}
+              onClick={() => setRightOpen(!rightOpen)}
             >
               <PanelRight size={15} />
             </button>
@@ -1815,7 +1832,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                     role="tab"
                     aria-selected={viewMode === 'split'}
                     className={viewMode === 'split' ? 'is-active' : ''}
-                    title="左右分屏编辑 + 实时全量预览"
+                    title={mobile ? '上下分屏编辑 + 实时全量预览' : '左右分屏编辑 + 实时全量预览'}
                     onClick={() => setViewMode('split')}
                   >
                     <Columns2 size={13} />

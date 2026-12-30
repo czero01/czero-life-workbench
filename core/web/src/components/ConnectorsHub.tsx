@@ -572,7 +572,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   };
 
   return (
-    <main className="cz-main cz-v2-cabin" aria-label="数据源连接器中心">
+    <main className="cz-main cz-v2-cabin cz-sources" aria-label="数据源连接器中心">
       <div className="cz-cabin-page-head">
         <div>
           <h2 className="cz-cabin-page-title">数据源</h2>

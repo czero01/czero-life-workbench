@@ -230,7 +230,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button key={id} data-tour={plugin ? undefined : id} data-plugin-nav={plugin?.id} type="button" role="tab" aria-selected={activeCabin === id}
             tabIndex={activeCabin === id || (tabIndex < 0 && id === 'desk') ? 0 : -1} aria-label={ariaLabel} title={title} aria-description={detail}
             data-hint={label} data-detail={detail} onClick={event => onChangeCabin?.(id, event.currentTarget)}>
-            <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
+            <Icon size={18} strokeWidth={1.8} />
+            <span>{mobile && plugin?.id === 'core-obsidian' && label === 'Obsidian 笔记' ? '笔记' : label}</span>
             {!mobile && count !== undefined && <small key={count}>{count}</small>}
             {!mobile && id === 'vault' && vaultUnlocked && <small>已解锁</small>}
             {!mobile && plugin && (

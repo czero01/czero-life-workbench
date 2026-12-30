@@ -163,6 +163,7 @@ describe('ObsidianMarkdownRenderer full-spec rendering & security', () => {
     // Interactive task checkbox toggles callback
     const checkboxes = container.querySelectorAll<HTMLInputElement>('input.obs-task-checkbox');
     expect(checkboxes).toHaveLength(2);
+    expect(container.querySelectorAll('.obs-task-li input[type="checkbox"]')).toHaveLength(2);
     expect(checkboxes[0].checked).toBe(false);
     expect(checkboxes[1].checked).toBe(true);
     fireEvent.click(checkboxes[0]);

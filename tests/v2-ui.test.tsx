@@ -1011,6 +1011,47 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     }
   });
 
+  it('keeps mobile settings compact and reveals Feishu on repeat visits without losing drafts', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    const viewport = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal('matchMedia', (query: string) =>
+      query.includes('max-width') ? viewport : { matches: false }
+    );
+    const startUrl = window.location.href;
+    try {
+      render(<App />);
+      fireEvent.click(await screen.findByRole('tab', { name: '设置' }));
+      const sync = await screen.findByRole('button', { name: /飞书云空间同步：/ });
+      const reset = (await screen.findByText('数据空间与重置', { selector: 'summary strong' })).closest('details')!;
+      const cloud = document.getElementById('feishu-sync')!.closest('details')!;
+      expect([reset.open, cloud.open]).toEqual([false, false]);
+      fireEvent.click(sync);
+      await waitFor(() => expect(cloud.open).toBe(true));
+      fireEvent.click(cloud.querySelector('summary')!);
+      expect(cloud.open).toBe(false);
+      fireEvent.click(sync);
+      expect(cloud.open).toBe(true);
+      expect(reset.open).toBe(false);
+
+      fireEvent.click(reset.querySelector('summary')!);
+      fireEvent.click(within(reset).getByRole('button', { name: /清空示例数据/ }));
+      const nickname = within(reset).getByRole('textbox');
+      fireEvent.change(nickname, { target: { value: '小泽' } });
+      fireEvent.click(reset.querySelector('summary')!);
+      expect(reset.open).toBe(false);
+      act(() => {
+        viewport.matches = false;
+        viewport.dispatchEvent(new Event('change'));
+      });
+      expect(reset.open).toBe(true);
+      expect(within(reset).getByDisplayValue('小泽')).toBe(nickname);
+    } finally {
+      window.history.replaceState(null, '', startUrl);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('changes the QR with the selected LAN address and discards stale codes after a network change', async () => {
     const wifi = 'http://192.168.1.42:4310';
     const ethernet = 'http://10.0.0.5:4310';
