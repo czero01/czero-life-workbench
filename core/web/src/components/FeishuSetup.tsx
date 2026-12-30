@@ -40,7 +40,7 @@ function readAppId(value: string) {
 }
 
 function FeishuExample({ src, alt, title, hint, variant }: {
-  variant: 'credential' | 'search' | 'operation';
+  variant: 'credential' | 'search' | 'operation' | 'authorization';
   src: string;
   alt: string;
   title: string;
@@ -71,6 +71,33 @@ function FeishuExample({ src, alt, title, hint, variant }: {
         {hint && <p>{hint}</p>}
       </dialog>
     </figure>
+  );
+}
+
+function AuthorizationGuide() {
+  return (
+    <div className="fs-authorization-guide">
+      <ol aria-label="飞书弹窗授权步骤">
+        <li>
+          <strong>核对应用和账号</strong>
+          <p>在电脑上点「保存并授权飞书」。弹窗里的应用名应与你创建的一致。如果组织或账号不对，点「使用其他账号」切换。</p>
+        </li>
+        <li>
+          <strong>看清访问范围</strong>
+          <p>飞书会允许应用查看、评论、编辑和管理你能访问的所有云文件，并持续访问已授权的数据。下方的同步选项只决定工作台同步哪些内容。</p>
+        </li>
+        <li>
+          <strong>确认后再授权</strong>
+          <p>同意这些权限后，在飞书弹窗右下角点「授权」。连接成功后回到工作台，点「立即智能同步」完成首次同步。</p>
+        </li>
+      </ol>
+      <FeishuExample
+        variant="authorization"
+        title="授权弹窗示例"
+        src="/feishu-guide/authorization.jpg"
+        alt="飞书授权弹窗中，账号右侧可选使用其他账号，下方列出云文件权限和持续访问说明，底部有拒绝和授权按钮"
+      />
+    </div>
   );
 }
 
@@ -530,9 +557,6 @@ export function FeishuSetup({
               if (ready && !busy) onAuthorize();
             }}
           >
-            <p>
-              请用同一个飞书账号在弹窗中登录并允许访问。连接成功后，回到这里点击「立即智能同步」完成首次同步。
-            </p>
             <div className="fs-tip">
               <FolderSync size={16} aria-hidden />
               应用 {status.config.appId} · 请确认应用已发布，且你在可用范围内。
@@ -543,6 +567,7 @@ export function FeishuSetup({
                 当前正在局域网手机端访问：飞书首次 OAuth 授权回调固定指向电脑本机 127.0.0.1，请在电脑浏览器点击下方按钮完成首次授权；授权完成后，手机端可直接查看状态并执行推送/拉取/智能同步。
               </div>
             )}
+            <AuthorizationGuide />
             {children}
             <details className="fs-help">
               <summary>

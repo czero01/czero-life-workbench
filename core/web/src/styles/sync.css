@@ -801,6 +801,47 @@
 }
 
 .fs-operation-help .fs-example { max-width: 640px; margin-top: 8px; }
+.fs-authorization-guide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(calc(100% - 18px), clamp(260px, 35%, 300px));
+  gap: clamp(18px, 3cqi, 36px);
+  align-items: center;
+  container: authorization / inline-size;
+}
+.fs-authorization-guide ol {
+  display: grid;
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: auth-step;
+}
+.fs-authorization-guide li {
+  position: relative;
+  padding-left: 38px;
+  counter-increment: auth-step;
+}
+.fs-authorization-guide li::before {
+  content: counter(auth-step);
+  position: absolute;
+  left: 0;
+  width: 26px;
+  line-height: 26px;
+  text-align: center;
+  border-radius: 50%;
+  background: var(--fs-tint);
+  color: var(--fs-blue);
+  font-weight: 600;
+}
+.fs-authorization-guide li p { margin-top: 4px; }
+.fs-authorization-example img { aspect-ratio: 4 / 5; object-fit: contain; min-width: 0; }
+.fs-authorization-example dialog { width: min(94vw, 60dvh, 560px); background: var(--cz-bg-surface); }
+.fs-authorization-example .fs-example-caption { padding-inline: 10px; font-size: 12px; }
+@container authorization (max-width: 580px) {
+  .fs-authorization-guide ol, .fs-authorization-example { grid-column: 1 / -1; }
+  .fs-authorization-guide ol { gap: 14px; }
+  .fs-authorization-example { width: min(100%, 280px); justify-self: center; }
+}
 .fs-operation-example { background: var(--cz-bg-surface); }
 .fs-operation-example img { aspect-ratio: 2.45; object-fit: contain; background: white; border-radius: 0; }
 .fs-operation-example .fs-example-scroll img { min-width: min(620px, 160vw); }

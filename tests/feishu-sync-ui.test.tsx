@@ -240,6 +240,12 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
     expect(window.open).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: '已发布，继续' }));
+    const example = screen.getByRole('button', { name: '放大查看授权弹窗示例' });
+    expect(example).toHaveAttribute('type', 'button');
+    expect(example.querySelector('img')).toHaveAttribute('src', '/feishu-guide/authorization.jpg');
+    expect(screen.getByRole('list', { name: '飞书弹窗授权步骤' })).toHaveTextContent('使用其他账号');
+    expect(screen.getByText(/并持续访问已授权的数据/)).toBeVisible();
+    expect(window.open).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('同步范围与自动上传'));
     fireEvent.click(screen.getByLabelText(/历史对话（未加密/));
     fireEvent.click(screen.getByRole('button', { name: '保存并授权飞书' }));
