@@ -77,7 +77,7 @@ function modeBadgeLabel(plugin: ResolvedPlugin): string {
   if (kind === 'local-bundle') {
     return '本地扩展包';
   }
-  return '卡片插件';
+  return '同步卡片';
 }
 
 export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
@@ -152,7 +152,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
     <section
       className={`cz-plugin-host is-${variant}`}
       style={accentStyle}
-      aria-label={`${plugin.manifest.name}插件工作区`}
+      aria-label={`${plugin.manifest.name}板块工作区`}
     >
       <header className="cz-plugin-host-header">
         <div className="cz-plugin-host-identity">
@@ -225,7 +225,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
 
         <div className="cz-plugin-host-actions">
           {variant === 'cabin' && hasExternalWorkspace && hasCards && (
-            <div className="cz-plugin-view-switch" role="tablist" aria-label="插件视图切换">
+            <div className="cz-plugin-view-switch" role="tablist" aria-label="板块视图切换">
               <button
                 type="button"
                 role="tab"
@@ -288,10 +288,10 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
               type="button"
               className="cz-btn cz-btn-compact"
               onClick={onOpenPluginManager}
-              title="管理插件配置与数据推送 Token"
+              title="管理板块配置与数据推送 Token"
             >
               <Settings2 size={13} aria-hidden="true" />
-              <span>插件设置</span>
+              <span>板块设置</span>
             </button>
           )}
         </div>
@@ -323,9 +323,9 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
               <div className="cz-plugin-offline-icon" aria-hidden="true">
                 <AlertTriangle size={26} />
               </div>
-              <h3>外部插件服务当前未启动或不可达</h3>
+              <h3>外部服务当前未启动或不可达</h3>
               <p className="cz-plugin-offline-msg">
-                {health?.message || '无法连接到插件地址'}
+                {health?.message || '无法连接到外部服务'}
               </p>
               {plugin.effectiveWorkspace?.offlineHint && (
                 <p className="cz-plugin-offline-hint">
@@ -389,7 +389,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
         </div>
       ) : (
         <div className="cz-plugin-offline-card">
-          <p>该插件当前未配置独立外部工作区页面，请在「摘要卡片」或工作台首页查看同步数据。</p>
+          <p>该板块当前未配置独立外部工作区页面，请在「摘要卡片」或工作台首页查看同步数据。</p>
         </div>
       )}
     </section>

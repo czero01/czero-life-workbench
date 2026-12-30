@@ -116,7 +116,7 @@ export async function fetchPlugins(): Promise<PluginsListResponse> {
     headers: { Accept: 'application/json' }
   });
   if (!res.ok) {
-    throw new Error(await parseApiError(res, '加载插件列表失败'));
+    throw new Error(await parseApiError(res, '加载板块列表失败'));
   }
   return (await res.json()) as PluginsListResponse;
 }
@@ -130,7 +130,7 @@ export async function registerPluginApi(
     body: JSON.stringify(payload)
   });
   if (!res.ok) {
-    throw new Error(await parseApiError(res, '注册插件失败'));
+    throw new Error(await parseApiError(res, '注册板块失败'));
   }
   return (await res.json()) as RegisterPluginResponse;
 }
@@ -145,7 +145,7 @@ export async function updatePluginApi(
     body: JSON.stringify(patch)
   });
   if (!res.ok) {
-    throw new Error(await parseApiError(res, '更新插件配置失败'));
+    throw new Error(await parseApiError(res, '更新板块配置失败'));
   }
   return (await res.json()) as UpdatePluginResponse;
 }
@@ -158,7 +158,7 @@ export async function deletePluginApi(
     headers: { Accept: 'application/json' }
   });
   if (!res.ok) {
-    throw new Error(await parseApiError(res, '移除插件失败'));
+    throw new Error(await parseApiError(res, '移除板块失败'));
   }
   return (await res.json()) as { ok: true; pluginId: string };
 }
@@ -174,7 +174,7 @@ export async function rotatePluginTokenApi(
     }
   );
   if (!res.ok) {
-    throw new Error(await parseApiError(res, '重置插件 Token 失败'));
+    throw new Error(await parseApiError(res, '重置板块 Token 失败'));
   }
   return (await res.json()) as RotatePluginTokenResponse;
 }
@@ -186,7 +186,7 @@ export async function checkPluginHealthApi(
     headers: { Accept: 'application/json' }
   });
   if (!res.ok) {
-    throw new Error(await parseApiError(res, '探测插件状态失败'));
+    throw new Error(await parseApiError(res, '探测板块状态失败'));
   }
   return (await res.json()) as PluginHealthResult;
 }

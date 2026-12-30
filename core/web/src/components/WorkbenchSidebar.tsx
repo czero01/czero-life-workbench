@@ -290,11 +290,11 @@ export function WorkbenchSidebar({
               ))}
               {extraPackPlugins.map(plugin => (
                 <button type="button" key={`plugin:${plugin.id}`} className="rail-pack"
-                  aria-label={`${plugin.effectiveNavLabel}，外部插件`}
+                  aria-label={`${plugin.effectiveNavLabel}，外部板块`}
                   onClick={event => onSelectPlugin?.(plugin.id, event.currentTarget)}>
                   <i style={{ background: `var(--cz-pack-${plugin.manifest.accentToken})` }} />
                   <span>{plugin.effectiveNavLabel}</span>
-                  <small>插件</small>
+                  <small>外部</small>
                 </button>
               ))}
               <button type="button" className="rail-pack" onClick={onOpenPackManager}>

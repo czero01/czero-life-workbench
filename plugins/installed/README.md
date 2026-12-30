@@ -81,7 +81,7 @@
 
 ## 外部系统推送数据到工作台（Ingest API）
 
-在工作台「板块管理 → 外部插件」中为插件生成 / 复制专属 `Ingest Token` 后，外部系统即可通过 HTTP 推送首页摘要卡片和知识库文档：
+在工作台「板块管理」中找到对应板块，展开「数据推送与 Token」，生成 / 复制专属 `Ingest Token` 后，外部系统即可通过 HTTP 推送首页摘要卡片和知识库文档：
 
 ```bash
 curl -X POST http://127.0.0.1:4310/api/plugins/creator-studio/ingest \

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Layout } from '../core/schema/layout.js';
@@ -195,6 +195,7 @@ const SAMPLE_PACK: ResolvedPack = {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', () => {
@@ -203,15 +204,20 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     const onSelectPlugin = vi.fn();
     const primaryPlugin = makeRemotePlugin();
     const packPlugin = makeLocalBundlePlugin();
+    const primaryPack: ResolvedPack = {
+      ...SAMPLE_PACK,
+      source: 'plugin',
+      manifest: { ...SAMPLE_PACK.manifest, id: primaryPlugin.id, name: primaryPlugin.manifest.name }
+    };
 
     render(
       <TopBar
         profile={SAMPLE_PROFILE}
         isDemoFallback={false}
         liveConnected={true}
-        packs={[SAMPLE_PACK]}
+        packs={[SAMPLE_PACK, primaryPack]}
         plugins={[primaryPlugin, packPlugin]}
-        enabledPackIds={['core-focus']}
+        enabledPackIds={['core-focus', primaryPlugin.id]}
         activeCabin="desk"
         onChangeCabin={onChangeCabin}
         onSelectPlugin={onSelectPlugin}
@@ -222,10 +228,11 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
 
     const primaryTab = screen.getByRole('tab', { name: '自媒体运营' });
     expect(primaryTab).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /自媒体运营台，/ })).not.toBeInTheDocument();
     fireEvent.click(primaryTab);
     expect(onChangeCabin).toHaveBeenCalledWith('plugin:creator-studio', expect.anything());
 
-    const sidebarPackPluginBtn = screen.getByRole('button', { name: /本地剪藏，外部插件/ });
+    const sidebarPackPluginBtn = screen.getByRole('button', { name: /本地剪藏，外部板块/ });
     expect(sidebarPackPluginBtn).toBeInTheDocument();
     fireEvent.click(sidebarPackPluginBtn);
     expect(onSelectPlugin).toHaveBeenCalledWith('local-clipper', expect.anything());
@@ -301,12 +308,85 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
 
     rerender(<PluginWorkspaceHost plugin={plugin} variant="cabin" />);
     await waitFor(() => {
-      expect(screen.getByText('外部插件服务当前未启动或不可达')).toBeInTheDocument();
+      expect(screen.getByText('外部服务当前未启动或不可达')).toBeInTheDocument();
       expect(screen.getByText(/请先启动本地 5200 端口服务/)).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: '仍然尝试加载页面' }));
     expect(screen.getByTitle('自媒体运营台 外部工作区')).toBeInTheDocument();
+  });
+
+  it('copies a ready-to-use creation prompt without sending user data or creating a pack on click', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const update = vi.fn();
+    render(
+      <PackManagerDrawer open layout={SAMPLE_LAYOUT} packs={[SAMPLE_PACK]}
+        onClose={vi.fn()} onUpdateLayout={update} />
+    );
+
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByText(/当前还没有接入/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '让 Agent 添加板块' }));
+    expect(await screen.findByText('提示词已复制')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('WorkBuddy');
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const prompt = writeText.mock.calls[0][0];
+    expect(prompt).toContain('请先问我');
+    expect(prompt).toContain('workbench_create_custom_pack');
+    expect(prompt).toContain('autoPlaceOnBento: true');
+    expect(prompt).toContain('POST /api/custom-packs');
+    expect(prompt).not.toContain(SAMPLE_PACK.manifest.name);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('exposes selectable prompt text when neither clipboard method works', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+    render(
+      <PackManagerDrawer open layout={SAMPLE_LAYOUT} packs={[SAMPLE_PACK]}
+        onClose={vi.fn()} onUpdateLayout={vi.fn()} />
+    );
+    fireEvent.click(screen.getByRole('button', { name: '让 Agent 添加板块' }));
+    const text = await screen.findByRole('textbox', { name: '新建板块提示词' }) as HTMLTextAreaElement;
+    expect(text.value).toContain('workbench_create_custom_pack');
+    expect(text.readOnly).toBe(true);
+    expect(document.querySelectorAll('textarea')).toHaveLength(1);
+    expect(screen.queryByText('提示词已复制')).not.toBeInTheDocument();
+  });
+
+  it('lists each board once, including projected cards, standalone workspaces and disabled services', () => {
+    const remote = makeRemotePlugin();
+    const projected: ResolvedPack = {
+      source: 'plugin',
+      pluginId: remote.id,
+      manifest: { ...SAMPLE_PACK.manifest, id: remote.id, category: 'plugin', name: remote.manifest.name },
+      cards: remote.manifest.slots.bentoCards.map(card => ({ ...card, data: null }))
+    };
+    const update = vi.fn();
+    const disabled = makeRemotePlugin({
+      id: 'paused', enabled: false, manifest: { ...remote.manifest, id: 'paused', name: '暂停的板块' }
+    });
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true });
+    const { container } = render(
+      <PackManagerDrawer open targetId={remote.id} layout={{ ...SAMPLE_LAYOUT, enabledPacks: ['core-focus', remote.id] }}
+        packs={[SAMPLE_PACK, projected]} plugins={[remote, makeLocalBundlePlugin(), disabled]}
+        onClose={vi.fn()} onUpdateLayout={update} />
+    );
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByText(remote.manifest.name).closest('section'));
+    expect(container.querySelector('.cz-section-mini-label')).toHaveTextContent('已开启 3 / 4 个板块');
+    expect(container.querySelectorAll('.cz-pack-manager-item')).toHaveLength(4);
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.getByText('本地剪藏')).toBeVisible();
+    expect(screen.getByRole('button', { name: '未开启' })).toBeEnabled();
+    const row = within(screen.getByText(remote.manifest.name).closest('section')!);
+    expect(row.getByRole('button', { name: '已开启' })).toBeEnabled();
+    expect(row.getByRole('button', { name: '数据推送与 Token' })).toBeInTheDocument();
+    fireEvent.change(row.getByLabelText('本周发布排期卡片尺寸'), { target: { value: '2x2' } });
+    expect(update).toHaveBeenCalledWith({
+      bentoCards: [{ packId: remote.id, cardId: 'publish-queue', size: '2x2', hidden: false, order: 0 }]
+    });
   });
 
   it('registers an external plugin via PackManagerDrawer with creator preset and displays one-time ingest token', async () => {
@@ -327,7 +407,6 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     render(
       <PackManagerDrawer
         open={true}
-        initialTab="plugins"
         layout={SAMPLE_LAYOUT}
         packs={[SAMPLE_PACK]}
         plugins={[]}
@@ -339,7 +418,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
 
     fireEvent.click(screen.getByRole('button', { name: /接入外部系统/ }));
     fireEvent.click(screen.getByRole('button', { name: /一键预填：自媒体运营/ }));
-    fireEvent.click(screen.getByRole('button', { name: /保存并启用插件/ }));
+    fireEvent.click(screen.getByRole('button', { name: /保存并开启板块/ }));
 
     await waitFor(() => {
       expect(screen.getByText('czp_test_secret_token_999988887777')).toBeInTheDocument();

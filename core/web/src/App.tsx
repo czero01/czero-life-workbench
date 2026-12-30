@@ -172,8 +172,7 @@ export const App: React.FC = () => {
   }
 
   const [lanModalOpen, setLanModalOpen] = useState(false);
-  const [packManagerOpen, setPackManagerOpen] = useState(false);
-  const [packManagerInitialTab, setPackManagerInitialTab] = useState<'packs' | 'plugins'>('packs');
+  const [packManager, setPackManager] = useState<{ targetId?: string } | null>(null);
   const [hobbyModalOpen, setHobbyModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -840,10 +839,7 @@ export const App: React.FC = () => {
           onOpenFirstRunTour={() => setTourOpen(true)}
           onOpenJarvisChat={() => setChatOpen(true)}
           onOpenLanQr={() => setLanModalOpen(true)}
-          onOpenPackManager={() => {
-            setPackManagerInitialTab('packs');
-            setPackManagerOpen(true);
-          }}
+          onOpenPackManager={() => setPackManager({})}
           onOpenProfileAppearance={() => setProfileModalOpen(true)}
           onOpenCleanStart={() => setResetModalOpen(true)}
         />
@@ -880,7 +876,7 @@ export const App: React.FC = () => {
                 onMutateCard={upsertCardData}
                 actionContext={moldActionContext}
                 onUpdateLayout={updateLayout}
-                onOpenPackManager={() => setPackManagerOpen(true)}
+                onOpenPackManager={() => setPackManager({})}
                 onOpenHobbyStudio={() => setHobbyModalOpen(true)}
               />
             </>
@@ -978,10 +974,7 @@ export const App: React.FC = () => {
                 plugin={activePlugin}
                 pack={activePluginPack}
                 variant="cabin"
-                onOpenPluginManager={() => {
-                  setPackManagerInitialTab('plugins');
-                  setPackManagerOpen(true);
-                }}
+                onOpenPluginManager={() => setPackManager({ targetId: activePlugin.id })}
                 onToggleItem={(packId, cardId, itemId, nextChecked) =>
                   toggleChecklistItem(packId, cardId, itemId, nextChecked)
                 }
@@ -990,9 +983,9 @@ export const App: React.FC = () => {
               />
             ) : (
               <div className="cz-plugin-offline-card" role="status">
-                <h3>插件「{activePluginId}」未启用或不存在</h3>
+                <h3>板块「{activePluginId}」未开启或不存在</h3>
                 <p className="cz-plugin-offline-msg">
-                  可在「板块与插件管理 → 外部插件」中重新启用或注册该插件。
+                  可在「板块管理」中重新开启或接入该板块。
                 </p>
                 <div className="cz-plugin-offline-actions">
                   <button
@@ -1005,12 +998,9 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     className="cz-btn"
-                    onClick={() => {
-                      setPackManagerInitialTab('plugins');
-                      setPackManagerOpen(true);
-                    }}
+                    onClick={() => setPackManager({ targetId: activePluginId })}
                   >
-                    管理外部插件
+                    板块管理
                   </button>
                 </div>
               </div>
@@ -1111,8 +1101,7 @@ export const App: React.FC = () => {
           onOpenPluginCabin={(pluginId) => navigate(`plugin:${pluginId}`)}
           onOpenPluginManager={() => {
             setSelectedCabin(null);
-            setPackManagerInitialTab('plugins');
-            setPackManagerOpen(true);
+            setPackManager({ targetId: selectedPackPlugin?.id });
           }}
           onToggleItem={(packId, cardId, itemId, nextChecked) =>
             toggleChecklistItem(packId, cardId, itemId, nextChecked)
@@ -1131,14 +1120,14 @@ export const App: React.FC = () => {
         />
 
         <PackManagerDrawer
-          open={packManagerOpen}
-          initialTab={packManagerInitialTab}
+          open={packManager !== null}
+          targetId={packManager?.targetId}
           layout={snapshot.layout}
           packs={snapshot.packs}
           plugins={plugins}
           isCleanStart={isCleanStart}
           profileConstraints={snapshot.profile.crossPackConstraints}
-          onClose={() => setPackManagerOpen(false)}
+          onClose={() => setPackManager(null)}
           onUpdateLayout={updateLayout}
           onRefreshWorkbench={refresh}
           onOpenPluginWorkspace={(pluginId) => navigate(`plugin:${pluginId}`)}

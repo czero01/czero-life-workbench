@@ -107,8 +107,13 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const enabledPacks = useMemo(() => {
     const byId = new Map(packs.map(pack => [pack.manifest.id, pack]));
-    return enabledPackIds.flatMap(id => byId.get(id) ?? []);
-  }, [packs, enabledPackIds]);
+    const inPackMenu = new Set(plugins.filter(p => p.enabled && p.effectiveNav === 'pack').map(p => p.id));
+    return enabledPackIds.flatMap(id => {
+      const pack = byId.get(id);
+      if (!pack || (pack.source === 'plugin' && !inPackMenu.has(id))) return [];
+      return [pack];
+    });
+  }, [packs, enabledPackIds, plugins]);
 
   const primaryPlugins = useMemo(
     () => plugins.filter((p) => p.enabled && p.effectiveNav === 'primary'),
@@ -135,7 +140,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       id: `plugin:${plugin.id}` as CabinId,
       label: plugin.effectiveNavLabel,
       ariaLabel: plugin.effectiveNavLabel,
-      title: `${plugin.manifest.name} · 外部插件工作舱`,
+      title: `${plugin.manifest.name} · 板块工作区`,
       icon: resolvePackIconComponent({
         id: plugin.id,
         icon: plugin.manifest.icon,
@@ -189,7 +194,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           plugin
             ? plugin.effectiveWorkspace?.kind === 'local-bundle'
               ? '本地扩展包'
-              : '外部系统插件'
+              : '外部服务'
             : id === 'vault'
               ? vaultUnlocked
                 ? '已解锁 · 本机隔离'
@@ -206,7 +211,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
             {!mobile && count !== undefined && <small key={count}>{count}</small>}
             {!mobile && id === 'vault' && vaultUnlocked && <small>已解锁</small>}
-            {!mobile && plugin && <small>插件</small>}
+            {!mobile && plugin && <small>外部</small>}
           </button>
         );
       })}
@@ -258,10 +263,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               <RotateCcw />清空示例数据 · 从零开始
             </button>
           )}
-          {enabledPacks.length > 0 && <div className="menu-packs">
+          {(enabledPacks.length > 0 || extraPackPlugins.length > 0) && <div className="menu-packs">
             {enabledPacks.map(p => <button type="button" key={p.manifest.id} onClick={event => onSelectPack?.(p.manifest.id, undefined, event.currentTarget)}>
               <i style={{ background: 'var(--cz-pack-' + (p.accentOverride ?? p.manifest.accentToken) + ')' }} />
               {p.customTitle || p.manifest.name}
+            </button>)}
+            {extraPackPlugins.map(plugin => <button type="button" key={plugin.id}
+              onClick={event => onSelectPlugin?.(plugin.id, event.currentTarget)}>
+              <i style={{ background: `var(--cz-pack-${plugin.manifest.accentToken})` }} />
+              {plugin.effectiveNavLabel}
             </button>)}
           </div>}
         </div>}

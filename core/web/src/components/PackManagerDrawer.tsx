@@ -1,18 +1,20 @@
-import { ImagePlus, Layers3, Loader2, Plug } from 'lucide-react';
+import { Check, Copy, Loader2, Plug } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
+import { buildPackCreationPrompt } from '../../../prompts/jarvis-handoff-prompt.js';
 import type { BentoCardPlacement, CardSize, Layout } from '../../../schema/layout.js';
 import { PACK_ICON_MAX_BYTES } from '../../../schema/pack-icons.js';
 import type { ResolvedPlugin } from '../../../schema/plugin.js';
 import type { CrossPackConstraints } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import type { LayoutPatchPayload } from '../hooks/useWorkbench.js';
+import { copyTextToClipboard } from '../hooks/useV2Api.js';
 import { PackMark } from './PackMark.js';
 import { PluginManagerPanel } from './PluginManagerPanel.js';
 import { SheetHandle } from './SheetHandle.js';
 
 export interface PackManagerDrawerProps {
   open: boolean;
-  initialTab?: 'packs' | 'plugins';
+  targetId?: string;
   layout: Layout;
   packs: ResolvedPack[];
   plugins?: ResolvedPlugin[];
@@ -42,9 +44,68 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
+const creationPrompt = buildPackCreationPrompt();
+
+function PackCreationActions({ formOpen, onToggleForm }: {
+  formOpen: boolean;
+  onToggleForm: () => void;
+}) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
+
+  useEffect(() => {
+    if (copyState !== 'copied') return;
+    const timer = window.setTimeout(() => setCopyState('idle'), 5000);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
+
+  return (
+    <div className="cz-pack-creation">
+      <div className="cz-pack-creation-actions">
+        <button
+          type="button"
+          className="cz-btn cz-btn-compact is-primary"
+          title="复制新建板块提示词"
+          onClick={async () => {
+            const copied = await copyTextToClipboard(creationPrompt);
+            setCopyState(copied ? 'copied' : 'manual');
+          }}
+        >
+          {copyState === 'copied' ? <Check size={15} /> : <Copy size={15} />}
+          {copyState === 'copied' ? '提示词已复制' : '让 Agent 添加板块'}
+        </button>
+        <button
+          type="button"
+          className="cz-btn cz-btn-compact"
+          aria-expanded={formOpen}
+          onClick={onToggleForm}
+        >
+          <Plug size={15} />
+          {formOpen ? '收起表单' : '接入外部系统'}
+        </button>
+      </div>
+      <p role="status">
+        {copyState === 'manual'
+          ? '自动复制失败，请手动复制下方提示词。'
+          : copyState === 'copied'
+            ? '粘贴到 WorkBuddy 等本地 Agent，告诉它你想添加什么板块。'
+            : '点击复制提示词，粘贴到 WorkBuddy 等本地 Agent 即可。'}
+      </p>
+      {copyState === 'manual' && (
+        <textarea
+          aria-label="新建板块提示词"
+          readOnly
+          rows={3}
+          value={creationPrompt}
+          onFocus={event => event.currentTarget.select()}
+        />
+      )}
+    </div>
+  );
+}
+
 export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   open,
-  initialTab = 'packs',
+  targetId,
   layout,
   packs,
   plugins = [],
@@ -56,7 +117,8 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   onOpenPluginWorkspace,
   onPackIconUploaded
 }) => {
-  const [activeTab, setActiveTab] = useState<'packs' | 'plugins'>(initialTab);
+  const [formOpen, setFormOpen] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [uploadingPackId, setUploadingPackId] = useState<string | null>(null);
   const [uploadedAssets, setUploadedAssets] = useState<
     Record<string, { iconAsset: string; version: number }>
@@ -70,8 +132,15 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setActiveTab(initialTab);
+    setFormOpen(false);
     setUploadNotice(null);
+    if (targetId) {
+      document.getElementById(`pack-settings-${targetId}`)?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [open, targetId]);
+
+  useEffect(() => {
+    if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -79,12 +148,17 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, initialTab, onClose]);
+  }, [open, onClose]);
 
   if (!open) return null;
 
-  const nonPluginPacks = packs.filter((p) => p.source !== 'plugin');
+  // A connected service with cards is also projected into packs. Manage it once,
+  // keeping its service controls and card placement on the same row.
+  const pluginPacks = new Map(packs.filter(p => p.source === 'plugin').map(p => [p.manifest.id, p]));
+  const nativePacks = packs.filter(p => p.source !== 'plugin');
   const enabledSet = new Set(layout.enabledPacks);
+  const enabledCount = nativePacks.filter(p => enabledSet.has(p.manifest.id)).length
+    + plugins.filter(plugin => plugin.enabled).length;
 
   const handleTogglePack = async (packId: string) => {
     const isEnabled = enabledSet.has(packId);
@@ -221,12 +295,64 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     await onUpdateLayout({ bentoCards: nextCards });
   };
 
+  const renderCardSettings = (pack: ResolvedPack) => (
+    <div className="cz-pack-cards-config">
+      {pack.cards.map((card) => {
+        const placement = getPlacement(pack.manifest.id, card.id);
+        const isVisibleOnHome = placement
+          ? !placement.hidden
+          : !layout.bentoCards.some((c) => c.packId === pack.manifest.id) &&
+            (card.homeFeatured ||
+              (!pack.cards.some((c) => c.homeFeatured) && card === pack.cards[0]));
+        const currentSize = placement?.size ?? card.defaultSize;
+
+        return (
+          <div key={card.id} className="cz-pack-card-config-row">
+            <div className="cz-pack-card-label">
+              <strong>{card.title}</strong>
+            </div>
+            <div className="cz-control-group">
+              <select
+                aria-label={`${card.title}卡片尺寸`}
+                className="cz-select cz-select-compact"
+                value={currentSize}
+                onChange={(e) =>
+                  void handleCardUpdate(pack, card.id, {
+                    size: e.target.value as CardSize,
+                    hidden: false
+                  })
+                }
+              >
+                {SIZE_OPTIONS.map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className={`cz-btn cz-btn-compact${isVisibleOnHome ? ' is-active' : ''}`}
+                onClick={() =>
+                  void handleCardUpdate(pack, card.id, {
+                    hidden: isVisibleOnHome
+                  })
+                }
+              >
+                {isVisibleOnHome ? '首页展示' : '仅详情'}
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div
       className="cz-backdrop rail-popup"
       role="dialog"
       aria-modal="true"
-      aria-label="板块与首页卡片管理"
+      aria-label="板块管理"
       onClick={onClose}
     >
       <aside className="cz-drawer" onClick={(e) => e.stopPropagation()}>
@@ -234,47 +360,20 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
         <div className="cz-panel-header">
           <div>
             <div className="cz-section-mini-label">
-              工作台编排 · 已开启 <span className="cz-mono-num">{layout.enabledPacks.length}</span> /{' '}
-              <span className="cz-mono-num">{packs.length}</span> 个板块
-              {plugins.length > 0 && (
-                <>
-                  {' '}
-                  · 外部插件 <span className="cz-mono-num">{plugins.length}</span> 个
-                </>
-              )}
+              已开启 <span className="cz-mono-num">{enabledCount}</span> /{' '}
+              <span className="cz-mono-num">{nativePacks.length + plugins.length}</span> 个板块
             </div>
-            <h2 className="cz-cabin-title">板块与插件管理</h2>
+            <h2 className="cz-cabin-title">板块管理</h2>
             <p className="bento-card-subtitle">
-              {activeTab === 'plugins'
-                ? '挂载独立外部系统或本地静态扩展包，按需分配到左侧工作舱与首页摘要卡。'
-                : isCleanStart
-                  ? '选择要显示的板块和卡片，至少保留一个板块。新开启的板块默认空白起步，不会混入示例数据。'
-                  : '选择要显示的板块和卡片，至少保留一个板块。'}
+              选择要显示的板块和首页卡片，至少保留一个板块。{isCleanStart && '新开启的板块默认空白起步。'}
             </p>
-            <div className="cz-pm-tabs" role="tablist" aria-label="板块与插件管理切换">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'packs'}
-                className={`cz-pm-tab${activeTab === 'packs' ? ' is-active' : ''}`}
-                onClick={() => setActiveTab('packs')}
-              >
-                <Layers3 size={14} aria-hidden="true" />
-                <span>板块编排</span>
-                <small>{nonPluginPacks.length}</small>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'plugins'}
-                className={`cz-pm-tab${activeTab === 'plugins' ? ' is-active' : ''}`}
-                onClick={() => setActiveTab('plugins')}
-              >
-                <Plug size={14} aria-hidden="true" />
-                <span>外部插件</span>
-                <small>{plugins.length}</small>
-              </button>
-            </div>
+            <PackCreationActions
+              formOpen={formOpen}
+              onToggleForm={() => {
+                if (bodyRef.current) bodyRef.current.scrollTop = 0;
+                setFormOpen(!formOpen);
+              }}
+            />
           </div>
           <button
             type="button"
@@ -286,179 +385,130 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
           </button>
         </div>
 
-        <div className="cz-panel-body">
-          {activeTab === 'plugins' ? (
-            <PluginManagerPanel
-              plugins={plugins}
-              onRefreshWorkbench={() => onRefreshWorkbench?.()}
-              onOpenPluginWorkspace={
-                onOpenPluginWorkspace
-                  ? (pid) => {
-                      onClose();
-                      onOpenPluginWorkspace(pid);
-                    }
-                  : undefined
-              }
-            />
-          ) : (
-            nonPluginPacks.map((pack) => {
-            const isEnabled = enabledSet.has(pack.manifest.id);
-            const isLastEnabled = isEnabled && layout.enabledPacks.length <= 1;
-            const accentToken = pack.accentOverride ?? pack.manifest.accentToken;
-            const packTitle = pack.customTitle || pack.manifest.name;
-            const isCustomPack = pack.manifest.category === 'custom';
-            const uploaded = uploadedAssets[pack.manifest.id];
-            const effectiveIconAsset = uploaded?.iconAsset ?? pack.manifest.iconAsset;
-            const isUploading = uploadingPackId === pack.manifest.id;
-            const packNotice =
-              uploadNotice && uploadNotice.packId === pack.manifest.id ? uploadNotice : null;
+        <div className="cz-panel-body" ref={bodyRef}>
+          <PluginManagerPanel
+            plugins={plugins}
+            formOpen={formOpen}
+            onCloseForm={() => setFormOpen(false)}
+            lastEnabledPackId={layout.enabledPacks.length === 1 ? layout.enabledPacks[0] : undefined}
+            renderCardSettings={(id) => {
+              const pack = pluginPacks.get(id);
+              return pack && enabledSet.has(id) ? renderCardSettings(pack) : null;
+            }}
+            onRefreshWorkbench={() => onRefreshWorkbench?.()}
+            onOpenPluginWorkspace={onOpenPluginWorkspace && ((id) => {
+              onClose();
+              onOpenPluginWorkspace(id);
+            })}
+          >
+            {nativePacks.map((pack) => {
+              const isEnabled = enabledSet.has(pack.manifest.id);
+              const isLastEnabled = isEnabled && layout.enabledPacks.length <= 1;
+              const accentToken = pack.accentOverride ?? pack.manifest.accentToken;
+              const packTitle = pack.customTitle || pack.manifest.name;
+              const isCustomPack = pack.manifest.category === 'custom';
+              const uploaded = uploadedAssets[pack.manifest.id];
+              const effectiveIconAsset = uploaded?.iconAsset ?? pack.manifest.iconAsset;
+              const isUploading = uploadingPackId === pack.manifest.id;
+              const packNotice =
+                uploadNotice && uploadNotice.packId === pack.manifest.id ? uploadNotice : null;
 
-            return (
-              <section
-                key={pack.manifest.id}
-                className={`cz-pack-manager-item${isEnabled ? ' is-enabled' : ''}`}
-                style={
-                  {
-                    '--cz-card-accent': `var(--cz-pack-${accentToken})`
-                  } as React.CSSProperties
-                }
-              >
-                <div className="cz-pack-manager-row">
-                  <div className="cz-pack-manager-info">
-                    <div className="bento-card-pack-tag">
-                      <span className="bento-card-icon-badge" aria-hidden="true">
-                        <PackMark
-                          id={pack.manifest.id}
-                          icon={pack.manifest.icon}
-                          iconAsset={effectiveIconAsset}
-                          name={packTitle}
-                          description={pack.manifest.description}
-                          category={pack.manifest.category}
-                          cacheBuster={uploaded?.version}
-                        />
-                      </span>
-                      <span className="bento-card-pack-name">{packTitle}</span>
-                      <span className="cz-badge">
-                        {pack.manifest.category === 'core'
-                          ? '核心'
-                          : isCustomPack
-                            ? '自定义'
-                            : '生活'}
-                      </span>
-                    </div>
-                    <div className="cz-muted-text">{pack.manifest.description}</div>
-                  </div>
-                  <div className="cz-pack-manager-actions">
-                    {isCustomPack && (
-                      <>
-                        <input
-                          ref={(el) => {
-                            fileInputRefs.current[pack.manifest.id] = el;
-                          }}
-                          type="file"
-                          accept="image/webp,image/png,image/jpeg"
-                          className="cz-sr-only"
-                          aria-label={`为 ${packTitle} 上传自定义图标`}
-                          disabled={isUploading}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) {
-                              void handleUploadCustomIcon(pack, file);
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="cz-btn cz-btn-compact cz-pack-upload-btn"
-                          disabled={isUploading}
-                          title="上传 1:1 WebP/PNG/JPG 自定义图标（≤ 2MB）"
-                          onClick={() => fileInputRefs.current[pack.manifest.id]?.click()}
-                        >
-                          {isUploading ? (
-                            <Loader2 size={14} className="cz-spin" aria-hidden="true" />
-                          ) : (
-                            <ImagePlus size={14} aria-hidden="true" />
-                          )}
-                          <span>{isUploading ? '上传中…' : '上传图标'}</span>
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className={`cz-btn${isEnabled ? ' is-primary' : ''}`}
-                      disabled={isLastEnabled}
-                      title={isLastEnabled ? '至少保留 1 个开启板块' : undefined}
-                      onClick={() => void handleTogglePack(pack.manifest.id)}
-                    >
-                      {isEnabled ? '已开启' : '未开启'}
-                    </button>
-                  </div>
-                </div>
+              const mark = (
+                <PackMark
+                  id={pack.manifest.id}
+                  icon={pack.manifest.icon}
+                  iconAsset={effectiveIconAsset}
+                  name={packTitle}
+                  description={pack.manifest.description}
+                  category={pack.manifest.category}
+                  cacheBuster={uploaded?.version}
+                />
+              );
 
-                {packNotice && (
-                  <div
-                    className={`cz-pack-upload-note${packNotice.kind === 'error' ? ' is-error' : ''}`}
-                    role="status"
-                  >
-                    {packNotice.text}
-                  </div>
-                )}
-
-                {isEnabled && (
-                  <div className="cz-pack-cards-config">
-                    {pack.cards.map((card) => {
-                      const placement = getPlacement(pack.manifest.id, card.id);
-                      const isVisibleOnHome = placement
-                        ? !placement.hidden
-                        : !layout.bentoCards.some((c) => c.packId === pack.manifest.id) &&
-                          (card.homeFeatured ||
-                            (!pack.cards.some((c) => c.homeFeatured) && card === pack.cards[0]));
-                      const currentSize = placement?.size ?? card.defaultSize;
-
-                      return (
-                        <div key={card.id} className="cz-pack-card-config-row">
-                          <div className="cz-pack-card-label">
-                            <strong>{card.title}</strong>
-                          </div>
-                          <div className="cz-control-group">
-                            <select
-                              aria-label={`${card.title}卡片尺寸`}
-                              className="cz-select cz-select-compact"
-                              value={currentSize}
-                              onChange={(e) =>
-                                void handleCardUpdate(pack, card.id, {
-                                  size: e.target.value as CardSize,
-                                  hidden: false
-                                })
-                              }
-                            >
-                              {SIZE_OPTIONS.map((sz) => (
-                                <option key={sz} value={sz}>
-                                  {sz}
-                                </option>
-                              ))}
-                            </select>
+              return (
+                <section
+                  key={pack.manifest.id}
+                  id={`pack-settings-${pack.manifest.id}`}
+                  className={`cz-pack-manager-item${isEnabled ? ' is-enabled' : ''}`}
+                  style={
+                    {
+                      '--cz-card-accent': `var(--cz-pack-${accentToken})`
+                    } as React.CSSProperties
+                  }
+                >
+                  <div className="cz-pack-manager-row">
+                    <div className="cz-pack-manager-info">
+                      <div className="bento-card-pack-tag">
+                        {isCustomPack ? (
+                          <>
+                            <input
+                              ref={(el) => {
+                                fileInputRefs.current[pack.manifest.id] = el;
+                              }}
+                              type="file"
+                              accept="image/webp,image/png,image/jpeg"
+                              hidden
+                              aria-label={`为 ${packTitle} 上传自定义图标`}
+                              disabled={isUploading}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  void handleUploadCustomIcon(pack, file);
+                                }
+                              }}
+                            />
                             <button
                               type="button"
-                              className={`cz-btn cz-btn-compact${isVisibleOnHome ? ' is-active' : ''}`}
-                              onClick={() =>
-                                void handleCardUpdate(pack, card.id, {
-                                  hidden: isVisibleOnHome
-                                })
-                              }
+                              className="bento-card-icon-badge cz-pack-upload-btn"
+                              aria-label={`更换${packTitle}图标`}
+                              title="更换图标（WebP、PNG 或 JPG，最大 2 MB）"
+                              disabled={isUploading}
+                              onClick={() => fileInputRefs.current[pack.manifest.id]?.click()}
                             >
-                              {isVisibleOnHome ? '首页展示' : '仅详情'}
+                              {isUploading ? <Loader2 size={14} className="cz-spin" /> : mark}
                             </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                          </>
+                        ) : (
+                          <span className="bento-card-icon-badge" aria-hidden="true">{mark}</span>
+                        )}
+                        <span className="bento-card-pack-name">{packTitle}</span>
+                        <span className="cz-badge">
+                          {pack.manifest.category === 'core'
+                            ? '核心'
+                            : isCustomPack
+                              ? '自定义'
+                              : '生活'}
+                        </span>
+                      </div>
+                      <div className="cz-muted-text">{pack.manifest.description}</div>
+                    </div>
+                    <div className="cz-pack-manager-actions">
+                      <button
+                        type="button"
+                        className={`cz-btn${isEnabled ? ' is-primary' : ''}`}
+                        disabled={isLastEnabled}
+                        title={isLastEnabled ? '至少保留 1 个开启板块' : undefined}
+                        onClick={() => void handleTogglePack(pack.manifest.id)}
+                      >
+                        {isEnabled ? '已开启' : '未开启'}
+                      </button>
+                    </div>
                   </div>
-                )}
-              </section>
-            );
-          })
-          )}
+
+                  {packNotice && (
+                    <div
+                      className={`cz-pack-upload-note${packNotice.kind === 'error' ? ' is-error' : ''}`}
+                      role="status"
+                    >
+                      {packNotice.text}
+                    </div>
+                  )}
+
+                  {isEnabled && renderCardSettings(pack)}
+                </section>
+              );
+            })}
+          </PluginManagerPanel>
         </div>
       </aside>
     </div>

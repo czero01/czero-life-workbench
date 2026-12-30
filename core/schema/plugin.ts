@@ -343,12 +343,12 @@ export function pluginToPackManifest(
   }
   const defaultBadge =
     manifest.slots.workspace?.kind === 'remote-url'
-      ? '外部插件'
+      ? '外部服务'
       : manifest.slots.workspace?.kind === 'local-bundle'
-        ? '本地插件'
+        ? '本地扩展包'
         : source === 'official'
-          ? '官方插件'
-          : '扩展插件';
+          ? '官方板块'
+          : '扩展板块';
 
   const normalizedIcon = resolvePackIconId({
     icon: manifest.icon,

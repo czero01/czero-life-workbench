@@ -104,6 +104,20 @@ function formatRecentTurnsBlock(turns?: readonly HandoffTurnSummary[]): string |
   return ['### 近期对话摘录', ...lines].join('\n');
 }
 
+export function buildPackCreationPrompt(draft?: string): string {
+  return [
+    '请在我的 C-Zero LifeOS 工作台中创建并开启一个新板块。',
+    draft?.trim()
+      ? `我的需求是「${draft.trim()}」。`
+      : '如果我还没说明需求，请先问我想建什么板块、想记录或查看什么。主题明确后直接创建。',
+    '1. 通过 `czero-workbench` MCP 调用 `workbench_get_context({ includeCards: false })` 和 `workbench_list_catalog({ section: "all" })`，检查已有板块、标准卡片模具和 `moduleDesignSpec`。不要覆盖已有板块或数据。',
+    '2. 按需求组合 2–4 张互补卡片，用 `homeFeatured: true` 选出 1–2 张放在首页。按 `moduleDesignSpec.iconSystem` 选择图标，严禁使用原始 Emoji。按模具填写 `initialData`，没有提供的个人记录留空。',
+    '3. 用 `workbench_create_custom_pack` 创建板块，设置 `enableImmediately: true` 和 `autoPlaceOnBento: true`。若校验失败，按反馈修正后重试。',
+    '4. 若未接入 MCP，请在本机工作台项目中遵循 AGENTS.md，参考 .codex/skills/create-hobby-pack/SKILL.md 和项目数据格式，通过运行中的本地工作台 POST /api/custom-packs 创建。无法定位工作台时先问我。',
+    '不要修改 core/，不要访问密钥或无关文件。完成后核对板块和首页卡片是否可用，告诉我从哪里开始使用。'
+  ].join('\n');
+}
+
 export function buildExternalAgentHandoffPrompt(
   options: BuildExternalAgentHandoffOptions
 ): string {
@@ -120,16 +134,7 @@ export function buildExternalAgentHandoffPrompt(
   let taskSection: string;
   switch (options.preset) {
     case 'new-module':
-      taskSection = [
-        '### 本次接力任务：新建统一高质感自定义模块',
-        draft
-          ? `我想新建的模块方向 / 想法：${draft}`
-          : '请先用 1 句简短中文问我想围绕什么兴趣或项目建模块（若我已说明主题则直接创建）。',
-        '执行要求：',
-        '1. 先调用 `workbench_list_catalog({ section: "all" })` 检查已有模块 ID、8 种标准模具与 `moduleDesignSpec`（含 `iconSystem` 统一图标规范）。',
-        '2. 调用 `workbench_create_custom_pack` 创建 2–4 张互补卡片（设置 `enableImmediately: true`、`autoPlaceOnBento: true`）。',
-        '3. 图标必须选用 `moduleDesignSpec.iconSystem` 精选语义图标 ID（或符合工作台风格的可选 `iconAsset`），**严禁使用原始 Emoji**，且不要修改 `core/` 源码。'
-      ].join('\n');
+      taskSection = buildPackCreationPrompt(draft);
       break;
 
     case 'manage-todos':

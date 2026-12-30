@@ -2741,9 +2741,14 @@ body.cz-is-dragging-card * {
 }
 
 .cz-pack-upload-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
+
+.cz-pack-upload-btn:hover {
+  outline: 1px solid currentColor;
 }
 
 .cz-pack-upload-note {

@@ -416,7 +416,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                 </div>
               )}
               {pack.source === 'installed' && <small>扩展包</small>}
-              {pack.source === 'plugin' && <small>外部插件</small>}
+              {pack.source === 'plugin' && <small>外部板块</small>}
               <h2><span className={!initialCardId ? 'cabin-subject' : undefined}>{packTitle}</span></h2>
               {query
                 ? <p role="status">找到 {filteredCards.length} 张卡片</p>
