@@ -517,13 +517,9 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
           <PluginManagerPanel
             formOpen={formOpen}
             creationPrompt={creationPrompt}
-            onCloseForm={() => showForm(false)}
             revealedToken={revealedToken}
             onRevealToken={setRevealedToken}
-            onExpandIngest={(id) => { setExpandedId(id); setExpandedIngestId(id); }}
-            onNotice={setNoticeMsg}
             onError={setErrorMsg}
-            onRefreshWorkbench={() => onRefreshWorkbench?.()}
           >
             {!formOpen && !unifiedEntries.length && (
               <p className="cz-empty-state">还没有插件。点击「AI创造插件」添加第一个板块。</p>

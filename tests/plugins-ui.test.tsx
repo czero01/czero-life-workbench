@@ -392,6 +392,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     const guide = within(screen.getByRole('region', { name: 'AI创造插件指引' }));
     expect(guide.getAllByRole('listitem')).toHaveLength(3);
     expect(guide.getByText(/Codex、Claude Code/)).toBeVisible();
+    expect(guide.queryByRole('button', { name: '手动接入已有网页应用' })).not.toBeInTheDocument();
     expect(await guide.findByText('提示词已复制')).toBeVisible();
     expect(writeText).toHaveBeenCalledTimes(1);
     const prompt = writeText.mock.calls[0][0];
@@ -536,17 +537,16 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     expect(screen.getByText(/已删除插件/)).toBeVisible();
   });
 
-  it('registers an external plugin via PackManagerDrawer with creator preset and displays one-time ingest token', async () => {
-    const registeredPlugin = makeRemotePlugin();
+  it('rotates an existing plugin ingest token via PackManagerDrawer and displays the one-time token banner', async () => {
+    const plugin = makeRemotePlugin();
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           ok: true,
-          plugin: registeredPlugin,
-          ingestToken: 'czp_test_secret_token_999988887777',
-          layoutSynced: true
+          plugin,
+          ingestToken: 'czp_test_secret_token_999988887777'
         }),
-        { status: 201, headers: { 'Content-Type': 'application/json' } }
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
       )
     );
     const onRefreshWorkbench = vi.fn();
@@ -554,25 +554,24 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     render(
       <PackManagerDrawer
         open={true}
+        targetId={plugin.id}
         layout={SAMPLE_LAYOUT}
         packs={[SAMPLE_PACK]}
-        plugins={[]}
+        plugins={[plugin]}
         onClose={() => undefined}
         onUpdateLayout={async () => undefined}
         onRefreshWorkbench={onRefreshWorkbench}
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'AI创造插件' }));
-    fireEvent.click(screen.getByRole('button', { name: '手动接入已有网页应用' }));
-    fireEvent.click(screen.getByRole('button', { name: /一键预填：自媒体运营/ }));
-    fireEvent.click(screen.getByRole('button', { name: /保存并开启板块/ }));
+    fireEvent.click(screen.getByRole('button', { name: '数据推送与 Token' }));
+    fireEvent.click(screen.getByRole('button', { name: '轮换 Token' }));
 
     await waitFor(() => {
       expect(screen.getByText('czp_test_secret_token_999988887777')).toBeInTheDocument();
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/plugins',
+      '/api/plugins/creator-studio/token/rotate',
       expect.objectContaining({ method: 'POST' })
     );
     expect(onRefreshWorkbench).toHaveBeenCalledTimes(1);
