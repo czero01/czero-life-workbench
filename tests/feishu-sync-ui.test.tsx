@@ -7,11 +7,10 @@ import {
   FeishuSyncPanel,
   type FeishuSyncBadgeSummary
 } from '../core/web/src/components/FeishuSyncPanel.js';
+import * as clipboard from '../core/web/src/hooks/useV2Api.js';
 import type { FeishuSyncStatusSnapshot } from '../core/web/src/hooks/useFeishuSyncApi.js';
 
-function makeMockSnapshot(
-  overrides: Partial<FeishuSyncStatusSnapshot> = {}
-): FeishuSyncStatusSnapshot {
+function makeMockSnapshot(overrides: Partial<FeishuSyncStatusSnapshot> = {}): FeishuSyncStatusSnapshot {
   const now = Date.now();
   return {
     configured: true,
@@ -124,9 +123,114 @@ function makeMockSnapshot(
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
+  it('guides a first connection without exposing diagnostics or starting OAuth before credentials are saved', async () => {
+    const initial = makeMockSnapshot();
+    const fresh = makeMockSnapshot({
+      configured: false,
+      authorized: false,
+      oauthUser: null,
+      config: { ...initial.config, appId: '' },
+      token: { ...initial.token, state: 'unconfigured', hasAppSecret: false },
+      redirectUri: `http://127.0.0.1:${location.port || 80}/api/sync/feishu/oauth/callback`
+    });
+    const configured = makeMockSnapshot({ authorized: false, redirectUri: fresh.redirectUri });
+    const popup = { location: { href: '' }, closed: false, close: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+    const copy = vi
+      .spyOn(clipboard, 'copyTextToClipboard')
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (String(input).endsWith('/config')) return Response.json(configured);
+      if (String(input).endsWith('/oauth/start'))
+        return Response.json({ authorizeUrl: 'https://accounts.feishu.cn/' });
+      return Response.json(fresh);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<FeishuSyncPanel />);
+
+    expect(await screen.findByRole('link', { name: '打开飞书开放平台' })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app'
+    );
+    expect(screen.queryByText('手动刷新 Token')).toBeNull();
+    expect(screen.queryByRole('button', { name: /保存并授权/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '复制应用名称' }));
+    expect(await screen.findByText('请手动选择复制')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '已有应用，填写凭证' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存并继续' }));
+    expect(screen.getAllByRole('alert')).toHaveLength(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText(/应用 ID（App ID）/), { target: { value: ' cli_demo_app_001 ' } });
+    const secret = screen.getByLabelText(/应用密钥（App Secret）/);
+    expect(secret).toHaveAttribute('type', 'password');
+    fireEvent.change(secret, { target: { value: 'test-only' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存并继续' }));
+    expect(await screen.findByRole('link', { name: '安全设置' })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app/cli_demo_app_001/safe'
+    );
+    expect(screen.getByRole('link', { name: '权限管理' })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app/cli_demo_app_001/auth'
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      appId: 'cli_demo_app_001',
+      appSecret: 'test-only'
+    });
+    fireEvent.click(screen.getByRole('button', { name: '复制回调地址' }));
+    expect(copy).toHaveBeenLastCalledWith(`${location.origin}/api/sync/feishu/oauth/callback`);
+    fireEvent.click(screen.getByRole('button', { name: '复制自动续期' }));
+    expect(copy).toHaveBeenLastCalledWith('offline_access');
+    expect(screen.getByText('drive:drive')).toBeInTheDocument();
+    expect(window.open).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '已发布，继续' }));
+    fireEvent.click(screen.getByText('同步范围与自动上传'));
+    fireEvent.click(screen.getByLabelText(/历史对话（未加密/));
+    fireEvent.click(screen.getByRole('button', { name: '保存并授权飞书' }));
+    await waitFor(() => expect(popup.location.href).toBe('https://accounts.feishu.cn/'));
+    const prefs = JSON.parse(String(fetchMock.mock.calls[2][1]?.body));
+    expect(prefs).not.toHaveProperty('appSecret');
+    expect(prefs.syncScopes.chatSessions).toBe(false);
+    expect(fetchMock.mock.calls[3][0]).toBe('/api/sync/feishu/oauth/start');
+
+    fetchMock.mockResolvedValueOnce(
+      Response.json(makeMockSnapshot({ sync: { ...initial.sync, lastSyncAt: null } }))
+    );
+    fireEvent(
+      window,
+      new MessageEvent('message', {
+        origin: location.origin,
+        data: { type: 'czero-feishu-oauth-done', ok: true }
+      })
+    );
+    expect(await screen.findByText(/准备首次同步/)).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: '连接飞书的步骤' })).toBeNull();
+  });
+
+  it('resumes at permissions, retaining the saved secret only for the same app', async () => {
+    const saved = makeMockSnapshot({ authorized: false });
+    const fetchMock = vi.fn(async () => Response.json(saved));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<FeishuSyncPanel />);
+    expect(await screen.findByText('offline_access')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '上一步' }));
+    expect(screen.getByLabelText(/应用密钥/)).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: '继续配置权限' }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '上一步' }));
+    fireEvent.change(screen.getByLabelText(/应用 ID/), { target: { value: 'cli_other' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存并继续' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('同一个应用');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('renders token previews, manual refresh button, cloud storage size breakdown, and updates after clicking refresh', async () => {
     const baseSnap = makeMockSnapshot();
     const refreshedSnap = makeMockSnapshot({
@@ -164,6 +268,7 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
 
     render(<FeishuSyncPanel vaultUnlocked={true} />);
 
+    fireEvent.click(await screen.findByText('连接状态与云空间'));
     // Token status & previews visible
     expect(await screen.findByText('u-a••••1234')).toBeInTheDocument();
     expect(screen.getByText('rt-••••5678')).toBeInTheDocument();
@@ -202,11 +307,12 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
 
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(JSON.stringify({ ok: true, ...conflictSnap }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        })
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ ok: true, ...conflictSnap }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          })
       )
     );
 
@@ -232,13 +338,14 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
       lastSyncAt: null
     };
 
-    const { rerender } = render(
-      <FeishuSyncMiniBadge summary={expiredSummary} onClick={onClick} />
-    );
+    const { rerender } = render(<FeishuSyncMiniBadge summary={expiredSummary} onClick={onClick} />);
     const btn = screen.getByRole('button', { name: /Token 过期/ });
     expect(btn).toHaveClass('is-error');
     fireEvent.click(btn);
     expect(onClick).toHaveBeenCalledTimes(1);
+
+    rerender(<FeishuSyncMiniBadge summary={{ ...expiredSummary, tokenState: 'valid', syncState: 'idle' }} />);
+    expect(screen.getByRole('button', { name: /待同步/ })).toBeInTheDocument();
 
     rerender(
       <FeishuSyncMiniBadge
@@ -246,6 +353,7 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
           ...expiredSummary,
           tokenState: 'valid',
           syncState: 'ok',
+          lastSyncAt: new Date().toISOString(),
           syncedBytes: 2_097_152
         }}
         onClick={onClick}

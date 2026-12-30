@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 150" fill="none">
+  <defs>
+    <linearGradient id="wing" x1="266" y1="44" x2="365" y2="81" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#67B6FF"/><stop offset="1" stop-color="#2452E2"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="314" y1="60" x2="353" y2="111" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3789FF"/><stop offset="1" stop-color="#173ED0"/>
+    </linearGradient>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".88"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-40%" y="-40%" width="200%" height="220%">
+      <feDropShadow dy="11" dx="1" stdDeviation="9" flood-color="#2A66CF" flood-opacity=".2"/>
+    </filter>
+  </defs>
+  <path d="M68 150c4-22 26-35 50-32 11-21 35-28 53-21 13-19 43-19 56-3 34-14 66 2 79 27 25-22 53-17 65-10 5-21 26-35 45-30 3-19 27-32 44-29v98Z" fill="url(#mist)"/>
+  <path d="M21 108C96 65 173 119 208 77c19-23-12-39-27-22-25 28 24 83 106 28" stroke="#71A2F6" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="4 7"/>
+  <g filter="url(#shadow)">
+    <path d="M264 48q-5-3 2-5l106-21q4-.8 2 4l-32 80q-1 4-5 1l-31-32-7 15-6-26Z" fill="url(#wing)"/>
+    <path d="m293 64 80-41-68 49-6 18Z" fill="#C4ECFF"/>
+    <path d="m299 90 6-18 12 10Z" fill="#1244AE"/>
+    <path d="m305 72 68-49-31 83q-1 4-5 1Z" fill="url(#fold)"/>
+    <path d="m264 45 109-23-80 42Z" fill="#6ECFFF" opacity=".38"/>
+    <path d="m298 62 75-40-67 49" stroke="#F5FCFF" stroke-linejoin="round" stroke-width="1.6"/>
+  </g>
+  <path d="M383 53l13-6M381 62l18-1M377 71l8 3M246 24v10m-5-5h10" stroke="#6B98F1" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="150" cy="74" r="3" fill="#79CEC4"/><circle cx="412" cy="28" r="3" fill="#fff"/>
+  <path d="M260 140c18-18 38-22 52-19 11-15 35-18 50-6 15-24 47-24 63-11 16-7 27-7 35-2v48H260Z" fill="url(#mist)"/>
+</svg>

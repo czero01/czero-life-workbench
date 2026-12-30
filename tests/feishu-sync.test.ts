@@ -322,6 +322,7 @@ async function authorizeServer(baseUrl: string): Promise<FeishuSyncStatusSnapsho
   expect(cbRes.status).toBe(200);
   const cbHtml = await cbRes.text();
   expect(cbHtml).toContain('飞书云空间已连接');
+  expect(cbHtml).toContain('/#feishu-sync');
 
   const statusRes = await fetch(`${baseUrl}/api/sync/feishu/status`);
   expect(statusRes.status).toBe(200);

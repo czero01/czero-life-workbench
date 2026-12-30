@@ -118,7 +118,7 @@ function renderOAuthCallbackHtml(params: { ok: boolean; title: string; message: 
     <span class="badge">${params.ok ? '✓ 飞书授权已完成' : '✕ 飞书授权未完成'}</span>
     <h1>${safeTitle}</h1>
     <p>${safeMessage}</p>
-    <a href="/#autopilot">返回工作台设置</a>
+    <a href="/#feishu-sync">返回工作台设置</a>
   </div>
   <script>
     try {
@@ -126,7 +126,7 @@ function renderOAuthCallbackHtml(params: { ok: boolean; title: string; message: 
         window.opener.postMessage(${payloadJson}, window.location.origin);
         setTimeout(() => window.close(), 1200);
       } else {
-        setTimeout(() => { window.location.href = '/#autopilot'; }, 1800);
+        setTimeout(() => { window.location.href = '/#feishu-sync'; }, 1800);
       }
     } catch (_) {}
   </script>

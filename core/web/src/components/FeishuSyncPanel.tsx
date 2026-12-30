@@ -1,14 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  Check,
   ChevronDown,
   ChevronUp,
   Cloud,
   CloudDownload,
   CloudOff,
   CloudUpload,
-  Copy,
   ExternalLink,
   HardDrive,
   KeyRound,
@@ -32,7 +30,7 @@ import {
   updateFeishuSyncConfig,
   type FeishuSyncStatusSnapshot
 } from '../hooks/useFeishuSyncApi.js';
-import { copyTextToClipboard } from '../hooks/useV2Api.js';
+import { FeishuSetup } from './FeishuSetup.js';
 import { formatRelativeTime } from '../utils/safeHighlight.js';
 
 export interface FeishuSyncPanelProps {
@@ -92,8 +90,6 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
   } | null>(null);
 
   // Form drafts
-  const [appId, setAppId] = useState('');
-  const [appSecret, setAppSecret] = useState('');
   const [folderName, setFolderName] = useState('C-Zero LifeOS 工作台');
   const [planQuotaGb, setPlanQuotaGb] = useState(15);
   const [autoSync, setAutoSync] = useState(true);
@@ -109,12 +105,9 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
   const [masterPassword, setMasterPassword] = useState('');
   const [showFilesList, setShowFilesList] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
-  const [copiedUri, setCopiedUri] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   const hydrateDrafts = useCallback((snap: FeishuSyncStatusSnapshot) => {
-    setAppId(snap.config.appId);
-    setAppSecret('');
     setFolderName(snap.config.folderName);
     setPlanQuotaGb(snap.config.planQuotaGb);
     setAutoSync(snap.config.autoSync);
@@ -174,45 +167,59 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
         kind: data.ok ? 'ok' : 'error',
         text: data.message || (data.ok ? '飞书授权成功！' : '飞书授权失败。')
       });
+      if (data.ok) setShowGuide(false);
       void loadStatus(true);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, [loadStatus]);
 
+  const handleSaveCredentials = async (appId: string, appSecret: string) => {
+    setBusyAction('credentials');
+    setFeedback(null);
+    try {
+      const snap = await updateFeishuSyncConfig({ appId, appSecret });
+      if (!snap.configured) throw new Error('未能保存凭证，请检查 App ID 和 App Secret。');
+      setStatus(snap);
+      onStatusChange?.(snap);
+      return true;
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const savePreferences = async () => {
+    const snap = await updateFeishuSyncConfig({
+      folderName: folderName.trim() || 'C-Zero LifeOS 工作台',
+      planQuotaGb,
+      autoSync,
+      autoSyncDebounceMs: Math.min(60, Math.max(1, debounceSec)) * 1000,
+      autoRefreshToken,
+      syncScopes: {
+        core: scopeCore,
+        chatSessions: scopeChat,
+        vault: scopeVault,
+        encryptedSecrets: scopeSecrets,
+        kbSources: scopeKb
+      }
+    });
+    setStatus(snap);
+    hydrateDrafts(snap);
+    onStatusChange?.(snap);
+  };
+
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusyAction('save-config');
     setFeedback(null);
     try {
-      const snap = await updateFeishuSyncConfig({
-        appId: appId.trim(),
-        ...(appSecret.trim() ? { appSecret: appSecret.trim() } : {}),
-        folderName: folderName.trim() || 'C-Zero LifeOS 工作台',
-        planQuotaGb,
-        autoSync,
-        autoSyncDebounceMs: Math.min(60, Math.max(1, debounceSec)) * 1000,
-        autoRefreshToken,
-        syncScopes: {
-          core: scopeCore,
-          chatSessions: scopeChat,
-          vault: scopeVault,
-          encryptedSecrets: scopeSecrets,
-          kbSources: scopeKb
-        }
-      });
-      setStatus(snap);
-      hydrateDrafts(snap);
-      onStatusChange?.(snap);
-      setFeedback({
-        kind: 'ok',
-        text: '飞书同步配置已保存（App Secret 已隔离存入 my-space/.secrets/feishu-sync.json）。'
-      });
+      await savePreferences();
+      setFeedback({ kind: 'ok', text: '已保存飞书同步设置。' });
     } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : String(err)
-      });
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusyAction(null);
     }
@@ -242,42 +249,25 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
     }
   };
 
-  const handleStartOAuth = async () => {
+  const handleStartOAuth = async (saveFirst = false) => {
+    if (!status?.configured) return;
     setBusyAction('oauth');
     setFeedback(null);
+    // Open during the click so browsers don't block the window after the API calls.
+    let popup: Window | null = null;
     try {
-      // Save unsaved App ID / App Secret first if the user just typed them
-      if (
-        appId.trim() &&
-        (appId.trim() !== status?.config.appId || appSecret.trim().length > 0)
-      ) {
-        const saved = await updateFeishuSyncConfig({
-          appId: appId.trim(),
-          ...(appSecret.trim() ? { appSecret: appSecret.trim() } : {})
-        });
-        setStatus(saved);
-        setAppSecret('');
-        onStatusChange?.(saved);
-      }
+      popup = window.open('', 'czero-feishu-oauth', 'width=560,height=720,noopener=no');
+      if (saveFirst) await savePreferences();
       const started = await startFeishuOAuth();
-      const popup = window.open(
-        started.authorizeUrl,
-        'czero-feishu-oauth',
-        'width=560,height=720,noopener=no'
-      );
-      if (!popup) {
+      if (!popup || popup.closed) {
         window.location.href = started.authorizeUrl;
       } else {
-        setFeedback({
-          kind: 'ok',
-          text: '已打开飞书授权页面，请在弹窗中扫码或确认登录，授权后将自动回传令牌。'
-        });
+        popup.location.href = started.authorizeUrl;
+        setFeedback({ kind: 'ok', text: '请在飞书弹窗中登录并确认授权，完成后会自动更新连接状态。' });
       }
     } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : String(err)
-      });
+      popup?.close();
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusyAction(null);
     }
@@ -307,6 +297,7 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
     setFeedback(null);
     try {
       const snap = await disconnectFeishuSync();
+      setMasterPassword('');
       setStatus(snap);
       onStatusChange?.(snap);
       setFeedback({ kind: 'warn', text: '已断开飞书云空间授权，本机和云端已有数据保持不变。' });
@@ -408,12 +399,11 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
     }
   };
 
-  const handleCopyRedirectUri = async () => {
-    if (!status?.redirectUri) return;
-    await copyTextToClipboard(status.redirectUri);
-    setCopiedUri(true);
-    window.setTimeout(() => setCopiedUri(false), 1800);
-  };
+  useEffect(() => {
+    if (!loading && window.location.hash === '#feishu-sync') {
+      document.getElementById('feishu-sync')?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [loading]);
 
   if (loading && !status) {
     return (
@@ -428,7 +418,23 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
   }
 
   if (!status || !status.token || !status.config || !status.sync || !status.storage) {
-    return null;
+    return (
+      <section id="feishu-sync" className="cz-v2-panel cz-panel-span-2" aria-label="飞书云空间同步">
+        <strong>飞书云空间同步</strong>
+        <span role="alert">{feedback?.text || '无法读取连接状态，请在运行工作台的电脑上重试。'}</span>
+        <button
+          className="cz-btn"
+          type="button"
+          onClick={() => {
+            setFeedback(null);
+            setLoading(true);
+            void loadStatus(true);
+          }}
+        >
+          重新加载
+        </button>
+      </section>
+    );
   }
 
   const tokenMeta = TOKEN_STATE_META[status.token.state];
@@ -449,527 +455,41 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
 
   const isBusy = busyAction !== null || status.inFlight;
 
-  return (
-    <section
-      id="feishu-sync"
-      className="cz-v2-panel cz-panel-span-2 cz-feishu-sync-panel"
-      aria-label="飞书云空间同步"
-    >
-      {/* Header */}
-      <div className="cz-v2-panel-head">
-        <div>
-          <h3 className="cz-v2-panel-title cz-panel-title-inline">
-            <Cloud size={18} aria-hidden="true" />
-            <span>飞书云空间自动同步</span>
-          </h3>
-          <p className="cz-muted-text">
-            以飞书个人云空间为唯一真源，支持核心配置、端到端密文密钥库（.vault）、主密码加密数据源密钥（.secrets）与知识库按月压缩分包同步。
-          </p>
-        </div>
-        <div className="cz-feishu-head-badges">
-          {status.oauthUser?.name && (
-            <span className="cz-badge">飞书账号：{status.oauthUser.name}</span>
-          )}
-          <span className={`cz-badge cz-sync-pill is-${tokenMeta.tone}`}>
-            {tokenMeta.label}
-          </span>
-          {status.sync.isDirty && (
-            <span className="cz-badge cz-sync-pill is-warn">本机有待推送改动</span>
-          )}
-        </div>
-      </div>
-
-      {/* Feedback Banner */}
-      {feedback && (
-        <div
-          className={`cz-wizard-result-banner ${
-            feedback.kind === 'ok'
-              ? 'is-ok'
-              : feedback.kind === 'warn'
-                ? 'is-warn'
-                : 'is-error'
-          }`}
-          role="status"
-        >
-          <p>{feedback.text}</p>
-        </div>
-      )}
-
-      {/* 409 Conflict Banner */}
-      {status.sync.conflict && (
-        <div className="cz-sync-conflict-box" role="alert">
-          <div className="cz-sync-conflict-head">
-            <AlertTriangle size={17} aria-hidden="true" />
-            <strong>检测到云端版本冲突（409 安全保护）</strong>
-          </div>
-          <p>{status.sync.conflict.message}</p>
-          <div className="cz-sync-conflict-meta cz-mono-num">
-            <span>本机基准：{status.sync.conflict.localSavedAt ? formatRelativeTime(status.sync.conflict.localSavedAt) : '首次同步'}</span>
-            <span>云端最新：{status.sync.conflict.remoteSavedAt ? formatRelativeTime(status.sync.conflict.remoteSavedAt) : '未知'}</span>
-          </div>
-          <div className="cz-sync-conflict-actions">
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact is-primary"
-              disabled={isBusy}
-              onClick={() => void handleSyncAction('merge-pull')}
-            >
-              合并密文并拉取云端
-            </button>
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact"
-              disabled={isBusy}
-              onClick={() => void handleSyncAction('force-pull')}
-            >
-              以云端覆盖本机
-            </button>
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact cz-btn-danger"
-              disabled={isBusy}
-              onClick={() => void handleSyncAction('force-push')}
-            >
-              以本机强制覆盖云端
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Pending Encrypted Secrets Banner */}
-      {status.sync.pendingEncryptedSecretsApply && (
-        <div className="cz-sync-secrets-unlock-box" role="status">
-          <div className="cz-sync-conflict-head">
-            <Lock size={16} aria-hidden="true" />
-            <strong>云端加密数据源密钥已拉取，等待主密码解锁还原</strong>
-          </div>
-          <p className="cz-muted-text">
-            你在云端同步了加密的连接器密钥（.secrets，已自动排除飞书同步 Token 自身）。请先在「密钥库」解锁，或在下方输入主密码后点击还原。
-          </p>
-          <div className="cz-sync-inline-pwd-row">
-            <input
-              type="password"
-              className="cz-input cz-input-compact"
-              placeholder={vaultUnlocked ? '密钥库已解锁，可直接点击还原' : '输入主密码解密还原 .secrets'}
-              value={masterPassword}
-              onChange={(e) => setMasterPassword(e.target.value)}
-            />
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact is-primary"
-              disabled={isBusy || (!vaultUnlocked && !masterPassword.trim())}
-              onClick={() => void handleApplyPendingSecrets()}
-            >
-              {busyAction === 'apply-secrets' ? '解密还原中...' : '解密并还原数据源密钥'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Primary Action Strip */}
-      <div className="cz-sync-hero-bar">
-        <div className="cz-sync-hero-summary">
-          <strong>
-            {status.authorized
-              ? status.sync.lastSyncAt
-                ? `上次同步：${formatRelativeTime(status.sync.lastSyncAt)}`
-                : '已完成飞书授权，尚未执行首次同步'
-              : '尚未授权飞书云空间'}
-          </strong>
-          <span className="cz-muted-text">
-            {status.sync.lastSummary ||
-              (status.authorized
-                ? '点击「立即智能同步」将先推送本地未同步改动，再对齐云端最新快照。'
-                : '填写下方自建应用 App ID / App Secret 后点击「一键授权飞书」即可打通。')}
-          </span>
-        </div>
-        <div className="cz-sync-hero-actions">
-          {status.authorized ? (
-            <>
-              <button
-                type="button"
-                className="cz-btn is-primary cz-btn-compact"
-                disabled={isBusy}
-                onClick={() => void handleSyncAction('sync')}
-              >
-                <RefreshCw
-                  size={14}
-                  className={busyAction === 'sync' ? 'cz-spin' : undefined}
-                  aria-hidden="true"
-                />
-                <span>{busyAction === 'sync' ? '同步中...' : '立即智能同步'}</span>
-              </button>
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact"
-                disabled={isBusy}
-                onClick={() => void handleSyncAction('push')}
-              >
-                <CloudUpload size={14} aria-hidden="true" />
-                <span>{busyAction === 'push' ? '推送中...' : '推送到云端'}</span>
-              </button>
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact"
-                disabled={isBusy}
-                onClick={() => void handleSyncAction('pull')}
-              >
-                <CloudDownload size={14} aria-hidden="true" />
-                <span>{busyAction === 'pull' ? '拉取中...' : '从云端拉取'}</span>
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="cz-btn is-primary cz-btn-compact"
-              disabled={isBusy}
-              onClick={() => void handleStartOAuth()}
-            >
-              <KeyRound size={14} aria-hidden="true" />
-              <span>{busyAction === 'oauth' ? '跳转授权中...' : '一键授权飞书云空间'}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Two-Column Core Cards: Token Monitor & Cloud Storage */}
-      <div className="cz-sync-two-col">
-        {/* Card 1: Token Lifecycle & Auto-Refresh */}
-        <div className="cz-sync-subcard" aria-label="飞书令牌与自动续期">
-          <div className="cz-sync-subcard-head">
-            <div className="cz-section-mini-label cz-panel-title-inline">
-              <KeyRound size={14} aria-hidden="true" />
-              <span>同步 Token 与自动续期</span>
-            </div>
-            <span className={`cz-badge cz-sync-pill is-${tokenMeta.tone}`}>
-              {tokenMeta.label}
-            </span>
-          </div>
-
-          <div className="cz-sync-token-grid">
-            <div className="cz-sync-kv">
-              <span className="cz-sync-kv-label">访问令牌（Access Token）</span>
-              <code className="cz-sync-kv-code">
-                {status.token.accessTokenPreview ?? '未获取'}
-              </code>
-              <span className="cz-muted-text cz-mono-num">
-                {status.token.accessTokenExpiresAt
-                  ? `剩余 ${formatCountdownSeconds(liveAccessRemSec)}`
-                  : '有效期 2 小时（自动续期）'}
-              </span>
-            </div>
-
-            <div className="cz-sync-kv">
-              <span className="cz-sync-kv-label">刷新令牌（Refresh Token）</span>
-              <code className="cz-sync-kv-code">
-                {status.token.refreshTokenPreview ?? '未获取'}
-              </code>
-              <span className="cz-muted-text cz-mono-num">
-                {status.token.refreshTokenExpiresAt
-                  ? `滑动窗口剩余 ${formatCountdownSeconds(liveRefreshRemSec)}`
-                  : '需开通 offline_access 权限'}
-              </span>
-            </div>
-
-            <div className="cz-sync-kv">
-              <span className="cz-sync-kv-label">上次刷新记录</span>
-              <strong>
-                {status.token.lastRefreshedAt
-                  ? formatRelativeTime(status.token.lastRefreshedAt)
-                  : '暂无'}
-              </strong>
-              <span className="cz-muted-text">
-                {status.token.lastRefreshSource
-                  ? `${REFRESH_SOURCE_LABEL[status.token.lastRefreshSource] ?? status.token.lastRefreshSource} · 累计 ${status.token.refreshCount} 次`
-                  : '尚未刷新'}
-              </span>
-            </div>
-
-            <div className="cz-sync-kv">
-              <span className="cz-sync-kv-label">365 天授权上限提醒</span>
-              <strong className="cz-mono-num">
-                {status.token.reauthRemainingDays !== null
-                  ? `剩余 ${status.token.reauthRemainingDays} 天`
-                  : '—'}
-              </strong>
-              <span className="cz-muted-text">
-                {status.token.nextAutoRefreshAt
-                  ? `下次自动续期：${formatRelativeTime(status.token.nextAutoRefreshAt)}`
-                  : '到期前 10 分钟自动触发'}
-              </span>
-            </div>
-          </div>
-
-          {status.token.lastRefreshError && (
-            <div className="cz-sync-inline-error" role="alert">
-              上次续期异常：{status.token.lastRefreshError}
-            </div>
-          )}
-
-          <label className="cz-wiz-checkbox-row cz-sync-auto-toggle">
-            <input
-              type="checkbox"
-              checked={autoRefreshToken}
-              disabled={isBusy}
-              onChange={(e) => void handleToggleAutoRefresh(e.target.checked)}
-            />
-            <span>Token 过期前自动续期与后台保活（请求遇 401 自动刷新重试）</span>
-          </label>
-
-          <div className="cz-sync-card-actions">
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact is-primary"
-              disabled={isBusy || !status.token.hasRefreshToken}
-              onClick={() => void handleRefreshToken()}
-            >
-              <RefreshCw
-                size={13}
-                className={busyAction === 'refresh-token' ? 'cz-spin' : undefined}
-                aria-hidden="true"
-              />
-              <span>{busyAction === 'refresh-token' ? '刷新中...' : '手动刷新 Token'}</span>
-            </button>
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact"
-              disabled={isBusy}
-              onClick={() => void handleStartOAuth()}
-            >
-              {status.authorized ? '重新授权飞书' : '一键授权飞书'}
-            </button>
-            {status.authorized && (
-              <button
-                type="button"
-                className="cz-btn cz-btn-ghost cz-btn-compact"
-                disabled={isBusy}
-                onClick={() => void handleDisconnect()}
-              >
-                <Unlink size={13} aria-hidden="true" />
-                <span>断开授权</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Card 2: Cloud Storage Usage & Local Size Estimate */}
-        <div className="cz-sync-subcard" aria-label="飞书云空间大小统计">
-          <div className="cz-sync-subcard-head">
-            <div className="cz-section-mini-label cz-panel-title-inline">
-              <HardDrive size={14} aria-hidden="true" />
-              <span>云空间占用与容量参考</span>
-            </div>
-            <button
-              type="button"
-              className="cz-btn cz-btn-ghost cz-btn-compact"
-              disabled={isBusy || !status.authorized}
-              onClick={() => void handleRefreshStorage()}
-            >
-              <RefreshCw
-                size={12}
-                className={busyAction === 'storage' ? 'cz-spin' : undefined}
-                aria-hidden="true"
-              />
-              <span>刷新空间统计</span>
-            </button>
-          </div>
-
-          <div className="cz-sync-storage-hero">
-            <div className="cz-sync-storage-numbers">
-              <strong className="cz-mono-num">{formatBytes(usedBytes)}</strong>
-              <span className="cz-muted-text cz-mono-num">
-                / {status.storage.planQuotaGb} GB 参考上限（{status.storage.syncedFileCount} 个云端文件）
-              </span>
-            </div>
-            <div
-              className="cz-sync-meter"
-              role="progressbar"
-              aria-label="工作台飞书同步目录占用比例"
-              aria-valuenow={Number(usedRatioPct.toFixed(2))}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <div
-                className="cz-sync-meter-fill"
-                style={{ width: `${usedBytes > 0 ? Math.max(2, usedRatioPct) : 0}%` }}
-              />
-            </div>
-            <div className="cz-sync-storage-subrow cz-mono-num">
-              <span>
-                最大单文件：{formatBytes(status.storage.maxSingleFileBytes)} /{' '}
-                {formatBytes(status.storage.singleFileLimitBytes)}
-                {maxFileRatioPct >= 80 ? '（接近上限）' : ''}
-              </span>
-              {status.storage.measuredAt && (
-                <span>统计于 {formatRelativeTime(status.storage.measuredAt)}</span>
-              )}
-            </div>
-          </div>
-
-          <div className="cz-sync-breakdown-grid cz-mono-num">
-            <span>核心数据：{formatBytes(status.storage.breakdown.coreBytes)}</span>
-            <span>密钥库密文：{formatBytes(status.storage.breakdown.vaultBytes)}</span>
-            <span>加密账单：{formatBytes(status.storage.breakdown.billsBytes)}</span>
-            <span>加密密钥包：{formatBytes(status.storage.breakdown.secretsBytes)}</span>
-            <span>知识库分包：{formatBytes(status.storage.breakdown.kbBytes)}</span>
-            <span>
-              本机待同步估算：核心 {formatBytes(status.storage.localEstimate.coreBytes)} · 知识库原文{' '}
-              {formatBytes(status.storage.localEstimate.kbRawBytes)}（
-              {status.storage.localEstimate.kbFileCount} 篇）
-            </span>
-          </div>
-
-          <div className="cz-sync-sqlite-note">
-            <ShieldCheck size={13} aria-hidden="true" />
-            <span>
-              本机检索索引 <code>index.sqlite</code>（{formatBytes(status.storage.localEstimate.kbSqliteBytes)}）不上传云端，跨设备拉取后自动重建。
-            </span>
-          </div>
-
-          <p className="cz-muted-text cz-sync-quota-note">{status.storage.quotaNote}</p>
-
-          <div className="cz-sync-card-actions">
-            {status.storage.files.length > 0 && (
-              <button
-                type="button"
-                className="cz-btn cz-btn-ghost cz-btn-compact"
-                onClick={() => setShowFilesList((v) => !v)}
-              >
-                {showFilesList ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                <span>
-                  {showFilesList
-                    ? '收起云端文件明细'
-                    : `查看云端文件明细 (${status.storage.files.length})`}
-                </span>
-              </button>
-            )}
-            {status.storage.folderUrl && (
-              <a
-                className="cz-btn cz-btn-ghost cz-btn-compact"
-                href={status.storage.folderUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <ExternalLink size={12} aria-hidden="true" />
-                <span>打开同步目录</span>
-              </a>
-            )}
-            <a
-              className="cz-btn cz-btn-ghost cz-btn-compact"
-              href="https://feishu.cn/drive/home"
-              target="_blank"
-              rel="noreferrer"
-            >
-              <ExternalLink size={12} aria-hidden="true" />
-              <span>飞书云盘存储管理</span>
-            </a>
-          </div>
-
-          {showFilesList && status.storage.files.length > 0 && (
-            <ul className="cz-sync-file-list">
-              {status.storage.files.map((file) => (
-                <li key={file.token} className="cz-sync-file-row">
-                  <span className="cz-sync-file-tag">
-                    {FILE_CATEGORY_LABEL[file.category] ?? file.category}
-                  </span>
-                  <span className="cz-sync-file-name" title={file.name}>
-                    {file.name}
-                  </span>
-                  <span className="cz-mono-num">{formatBytes(file.sizeBytes)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
-
-      {/* Configuration & Encryption Scopes Form */}
-      <form className="cz-sync-config-card" onSubmit={(e) => void handleSaveConfig(e)}>
-        <div className="cz-sync-subcard-head">
-          <div className="cz-section-mini-label">应用凭证、加密范围与自动同步策略</div>
-          <button
-            type="button"
-            className="cz-btn cz-btn-ghost cz-btn-compact"
-            onClick={() => setShowGuide((v) => !v)}
-          >
-            {showGuide ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            <span>{showGuide ? '收起飞书配置指南' : '3 步配置飞书开放平台指南'}</span>
-          </button>
-        </div>
-
-        {showGuide && (
-          <div className="cz-sync-guide-box">
-            <ol>
-              <li>
-                打开{' '}
-                <a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer">
-                  飞书开放平台开发者后台
-                </a>{' '}
-                创建「企业自建应用」（建议用个人免费租户），复制 <code>App ID</code> 与{' '}
-                <code>App Secret</code> 填入下方。
-              </li>
-              <li>
-                在应用「安全设置 → 重定向 URL」中添加以下本机回调地址：
-                <div className="cz-sync-copy-row">
-                  <code>{status.redirectUri}</code>
-                  <button
-                    type="button"
-                    className="cz-btn cz-btn-compact"
-                    onClick={() => void handleCopyRedirectUri()}
-                  >
-                    {copiedUri ? <Check size={12} /> : <Copy size={12} />}
-                    <span>{copiedUri ? '已复制' : '复制'}</span>
-                  </button>
-                </div>
-              </li>
-              <li>
-                在「权限管理」中为用户身份开通：<code>drive:drive</code>（云空间文件读写）与{' '}
-                <code>offline_access</code>（刷新令牌长期保活），发布版本后回到此处点击「一键授权飞书」。
-              </li>
-            </ol>
-          </div>
-        )}
-
+  const setup = !status.authorized || showGuide;
+  const needsAuth = status.token.state === 'refresh_expired' || status.sync.state === 'token_expired';
+  const unencrypted = [
+    scopeCore && '设置与卡片',
+    scopeCore && scopeChat && '历史对话',
+    scopeKb && '知识库原文'
+  ].filter(Boolean);
+  const scopeNames = [
+    ...unencrypted,
+    scopeVault && '加密密钥库与账单',
+    scopeSecrets && '加密数据源密钥'
+  ].filter(Boolean);
+  const preferences = (
+    <details className="fs-options">
+      <summary>
+        <span>
+          同步范围与自动上传<small>{scopeNames.join('、') || '未选择同步内容'}</small>
+        </span>
+        <ChevronDown size={16} aria-hidden />
+      </summary>
+      <div className="cz-sync-config-card">
         <div className="cz-sync-form-grid">
           <label className="cz-wiz-field">
-            <span className="cz-wiz-label">飞书 App ID</span>
+            <span className="cz-wiz-label">云空间文件夹名称（可用默认值）</span>
             <input
               type="text"
               className="cz-input cz-input-compact"
-              placeholder="例如 cli_a1b2c3d4e5f6..."
-              value={appId}
-              onChange={(e) => setAppId(e.target.value)}
-            />
-          </label>
-
-          <label className="cz-wiz-field">
-            <span className="cz-wiz-label">
-              飞书 App Secret
-              {status.token.hasAppSecret && (
-                <small className="cz-muted-text">（已保存 {status.token.appSecretPreview}，留空保持不变）</small>
-              )}
-            </span>
-            <input
-              type="password"
-              className="cz-input cz-input-compact"
-              placeholder={status.token.hasAppSecret ? '留空保持已保存的密钥' : '输入自建应用 App Secret'}
-              value={appSecret}
-              onChange={(e) => setAppSecret(e.target.value)}
-            />
-          </label>
-
-          <label className="cz-wiz-field">
-            <span className="cz-wiz-label">云空间同步文件夹名</span>
-            <input
-              type="text"
-              className="cz-input cz-input-compact"
+              maxLength={120}
               value={folderName}
               onChange={(e) => setFolderName(e.target.value)}
             />
           </label>
 
           <label className="cz-wiz-field">
-            <span className="cz-wiz-label">飞书云空间套餐上限参考</span>
+            <span className="cz-wiz-label">飞书套餐（用于估算容量）</span>
             <select
               className="cz-input cz-input-compact"
               value={planQuotaGb}
@@ -985,31 +505,24 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
         </div>
 
         <div className="cz-sync-scopes-box">
-          <span className="cz-wiz-label">同步通道与加密策略</span>
+          <span className="cz-wiz-label">选择要同步的内容</span>
           <div className="cz-sync-scopes-grid">
             <label className="cz-wiz-checkbox-row">
-              <input
-                type="checkbox"
-                checked={scopeCore}
-                onChange={(e) => setScopeCore(e.target.checked)}
-              />
-              <span>核心配置与板块卡片数据（明文 JSON）</span>
+              <input type="checkbox" checked={scopeCore} onChange={(e) => setScopeCore(e.target.checked)} />
+              <span>工作台设置和卡片（未加密）</span>
             </label>
             <label className="cz-wiz-checkbox-row">
               <input
                 type="checkbox"
-                checked={scopeChat}
+                checked={scopeCore && scopeChat}
+                disabled={!scopeCore}
                 onChange={(e) => setScopeChat(e.target.checked)}
               />
-              <span>历史对话会话（chat-sessions.json）</span>
+              <span>历史对话（未加密，随工作台设置同步）</span>
             </label>
             <label className="cz-wiz-checkbox-row">
-              <input
-                type="checkbox"
-                checked={scopeVault}
-                onChange={(e) => setScopeVault(e.target.checked)}
-              />
-              <span>密钥库与账单密文（.vault/*.enc.json 原样零知识同步）</span>
+              <input type="checkbox" checked={scopeVault} onChange={(e) => setScopeVault(e.target.checked)} />
+              <span>密钥库和账单（保留加密）</span>
             </label>
             <label className="cz-wiz-checkbox-row">
               <input
@@ -1017,20 +530,16 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
                 checked={scopeSecrets}
                 onChange={(e) => setScopeSecrets(e.target.checked)}
               />
-              <span>数据源密钥加密同步（.secrets 用主密码 AES-256-GCM 加密，自动排除飞书 Token）</span>
+              <span>数据源密钥（用主密码加密，排除飞书同步凭证）</span>
             </label>
             <label className="cz-wiz-checkbox-row">
-              <input
-                type="checkbox"
-                checked={scopeKb}
-                onChange={(e) => setScopeKb(e.target.checked)}
-              />
-              <span>知识库原文按月 gzip 分包同步（排除 index.sqlite，拉取后自动重建索引）</span>
+              <input type="checkbox" checked={scopeKb} onChange={(e) => setScopeKb(e.target.checked)} />
+              <span>知识库原文（按月压缩，未加密）</span>
             </label>
           </div>
         </div>
 
-        {scopeSecrets && (
+        {scopeSecrets && !setup && (
           <div className="cz-sync-master-pwd-row">
             <label className="cz-wiz-field">
               <span className="cz-wiz-label">
@@ -1054,15 +563,11 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
         <div className="cz-sync-form-foot">
           <div className="cz-sync-debounce-group">
             <label className="cz-wiz-checkbox-row">
-              <input
-                type="checkbox"
-                checked={autoSync}
-                onChange={(e) => setAutoSync(e.target.checked)}
-              />
-              <span>数据改动后自动防抖推送</span>
+              <input type="checkbox" checked={autoSync} onChange={(e) => setAutoSync(e.target.checked)} />
+              <span>修改数据后自动上传</span>
             </label>
             <label className="cz-sync-inline-sec">
-              <span className="cz-muted-text">防抖间隔</span>
+              <span className="cz-muted-text">等待</span>
               <input
                 type="number"
                 min={1}
@@ -1075,15 +580,482 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
             </label>
           </div>
 
-          <button
-            type="submit"
-            className="cz-btn cz-btn-compact is-primary"
-            disabled={isBusy}
-          >
-            {busyAction === 'save-config' ? '保存中...' : '保存飞书同步配置'}
-          </button>
+          {!setup && (
+            <button type="submit" className="cz-btn cz-btn-compact is-primary" disabled={isBusy}>
+              {busyAction === 'save-config' ? '保存中…' : '保存同步设置'}
+            </button>
+          )}
         </div>
-      </form>
+      </div>
+    </details>
+  );
+
+  return (
+    <section
+      id="feishu-sync"
+      className="cz-v2-panel cz-panel-span-2 cz-feishu-sync-panel"
+      aria-label="飞书云空间同步"
+    >
+      <header className="fs-hero">
+        <div>
+          <h3>飞书云空间同步</h3>
+          <p>
+            {setup
+              ? '连接飞书，在不同设备上同步工作台数据。'
+              : `${status.oauthUser?.name || '飞书账号'} · ${status.config.folderName}`}
+          </p>
+        </div>
+        {status.authorized && (
+          <button
+            type="button"
+            className="fs-link"
+            disabled={isBusy}
+            onClick={() => {
+              setShowGuide(!showGuide);
+              setFeedback(null);
+            }}
+          >
+            {showGuide ? '返回同步管理' : '查看连接指南'}
+          </button>
+        )}
+      </header>
+
+      {/* Feedback Banner */}
+      {feedback && (
+        <div
+          className={`cz-wizard-result-banner ${
+            feedback.kind === 'ok' ? 'is-ok' : feedback.kind === 'warn' ? 'is-warn' : 'is-error'
+          }`}
+          role="status"
+        >
+          <p>{feedback.text}</p>
+        </div>
+      )}
+
+      {setup ? (
+        <FeishuSetup
+          status={status}
+          busy={isBusy}
+          onSave={handleSaveCredentials}
+          onAuthorize={() => void handleStartOAuth(true)}
+          onNavigate={() => setFeedback(null)}
+        >
+          <p>
+            同步到「{folderName.trim() || 'C-Zero LifeOS 工作台'}」。
+            {autoSync ? '修改后将自动上传。' : '仅手动同步。'}
+            {unencrypted.length > 0 && `${unencrypted.join('、')}将以未加密形式上传。`}
+          </p>
+          {preferences}
+          {scopeSecrets && !vaultUnlocked && (status.storage.localEstimate?.secretsCount ?? 0) > 0 && (
+            <p>如需同步数据源密钥，请先解锁「密钥库」。未解锁时会跳过这些密钥。</p>
+          )}
+        </FeishuSetup>
+      ) : (
+        <>
+          {/* 409 Conflict Banner */}
+          {status.sync.conflict && (
+            <div className="cz-sync-conflict-box" role="alert">
+              <div className="cz-sync-conflict-head">
+                <AlertTriangle size={17} aria-hidden="true" />
+                <strong>检测到云端版本冲突（409 安全保护）</strong>
+              </div>
+              <p>{status.sync.conflict.message}</p>
+              <div className="cz-sync-conflict-meta cz-mono-num">
+                <span>
+                  本机基准：
+                  {status.sync.conflict.localSavedAt
+                    ? formatRelativeTime(status.sync.conflict.localSavedAt)
+                    : '首次同步'}
+                </span>
+                <span>
+                  云端最新：
+                  {status.sync.conflict.remoteSavedAt
+                    ? formatRelativeTime(status.sync.conflict.remoteSavedAt)
+                    : '未知'}
+                </span>
+              </div>
+              <div className="cz-sync-conflict-actions">
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact is-primary"
+                  disabled={isBusy}
+                  onClick={() => void handleSyncAction('merge-pull')}
+                >
+                  合并密文并拉取云端
+                </button>
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact"
+                  disabled={isBusy}
+                  onClick={() => void handleSyncAction('force-pull')}
+                >
+                  以云端覆盖本机
+                </button>
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact cz-btn-danger"
+                  disabled={isBusy}
+                  onClick={() => void handleSyncAction('force-push')}
+                >
+                  以本机强制覆盖云端
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Pending Encrypted Secrets Banner */}
+          {status.sync.pendingEncryptedSecretsApply && (
+            <div className="cz-sync-secrets-unlock-box" role="status">
+              <div className="cz-sync-conflict-head">
+                <Lock size={16} aria-hidden="true" />
+                <strong>云端加密数据源密钥已拉取，等待主密码解锁还原</strong>
+              </div>
+              <p className="cz-muted-text">
+                你在云端同步了加密的连接器密钥（.secrets，已自动排除飞书同步 Token
+                自身）。请先在「密钥库」解锁，或在下方输入主密码后点击还原。
+              </p>
+              <div className="cz-sync-inline-pwd-row">
+                <input
+                  type="password"
+                  className="cz-input cz-input-compact"
+                  placeholder={vaultUnlocked ? '密钥库已解锁，可直接点击还原' : '输入主密码解密还原 .secrets'}
+                  value={masterPassword}
+                  onChange={(e) => setMasterPassword(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact is-primary"
+                  disabled={isBusy || (!vaultUnlocked && !masterPassword.trim())}
+                  onClick={() => void handleApplyPendingSecrets()}
+                >
+                  {busyAction === 'apply-secrets' ? '解密还原中...' : '解密并还原数据源密钥'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {needsAuth ? (
+            <div className="cz-sync-hero-bar">
+              <strong>飞书授权已过期，重新登录后即可继续同步。</strong>
+              <button
+                type="button"
+                className="fs-action"
+                disabled={isBusy}
+                onClick={() => void handleStartOAuth()}
+              >
+                重新授权飞书
+              </button>
+            </div>
+          ) : (
+            <div className="cz-sync-hero-bar">
+              <div className="cz-sync-hero-summary">
+                <strong>
+                  {status.sync.lastSyncAt
+                    ? `上次同步：${formatRelativeTime(status.sync.lastSyncAt)}`
+                    : '飞书已连接，准备首次同步'}
+                </strong>
+                <span className="cz-muted-text">
+                  {status.sync.lastError ||
+                    (status.sync.isDirty
+                      ? '本机有待上传的改动'
+                      : status.sync.lastSyncAt
+                        ? status.sync.lastSummary
+                        : '点击「立即智能同步」对齐本机与云端的数据。')}
+                </span>
+              </div>
+              <div className="cz-sync-hero-actions">
+                <button
+                  type="button"
+                  className="cz-btn is-primary cz-btn-compact"
+                  disabled={isBusy}
+                  onClick={() => void handleSyncAction('sync')}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={busyAction === 'sync' ? 'cz-spin' : undefined}
+                    aria-hidden="true"
+                  />
+                  <span>{busyAction === 'sync' ? '同步中...' : '立即智能同步'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact"
+                  disabled={isBusy}
+                  onClick={() => void handleSyncAction('push')}
+                >
+                  <CloudUpload size={14} aria-hidden="true" />
+                  <span>{busyAction === 'push' ? '推送中...' : '推送到云端'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="cz-btn cz-btn-compact"
+                  disabled={isBusy}
+                  onClick={() => void handleSyncAction('pull')}
+                >
+                  <CloudDownload size={14} aria-hidden="true" />
+                  <span>{busyAction === 'pull' ? '拉取中...' : '从云端拉取'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+          <details className="fs-options">
+            <summary>
+              <span>
+                连接状态与云空间
+                <small>
+                  {tokenMeta.label} · 已占用 {formatBytes(usedBytes)}
+                </small>
+              </span>
+              <ChevronDown size={16} aria-hidden />
+            </summary>
+            <div className="cz-sync-two-col">
+              {/* Card 1: Token Lifecycle & Auto-Refresh */}
+              <div className="cz-sync-subcard" aria-label="飞书令牌与自动续期">
+                <div className="cz-sync-subcard-head">
+                  <div className="cz-section-mini-label cz-panel-title-inline">
+                    <KeyRound size={14} aria-hidden="true" />
+                    <span>同步 Token 与自动续期</span>
+                  </div>
+                  <span className={`cz-badge cz-sync-pill is-${tokenMeta.tone}`}>{tokenMeta.label}</span>
+                </div>
+
+                <div className="cz-sync-token-grid">
+                  <div className="cz-sync-kv">
+                    <span className="cz-sync-kv-label">访问令牌（Access Token）</span>
+                    <code className="cz-sync-kv-code">{status.token.accessTokenPreview ?? '未获取'}</code>
+                    <span className="cz-muted-text cz-mono-num">
+                      {status.token.accessTokenExpiresAt
+                        ? `剩余 ${formatCountdownSeconds(liveAccessRemSec)}`
+                        : '有效期 2 小时（自动续期）'}
+                    </span>
+                  </div>
+
+                  <div className="cz-sync-kv">
+                    <span className="cz-sync-kv-label">刷新令牌（Refresh Token）</span>
+                    <code className="cz-sync-kv-code">{status.token.refreshTokenPreview ?? '未获取'}</code>
+                    <span className="cz-muted-text cz-mono-num">
+                      {status.token.refreshTokenExpiresAt
+                        ? `滑动窗口剩余 ${formatCountdownSeconds(liveRefreshRemSec)}`
+                        : '需开通 offline_access 权限'}
+                    </span>
+                  </div>
+
+                  <div className="cz-sync-kv">
+                    <span className="cz-sync-kv-label">上次刷新记录</span>
+                    <strong>
+                      {status.token.lastRefreshedAt
+                        ? formatRelativeTime(status.token.lastRefreshedAt)
+                        : '暂无'}
+                    </strong>
+                    <span className="cz-muted-text">
+                      {status.token.lastRefreshSource
+                        ? `${REFRESH_SOURCE_LABEL[status.token.lastRefreshSource] ?? status.token.lastRefreshSource} · 累计 ${status.token.refreshCount} 次`
+                        : '尚未刷新'}
+                    </span>
+                  </div>
+
+                  <div className="cz-sync-kv">
+                    <span className="cz-sync-kv-label">365 天授权上限提醒</span>
+                    <strong className="cz-mono-num">
+                      {status.token.reauthRemainingDays !== null
+                        ? `剩余 ${status.token.reauthRemainingDays} 天`
+                        : '—'}
+                    </strong>
+                    <span className="cz-muted-text">
+                      {status.token.nextAutoRefreshAt
+                        ? `下次自动续期：${formatRelativeTime(status.token.nextAutoRefreshAt)}`
+                        : '到期前 10 分钟自动触发'}
+                    </span>
+                  </div>
+                </div>
+
+                {status.token.lastRefreshError && (
+                  <div className="cz-sync-inline-error" role="alert">
+                    上次续期异常：{status.token.lastRefreshError}
+                  </div>
+                )}
+
+                <label className="cz-wiz-checkbox-row cz-sync-auto-toggle">
+                  <input
+                    type="checkbox"
+                    checked={autoRefreshToken}
+                    disabled={isBusy}
+                    onChange={(e) => void handleToggleAutoRefresh(e.target.checked)}
+                  />
+                  <span>Token 过期前自动续期与后台保活（请求遇 401 自动刷新重试）</span>
+                </label>
+
+                <div className="cz-sync-card-actions">
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact is-primary"
+                    disabled={isBusy || !status.token.hasRefreshToken}
+                    onClick={() => void handleRefreshToken()}
+                  >
+                    <RefreshCw
+                      size={13}
+                      className={busyAction === 'refresh-token' ? 'cz-spin' : undefined}
+                      aria-hidden="true"
+                    />
+                    <span>{busyAction === 'refresh-token' ? '刷新中...' : '手动刷新 Token'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact"
+                    disabled={isBusy}
+                    onClick={() => void handleStartOAuth()}
+                  >
+                    重新授权飞书
+                  </button>
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-ghost cz-btn-compact"
+                    disabled={isBusy}
+                    onClick={() => void handleDisconnect()}
+                  >
+                    <Unlink size={13} aria-hidden="true" />
+                    <span>断开授权</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Card 2: Cloud Storage Usage & Local Size Estimate */}
+              <div className="cz-sync-subcard" aria-label="飞书云空间大小统计">
+                <div className="cz-sync-subcard-head">
+                  <div className="cz-section-mini-label cz-panel-title-inline">
+                    <HardDrive size={14} aria-hidden="true" />
+                    <span>云空间占用与容量参考</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-ghost cz-btn-compact"
+                    disabled={isBusy}
+                    onClick={() => void handleRefreshStorage()}
+                  >
+                    <RefreshCw
+                      size={12}
+                      className={busyAction === 'storage' ? 'cz-spin' : undefined}
+                      aria-hidden="true"
+                    />
+                    <span>刷新空间统计</span>
+                  </button>
+                </div>
+
+                <div className="cz-sync-storage-hero">
+                  <div className="cz-sync-storage-numbers">
+                    <strong className="cz-mono-num">{formatBytes(usedBytes)}</strong>
+                    <span className="cz-muted-text cz-mono-num">
+                      / {status.storage.planQuotaGb} GB 参考上限（{status.storage.syncedFileCount}{' '}
+                      个云端文件）
+                    </span>
+                  </div>
+                  <div
+                    className="cz-sync-meter"
+                    role="progressbar"
+                    aria-label="工作台飞书同步目录占用比例"
+                    aria-valuenow={Number(usedRatioPct.toFixed(2))}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
+                    <div
+                      className="cz-sync-meter-fill"
+                      style={{ width: `${usedBytes > 0 ? Math.max(2, usedRatioPct) : 0}%` }}
+                    />
+                  </div>
+                  <div className="cz-sync-storage-subrow cz-mono-num">
+                    <span>
+                      最大单文件：{formatBytes(status.storage.maxSingleFileBytes)} /{' '}
+                      {formatBytes(status.storage.singleFileLimitBytes)}
+                      {maxFileRatioPct >= 80 ? '（接近上限）' : ''}
+                    </span>
+                    {status.storage.measuredAt && (
+                      <span>统计于 {formatRelativeTime(status.storage.measuredAt)}</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="cz-sync-breakdown-grid cz-mono-num">
+                  <span>核心数据：{formatBytes(status.storage.breakdown.coreBytes)}</span>
+                  <span>密钥库密文：{formatBytes(status.storage.breakdown.vaultBytes)}</span>
+                  <span>加密账单：{formatBytes(status.storage.breakdown.billsBytes)}</span>
+                  <span>加密密钥包：{formatBytes(status.storage.breakdown.secretsBytes)}</span>
+                  <span>知识库分包：{formatBytes(status.storage.breakdown.kbBytes)}</span>
+                  <span>
+                    本机待同步估算：核心 {formatBytes(status.storage.localEstimate.coreBytes)} · 知识库原文{' '}
+                    {formatBytes(status.storage.localEstimate.kbRawBytes)}（
+                    {status.storage.localEstimate.kbFileCount} 篇）
+                  </span>
+                </div>
+
+                <div className="cz-sync-sqlite-note">
+                  <ShieldCheck size={13} aria-hidden="true" />
+                  <span>
+                    本机检索索引 <code>index.sqlite</code>（
+                    {formatBytes(status.storage.localEstimate.kbSqliteBytes)}
+                    ）不上传云端，跨设备拉取后自动重建。
+                  </span>
+                </div>
+
+                <p className="cz-muted-text cz-sync-quota-note">{status.storage.quotaNote}</p>
+
+                <div className="cz-sync-card-actions">
+                  {status.storage.files.length > 0 && (
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-ghost cz-btn-compact"
+                      onClick={() => setShowFilesList((v) => !v)}
+                    >
+                      {showFilesList ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      <span>
+                        {showFilesList
+                          ? '收起云端文件明细'
+                          : `查看云端文件明细 (${status.storage.files.length})`}
+                      </span>
+                    </button>
+                  )}
+                  {status.storage.folderUrl && (
+                    <a
+                      className="cz-btn cz-btn-ghost cz-btn-compact"
+                      href={status.storage.folderUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <ExternalLink size={12} aria-hidden="true" />
+                      <span>打开同步目录</span>
+                    </a>
+                  )}
+                  <a
+                    className="cz-btn cz-btn-ghost cz-btn-compact"
+                    href="https://feishu.cn/drive/home"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <ExternalLink size={12} aria-hidden="true" />
+                    <span>飞书云盘存储管理</span>
+                  </a>
+                </div>
+
+                {showFilesList && status.storage.files.length > 0 && (
+                  <ul className="cz-sync-file-list">
+                    {status.storage.files.map((file) => (
+                      <li key={file.token} className="cz-sync-file-row">
+                        <span className="cz-sync-file-tag">
+                          {FILE_CATEGORY_LABEL[file.category] ?? file.category}
+                        </span>
+                        <span className="cz-sync-file-name" title={file.name}>
+                          {file.name}
+                        </span>
+                        <span className="cz-mono-num">{formatBytes(file.sizeBytes)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </details>
+          <form onSubmit={handleSaveConfig}>{preferences}</form>
+        </>
+      )}
     </section>
   );
 };
@@ -1111,7 +1083,7 @@ export function resolveFeishuSyncBadgeInfo(summary: FeishuSyncBadgeSummary | nul
     return {
       tone: 'muted',
       label: '飞书同步',
-      detail: '点击前往设置配置飞书云空间同步',
+      detail: '点击查看飞书云空间连接指南',
       icon: 'off'
     };
   }
@@ -1151,18 +1123,23 @@ export function resolveFeishuSyncBadgeInfo(summary: FeishuSyncBadgeSummary | nul
     return {
       tone: 'warn',
       label: '待授权',
-      detail: '已配置飞书应用，点击完成一键授权',
+      detail: '已保存应用凭证，点击继续配置权限和授权',
       icon: 'cloud'
     };
   }
-  if (
-    summary.tokenState === 'expiring_soon' ||
-    summary.tokenState === 'access_expired_refreshable'
-  ) {
+  if (summary.tokenState === 'expiring_soon' || summary.tokenState === 'access_expired_refreshable') {
     return {
       tone: 'warn',
       label: '待续期',
       detail: '访问令牌即将过期，点击可立即刷新',
+      icon: 'cloud'
+    };
+  }
+  if (!summary.lastSyncAt) {
+    return {
+      tone: 'muted',
+      label: '待同步',
+      detail: '飞书已连接，点击前往设置完成首次同步',
       icon: 'cloud'
     };
   }
@@ -1188,8 +1165,7 @@ export const FeishuSyncMiniBadge: React.FC<{
   onClick: () => void;
 }> = ({ summary, compact = false, onClick }) => {
   const info = resolveFeishuSyncBadgeInfo(summary);
-  const Icon =
-    info.icon === 'warn' ? AlertTriangle : info.icon === 'off' ? CloudOff : Cloud;
+  const Icon = info.icon === 'warn' ? AlertTriangle : info.icon === 'off' ? CloudOff : Cloud;
 
   return (
     <button

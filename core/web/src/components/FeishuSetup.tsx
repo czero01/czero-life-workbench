@@ -1,0 +1,353 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  ChevronDown,
+  CircleHelp,
+  Copy,
+  FolderSync,
+  LockKeyhole
+} from 'lucide-react';
+import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
+import { copyTextToClipboard } from '../hooks/useV2Api.js';
+
+const appIdPattern = /^cli_[a-zA-Z0-9_-]+$/;
+const consoleUrl = 'https://open.feishu.cn/app';
+const createGuide =
+  'https://open.feishu.cn/document/home/introduction-to-custom-app-development/self-built-application-development-process?lang=zh-CN';
+const publishGuide = 'https://open.feishu.cn/document/best-practices/intro-to-custom-app-review?lang=zh-CN';
+const steps = [
+  ['创建应用', '在飞书开放平台操作', '在飞书创建一个应用'],
+  ['填写凭证', '复制两项应用信息', '把应用凭证粘贴到这里'],
+  ['配置权限', '设置回调并发布', '让工作台读写飞书云文件'],
+  ['授权连接', '确认同步内容', '确认同步内容，连接飞书']
+];
+
+function Link({ href, children, primary }: { href: string; children: React.ReactNode; primary?: boolean }) {
+  return (
+    <a className={primary ? 'fs-action' : 'fs-link'} href={href} target="_blank" rel="noreferrer">
+      {children}
+      <ArrowUpRight size={primary ? 17 : 14} aria-hidden />
+    </a>
+  );
+}
+
+function CopyRow({ label, value }: { label: string; value: string }) {
+  const [result, setResult] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (result === null) return;
+    const timer = window.setTimeout(() => setResult(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+  return (
+    <div className="fs-copy">
+      <span>{label}</span>
+      <code>{value}</code>
+      <button
+        type="button"
+        aria-label={`复制${label}`}
+        onClick={async () => setResult(await copyTextToClipboard(value))}
+      >
+        {result ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
+        <span aria-live="polite">
+          {result === true ? '已复制' : result === false ? '请手动选择复制' : '复制'}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+/** In production OAuth uses the request host, while the snapshot defaults to 127.0.0.1.
+ * A development proxy on another port uses the backend address unchanged. */
+function callbackForBrowser(uri: string) {
+  const callback = new URL(uri);
+  if (
+    callback.hostname === '127.0.0.1' &&
+    location.hostname === 'localhost' &&
+    location.port === callback.port
+  ) {
+    callback.hostname = 'localhost';
+  }
+  return callback.href;
+}
+
+interface SetupProps {
+  status: FeishuSyncStatusSnapshot;
+  busy: boolean;
+  onSave: (id: string, secret: string) => Promise<boolean>;
+  onAuthorize: () => void;
+  onNavigate: () => void;
+  children: React.ReactNode;
+}
+
+export function FeishuSetup({ status, busy, onSave, onAuthorize, onNavigate, children }: SetupProps) {
+  const [step, setStep] = useState(() => {
+    if (status.authorized) return 1;
+    if (status.configured && appIdPattern.test(status.config.appId)) return 2;
+    return status.config.appId ? 1 : 0;
+  });
+  const [id, setId] = useState(status.config.appId);
+  const [secret, setSecret] = useState('');
+  const [attempted, setAttempted] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shouldFocus = useRef(false);
+  const appId = id.trim();
+  const validId = appIdPattern.test(appId);
+  const canReuse = status.configured && status.token.hasAppSecret && status.config.appId === appId;
+  const ready = canReuse && validId && !secret.trim();
+  const appUrl = validId ? `${consoleUrl}/${appId}` : consoleUrl;
+  const idError = validId ? '' : '请复制以 cli_ 开头的完整 App ID。';
+  const secretError = !secret.trim()
+    ? canReuse
+      ? ''
+      : '请从同一个应用复制 App Secret。'
+    : /^(cli_|[•*]+)|\s/.test(secret.trim())
+      ? '请复制完整的 App Secret，检查是否误填了 App ID 或隐藏的星号。'
+      : '';
+
+  function go(next: number) {
+    if (next === step) return;
+    shouldFocus.current = true;
+    setStep(next);
+    setAttempted(false);
+    onNavigate();
+  }
+
+  useEffect(() => {
+    if (!shouldFocus.current) return;
+    shouldFocus.current = false;
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [step]);
+
+  async function saveCredentials(event: React.FormEvent) {
+    event.preventDefault();
+    setAttempted(true);
+    if (busy || idError || secretError) return;
+    if (ready || (await onSave(appId, secret.trim()))) {
+      setSecret('');
+      go(2);
+    }
+  }
+
+  const back = (
+    <button className="fs-link" type="button" disabled={busy} onClick={() => go(step - 1)}>
+      <ArrowLeft size={15} aria-hidden />
+      上一步
+    </button>
+  );
+
+  return (
+    <div className="fs-setup">
+      <nav aria-label="连接飞书的步骤">
+        {steps.map(([label, hint], index) => (
+          <button
+            key={label}
+            type="button"
+            aria-current={step === index ? 'step' : undefined}
+            disabled={busy || (index >= 2 && !ready)}
+            onClick={() => go(index)}
+          >
+            <span className="fs-number" aria-hidden>
+              {index < step ? <Check size={15} /> : index + 1}
+            </span>
+            <span>
+              {label}
+              <small>{hint}</small>
+            </span>
+          </button>
+        ))}
+      </nav>
+      <div className="fs-stage">
+        <div className="fs-heading">
+          <h4 ref={heading} tabIndex={-1}>
+            {steps[step][2]}
+          </h4>
+          {step === 0 && (
+            <Link href={createGuide}>
+              <BookOpen size={15} aria-hidden />
+              官方教程
+            </Link>
+          )}
+          {step === 1 && (
+            <Link href={validId ? `${appUrl}/baseinfo` : consoleUrl}>
+              {validId ? '打开应用凭证' : '打开应用列表'}
+            </Link>
+          )}
+        </div>
+        {step === 0 && (
+          <>
+            <p>
+              登录飞书开放平台，点击<strong>「创建企业自建应用」</strong>
+              。复制下方示例，选好图标后点击「创建」。
+            </p>
+            <div className="fs-samples">
+              <CopyRow label="应用名称" value="C-Zero 工作台" />
+              <CopyRow label="应用描述" value="将我的工作台数据同步到飞书云空间" />
+            </div>
+            <details className="fs-help">
+              <summary>
+                <CircleHelp size={15} aria-hidden />
+                找不到「创建企业自建应用」？
+                <ChevronDown size={14} aria-hidden />
+              </summary>
+              <p>
+                先确认登录的账号和组织是否正确。如果组织限制了创建应用，请联系管理员开通创建权限，或请管理员创建应用并将你添加为开发者。
+              </p>
+            </details>
+            <div className="fs-footer">
+              <Link primary href={consoleUrl}>
+                打开飞书开放平台
+              </Link>
+              <button type="button" className="fs-link" onClick={() => go(1)}>
+                已有应用，填写凭证
+                <ArrowRight size={16} aria-hidden />
+              </button>
+            </div>
+          </>
+        )}
+        {step === 1 && (
+          <form onSubmit={saveCredentials}>
+            <p>
+              在飞书后台点开应用，选择左侧<strong>「基础信息 → 凭证与基础信息」</strong>
+              。在「应用凭证」里分别复制下方两项。密钥被隐藏时，点击小眼睛查看。
+            </p>
+            <label className="cz-wiz-field">
+              <span>应用 ID（App ID）</span>
+              <input
+                className="cz-input"
+                value={id}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={128}
+                disabled={busy || status.authorized}
+                placeholder="例如 cli_a1b2c3d4…"
+                aria-invalid={attempted && !!idError}
+                onChange={(event) => setId(event.target.value)}
+              />
+              {attempted && idError && <small role="alert">{idError}</small>}
+            </label>
+            <label className="cz-wiz-field">
+              <span>应用密钥（App Secret）</span>
+              <input
+                type="password"
+                className="cz-input"
+                value={secret}
+                autoComplete="new-password"
+                maxLength={256}
+                disabled={busy}
+                placeholder={canReuse ? '本机已保存，留空即可沿用' : '粘贴 App Secret，不要填飞书登录密码'}
+                aria-invalid={attempted && !!secretError}
+                onChange={(event) => setSecret(event.target.value)}
+              />
+              {attempted && secretError && <small role="alert">{secretError}</small>}
+            </label>
+            <div className="fs-tip">
+              <LockKeyhole size={15} aria-hidden />
+              密钥只保存在本机，请勿发给他人或放进截图。{status.authorized && '如需更换应用，请先断开授权。'}
+            </div>
+            <div className="fs-footer">
+              {back}
+              <button type="submit" className="fs-action" disabled={busy}>
+                {busy ? '正在保存…' : ready ? '继续配置权限' : '保存并继续'}
+                <ArrowRight size={16} aria-hidden />
+              </button>
+            </div>
+          </form>
+        )}
+        {step === 2 && (
+          <>
+            <section>
+              <h5>
+                1. 添加重定向 URL <Link href={`${appUrl}/safe`}>安全设置</Link>
+              </h5>
+              <p>
+                在「开发配置 → 安全设置」找到「重定向
+                URL」，添加并保存下面的完整地址。飞书授权后会通过它回到这台电脑。
+              </p>
+              <div className="fs-samples">
+                <CopyRow label="回调地址" value={callbackForBrowser(status.redirectUri)} />
+              </div>
+            </section>
+            <section>
+              <h5>
+                2. 开通用户身份权限 <Link href={`${appUrl}/auth`}>权限管理</Link>
+              </h5>
+              <p>
+                点击「开通权限」，切到「用户身份权限」，逐个搜索并勾选以下权限，再确认开通。其中，云空间权限可以管理你有权访问的所有云文件。
+              </p>
+              <div className="fs-samples">
+                {status.requiredScopes.map((scope) => (
+                  <CopyRow
+                    key={scope}
+                    label={
+                      scope === 'drive:drive'
+                        ? '读写云文件'
+                        : scope === 'offline_access'
+                          ? '自动续期'
+                          : '权限名称'
+                    }
+                    value={scope}
+                  />
+                ))}
+              </div>
+            </section>
+            <section>
+              <h5>
+                3. 发布应用 <Link href={publishGuide}>官方发布教程</Link>
+              </h5>
+              <p>
+                在「版本管理与发布」点击「创建版本」。首次版本号可填
+                1.0.0，更新说明填「同步个人工作台」，可用范围包含自己。保存并申请线上发布，等管理员审核通过后再继续。
+              </p>
+            </section>
+            <div className="fs-footer">
+              {back}
+              <button className="fs-action" type="button" disabled={!ready || busy} onClick={() => go(3)}>
+                已发布，继续
+                <ArrowRight size={16} aria-hidden />
+              </button>
+            </div>
+          </>
+        )}
+        {step === 3 && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (ready && !busy) onAuthorize();
+            }}
+          >
+            <p>
+              请用同一个飞书账号在弹窗中登录并允许访问。连接成功后，回到这里点击「立即智能同步」完成首次同步。
+            </p>
+            <div className="fs-tip">
+              <FolderSync size={16} aria-hidden />
+              应用 {status.config.appId} · 请确认应用已发布，且你在可用范围内。
+            </div>
+            {children}
+            <details className="fs-help">
+              <summary>
+                <CircleHelp size={15} aria-hidden />
+                授权失败怎么办？
+                <ChevronDown size={14} aria-hidden />
+              </summary>
+              <p>
+                提示重定向地址不匹配时，返回上一步重新复制完整地址，留意端口号。提示权限不足时，检查两项用户身份权限和版本审核状态。提示密钥错误时，回到「填写凭证」重新复制。
+              </p>
+            </details>
+            <div className="fs-footer">
+              {back}
+              <button className="fs-action" type="submit" disabled={!ready || busy}>
+                {busy ? '正在连接…' : '保存并授权飞书'}
+                <ArrowUpRight size={17} aria-hidden />
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
