@@ -137,18 +137,18 @@ html:has(.cabin-overlay) { overflow: hidden; }
   pointer-events: none;
 }
 .cabin-search:focus-within kbd { display: none; }
-.cabin-tools .cabin-close, .cabin-search button {
+.cabin-tools :is(.cabin-fullscreen, .cabin-close), .cabin-search button {
   justify-content: center;
   width: 36px;
   height: 36px;
   flex: none;
   border-radius: 50%;
 }
-.cabin-tools .cabin-close {
+.cabin-tools :is(.cabin-fullscreen, .cabin-close) {
   background: color-mix(in srgb, var(--cz-bg-surface) 78%, transparent);
   box-shadow: 0 1px 3px #2516060d, 0 0 0 1px #25160608;
 }
-.cabin-close:active { transform: scale(.92); }
+:is(.cabin-fullscreen, .cabin-close):active { transform: scale(.92); }
 .cabin-search button { position: absolute; right: 3px; width: 30px; height: 30px; }
 
 .cz-cabin-drawer .cz-panel-body.cabin-content {
@@ -188,12 +188,9 @@ html:has(.cabin-overlay) { overflow: hidden; }
 .cabin-tools .cabin-workspace-action {
   flex: none;
   justify-content: center;
-  min-width: 36px;
+  width: 36px;
   height: 36px;
-  padding: 0 9px;
   border-radius: 10px;
-  gap: 7px;
-  font-weight: 550;
 }
 [data-workspace] .cabin-search { flex-shrink: 0; }
 .cz-cabin-drawer[data-workspace] .cabin-content {
@@ -220,7 +217,6 @@ html:has(.cabin-overlay) { overflow: hidden; }
 .cabin-workspace-results { margin: 0 6px; font-size: 13px; color: var(--soft-ink); }
 @media (max-width: 720px) {
   [data-workspace] .cabin-tools { padding-block: 0 6px; gap: 3px; }
-  [data-workspace] .cabin-workspace-action span { display: none; }
   [data-workspace] .cabin-workspace-title { font-size: 14px; }
   [data-workspace] .cabin-tools:has(input:focus, input:not(:placeholder-shown)) .cabin-workspace-title {
     display: none;
@@ -839,7 +835,7 @@ html:has(.cabin-overlay) { overflow: hidden; }
   }
   .cabin-tools { padding-block: 0 5px; gap: 6px; }
   .cabin-tools .cabin-switch-trigger { min-height: 40px; padding-inline: 6px; }
-  .cabin-tools .cabin-close { width: 38px; height: 38px; }
+  .cabin-tools :is(.cabin-fullscreen, .cabin-close) { width: 38px; height: 38px; }
   .cabin-search kbd { display: none; }
   .cabin-search { width: 40px; }
   .cabin-search input { padding: 0; height: 40px; font-size: 16px; cursor: pointer; }

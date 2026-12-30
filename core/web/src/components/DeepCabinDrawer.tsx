@@ -364,36 +364,34 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             />
             {keyword ? (
               <button type="button" aria-label="清空搜索" onClick={clearSearch}><X size={15} /></button>
-            ) : (
+            ) : !(workspace && onOpenPluginCabin) && (
               <kbd aria-hidden="true">/</kbd>
             )}
           </div>
           {workspace && !query && (
-            <>
-              {onOpenPluginCabin && (
-                <button
-                  type="button"
-                  className="cabin-workspace-action"
-                  title="全屏打开"
-                  aria-label="全屏打开"
-                  onClick={() => {
-                    dismiss();
-                    onOpenPluginCabin(workspace.id);
-                  }}
-                >
-                  <Maximize2 size={16} aria-hidden="true" /><span>全屏打开</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="cabin-workspace-action"
-                title="插件操作"
-                aria-label="插件操作"
-                popoverTarget={pluginToolsId}
-              >
-                <Ellipsis size={19} aria-hidden="true" />
-              </button>
-            </>
+            <button
+              type="button"
+              className="cabin-workspace-action"
+              title="插件操作"
+              aria-label="插件操作"
+              popoverTarget={pluginToolsId}
+            >
+              <Ellipsis size={19} aria-hidden="true" />
+            </button>
+          )}
+          {workspace && onOpenPluginCabin && (
+            <button
+              type="button"
+              className="cabin-fullscreen"
+              title="全屏打开"
+              aria-label="全屏打开"
+              onClick={() => {
+                dismiss();
+                onOpenPluginCabin(workspace.id);
+              }}
+            >
+              <Maximize2 size={16} aria-hidden="true" />
+            </button>
           )}
           <button type="button" className="cabin-close" aria-label="关闭分舱" onClick={onClose}>
             <X size={19} />
