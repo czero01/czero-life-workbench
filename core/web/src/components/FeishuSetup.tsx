@@ -18,8 +18,20 @@ import { copyTextToClipboard } from '../hooks/useV2Api.js';
 
 const appIdPattern = /^cli_[a-zA-Z0-9_-]+$/;
 const consoleUrl = 'https://open.feishu.cn/app';
-const credentialExample = '/feishu-credentials-example.png';
-const exampleAlt = '飞书后台示例，左侧选中凭证与基础信息，右侧 App ID 和 App Secret 各有一个复制按钮';
+const searchExamples: Record<string, { label: string; src: string; alt: string; hint: string }> = {
+  'drive:drive': {
+    label: '读写云文件',
+    src: '/feishu-drive-search.png',
+    alt: '搜索 drive:drive，找到「查看、评论、编辑和管理云空间中所有文件」',
+    hint: '图中选中的是「应用身份权限」。请切到右侧「用户身份权限」，勾选同名的读写权限。'
+  },
+  offline_access: {
+    label: '自动续期',
+    src: '/feishu-offline-search.png',
+    alt: '在用户身份权限下搜索 offline_access，找到「持续访问已授权的数据」',
+    hint: '在「用户身份权限」下勾选「持续访问已授权的数据」，再点击「确认开通权限」。'
+  }
+};
 
 function readAppId(value: string) {
   // Allow pasting a console URL without carrying its query or fragment into the link or config.
@@ -27,28 +39,35 @@ function readAppId(value: string) {
   return match?.[1] ?? value;
 }
 
-function CredentialExample() {
+function FeishuExample({ src, alt, title, hint }: {
+  src: string;
+  alt: string;
+  title: string;
+  hint?: string;
+}) {
   const preview = useRef<HTMLDialogElement>(null);
   return (
-    <figure className="fs-credential-example">
-      <button type="button" aria-haspopup="dialog" onClick={() => preview.current?.showModal()}>
+    <figure className={hint ? 'fs-example fs-search-example' : 'fs-example fs-credential-example'}>
+      <button type="button" aria-label={`放大查看${title}`} aria-haspopup="dialog" onClick={() => preview.current?.showModal()}>
         <span className="fs-example-caption">
-          <span>飞书后台示例 · 已打码</span>
+          <span>{title} · 已打码</span>
           <span><ZoomIn size={14} aria-hidden />放大查看</span>
         </span>
-        <img src={credentialExample} alt={exampleAlt} />
+        <img src={src} alt={alt} />
       </button>
-      <dialog ref={preview} aria-label="应用凭证示例大图"
+      {hint && <figcaption>{hint}</figcaption>}
+      <dialog ref={preview} aria-label={`${title}大图`}
         onClick={(event) => { if (event.target === event.currentTarget) preview.current?.close(); }}>
         <div className="fs-example-caption">
-          飞书后台示例 · 已打码
+          {title} · 已打码
           <button type="button" aria-label="关闭示例大图" onClick={() => preview.current?.close()}>
             <X size={18} aria-hidden />
           </button>
         </div>
         <div className="fs-example-scroll" tabIndex={0}>
-          <img src={credentialExample} alt={exampleAlt} />
+          <img src={src} alt={alt} />
         </div>
+        {hint && <p>{hint}</p>}
       </dialog>
     </figure>
   );
@@ -256,7 +275,11 @@ export function FeishuSetup({ status, busy, onSave, onAuthorize, onNavigate, chi
               {canLinkApp ? '打开右上角的「凭证与基础信息」。' : '打开应用列表，选中你创建的应用，再点左侧「凭证与基础信息」。'}
               分别点击 App ID 和 App Secret 旁的 <Copy size={14} aria-label="复制" />，粘贴到下方。密钥无需显示明文。
             </p>
-            <CredentialExample />
+            <FeishuExample
+              title="飞书后台示例"
+              src="/feishu-credentials-example.png"
+              alt="飞书后台示例，左侧选中凭证与基础信息，右侧 App ID 和 App Secret 各有一个复制按钮"
+            />
             <label className="cz-wiz-field">
               <span>应用 ID（App ID）</span>
               <input
@@ -319,22 +342,26 @@ export function FeishuSetup({ status, busy, onSave, onAuthorize, onNavigate, chi
                 2. 开通用户身份权限 <Link href={`${appUrl}/auth`}>权限管理</Link>
               </h5>
               <p>
-                点击「开通权限」，切到「用户身份权限」，逐个搜索并勾选以下权限，再确认开通。其中，云空间权限可以管理你有权访问的所有云文件。
+                点击「开通权限」，选择<strong>「用户身份权限」</strong>，逐个复制下面的权限名到飞书搜索框。
+                云空间读写权限可管理你有权访问的所有云文件。
               </p>
-              <div className="fs-samples">
-                {status.requiredScopes.map((scope) => (
-                  <CopyRow
-                    key={scope}
-                    label={
-                      scope === 'drive:drive'
-                        ? '读写云文件'
-                        : scope === 'offline_access'
-                          ? '自动续期'
-                          : '权限名称'
-                    }
-                    value={scope}
-                  />
-                ))}
+              <div className="fs-search-grid">
+                {status.requiredScopes.map((scope) => {
+                  const example = searchExamples[scope];
+                  return (
+                    <div className="fs-search-item" key={scope}>
+                      <CopyRow label={example?.label ?? '权限名称'} value={scope} />
+                      {example && (
+                        <FeishuExample
+                          title={`${scope} 搜索示例`}
+                          src={example.src}
+                          alt={example.alt}
+                          hint={example.hint}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </section>
             <section>

@@ -196,6 +196,12 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
     fireEvent.click(screen.getByRole('button', { name: '复制自动续期' }));
     expect(copy).toHaveBeenLastCalledWith('offline_access');
     expect(screen.getByText('drive:drive')).toBeInTheDocument();
+    for (const [scope, asset] of [['drive:drive', 'drive'], ['offline_access', 'offline']]) {
+      const preview = screen.getByRole('button', { name: `放大查看${scope} 搜索示例` });
+      expect(preview.querySelector('img')).toHaveAttribute('src', `/feishu-${asset}-search.png`);
+      expect(preview.closest('.fs-search-item')?.querySelector('code')).toHaveTextContent(scope);
+    }
+    expect(screen.getByText(/请切到右侧「用户身份权限」/, { selector: 'figcaption' })).toBeVisible();
     expect(window.open).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: '已发布，继续' }));
