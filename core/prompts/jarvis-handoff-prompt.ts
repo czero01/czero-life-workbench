@@ -126,7 +126,7 @@ export function buildMcpInstallPrompt(serverConfig: string, repoRoot: string): s
     serverConfig,
     `请先检查 Node.js（22.5 或更高版本）和入口文件。如果入口文件不存在，请在工作台目录 ${JSON.stringify(repoRoot)} 运行 npm run build:server。`,
     '仅处理这项连接，不要读取密钥或改动工作台数据。若无法直接安装，请告诉我具体要点哪里、粘贴什么。',
-    '安装后请调用 workbench_get_context({ includeCards: false })，只列出已启用的看板名称来验证连接。如果需要重启或新建对话，请告诉我下一步，验证成功前不要声称已连接。'
+    '安装后请调用 workbench_get_context({ includeCards: false })，只列出已启用的看板名称来验证连接。如果当前会话还没加载 czero-workbench，请提醒用户先在客户端的 MCP 面板刷新并启用（或重启 / 新建对话），再回来完成验证；验证成功前不要声称已连接。'
   ].join('\n\n');
 }
 

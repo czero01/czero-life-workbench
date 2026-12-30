@@ -978,6 +978,9 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                     <div className="cz-muted-text cz-mcp-build-note">
                       提示：{mcpConfigs.buildNote}（构建命令：<code>{mcpConfigs.buildCommand}</code>）
                     </div>
+                    <div className="cz-muted-text cz-mcp-build-note">
+                      验证连接：保存配置后，若当前会话未加载 <code>czero-workbench</code>，请先在客户端 MCP 面板刷新并启用（或重启 / 新建对话），再让 AI 调用 <code>workbench_get_context({'{ includeCards: false }'})</code> 列出已启用的看板名称。
+                    </div>
                   </div>
                 )}
               </>

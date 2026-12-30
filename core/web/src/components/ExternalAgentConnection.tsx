@@ -67,13 +67,13 @@ export function ExternalAgentConnection() {
           )}
           <ol>
             <li><strong>在 AI 助手里新建对话</strong>
-              <p>在这台电脑上打开 Codex、Claude Code 或 Cursor。</p>
+              <p>在这台电脑上打开 Codex、Claude Code、Cursor 或 Antigravity。</p>
             </li>
             <li><strong>粘贴安装指令并发送</strong>
               <p>点聊天输入框，按 <kbd>{pasteKey}</kbd> 粘贴，再点发送。若提示授权，请确认是 C-Zero 的连接请求后再允许。</p>
             </li>
             <li><strong>确认连接成功</strong>
-              <p>看到它列出你的看板名称，就连好了。如果提示重启，重新打开 AI 助手，再问「请用 MCP 列出我的工作台看板」。</p>
+              <p>看到它列出你的看板名称，就连好了。若当前会话尚未加载，请先在客户端 MCP 面板刷新并启用（或重启 / 新建对话），再问「请用 MCP 列出我的工作台看板」。</p>
             </li>
           </ol>
         </>}

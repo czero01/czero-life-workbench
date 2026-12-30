@@ -345,6 +345,9 @@ describe('External Agent connection guide', () => {
     expect(request).toContain('安装并连接');
     expect(request).toContain(config.clients[0].copyContent);
     expect(request).toContain('workbench_get_context({ includeCards: false })');
+    expect(request).toContain('MCP 面板刷新并启用');
+    expect(screen.getByText(/Antigravity/)).toBeTruthy();
+    expect(screen.getByText(/MCP 面板刷新并启用/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '重新复制指令' }));
     await screen.findByText('已重新复制 MCP 安装指令');
     expect(writeText).toHaveBeenNthCalledWith(2, request);
