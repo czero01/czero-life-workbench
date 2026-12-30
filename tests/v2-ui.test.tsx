@@ -2060,7 +2060,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(onOpenConnectors).toHaveBeenCalledTimes(1);
   });
 
-  it('10. supports local 0-token briefing feedback, profile/theme controls, and clean-start reset in AutopilotMcpHub', async () => {
+  it('10. supports local 0-token briefing feedback, theme controls, and clean-start reset in AutopilotMcpHub', async () => {
     const state = createDefaultMockState(
       await buildMockSnapshot(),
       await buildMockConnectors()
@@ -2103,7 +2103,6 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     globalThis.fetch = wrappedFetch as unknown as typeof fetch;
     window.fetch = wrappedFetch as unknown as typeof fetch;
 
-    const onSaveProfile = vi.fn().mockResolvedValue(undefined);
     const onChangeTheme = vi.fn().mockResolvedValue(undefined);
     const onResetSpace = vi
       .fn()
@@ -2113,42 +2112,25 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     render(
       <AutopilotMcpHub
         sseTick={0}
-        profile={{ nickname: '林晨', greeting: '今天想先推进哪件事', bio: '效率爱好者' }}
         themes={[
           { id: 'czero-editorial', name: '编辑部白昼', description: '暖白纸感', supportsDark: true },
           { id: 'jarvis-hud', name: '贾维斯指挥舱', description: '深空雷达', supportsDark: true }
         ]}
         activeTheme="czero-editorial"
         colorMode="light"
-        onSaveProfile={onSaveProfile}
         onChangeTheme={onChangeTheme}
         onResetSpace={onResetSpace}
         onOpenConnectors={onOpenConnectors}
       />
     );
 
-    // Profile & Appearance controls work without touching packs
-    const profileRegion = await screen.findByRole('region', { name: '个人资料与主题外观' });
-    fireEvent.change(within(profileRegion).getByLabelText('称呼'), {
-      target: { value: '小许' }
-    });
-    fireEvent.change(within(profileRegion).getByLabelText('欢迎问候语'), {
-      target: { value: '早安，专注最重要的一件事' }
-    });
-    fireEvent.click(within(profileRegion).getByRole('button', { name: '保存个人资料' }));
-    await waitFor(() => {
-      expect(onSaveProfile).toHaveBeenCalledWith({
-        nickname: '小许',
-        greeting: '早安，专注最重要的一件事',
-        bio: '效率爱好者'
-      });
-      expect(within(profileRegion).getByText('✓ 个人资料已保存')).toBeTruthy();
-    });
-
+    const appearance = await screen.findByRole('region', { name: '主题与明暗模式' });
+    expect(screen.queryByLabelText('欢迎问候语')).toBeNull();
+    expect(screen.queryByRole('button', { name: '保存个人资料' })).toBeNull();
     // Switch theme and dark mode
-    fireEvent.click(within(profileRegion).getByRole('radio', { name: /贾维斯指挥舱/ }));
+    fireEvent.click(within(appearance).getByRole('radio', { name: /贾维斯指挥舱/ }));
     expect(onChangeTheme).toHaveBeenCalledWith({ activeTheme: 'jarvis-hud' });
-    fireEvent.click(within(profileRegion).getByRole('radio', { name: '深色' }));
+    fireEvent.click(within(appearance).getByRole('radio', { name: '深色' }));
     expect(onChangeTheme).toHaveBeenCalledWith({ colorMode: 'dark' });
 
     // Local 0-token briefing feedback & "去接入更多数据源" CTA when connectorCount === 0

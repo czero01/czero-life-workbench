@@ -12,7 +12,7 @@ import {
   updateVaultLanPolicy,
   type VaultLanPolicyResponse
 } from '../hooks/useVaultApi.js';
-import { ArrowRight, Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, User, Wifi, WifiOff } from 'lucide-react';
+import { ArrowRight, Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, Wifi, WifiOff } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   copyTextToClipboard,
@@ -55,11 +55,9 @@ export interface AutopilotMcpHubProps {
   onFeishuSyncStatusChange?: (snapshot: FeishuSyncStatusSnapshot) => void;
   onOpenChatWithAdapter?: (adapterId: CliAdapterId) => void;
   onWorkbenchMutated?: () => void;
-  profile?: { nickname: string; greeting?: string; bio?: string };
   themes?: Array<{ id: string; name: string; description?: string; supportsDark?: boolean }>;
   activeTheme?: string;
   colorMode?: 'light' | 'dark' | 'system';
-  onSaveProfile?: (patch: { nickname?: string; greeting?: string; bio?: string }) => Promise<void>;
   onChangeTheme?: (patch: {
     activeTheme?: string;
     colorMode?: 'light' | 'dark' | 'system';
@@ -118,11 +116,9 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   onFeishuSyncStatusChange,
   onOpenChatWithAdapter,
   onWorkbenchMutated,
-  profile,
-  themes,
+  themes = [],
   activeTheme,
   colorMode,
-  onSaveProfile,
   onChangeTheme,
   onResetSpace,
   onOpenConnectors,
@@ -151,18 +147,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Profile & Appearance form state
-  const showProfileAppearance = Boolean(
-    profile || (themes && themes.length > 0) || onSaveProfile || onChangeTheme
-  );
-  const [draftNickname, setDraftNickname] = useState(profile?.nickname ?? '');
-  const [draftGreeting, setDraftGreeting] = useState(profile?.greeting ?? '');
-  const [draftBio, setDraftBio] = useState(profile?.bio ?? '');
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [profileFeedback, setProfileFeedback] = useState<{
-    type: 'ok' | 'error';
-    text: string;
-  } | null>(null);
   const [selectedThemeId, setSelectedThemeId] = useState(activeTheme ?? '');
   const [selectedColorMode, setSelectedColorMode] = useState<'light' | 'dark' | 'system'>(
     colorMode ?? 'light'
@@ -199,13 +183,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     type: 'ok' | 'error';
     text: string;
   } | null>(null);
-
-  useEffect(() => {
-    if (!profile) return;
-    setDraftNickname(profile.nickname ?? '');
-    setDraftGreeting(profile.greeting ?? '');
-    setDraftBio(profile.bio ?? '');
-  }, [profile?.nickname, profile?.greeting, profile?.bio]);
 
   useEffect(() => {
     if (activeTheme !== undefined) setSelectedThemeId(activeTheme);
@@ -391,38 +368,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     }
   };
 
-  const handleSaveProfileSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmedName = draftNickname.trim();
-    if (!trimmedName) {
-      setProfileFeedback({ type: 'error', text: '称呼不能为空。' });
-      return;
-    }
-    setSavingProfile(true);
-    setProfileFeedback(null);
-    const patch = {
-      nickname: trimmedName,
-      greeting: draftGreeting.trim(),
-      bio: draftBio.trim()
-    };
-    try {
-      if (onSaveProfile) {
-        await onSaveProfile(patch);
-      } else {
-        await saveLayoutPatchFallback({ profilePatch: patch });
-        onWorkbenchMutated?.();
-      }
-      setProfileFeedback({ type: 'ok', text: '✓ 个人资料已保存' });
-    } catch (err) {
-      setProfileFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : String(err)
-      });
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
   const handleApplyThemePatch = async (patch: {
     activeTheme?: string;
     colorMode?: 'light' | 'dark' | 'system';
@@ -565,6 +510,8 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     }
   };
 
+  const selectedTheme = themes.find((theme) => theme.id === selectedThemeId) ?? themes[0];
+  const showThemePicker = themes.some((theme) => theme.id !== selectedThemeId);
   const selectedMcpCard =
     mcpConfigs?.clients.find((c) => c.id === activeMcpClient) ??
     mcpConfigs?.clients[0] ??
@@ -575,7 +522,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
       <div className="cz-cabin-page-head">
         <div>
           <h2 className="cz-cabin-page-title">工作台设置</h2>
-          <p className="cz-cabin-page-desc">管理每日晨报，检查运行环境和本机 AI 引擎，配置 MCP 客户端。</p>
+          <p className="cz-cabin-page-desc">管理主题外观、飞书同步和每日晨报，检查运行环境和本机 AI 引擎，配置 MCP 客户端。</p>
         </div>
 
         <div className="cz-cabin-head-actions">
@@ -629,168 +576,68 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
         </div>
       ) : (
         <div className="cz-autopilot-grid">
-          {/* 0. Profile & Appearance Settings (when callbacks/props provided) */}
-          {showProfileAppearance && (
-            <section
-              className="cz-v2-panel cz-panel-span-2"
-              aria-label="个人资料与主题外观"
-            >
-              <div className="cz-v2-panel-head">
+          {(selectedTheme || onChangeTheme) && (
+            <section className="cz-v2-panel cz-panel-span-2" aria-label="主题与明暗模式">
+              <div className="cz-settings-appearance">
                 <div>
-                  <h3 className="cz-v2-panel-title cz-panel-title-inline">
-                    <User size={18} aria-hidden="true" />
-                    <span>个人资料与主题外观</span>
+                  <h3 className="cz-v2-panel-title">
+                    <Palette size={18} aria-hidden="true" />
+                    主题与明暗模式
                   </h3>
-                  <p className="cz-muted-text">
-                    修改称呼、问候语或切换主题，不会影响你已开启的板块与个人数据。
+                  <p className="cz-muted-text cz-settings-theme-note">
+                    {selectedTheme?.name}
+                    {selectedColorMode !== 'light' && selectedTheme?.supportsDark === false
+                      ? ' · 当前主题仅提供浅色配色'
+                      : selectedColorMode === 'system' && (
+                          <>{selectedTheme && ' · '}系统当前使用{resolvedColorMode === 'dark' ? '深色' : '浅色'}模式</>
+                        )}
                   </p>
+                </div>
+                <div className="cz-color-mode-row" role="radiogroup" aria-label="选择明暗模式">
+                  {COLOR_MODE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selectedColorMode === opt.id}
+                      className={`cz-filter-pill${
+                        selectedColorMode === opt.id ? ' is-active' : ''
+                      }`}
+                      onClick={() => void handleApplyThemePatch({ colorMode: opt.id })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              <div className="cz-settings-profile-grid">
-                {(profile || onSaveProfile) && (
-                  <form
-                    className="cz-settings-subpanel"
-                    onSubmit={(e) => void handleSaveProfileSubmit(e)}
-                  >
-                    <div className="cz-section-mini-label">个人资料</div>
-                    <label className="cz-wiz-field">
-                      <span className="cz-wiz-label">称呼</span>
-                      <input
-                        type="text"
-                        className="cz-input cz-input-compact"
-                        placeholder="你的名字或昵称"
-                        value={draftNickname}
-                        onChange={(e) => {
-                          setDraftNickname(e.target.value);
-                          setProfileFeedback(null);
-                        }}
-                      />
-                    </label>
-                    <label className="cz-wiz-field">
-                      <span className="cz-wiz-label">欢迎问候语</span>
-                      <input
-                        type="text"
-                        className="cz-input cz-input-compact"
-                        placeholder="例如：今天先推进最重要的一件事"
-                        value={draftGreeting}
-                        onChange={(e) => {
-                          setDraftGreeting(e.target.value);
-                          setProfileFeedback(null);
-                        }}
-                      />
-                    </label>
-                    <label className="cz-wiz-field">
-                      <span className="cz-wiz-label">简介（可选）</span>
-                      <textarea
-                        className="cz-textarea"
-                        rows={2}
-                        placeholder="记录你当前专注的方向或生活关键词..."
-                        value={draftBio}
-                        onChange={(e) => {
-                          setDraftBio(e.target.value);
-                          setProfileFeedback(null);
-                        }}
-                      />
-                    </label>
-                    <div className="cz-settings-form-foot">
-                      {profileFeedback && (
-                        <span
-                          className={`cz-settings-inline-feedback ${
-                            profileFeedback.type === 'ok' ? 'is-ok' : 'is-error'
-                          }`}
-                          role="status"
-                        >
-                          {profileFeedback.text}
-                        </span>
-                      )}
+              {showThemePicker && (
+                <div className="cz-theme-option-grid" role="radiogroup" aria-label="选择工作台主题">
+                  {themes.map((t) => {
+                    const isSelected = selectedThemeId === t.id;
+                    return (
                       <button
-                        type="submit"
-                        className="cz-btn cz-btn-compact is-primary"
-                        disabled={savingProfile}
+                        key={t.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        className={`cz-theme-option-card${isSelected ? ' is-active' : ''}`}
+                        onClick={() => void handleApplyThemePatch({ activeTheme: t.id })}
                       >
-                        {savingProfile ? '保存中...' : '保存个人资料'}
+                        <strong>{t.name}</strong>
+                        {t.description && (
+                          <span className="cz-muted-text">{t.description}</span>
+                        )}
                       </button>
-                    </div>
-                  </form>
-                )}
-
-                {((themes && themes.length > 0) || onChangeTheme) && (
-                  <div className="cz-settings-subpanel">
-                    <div className="cz-section-mini-label cz-panel-title-inline">
-                      <Palette size={13} aria-hidden="true" />
-                      <span>主题与明暗模式</span>
-                    </div>
-
-                    {themes && themes.length > 0 && (
-                      <div className="cz-theme-option-grid" role="radiogroup" aria-label="选择工作台主题">
-                        {themes.map((t) => {
-                          const isSelected = selectedThemeId === t.id;
-                          return (
-                            <button
-                              key={t.id}
-                              type="button"
-                              role="radio"
-                              aria-checked={isSelected}
-                              className={`cz-theme-option-card${isSelected ? ' is-active' : ''}`}
-                              onClick={() => void handleApplyThemePatch({ activeTheme: t.id })}
-                            >
-                              <strong>{t.name}</strong>
-                              {t.description && (
-                                <span className="cz-muted-text">{t.description}</span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div className="cz-wiz-field">
-                      <span className="cz-wiz-label">外观明暗</span>
-                      <div className="cz-color-mode-row" role="radiogroup" aria-label="选择明暗模式">
-                        {COLOR_MODE_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={selectedColorMode === opt.id}
-                            className={`cz-filter-pill${
-                              selectedColorMode === opt.id ? ' is-active' : ''
-                            }`}
-                            onClick={() => void handleApplyThemePatch({ colorMode: opt.id })}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                      {(() => {
-                        const selectedThemeObj =
-                          themes?.find((t) => t.id === selectedThemeId) ?? themes?.[0];
-                        if (selectedColorMode === 'light' || !selectedThemeObj) return null;
-                        if (selectedThemeObj.supportsDark) {
-                          return selectedColorMode === 'system' && (
-                            <p className="cz-muted-text cz-settings-theme-note" role="note">
-                              系统当前使用{resolvedColorMode === 'dark' ? '深色' : '浅色'}模式。
-                            </p>
-                          );
-                        }
-                        return (
-                          <p className="cz-muted-text cz-settings-theme-note" role="note">
-                            当前主题「{selectedThemeObj.name}」暂仅提供浅色配色，将支持深色模式的扩展主题放入{' '}
-                            <code>themes/installed/</code> 后即可完整切换。
-                          </p>
-                        );
-                      })()}
-                    </div>
-
-                    {themeFeedback && (
-                      <span className={`cz-settings-inline-feedback is-${themeFeedback.type}`} role="status">
-                        {themeFeedback.text}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
+              {themeFeedback && (
+                <span className={`cz-settings-inline-feedback is-${themeFeedback.type}`} role="status">
+                  {themeFeedback.text}
+                </span>
+              )}
             </section>
           )}
 

@@ -2493,15 +2493,11 @@
     flex-direction: column;
     align-items: stretch;
   }
-
-  .cz-settings-profile-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /* =========================================================
    Wave 2 UX Polish: Zero-Source Guide, Path Chips, Filter Pill,
-   Profile/Theme Settings & Clean-Start Reset
+   Theme Settings & Clean-Start Reset
    ========================================================= */
 .cz-zero-source-strip {
   display: flex;
@@ -2741,35 +2737,19 @@
   text-align: center;
 }
 
-/* Settings: Profile, Theme, Briefing Actions & Workspace Reset */
+/* Settings: Theme, Briefing Actions & Workspace Reset */
 .cz-panel-title-inline {
   display: inline-flex;
   align-items: center;
   gap: 7px;
 }
 
-.cz-settings-profile-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-}
-
-.cz-settings-subpanel {
-  padding: 15px 16px;
-  border-radius: clamp(10px, var(--cz-radius-sm), 14px);
-  border: 1px solid var(--cz-border-subtle);
-  background: color-mix(in srgb, var(--cz-bg-surface-muted) 42%, var(--cz-bg-surface));
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.cz-settings-form-foot {
+.cz-settings-appearance {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: auto;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
 }
 
 .cz-settings-inline-feedback {
@@ -2831,11 +2811,6 @@
   margin: 6px 0 0;
   font-size: 0.8rem;
   line-height: 1.5;
-}
-
-.cz-settings-theme-note code {
-  font-family: var(--cz-font-mono, ui-monospace, monospace);
-  font-size: 0.78rem;
 }
 
 .cz-briefing-action-col {

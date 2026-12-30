@@ -916,7 +916,6 @@ export const App: React.FC = () => {
                 setChatOpen(true);
               }}
               onWorkbenchMutated={handleV2DataMutated}
-              profile={snapshot.profile}
               themes={snapshot.themes.map((t) => ({
                 id: t.manifest.id,
                 name: t.manifest.name,
@@ -927,7 +926,6 @@ export const App: React.FC = () => {
               }))}
               activeTheme={snapshot.layout.activeTheme}
               colorMode={snapshot.layout.colorMode}
-              onSaveProfile={handleSaveProfile}
               onChangeTheme={handleChangeTheme}
               onResetSpace={handleResetSpace}
               onOpenConnectors={handleOpenConnectors}
