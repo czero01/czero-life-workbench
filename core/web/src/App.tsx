@@ -18,6 +18,7 @@ import { PackManagerDrawer } from './components/PackManagerDrawer.js';
 import { PluginWorkspaceHost } from './components/PluginWorkspaceHost.js';
 import {
   CleanStartModal,
+  NicknameEditModal,
   ProfileAppearanceModal,
   TopBar
 } from './components/TopBar.js';
@@ -180,6 +181,7 @@ export const App: React.FC = () => {
 
   const [lanModalOpen, setLanModalOpen] = useState(false);
   const [packManager, setPackManager] = useState<{ targetId?: string } | null>(null);
+  const [nicknameModalOpen, setNicknameModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
 
@@ -405,6 +407,36 @@ export const App: React.FC = () => {
       navigateToTab('knowledge', connectorId ? { connectorId } : undefined);
     },
     [navigateToTab]
+  );
+
+  const handleSaveNickname = useCallback(
+    async (nextNickname: string) => {
+      const trimmed = nextNickname.trim().slice(0, 40);
+      if (!trimmed) return;
+      const oldNickname = (snapshot?.profile.nickname ?? '').trim();
+      const rawGreeting = snapshot?.profile.greeting ?? '';
+      let nextGreeting: string | undefined;
+      if (oldNickname && rawGreeting) {
+        const escapedOld = oldNickname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const salutationPattern = new RegExp(
+          `^((?:早安|早上好|上午好|中午好|下午好|晚上好|晚安|夜深了|你好|嗨)[，,]\\s*)${escapedOld}(?=$|\\s*[·，,！!。])`
+        );
+        if (salutationPattern.test(rawGreeting)) {
+          nextGreeting = rawGreeting.replace(
+            salutationPattern,
+            (_match, prefix: string) => `${prefix}${trimmed}`
+          );
+        }
+      }
+      await updateLayout({
+        profilePatch: {
+          nickname: trimmed,
+          ...(nextGreeting !== undefined ? { greeting: nextGreeting } : {})
+        }
+      });
+      showShellToast('昵称已更新');
+    },
+    [snapshot?.profile.nickname, snapshot?.profile.greeting, updateLayout, showShellToast]
   );
 
   const handleChangeTheme = useCallback(
@@ -765,6 +797,7 @@ export const App: React.FC = () => {
           onOpenJarvisChat={() => setChatOpen(true)}
           onOpenLanQr={() => setLanModalOpen(true)}
           onOpenPackManager={() => setPackManager({})}
+          onOpenEditNickname={() => setNicknameModalOpen(true)}
           onOpenProfileAppearance={() => setProfileModalOpen(true)}
           onOpenCleanStart={() => setResetModalOpen(true)}
         />
@@ -1036,6 +1069,13 @@ export const App: React.FC = () => {
           onUpdateLayout={updateLayout}
           onRefreshWorkbench={refresh}
           onOpenPluginWorkspace={(pluginId) => navigate(`plugin:${pluginId}`)}
+        />
+
+        <NicknameEditModal
+          open={nicknameModalOpen}
+          nickname={snapshot.profile.nickname}
+          onClose={() => setNicknameModalOpen(false)}
+          onSaveNickname={handleSaveNickname}
         />
 
         <ProfileAppearanceModal

@@ -531,6 +531,9 @@ button svg { flex-shrink: 0; }
 .cz-shell-modal {
   width: min(560px, 100%);
 }
+.cz-nickname-modal {
+  width: min(400px, 100%);
+}
 .cz-shell-modal-body {
   gap: 18px;
 }

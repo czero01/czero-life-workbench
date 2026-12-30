@@ -406,8 +406,9 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     expect(screen.queryByRole('dialog', { name: /深度分舱/ })).toBeNull();
   });
 
-  it('opens Appearance modal from Profile Menu (without profile form or duplicate reset/pack entries) and Clean-Start modal from Demo Banner, supporting Escape close', async () => {
+  it('opens Nickname and Appearance modals from Profile Menu (without bio or duplicate reset/pack entries) and Clean-Start modal from Demo Banner, supporting Escape close', async () => {
     const snap = await buildCleanStartSnapshot({ isDemoFallback: true });
+    snap.profile.bio = '旧版个人简介不应在菜单中展示';
     const net = installShellMockNetwork(snap);
     restoreNet = net.restore;
 
@@ -421,17 +422,61 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     });
     expect(demoResetBtn).toBeTruthy();
 
-    // Open Profile Menu -> verify redundant reset button and duplicate pack list are absent
+    // Open Profile Menu -> verify bio, redundant reset button, and duplicate pack list are absent
     const profileBtn = screen.getByRole('button', { name: '个人菜单' });
     fireEvent.click(profileBtn);
     const menuSheet = profileBtn.parentElement!.querySelector('.menu-sheet') as HTMLElement;
     expect(menuSheet).toBeTruthy();
+    expect(within(menuSheet).queryByText('旧版个人简介不应在菜单中展示')).toBeNull();
     expect(within(menuSheet).queryByRole('button', { name: /清空示例数据 · 从零开始/ })).toBeNull();
     expect(menuSheet.querySelector('.menu-packs')).toBeNull();
     expect(within(menuSheet).queryByRole('button', { name: /个人资料/ })).toBeNull();
 
+    // Open Nickname modal from Profile Menu -> only nickname field exists (no bio / greeting)
+    fireEvent.click(within(menuSheet).getByRole('button', { name: '修改昵称' }));
+    const nicknameDialog = await screen.findByRole('dialog', { name: '修改昵称' });
+    expect(within(nicknameDialog).queryByLabelText(/简介/)).toBeNull();
+    expect(within(nicknameDialog).queryByLabelText(/问候语/)).toBeNull();
+
+    fireEvent.change(within(nicknameDialog).getByLabelText('用户昵称'), {
+      target: { value: '星野' }
+    });
+    fireEvent.click(within(nicknameDialog).getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '修改昵称' })).toBeNull();
+    });
+    expect(await screen.findByText('昵称已更新')).toBeTruthy();
+    expect(within(profileBtn).getByText('星野')).toBeTruthy();
+
+    const nicknamePatchCall = net.calls.find(
+      (c) =>
+        c.url === '/api/layout' &&
+        (c.body as { profilePatch?: { nickname?: string } })?.profilePatch?.nickname === '星野'
+    );
+    expect(nicknamePatchCall).toBeTruthy();
+    expect(nicknamePatchCall?.body).not.toHaveProperty('enabledPacks');
+
+    // Reopen Nickname modal and verify Escape closes it cleanly
+    fireEvent.click(profileBtn);
+    fireEvent.click(
+      within(profileBtn.parentElement!.querySelector('.menu-sheet') as HTMLElement).getByRole(
+        'button',
+        { name: '修改昵称' }
+      )
+    );
+    expect(await screen.findByRole('dialog', { name: '修改昵称' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '修改昵称' })).toBeNull();
+
     // Open Appearance modal from Profile Menu -> profile fields are removed, theme/mode switching works
-    fireEvent.click(within(menuSheet).getByRole('button', { name: '主题外观' }));
+    fireEvent.click(profileBtn);
+    fireEvent.click(
+      within(profileBtn.parentElement!.querySelector('.menu-sheet') as HTMLElement).getByRole(
+        'button',
+        { name: '主题外观' }
+      )
+    );
 
     const appearanceDialog = await screen.findByRole('dialog', { name: '主题外观' });
     expect(within(appearanceDialog).queryByLabelText('称呼')).toBeNull();

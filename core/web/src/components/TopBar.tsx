@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, LayoutGrid, Puzzle,
   LockKeyhole, Monitor, Moon, Palette, QrCode, Settings, ShieldCheck, Smartphone,
-  Sparkles, Sun, X
+  Sparkles, Sun, UserRoundPen, X
 } from 'lucide-react';
 import { useTheme } from '../../../theme-runtime/index.js';
 import type { ColorMode } from '../../../schema/layout.js';
@@ -47,6 +47,7 @@ export interface TopBarProps {
   onOpenJarvisChat?: () => void;
   onOpenLanQr: () => void;
   onOpenPackManager: () => void;
+  onOpenEditNickname?: () => void;
   onOpenProfileAppearance?: () => void;
   onOpenCleanStart?: () => void;
 }
@@ -65,7 +66,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   feishuSyncSummary, onOpenFeishuSync,
   onChangeCabin, onSelectPack, onSelectPlugin, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
-  onOpenProfileAppearance, onOpenCleanStart
+  onOpenEditNickname, onOpenProfileAppearance, onOpenCleanStart
 }) => {
   const deskWeather = useDeskWeather(activeCabin === 'desk');
   const [now, setNow] = useState(() => new Date());
@@ -272,7 +273,9 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
         {menu && <div className="menu-sheet" onClick={() => setMenu(false)}>
           <strong>{profile.nickname}</strong>
-          {(profile.bio || profile.todayInsight) && <p>{profile.bio || profile.todayInsight}</p>}
+          {onOpenEditNickname && (
+            <button type="button" onClick={onOpenEditNickname}><UserRoundPen />修改昵称</button>
+          )}
           <button type="button" onClick={() => onChangeCabin?.('desk')} title="返回工作台">
             <img src="/mark.svg" width="17" height="17" alt="" />C-Zero LifeOS
           </button>
@@ -356,6 +359,138 @@ export const TopBar: React.FC<TopBarProps> = ({
       <DeskScene sky={deskWeather.weather?.sky} enabled={enabledPackIds} packs={packs} onSelect={(id, source) => onSelectPack?.(id, undefined, source)} onOpenJarvisChat={onOpenJarvisChat} completed={done} />
     </section>}
   </>;
+};
+
+/* =========================================================
+   Nickname Quick Modal (Nickname Only · No Bio)
+   ========================================================= */
+export interface NicknameEditModalProps {
+  open: boolean;
+  nickname: string;
+  onClose: () => void;
+  onSaveNickname: (nickname: string) => Promise<void>;
+}
+
+export const NicknameEditModal: React.FC<NicknameEditModalProps> = ({
+  open,
+  nickname,
+  onClose,
+  onSaveNickname
+}) => {
+  const [value, setValue] = useState(nickname);
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setValue(nickname);
+    setErrorMsg(null);
+    const frame = window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, nickname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, saving, onClose]);
+
+  if (!open) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = value.trim();
+    if (!trimmed || saving) return;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      await onSaveNickname(trimmed.slice(0, 40));
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '保存昵称失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="cz-backdrop is-center rail-popup"
+      role="dialog"
+      aria-modal="true"
+      aria-label="修改昵称"
+      onClick={() => {
+        if (!saving) onClose();
+      }}
+    >
+      <div className="cz-modal cz-shell-modal cz-nickname-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="cz-panel-header">
+          <div className="cz-cabin-header-main">
+            <h2 className="cz-cabin-title">修改昵称</h2>
+          </div>
+          <button
+            type="button"
+            className="cz-btn cz-close-btn"
+            aria-label="关闭修改昵称"
+            disabled={saving}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <form className="cz-panel-body cz-shell-modal-body" onSubmit={(e) => void handleSubmit(e)}>
+          {errorMsg && (
+            <div className="cz-shell-notice is-error" role="alert">
+              {errorMsg}
+            </div>
+          )}
+
+          <div className="cz-shell-field">
+            <label htmlFor="cz-profile-nickname">用户昵称</label>
+            <input
+              ref={inputRef}
+              id="cz-profile-nickname"
+              type="text"
+              className="cz-mold-input"
+              value={value}
+              maxLength={40}
+              required
+              placeholder="输入你的昵称"
+              onChange={(e) => setValue(e.target.value)}
+            />
+          </div>
+
+          <div className="cz-shell-modal-actions">
+            <button
+              type="button"
+              className="cz-btn"
+              disabled={saving}
+              onClick={onClose}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="cz-btn is-primary"
+              disabled={saving || !value.trim()}
+            >
+              {saving ? '保存中…' : '保存'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
 };
 
 /* =========================================================
