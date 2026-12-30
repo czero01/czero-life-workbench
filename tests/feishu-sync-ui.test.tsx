@@ -162,6 +162,14 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
     fireEvent.click(screen.getByRole('button', { name: '复制应用名称' }));
     expect(await screen.findByText('请手动选择复制')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '已有应用，填写凭证' }));
+    expect(screen.getByRole('link', { name: '打开应用列表' })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app'
+    );
+    expect(screen.getByRole('img', { name: /飞书后台示例/ })).toHaveAttribute(
+      'src',
+      '/feishu-credentials-example.png'
+    );
     fireEvent.click(screen.getByRole('button', { name: '保存并继续' }));
     expect(screen.getAllByRole('alert')).toHaveLength(2);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -222,10 +230,28 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
     expect(await screen.findByText('offline_access')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '上一步' }));
     expect(screen.getByLabelText(/应用密钥/)).toHaveValue('');
+    expect(screen.getByRole('link', { name: '凭证与基础信息' })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app/cli_demo_app_001/baseinfo'
+    );
     fireEvent.click(screen.getByRole('button', { name: '继续配置权限' }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: '上一步' }));
     fireEvent.change(screen.getByLabelText(/应用 ID/), { target: { value: 'cli_other' } });
+    expect(screen.queryByRole('link', { name: '凭证与基础信息' })).toBeNull();
+    expect(screen.getByRole('link', { name: '打开应用列表' })).toBeInTheDocument();
+    const input = screen.getByLabelText(/应用 ID/);
+    fireEvent.change(input, { target: { value: 'https://open.feishu.cn.other.test/app/cli_1234567890abcdef' } });
+    expect(screen.queryByRole('link', { name: '凭证与基础信息' })).toBeNull();
+    fireEvent.change(input, {
+      target: { value: 'https://open.feishu.cn/app/cli_1234567890abcdef/safe?lang=zh-CN#settings' }
+    });
+    expect(input).toHaveValue('cli_1234567890abcdef');
+    expect(screen.getByRole('link', { name: '凭证与基础信息' })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app/cli_1234567890abcdef/baseinfo'
+    );
+    expect(screen.getByRole('link', { name: '应用列表' })).toHaveAttribute('href', 'https://open.feishu.cn/app');
     fireEvent.click(screen.getByRole('button', { name: '保存并继续' }));
     expect(screen.getByRole('alert')).toHaveTextContent('同一个应用');
     expect(fetchMock).toHaveBeenCalledTimes(1);

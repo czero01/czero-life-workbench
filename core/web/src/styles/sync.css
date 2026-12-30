@@ -690,3 +690,70 @@
   .fs-help summary svg { flex: none; }
   .cz-sync-inline-pwd-row .cz-input { min-width: 0; flex-basis: 100%; }
 }
+
+.fs-console-links, .fs-example-caption, .fs-example-caption > span:last-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fs-console-links { flex-wrap: wrap; gap: 8px 18px; }
+.fs-console-links:has(a + a) a:first-child { color: var(--cz-text-secondary); }
+.fs-stage p svg { vertical-align: -2px; color: var(--fs-blue); }
+.fs-credential-example {
+  margin: 0;
+  border-radius: 13px;
+  border: 1px solid var(--fs-line);
+  background: white;
+}
+.fs-credential-example button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.fs-credential-example > button {
+  display: block;
+  width: 100%;
+  border-radius: inherit;
+  cursor: zoom-in;
+}
+.fs-credential-example:hover { border-color: var(--fs-blue); }
+.fs-example-caption {
+  justify-content: space-between;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--cz-text-secondary);
+  background: var(--fs-tint);
+  border-radius: 12px 12px 0 0;
+}
+.fs-example-caption > span:last-child { color: var(--fs-blue); }
+.fs-credential-example img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 5 / 1;
+  object-fit: cover;
+  border-radius: 0 0 12px 12px;
+}
+.fs-credential-example dialog {
+  width: min(1260px, 94vw);
+  max-width: none;
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  background: white;
+  box-shadow: 0 20px 80px #07163533;
+}
+.fs-credential-example dialog::backdrop { background: #09163180; }
+.fs-credential-example dialog button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+}
+.fs-example-scroll { overflow-x: auto; }
+.fs-example-scroll img { min-width: 900px; aspect-ratio: 4 / 1; }
+@container feishu (max-width: 550px) {
+  .fs-example-caption { padding-inline: 10px; font-size: 12px; }
+}

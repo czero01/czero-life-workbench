@@ -9,13 +9,51 @@ import {
   CircleHelp,
   Copy,
   FolderSync,
-  LockKeyhole
+  LockKeyhole,
+  X,
+  ZoomIn
 } from 'lucide-react';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
 
 const appIdPattern = /^cli_[a-zA-Z0-9_-]+$/;
 const consoleUrl = 'https://open.feishu.cn/app';
+const credentialExample = '/feishu-credentials-example.png';
+const exampleAlt = '飞书后台示例，左侧选中凭证与基础信息，右侧 App ID 和 App Secret 各有一个复制按钮';
+
+function readAppId(value: string) {
+  // Allow pasting a console URL without carrying its query or fragment into the link or config.
+  const match = /^https:\/\/open\.feishu\.cn\/app\/(cli_[\w-]+)(?:[/?#]|$)/.exec(value.trim());
+  return match?.[1] ?? value;
+}
+
+function CredentialExample() {
+  const preview = useRef<HTMLDialogElement>(null);
+  return (
+    <figure className="fs-credential-example">
+      <button type="button" aria-haspopup="dialog" onClick={() => preview.current?.showModal()}>
+        <span className="fs-example-caption">
+          <span>飞书后台示例 · 已打码</span>
+          <span><ZoomIn size={14} aria-hidden />放大查看</span>
+        </span>
+        <img src={credentialExample} alt={exampleAlt} />
+      </button>
+      <dialog ref={preview} aria-label="应用凭证示例大图"
+        onClick={(event) => { if (event.target === event.currentTarget) preview.current?.close(); }}>
+        <div className="fs-example-caption">
+          飞书后台示例 · 已打码
+          <button type="button" aria-label="关闭示例大图" onClick={() => preview.current?.close()}>
+            <X size={18} aria-hidden />
+          </button>
+        </div>
+        <div className="fs-example-scroll" tabIndex={0}>
+          <img src={credentialExample} alt={exampleAlt} />
+        </div>
+      </dialog>
+    </figure>
+  );
+}
+
 const createGuide =
   'https://open.feishu.cn/document/home/introduction-to-custom-app-development/self-built-application-development-process?lang=zh-CN';
 const publishGuide = 'https://open.feishu.cn/document/best-practices/intro-to-custom-app-review?lang=zh-CN';
@@ -99,6 +137,8 @@ export function FeishuSetup({ status, busy, onSave, onAuthorize, onNavigate, chi
   const canReuse = status.configured && status.token.hasAppSecret && status.config.appId === appId;
   const ready = canReuse && validId && !secret.trim();
   const appUrl = validId ? `${consoleUrl}/${appId}` : consoleUrl;
+  // Don't send a partially typed ID to the console. Keep saved legacy app IDs usable.
+  const canLinkApp = validId && (canReuse || /^cli_[a-zA-Z0-9]{16}$/.test(appId));
   const idError = validId ? '' : '请复制以 cli_ 开头的完整 App ID。';
   const secretError = !secret.trim()
     ? canReuse
@@ -173,9 +213,10 @@ export function FeishuSetup({ status, busy, onSave, onAuthorize, onNavigate, chi
             </Link>
           )}
           {step === 1 && (
-            <Link href={validId ? `${appUrl}/baseinfo` : consoleUrl}>
-              {validId ? '打开应用凭证' : '打开应用列表'}
-            </Link>
+            <div className="fs-console-links">
+              <Link href={consoleUrl}>{canLinkApp ? '应用列表' : '打开应用列表'}</Link>
+              {canLinkApp && <Link href={`${appUrl}/baseinfo`}>凭证与基础信息</Link>}
+            </div>
           )}
         </div>
         {step === 0 && (
@@ -212,9 +253,10 @@ export function FeishuSetup({ status, busy, onSave, onAuthorize, onNavigate, chi
         {step === 1 && (
           <form onSubmit={saveCredentials}>
             <p>
-              在飞书后台点开应用，选择左侧<strong>「基础信息 → 凭证与基础信息」</strong>
-              。在「应用凭证」里分别复制下方两项。密钥被隐藏时，点击小眼睛查看。
+              {canLinkApp ? '打开右上角的「凭证与基础信息」。' : '打开应用列表，选中你创建的应用，再点左侧「凭证与基础信息」。'}
+              分别点击 App ID 和 App Secret 旁的 <Copy size={14} aria-label="复制" />，粘贴到下方。密钥无需显示明文。
             </p>
+            <CredentialExample />
             <label className="cz-wiz-field">
               <span>应用 ID（App ID）</span>
               <input
@@ -224,9 +266,9 @@ export function FeishuSetup({ status, busy, onSave, onAuthorize, onNavigate, chi
                 spellCheck={false}
                 maxLength={128}
                 disabled={busy || status.authorized}
-                placeholder="例如 cli_a1b2c3d4…"
+                placeholder="粘贴以 cli_ 开头的 App ID，或飞书应用后台网址"
                 aria-invalid={attempted && !!idError}
-                onChange={(event) => setId(event.target.value)}
+                onChange={(event) => setId(readAppId(event.target.value))}
               />
               {attempted && idError && <small role="alert">{idError}</small>}
             </label>
