@@ -406,7 +406,7 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     expect(screen.queryByRole('dialog', { name: /深度分舱/ })).toBeNull();
   });
 
-  it('opens Profile & Appearance modal and Clean-Start modal from Profile Menu without overwriting enabledPacks, and supports Escape close', async () => {
+  it('opens Profile & Appearance modal from Profile Menu (without duplicate reset/pack entries) and Clean-Start modal from Demo Banner, supporting Escape close', async () => {
     const snap = await buildCleanStartSnapshot({ isDemoFallback: true });
     const net = installShellMockNetwork(snap);
     restoreNet = net.restore;
@@ -416,11 +416,21 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
 
     // Demo banner includes one-click clean-start CTA
     const demoBanner = screen.getByText(/my-space\.example/).closest('.cz-demo-banner')!;
-    expect(within(demoBanner as HTMLElement).getByRole('button', { name: /清空示例数据/ })).toBeTruthy();
+    const demoResetBtn = within(demoBanner as HTMLElement).getByRole('button', {
+      name: /清空示例数据 · 从零开始/
+    });
+    expect(demoResetBtn).toBeTruthy();
 
-    // Open Profile Menu -> Profile & Appearance modal
-    fireEvent.click(screen.getByRole('button', { name: '个人菜单' }));
-    fireEvent.click(screen.getByRole('button', { name: /个人资料与主题外观/ }));
+    // Open Profile Menu -> verify redundant reset button and duplicate pack list are absent
+    const profileBtn = screen.getByRole('button', { name: '个人菜单' });
+    fireEvent.click(profileBtn);
+    const menuSheet = profileBtn.parentElement!.querySelector('.menu-sheet') as HTMLElement;
+    expect(menuSheet).toBeTruthy();
+    expect(within(menuSheet).queryByRole('button', { name: /清空示例数据 · 从零开始/ })).toBeNull();
+    expect(menuSheet.querySelector('.menu-packs')).toBeNull();
+
+    // Open Profile & Appearance modal from Profile Menu
+    fireEvent.click(within(menuSheet).getByRole('button', { name: /个人资料与主题外观/ }));
 
     const profileDialog = await screen.findByRole('dialog', { name: '个人资料与主题外观' });
     fireEvent.change(within(profileDialog).getByLabelText('称呼'), {
@@ -447,12 +457,8 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: '个人资料与主题外观' })).toBeNull();
 
-    // Open Clean-Start modal from Profile Menu -> submit reset
-    const profileBtn = screen.getByRole('button', { name: '个人菜单' });
-    fireEvent.click(profileBtn);
-    fireEvent.click(
-      within(profileBtn.parentElement!).getByRole('button', { name: /清空示例数据 · 从零开始/ })
-    );
+    // Open Clean-Start modal from Demo Banner -> submit reset
+    fireEvent.click(demoResetBtn);
 
     const resetDialog = await screen.findByRole('dialog', { name: '清空示例数据并从零开始' });
     expect(within(resetDialog).getByText(/my-space\/\.backups\//)).toBeTruthy();

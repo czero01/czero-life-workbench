@@ -1357,11 +1357,13 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     await screen.findByRole('heading', { name: /小林/ });
     expect(screen.queryByRole('dialog', { name: 'AI 零门槛开箱引导' })).toBeNull();
 
-    // Triggering a clean-start reset from Profile Menu resets the guard and auto-opens onboarding again
-    fireEvent.click(screen.getByRole('button', { name: '个人菜单' }));
-    fireEvent.click(screen.getByRole('button', { name: /清空示例数据 · 从零开始/ }));
-    const resetDialog = await screen.findByRole('dialog', { name: '清空示例数据并从零开始' });
-    fireEvent.click(within(resetDialog).getByRole('button', { name: '确认备份并从零开始' }));
+    // Triggering a clean-start reset from Settings resets the guard and auto-opens onboarding again upon returning to Desk
+    fireEvent.click(screen.getByRole('tab', { name: '设置' }));
+    const resetRegion = await screen.findByRole('region', { name: '数据空间与重置' });
+    fireEvent.click(within(resetRegion).getByRole('button', { name: '清空示例数据 · 从零开始' }));
+    fireEvent.click(within(resetRegion).getByRole('button', { name: '确认清空并从零开始' }));
+    await within(resetRegion).findByText(/已清空示例数据/);
+    fireEvent.click(screen.getByRole('tab', { name: '工作台' }));
 
     const reopenedModal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
     // Navigate to Step 3 and click "完成，回到桌面" -> persists zeroBarrierCompleted: true

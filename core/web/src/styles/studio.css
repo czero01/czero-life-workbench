@@ -44,8 +44,6 @@ button svg { flex-shrink: 0; }
 .menu-sheet p {font-size:13px; color:var(--cz-text-muted); line-height:1.65; margin:4px 8px 10px;}
 .menu-sheet button { padding: 9px; gap: 10px; width:100%; font-size:14px; border-radius: 9px; text-align:left; }
 .menu-sheet svg { width:17px; height:17px; }
-.menu-packs { border-top:1px solid var(--cz-border-subtle); padding-top:8px; margin-top:8px; }
-.menu-packs i { margin: 0 5px; width:7px; height:7px; border-radius:50%; }
 
 /* The scene is part of the desk, with no enclosing card. */
 .cz-desk-canvas, .desk-hero, .cz-desk-layout > .cz-demo-banner { width:var(--page-width); margin-inline:auto; }
@@ -527,19 +525,6 @@ button svg { flex-shrink: 0; }
 .cz-quickstart-dismiss:hover {
   background: color-mix(in srgb, var(--cz-bg-surface-muted) 90%, transparent);
   color: var(--cz-text-primary);
-}
-
-/* Profile Menu Reset Accent */
-.menu-sheet .menu-reset-btn {
-  margin-top: 4px;
-  padding-top: 10px;
-  border-top: 1px solid var(--cz-border-subtle);
-  border-radius: 0 0 9px 9px;
-  color: var(--cz-text-secondary);
-}
-.menu-sheet .menu-reset-btn:hover {
-  color: var(--cz-accent-primary);
-  background: color-mix(in srgb, var(--cz-accent-primary) 8%, var(--cz-bg-surface-muted));
 }
 
 /* Shell Profile & Clean-Start Modals */
