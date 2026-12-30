@@ -1,19 +1,15 @@
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
-  Bot,
   Check,
-  CheckCircle2,
+  ChevronDown,
   Copy,
-  Cpu,
-  FolderOpen,
-  Link2,
-  Palette,
+  MessageSquare,
   RefreshCw,
-  Send,
-  Sparkles,
+  Rss,
+  Settings2,
   Square,
-  Terminal,
   Wrench,
   X
 } from 'lucide-react';
@@ -40,6 +36,7 @@ import type {
   OnboardingDiscoveryResponse,
   OnboardingPromptId
 } from '../types/v2.js';
+import { OnboardingAgentIcon } from './OnboardingAgentIcon.js';
 import '../styles/onboarding.css';
 
 export interface ZeroBarrierOnboardingModalProps {
@@ -64,27 +61,27 @@ interface InlineTurn {
   isError?: boolean;
 }
 
-const STEP_META: Array<{ step: 1 | 2 | 3; title: string; subtitle: string }> = [
-  { step: 1, title: '关联本地 AI 智能体', subtitle: '自动探测 · 一键关联 MCP · 设默认模型' },
-  { step: 2, title: '对话式接入知识库', subtitle: '笔记、Agent 对话记录、外部资讯源' },
-  { step: 3, title: '定制爱好 & 现场捏模块', subtitle: '对话开启官方板块或实时创造专属模块' }
-];
+const STEP_META = [
+  { step: 1, title: '连接 AI', heading: '选择你的 AI 助手', hint: '连接后，助手就能帮你整理资料、定制工作台。' },
+  { step: 2, title: '接入知识库', heading: '想让 AI 了解哪些资料？', hint: '勾选要接入的来源，或直接告诉助手资料放在哪里。' },
+  { step: 3, title: '定制桌面', heading: '你想在桌面上看到什么？', hint: '选几个感兴趣的主题，助手会为你添加相应的模块。' }
+] as const;
 
 const KNOWLEDGE_QUICK_INTENTS: Array<{ id: string; label: string; prompt: string }> = [
   {
     id: 'obsidian',
     label: '接入我的 Obsidian 笔记库',
-    prompt: '请先调用 connector_discover 查看我本机发现的 Obsidian 笔记库路径，帮我把笔记库通过 connector_configure 接入 local-docs 并立即 connector_sync 同步入库。'
+    prompt: '请查找本机的 Obsidian 笔记库，将笔记同步到知识库。'
   },
   {
     id: 'agent-logs',
-    label: '接入本地 Agent 对话记录',
-    prompt: '请帮我自动扫描本机 Codex、Claude Code、OpenCode、Antigravity 等本地 AI Agent 的历史对话记录目录，通过 connector_configure 接入 agent-logs 并立即同步到知识库。'
+    label: '接入 AI 对话记录',
+    prompt: '请查找本机 AI 助手的历史对话记录，并同步到知识库。'
   },
   {
     id: 'external-feeds',
-    label: '配置 AI/行业外部信息源',
-    prompt: '请基于 connector_discover 中的推荐外部资讯订阅源，帮我配置 industry-radar 连接器并立刻完成首次同步，让我每天能看到高价值 AI 与行业动态。'
+    label: '订阅 AI 与行业资讯',
+    prompt: '请帮我订阅推荐的 AI 与行业资讯，完成首次同步。'
   },
   {
     id: 'auto-all',
@@ -131,12 +128,6 @@ function pickInitialAgentId(status: AgentsStatusResponse): LocalAgentId {
   return status.agents[0]?.id ?? 'codex';
 }
 
-function formatKindLabel(kind: DetectedAgentInfo['kind']): string {
-  if (kind === 'cli') return '命令行引擎';
-  if (kind === 'hybrid') return '桌面端 + 命令行';
-  return '桌面端 / IDE';
-}
-
 const STALE_BACKEND_404_HINT =
   '检测到后台工作台服务仍是旧版本（接口返回 404），请重启工作台服务后再点击「重试探测」。';
 
@@ -180,6 +171,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   const [linkResult, setLinkResult] = useState<LinkAgentResponse | null>(null);
   const [modelDrafts, setModelDrafts] = useState<Record<string, string>>({});
   const [savingPrefFor, setSavingPrefFor] = useState<string | null>(null);
+  const [showOthers, setShowOthers] = useState(false);
   const [prefMessage, setPrefMessage] = useState<string | null>(null);
 
   // Step 2 state: discovered source selection + embedded agent conversation / GUI copy
@@ -196,6 +188,10 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
 
   // Shared streaming & clipboard feedback
   const [streamingStep, setStreamingStep] = useState<2 | 3 | null>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const optionsRef = useRef<HTMLDivElement>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -221,6 +217,34 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       });
     }
   }
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement;
+    const overflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    modalRef.current?.focus();
+    return () => {
+      document.documentElement.style.overflow = overflow;
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (linkResult && !linkingAgentId) resultRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [linkResult, linkingAgentId]);
+
+  useEffect(() => {
+    const log = logRef.current;
+    if (log && streamingStep) {
+      log.scrollTop = log.scrollHeight;
+      log.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [streamingStep, knowledgeTurns, hobbyTurns]);
+
+  useEffect(() => {
+    if (showOthers) optionsRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [showOthers]);
 
   const loadBootstrap = useCallback(async () => {
     setLoading(true);
@@ -274,6 +298,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   useEffect(() => {
     if (!open) return;
     setStep(initialStep);
+    setShowOthers(false);
     setLinkResult(null);
     setPrefMessage(null);
     setKnowledgeModeOverride(null);
@@ -287,14 +312,14 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       if (e.key === 'Escape') {
         if (streamingStep !== null) {
           abortRef.current?.abort();
-        } else {
+        } else if (!linkingAgentId && !savingPrefFor) {
           onClose({ completed: false });
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, streamingStep, onClose]);
+  }, [open, streamingStep, linkingAgentId, savingPrefFor, onClose]);
 
   useEffect(() => {
     return () => {
@@ -319,12 +344,8 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     if (activeAgent?.canDirectChat && activeAgent.available) {
       return (activeAgent.cliAdapterId ?? activeAgent.id) as CliAdapterId;
     }
-    const fallbackDirect = detectedAgents.find((a) => a.canDirectChat);
-    if (fallbackDirect) {
-      return (fallbackDirect.cliAdapterId ?? fallbackDirect.id) as CliAdapterId;
-    }
     return null;
-  }, [activeAgent, detectedAgents]);
+  }, [activeAgent]);
 
   const agentPrefs: AgentPreferences = agentsStatus?.agentPreferences ?? {
     defaultModels: {},
@@ -350,11 +371,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     return enabledPackIds.flatMap((id) => map.get(id) ?? []);
   }, [packs, enabledPackIds]);
 
-  const step1Done = useMemo(
-    () =>
-      agents.some((a) => a.mcpLinked) || (agentPrefs.linkedAgents?.length ?? 0) > 0,
-    [agents, agentPrefs.linkedAgents]
-  );
+  const step1Done = Boolean(activeAgent?.mcpLinked);
   const step2Done = connectorsConfiguredCount > 0 || kbDocCount > 0;
   const step3Done =
     newlyAddedPackIds.length > 0 ||
@@ -362,6 +379,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
 
   const handleCopy = async (key: string, text: string) => {
     const ok = await copyTextToClipboard(text);
+    if (!ok) setCopiedKey('failed');
     if (ok) {
       setCopiedKey(key);
       window.setTimeout(() => {
@@ -370,26 +388,21 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     }
   };
 
-  const handleLinkAgent = async (agent: DetectedAgentInfo) => {
+  const handleLinkAgent = async (agent: DetectedAgentInfo, advance = false) => {
     setLinkingAgentId(agent.id);
     setSelectedAgentId(agent.id);
     setLinkResult(null);
     setPrefMessage(null);
-    const chosenModel = (
-      modelDrafts[agent.id] ??
-      agentPrefs.defaultModels?.[agent.id] ??
-      agent.defaultModelHint ??
-      ''
-    ).trim();
+    const chosenModel = agentPrefs.defaultModels?.[agent.id];
 
     try {
       const result = await linkLocalAgent({
         agentId: agent.id,
-        setAsDefault: agent.canDirectChat || !agentPrefs.defaultAdapter,
+        setAsDefault: agent.canAutoLinkMcp && (agent.canDirectChat || !agentPrefs.defaultAdapter),
         ...(chosenModel ? { defaultModel: chosenModel } : {})
       });
       setLinkResult(result);
-      // Refresh agent status so MCP badge & saved preferences stay 100% live
+      // Refresh detection and fall back to the link response if the status request fails.
       const fresh = await fetchAgentsStatus().catch(() => null);
       if (fresh) {
         setAgentsStatus(fresh);
@@ -409,6 +422,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
         );
       }
       if (result.linked) {
+        if (advance) setStep(2);
         onWorkbenchMutated();
       }
     } catch (err) {
@@ -421,7 +435,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
         changed: false,
         configPath: agent.mcpConfigPath,
         backupPath: null,
-        instructions: ['请检查本地配置权限，或复制下方配置手动完成关联。'],
+        instructions: ['请检查本地配置文件的写入权限，然后重试。'],
         message: err instanceof Error ? err.message : '关联失败',
         error: err instanceof Error ? err.message : String(err)
       });
@@ -478,7 +492,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       `${FALLBACK_KNOWLEDGE_SYSTEM_PROMPT}\n\n请帮我扫描并接入本地知识源。`;
     const extras: string[] = [];
     if (selectedSources.length > 0) {
-      extras.push(`我优先想接入以下已发现的来源：${selectedSources.join('、')}`);
+      extras.push(`请只接入以下已选来源：${selectedSources.join('、')}`);
     }
     if (knowledgeInput.trim()) {
       extras.push(`补充说明：${knowledgeInput.trim()}`);
@@ -517,14 +531,14 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
 
     let fullUserMessage = trimmed;
     if (targetStep === 2 && selectedSources.length > 0) {
-      fullUserMessage = `${trimmed}\n\n（已勾选本机发现的候选源：${selectedSources.join('、')}）`;
+      fullUserMessage = `${trimmed}\n\n（已选来源：${selectedSources.join('、')}）`;
     }
     if (targetStep === 3 && selectedHobbies.length > 0) {
-      fullUserMessage = `${trimmed}\n\n（已选兴趣标签：${selectedHobbies.join('、')}）`;
+      fullUserMessage = `${trimmed}\n\n（已选兴趣：${selectedHobbies.join('、')}）`;
     }
 
     const activeModel =
-      agentPrefs.defaultModels?.[adapterId] ?? modelDrafts[adapterId] ?? undefined;
+      agentPrefs.defaultModels?.[adapterId];
 
     setTurns((prev) => [
       ...prev,
@@ -533,12 +547,10 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
         id: assistantTurnId,
         role: 'assistant',
         text: '',
-        statusText: `正在调度 ${activeAgent?.name ?? adapterId}${activeModel ? ` (${activeModel})` : ''} 执行…`,
+        statusText: `正在使用 ${activeAgent?.name ?? adapterId}${activeModel ? ` (${activeModel})` : ''} 执行…`,
         toolTraces: []
       }
     ]);
-    if (targetStep === 2) setKnowledgeInput('');
-    else setHobbyInput('');
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -611,6 +623,15 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
         statusText: undefined,
         isError: Boolean(errText)
       });
+      if (!errText) {
+        if (targetStep === 2) {
+          setSelectedSources([]);
+          setKnowledgeInput('');
+        } else {
+          setSelectedHobbies([]);
+          setHobbyInput('');
+        }
+      }
       onWorkbenchMutated();
     } catch (err) {
       const isAbort = err instanceof Error && err.name === 'AbortError';
@@ -621,7 +642,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
             : '[已手动停止]'
           : `调用失败：${err instanceof Error ? err.message : String(err)}`,
         statusText: undefined,
-        isError: !isAbort
+        isError: true
       });
     } finally {
       abortRef.current = null;
@@ -631,186 +652,10 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
 
   if (!open) return null;
 
-  const renderAgentCard = (agent: DetectedAgentInfo) => {
-    const isSelected = activeAgent?.id === agent.id;
-    const isDefaultAdapter = agentPrefs.defaultAdapter === agent.id;
-    const savedModel = agentPrefs.defaultModels?.[agent.id] ?? '';
-    const draftModel = modelDrafts[agent.id] ?? savedModel;
-    const isLinking = linkingAgentId === agent.id;
-    const showModelPicker = isSelected || agent.mcpLinked || agent.available;
-
-    return (
-      <article
-        key={agent.id}
-        className={`cz-onboard-agent-card${agent.available ? ' is-available' : ''}${
-          agent.mcpLinked ? ' is-linked' : ''
-        }${isSelected ? ' is-selected' : ''}`}
-      >
-        <div className="cz-onboard-agent-top">
-          <div className="cz-onboard-agent-name">
-            <strong>
-              {agent.canDirectChat ? <Terminal size={15} aria-hidden="true" /> : <Bot size={15} aria-hidden="true" />}
-              <span>{agent.name}</span>
-            </strong>
-            <small>
-              {formatKindLabel(agent.kind)}
-              {agent.version ? ` · ${agent.version}` : ''}
-            </small>
-          </div>
-
-          <span
-            className={`cz-onboard-pill${
-              agent.mcpLinked
-                ? ' is-ready'
-                : agent.available
-                  ? ' is-accent'
-                  : ''
-            }`}
-          >
-            {agent.mcpLinked
-              ? '✓ MCP 已关联'
-              : agent.available
-                ? '已在本机发现'
-                : '未检测到'}
-          </span>
-        </div>
-
-        <div className="cz-onboard-pills">
-          {agent.canDirectChat && (
-            <span className="cz-onboard-pill is-indigo">工作台直连对话</span>
-          )}
-          {agent.canAutoLinkMcp ? (
-            <span className="cz-onboard-pill">支持一键关联 MCP</span>
-          ) : (
-            <span className="cz-onboard-pill">支持一键复制 MCP 配置</span>
-          )}
-          {isDefaultAdapter && <span className="cz-onboard-pill is-accent">默认引擎</span>}
-          {savedModel && (
-            <span className="cz-onboard-pill cz-mono-num">模型: {savedModel}</span>
-          )}
-        </div>
-
-        {!agent.available && agent.installHint && (
-          <p className="cz-muted-text" style={{ margin: 0, fontSize: '0.78rem' }}>
-            安装参考：<code>{agent.installHint}</code>
-          </p>
-        )}
-
-        <div className="cz-onboard-agent-actions">
-          <button
-            type="button"
-            className={`cz-btn cz-btn-compact${
-              agent.available && !agent.mcpLinked ? ' is-primary' : ''
-            }`}
-            disabled={isLinking}
-            onClick={() => void handleLinkAgent(agent)}
-          >
-            <Link2 size={14} aria-hidden="true" />
-            <span>
-              {isLinking
-                ? '正在关联…'
-                : agent.mcpLinked
-                  ? '重新检测 / 同步关联'
-                  : agent.canAutoLinkMcp
-                    ? '一键关联'
-                    : '获取一键配置指引'}
-            </span>
-          </button>
-
-          {agent.available && !isSelected && (
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact"
-              onClick={() => setSelectedAgentId(agent.id)}
-            >
-              用它进行引导
-            </button>
-          )}
-        </div>
-
-        {showModelPicker && (agent.recommendedModels.length > 0 || agent.supportsFreeformModel) && (
-          <div className="cz-onboard-model-box" aria-label={`${agent.name} 默认模型设置`}>
-            <div className="cz-onboard-model-head">
-              <span>
-                <Cpu size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} aria-hidden="true" />
-                默认模型选择
-              </span>
-              {savingPrefFor === agent.id && <span>保存中…</span>}
-            </div>
-
-            {agent.recommendedModels.length > 0 && (
-              <div className="cz-onboard-model-chips">
-                <button
-                  type="button"
-                  className={`cz-onboard-model-chip${!savedModel ? ' is-active' : ''}`}
-                  disabled={savingPrefFor === agent.id}
-                  onClick={() => void handleSaveModelPreference(agent.id, null)}
-                >
-                  跟随官方默认
-                </button>
-                {agent.recommendedModels.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className={`cz-onboard-model-chip${savedModel === m.id ? ' is-active' : ''}`}
-                    title={m.description || m.id}
-                    disabled={savingPrefFor === agent.id}
-                    onClick={() =>
-                      void handleSaveModelPreference(
-                        agent.id,
-                        m.id,
-                        agent.canDirectChat && !agentPrefs.defaultAdapter
-                      )
-                    }
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {agent.supportsFreeformModel && (
-              <div className="cz-onboard-model-custom-row">
-                <input
-                  type="text"
-                  className="cz-input cz-input-compact cz-mono-num"
-                  aria-label={`${agent.name} 自定义默认模型`}
-                  placeholder={
-                    agent.defaultModelHint
-                      ? `自定义模型名（如 ${agent.defaultModelHint}）`
-                      : '自定义模型名（留空跟随官方默认）'
-                  }
-                  value={draftModel}
-                  onChange={(e) =>
-                    setModelDrafts((prev) => ({ ...prev, [agent.id]: e.target.value }))
-                  }
-                />
-                <button
-                  type="button"
-                  className="cz-btn cz-btn-compact"
-                  disabled={savingPrefFor === agent.id}
-                  onClick={() =>
-                    void handleSaveModelPreference(
-                      agent.id,
-                      draftModel.trim() || null,
-                      agent.canDirectChat && !agentPrefs.defaultAdapter
-                    )
-                  }
-                >
-                  保存模型
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </article>
-    );
-  };
-
   const renderInlineTurns = (turns: InlineTurn[]) => {
     if (turns.length === 0) return null;
     return (
-      <div className="cz-onboard-stream-log" role="log" aria-label="AI 引导实时对话记录">
+      <div ref={logRef} className="cz-onboard-stream-log" role="log" aria-label="AI 引导实时对话记录">
         {turns.map((turn) => (
           <div
             key={turn.id}
@@ -845,754 +690,460 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     );
   };
 
-  return (
-    <div
-      className="cz-onboard-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="AI 零门槛开箱引导"
-      onClick={() => {
-        if (streamingStep === null) onClose({ completed: false });
-      }}
-    >
-      <div className="cz-onboard-modal" onClick={(e) => e.stopPropagation()}>
-        <header className="cz-onboard-header">
-          <div className="cz-onboard-header-top">
-            <div>
-              <div className="cz-onboard-eyebrow">
-                <Sparkles size={13} aria-hidden="true" />
-                <span>ZERO-BARRIER AI ONBOARDING</span>
-              </div>
-              <h2 className="cz-onboard-title">AI 零门槛开箱引导</h2>
-              <p className="cz-onboard-subtitle">
-                不用手改配置或写 JSON：关联你的本地 AI Agent，剩下的知识库接入和桌面模块全交给它对话完成。
-              </p>
-            </div>
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact"
-              aria-label="关闭 AI 零门槛开箱引导"
-              onClick={() => onClose({ completed: false })}
-            >
-              <X size={16} aria-hidden="true" />
-            </button>
-          </div>
+  const busy = Boolean(linkingAgentId || savingPrefFor || streamingStep);
+  const current = STEP_META[step - 1];
+  const savedModel = activeAgent ? agentPrefs.defaultModels[activeAgent.id] ?? '' : '';
+  const sources = discovery?.discovery;
+  const groups = [
+    {
+      label: '笔记与文档',
+      icon: BookOpen,
+      items: [
+        ...(sources?.obsidianVaults ?? []).map((v) => ({
+          tag: `Obsidian:${v.displayPath || v.path || v.name}`,
+          name: v.name,
+          hint: [v.displayPath, v.estimatedMarkdownFiles && `约 ${v.estimatedMarkdownFiles} 篇`].filter(Boolean).join(' · ')
+        })),
+        ...(sources?.localDocsFolders ?? []).map((d) => ({
+          tag: `文档目录:${d.displayPath || d.path || d.name}`, name: d.name, hint: d.displayPath
+        }))
+      ]
+    },
+    {
+      label: 'AI 对话记录',
+      icon: MessageSquare,
+      items: (sources?.agentLogSources ?? []).map((a) => ({
+        tag: `Agent日志:${a.agentName} (${a.displayPath})`, name: a.agentName,
+        hint: a.estimatedSessions ? `${a.estimatedSessions} 次对话` : a.displayPath
+      }))
+    },
+    {
+      label: '资讯订阅',
+      icon: Rss,
+      items: (sources?.externalFeedPresets ?? []).map((f) => ({
+        tag: `外部资讯:${f.name}[${f.id}]`, name: f.name, hint: f.category
+      }))
+    }
+  ];
 
-          <nav className="cz-onboard-stepper" role="tablist" aria-label="零门槛开箱三步引导">
-            {STEP_META.map((item) => {
-              const isDone =
-                item.step === 1 ? step1Done : item.step === 2 ? step2Done : step3Done;
-              const isActive = step === item.step;
-              return (
-                <button
-                  key={item.step}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  className={`cz-onboard-step-tab${isActive ? ' is-active' : ''}${
-                    isDone ? ' is-done' : ''
-                  }`}
-                  onClick={() => setStep(item.step)}
+  const isKnowledge = step === 2;
+  const input = isKnowledge ? knowledgeInput : hobbyInput;
+  const setInput = isKnowledge ? setKnowledgeInput : setHobbyInput;
+  const direct = Boolean(activeCliAdapter && (isKnowledge ? knowledgeDeliveryMode : hobbyDeliveryMode) === 'cli');
+  const setMode = isKnowledge ? setKnowledgeModeOverride : setHobbyModeOverride;
+  const prompt = isKnowledge ? composeKnowledgeGuiPrompt : composeHobbyGuiPrompt;
+  const copyKey = isKnowledge ? 'gui-kb-prompt' : 'gui-hobby-prompt';
+  const hasRequest = Boolean(input.trim() || (isKnowledge ? selectedSources : selectedHobbies).length);
+  const agentName = activeAgent?.available ? activeAgent.name : 'AI 助手';
+  const manual = isKnowledge ? onOpenConnectors : onOpenManualHobbyStudio;
+  const next = () => step === 3 ? onClose({ completed: true }) : setStep(step === 1 ? 2 : 3);
+  const needsLink = activeAgent && !activeAgent.mcpLinked;
+  const showAction = step === 1 ? needsLink : !direct || hasRequest;
+  const continueLabel = step === 3 ? '完成，回到桌面' : '下一步';
+
+  const chooseAgent = (id: LocalAgentId) => {
+    setSelectedAgentId(id);
+    setLinkResult(null);
+    setPrefMessage(null);
+    setKnowledgeModeOverride(null);
+    setHobbyModeOverride(null);
+  };
+
+  const renderAgent = (agent: DetectedAgentInfo) => (
+    <label key={agent.id} className="cz-onboard-agent" title={[agent.name, agent.version].filter(Boolean).join(' · ')}>
+      <OnboardingAgentIcon id={agent.id} />
+      <strong>{agent.name}</strong>
+      <small>
+        {agent.mcpLinked ? '已连接' : !agent.available ? '未检测到' : agent.canDirectChat ? '直接对话' : '桌面应用'}
+      </small>
+      <input
+        type="radio"
+        name="onboarding-agent"
+        checked={activeAgent?.id === agent.id}
+        disabled={busy || loading}
+        onChange={() => chooseAgent(agent.id)}
+      />
+    </label>
+  );
+
+  const renderModelSettings = (agent: DetectedAgentInfo) => {
+    const draft = modelDrafts[agent.id] ?? savedModel;
+    const save = (value: string) =>
+      void handleSaveModelPreference(agent.id, value, agent.canDirectChat && !agentPrefs.defaultAdapter);
+    return (
+      <details key={agent.id} className="cz-onboard-settings"
+        onToggle={(e) => {
+          if (e.currentTarget.open) e.currentTarget.scrollIntoView?.({ block: 'nearest' });
+        }}
+      >
+        <summary>
+          <Settings2 size={15} /> 模型与连接设置
+          <ChevronDown size={14} />
+        </summary>
+        <div className="cz-onboard-settings-content">
+          <strong>{agent.name} {agent.version}</strong>
+          {(agent.recommendedModels.length > 0 || agent.supportsFreeformModel) && (
+            <>
+              <label className="cz-onboard-field">
+                默认模型
+                <select
+                  className="cz-select cz-select-compact"
+                  aria-label="默认模型"
+                  value={savedModel}
+                  disabled={busy}
+                  onChange={(e) => save(e.target.value)}
                 >
-                  <span className="cz-onboard-step-num" aria-hidden="true">
-                    {isDone ? <Check size={14} /> : item.step}
-                  </span>
-                  <span className="cz-onboard-step-copy">
-                    <strong>{item.title}</strong>
-                    <small>{item.subtitle}</small>
-                  </span>
+                  <option value="">跟随官方默认</option>
+                  {agent.recommendedModels.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                  {savedModel && !agent.recommendedModels.some((m) => m.id === savedModel) && (
+                    <option value={savedModel}>{savedModel}</option>
+                  )}
+                </select>
+              </label>
+              {agent.supportsFreeformModel && (
+                <div className="cz-onboard-field">
+                  <input
+                    className="cz-input cz-input-compact"
+                    aria-label="自定义模型名称"
+                    placeholder={`自定义模型名称${agent.defaultModelHint ? `，如 ${agent.defaultModelHint}` : ''}`}
+                    value={draft}
+                    disabled={busy}
+                    onChange={(e) => setModelDrafts((prev) => ({ ...prev, [agent.id]: e.target.value }))}
+                  />
+                  <button type="button" className="cz-btn cz-btn-compact" disabled={busy} onClick={() => save(draft)}>
+                    保存模型
+                  </button>
+                </div>
+              )}
+              {prefMessage && <span role="status">{prefMessage}</span>}
+            </>
+          )}
+          {agent.mcpLinked && (
+            <button type="button" className="cz-onboard-link" disabled={busy} onClick={() => void handleLinkAgent(agent)}>
+              重新连接 MCP
+            </button>
+          )}
+        </div>
+      </details>
+    );
+  };
+
+  const renderLinkResult = (result: LinkAgentResponse) => (
+    <div ref={resultRef} className="cz-onboard-result" role="status">
+      <strong>{result.message}</strong>
+      {result.configPath && (
+        <details>
+          <summary>查看配置{result.backupPath && '与备份'}路径 <ChevronDown size={14} /></summary>
+          <div>{result.configPath}</div>
+          {result.backupPath && <div>{result.backupPath}</div>}
+        </details>
+      )}
+      {!result.linked && (
+        <>
+          {result.instructions.length > 0 && (
+            <ol>{result.instructions.map((line, i) => <li key={i}>{line}</li>)}</ol>
+          )}
+          {[result.fallbackCommand, result.configSnippet].map((value, i) => value && (
+            <div key={i}>
+              <pre>{value}</pre>
+              <button type="button" className="cz-btn cz-btn-compact" onClick={() => void handleCopy(`link-${i}`, value)}>
+                <Copy size={14} /> {copiedKey === `link-${i}` ? '已复制' : i ? '复制 MCP 配置' : '复制命令'}
+              </button>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+
+  const renderAssistant = () => (
+    <>
+      <div className="cz-onboard-row">
+        <span>{loading ? '正在查找本机助手…' : `本机已发现 ${detectedAgents.length} 个助手`}</span>
+        <button
+          type="button" className="cz-onboard-link" disabled={loading || busy}
+          onClick={() => {
+            setLinkResult(null);
+            setShowOthers(false);
+            void loadBootstrap();
+          }}
+        >
+          <RefreshCw size={13} /> 重新检测
+        </button>
+      </div>
+      {agents.length > 0 && (
+        <>
+          {!detectedAgents.length && <p>还没找到可用的助手。选择下方应用查看安装说明，也可以跳过这一步。</p>}
+          <div role="radiogroup" aria-label="选择 AI 助手">
+            {detectedAgents.map(renderAgent)}
+            {(showOthers || !detectedAgents.length) && undetectedAgents.map(renderAgent)}
+          </div>
+          {activeAgent && !activeAgent.available && <p>{activeAgent.installHint}</p>}
+          <div ref={optionsRef} className="cz-onboard-options">
+            {activeAgent && renderModelSettings(activeAgent)}
+            {!!detectedAgents.length && !!undetectedAgents.length && (
+              <button
+                className="cz-onboard-link" type="button" disabled={busy}
+                aria-expanded={showOthers}
+                onClick={() => {
+                  if (showOthers && !activeAgent?.available) chooseAgent(detectedAgents[0].id);
+                  setShowOthers(!showOthers);
+                }}
+              >
+                {showOthers ? '收起' : '更多助手'} <ChevronDown size={14} />
+              </button>
+            )}
+          </div>
+          {needsLink && activeAgent.canAutoLinkMcp && !linkResult && (
+            <p className="cz-onboard-note">连接时会先备份原有的 MCP 配置，再写入工作台设置。</p>
+          )}
+          {linkResult && renderLinkResult(linkResult)}
+        </>
+      )}
+    </>
+  );
+
+  const renderKnowledge = () => (
+    <>
+      <div className="cz-onboard-row">
+        <span>已选 {selectedSources.length} 项</span>
+        <span>知识库 {kbDocCount} 篇 · {connectorsConfiguredCount} 个来源</span>
+      </div>
+      {groups.map(({ label, icon: Icon, items }) => {
+        const count = items.filter(({ tag }) => selectedSources.includes(tag)).length;
+        return (
+          <details key={label} className="cz-onboard-sources">
+            <summary>
+              <Icon size={17} /> {label}
+              <small>{count ? `已选 ${count} / ${items.length}` : `${items.length} 项`}</small>
+              <ChevronDown size={15} />
+            </summary>
+            {items.length === 0 && <p>暂无可选来源，可以在下方补充。</p>}
+            {items.map(({ tag, name, hint }) => (
+              <label key={tag}>
+                <input type="checkbox" disabled={busy} checked={selectedSources.includes(tag)} onChange={() => toggleSourceTag(tag)} />
+                <span>{name}</span>
+                {hint && <small title={hint}>{hint}</small>}
+              </label>
+            ))}
+          </details>
+        );
+      })}
+      {direct && (
+        <details className="cz-onboard-intents">
+          <summary>快捷接入 <ChevronDown size={14} /></summary>
+          {KNOWLEDGE_QUICK_INTENTS.map((intent) => (
+            <button key={intent.id} type="button" className="cz-onboard-link" disabled={busy}
+              onClick={() => setKnowledgeInput(intent.prompt)}>
+              {intent.label}
+            </button>
+          ))}
+        </details>
+      )}
+      {knowledgeUpdatedLive && (
+        <p className="cz-onboard-success" role="status">
+          知识库已更新，新增 {Math.max(0, kbDelta)} 篇文档、{Math.max(0, connDelta)} 个来源。
+        </p>
+      )}
+    </>
+  );
+
+  const renderHobbies = () => (
+    <>
+      <div className="cz-onboard-interests" role="group" aria-label="兴趣与目标">
+        {[...OFFICIAL_HOBBY_INSPIRATIONS, ...NICHE_HOBBY_INSPIRATIONS].map((tag) => (
+          <button key={tag} type="button" disabled={busy}
+            aria-pressed={selectedHobbies.includes(tag)} onClick={() => toggleHobbyTag(tag)}>
+            {tag}
+          </button>
+        ))}
+      </div>
+      <details className="cz-onboard-packs" open={newlyAddedPackIds.length > 0}>
+        <summary>桌面已有 {enabledPacks.length} 个模块 <ChevronDown size={14} /></summary>
+        {enabledPacks.map(({ manifest, customTitle, accentOverride }) => (
+          <span key={manifest.id} className="cz-onboard-pack-chip">
+            <i style={{ background: `var(--cz-pack-${accentOverride ?? manifest.accentToken})` }} />
+            <span>{customTitle || manifest.name}</span>
+            {newlyAddedPackIds.includes(manifest.id) && <small className="cz-onboard-success">新上桌</small>}
+          </span>
+        ))}
+      </details>
+    </>
+  );
+
+  const renderRequest = () => (
+    <>
+      {renderInlineTurns(isKnowledge ? knowledgeTurns : hobbyTurns)}
+      <div className="cz-onboard-request">
+        <div className="cz-onboard-row">
+          <strong>{agentName}</strong>
+          {activeCliAdapter && (
+            <button type="button" disabled={busy} className="cz-onboard-link"
+              onClick={() => setMode(direct ? 'gui' : 'cli')}>
+              {direct ? '改用复制指令' : '改用直接对话'}
+            </button>
+          )}
+        </div>
+        <textarea
+          className="cz-textarea" rows={2} disabled={busy}
+          aria-label={isKnowledge ? '补充资料来源' : '补充桌面需求'}
+          placeholder={isKnowledge ? '例如，只接入「工作笔记」文件夹里的文档' : '例如，每周跑步三次，帮我记录里程和配速'}
+          value={input} onChange={(e) => setInput(e.target.value)}
+        />
+        {!direct && (
+          <>
+            <p role="status">复制指令后，粘贴到{activeAgent?.available ? ` ${agentName} ` : '已连接工作台的 AI 助手'}中发送。完成后这里会自动更新。</p>
+            <details>
+              <summary>预览指令 <ChevronDown size={14} /></summary>
+              <pre>{prompt}</pre>
+            </details>
+          </>
+        )}
+      </div>
+    </>
+  );
+
+  const renderAction = () => {
+    if (streamingStep) {
+      return (
+        <button type="button" className="cz-btn" onClick={() => abortRef.current?.abort()}>
+          <Square size={14} /> 停止
+        </button>
+      );
+    }
+    if (step === 1 && needsLink) {
+      return (
+        <button type="button" className="cz-btn is-primary" disabled={busy || loading}
+          onClick={() => void handleLinkAgent(activeAgent, true)}>
+          {linkingAgentId ? '正在连接…' : activeAgent.canAutoLinkMcp ? '连接并继续' : '查看连接方法'}
+          <ArrowRight size={16} />
+        </button>
+      );
+    }
+    if (step !== 1 && !direct) {
+      return (
+        <button type="button" className="cz-btn is-primary" disabled={busy || loading}
+          onClick={() => void handleCopy(copyKey, prompt)}>
+          {copiedKey === copyKey ? <><Check size={15} /> 已复制</> : <><Copy size={15} /> 复制指令</>}
+        </button>
+      );
+    }
+    if (step !== 1 && hasRequest) {
+      return (
+        <button type="button" className="cz-btn is-primary" disabled={busy || loading}
+          onClick={() => void runEmbeddedAgentTurn(step, input.trim() || (isKnowledge
+            ? '请只接入我勾选的来源，同步到知识库后汇报结果。'
+            : '请根据我勾选的兴趣定制桌面，已有模块直接启用，其他主题请创建专属模块并放上桌面。'))}>
+          {isKnowledge ? '接入知识库' : '定制桌面'} <ArrowRight size={16} />
+        </button>
+      );
+    }
+    return (
+      <button type="button" className="cz-btn is-primary" disabled={busy} onClick={next}>
+        {continueLabel} {step === 3 ? <Check size={16} /> : <ArrowRight size={16} />}
+      </button>
+    );
+  };
+
+  return (
+    <div className="cz-onboard-backdrop" onClick={() => !busy && onClose({ completed: false })}>
+      <div
+        className="cz-onboard-modal" role="dialog" aria-modal="true" aria-label="AI 零门槛开箱引导"
+        ref={modalRef} tabIndex={-1} onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Tab') return;
+          const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>(
+            'button:enabled, input:enabled, textarea:enabled, select:enabled, summary'
+          )).filter((el) => el.getClientRects().length);
+          const first = controls[0];
+          const last = controls[controls.length - 1];
+          if (e.shiftKey && (e.target === first || e.target === modalRef.current)) {
+            e.preventDefault();
+            last?.focus();
+          } else if (!e.shiftKey && e.target === last) {
+            e.preventDefault();
+            first?.focus();
+          }
+        }}
+      >
+        <aside className="cz-onboard-rail">
+          <div className="cz-onboard-brand"><img src="/mark.svg" alt="" width="24" height="24" />C-Zero LifeOS</div>
+          <nav role="tablist" aria-label="设置步骤" className="cz-onboard-stepper">
+            {STEP_META.map(({ step: id, title }) => {
+              const done = [step1Done, step2Done, step3Done][id - 1];
+              return (
+                <button key={id} type="button" role="tab" aria-selected={step === id}
+                  disabled={busy && step !== id} id={`cz-setup-tab-${id}`}
+                  aria-controls="cz-setup-panel"
+                  className={`cz-onboard-step-tab${done ? ' is-done' : ''}`}
+                  onClick={() => setStep(id)}
+                  onKeyDown={(e) => {
+                    if (busy || !['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(e.key)) return;
+                    e.preventDefault();
+                    const offset = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 2;
+                    const target = STEP_META[(id - 1 + offset) % 3].step;
+                    setStep(target);
+                    document.getElementById(`cz-setup-tab-${target}`)?.focus();
+                  }}>
+                  <span aria-hidden="true">{done && step !== id ? <Check size={15} /> : id}</span>
+                  {title}
                 </button>
               );
             })}
           </nav>
-        </header>
-
-        <div className="cz-onboard-body">
-          {loadError && (
-            <div className="cz-onboard-banner is-error" role="alert">
-              <span>{loadError}</span>
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact"
-                onClick={() => void loadBootstrap()}
-              >
-                重试探测
-              </button>
-            </div>
-          )}
-
-          {/* ===================== STEP 1 ===================== */}
-          {step === 1 && (
-            <>
-              <div className="cz-onboard-section-head">
-                <div>
-                  <h3>1. 自动探测本机 AI 智能体 & 一键关联 MCP</h3>
-                  <p>
-                    点击「一键关联」自动写入 MCP 配置（修改前自动备份原文件，绝不触碰密钥），并可就地设定默认模型。
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="cz-btn cz-btn-compact"
-                  disabled={loading}
-                  onClick={() => void loadBootstrap()}
-                >
-                  <RefreshCw size={14} aria-hidden="true" />
-                  <span>{loading ? '正在探测…' : '重新探测本机 Agent'}</span>
+        </aside>
+        <button type="button" className="cz-onboard-close" aria-label="关闭引导" disabled={busy}
+          onClick={() => onClose({ completed: false })}>
+          <X size={19} />
+        </button>
+        <div className="cz-onboard-main">
+          <div className="cz-onboard-body" key={step} role="tabpanel" id="cz-setup-panel" aria-labelledby={`cz-setup-tab-${step}`}>
+            <header>
+              <h2>{current.heading}</h2>
+              <p>{step === 2 && linkResult?.linked ? `已连接 ${agentName}。` : ''}{current.hint}</p>
+            </header>
+            {loadError && (
+              <div role="alert"><span>{loadError}</span>
+                <button type="button" className="cz-onboard-link" disabled={loading} onClick={() => void loadBootstrap()}>
+                  重试探测
                 </button>
               </div>
-
-              {prefMessage && (
-                <div className="cz-onboard-banner is-ok" role="status">
-                  <span>{prefMessage}</span>
-                </div>
-              )}
-
-              {linkResult && (
-                <div
-                  className={`cz-onboard-banner ${
-                    linkResult.linked ? 'is-ok' : linkResult.mode === 'manual' ? 'is-warn' : 'is-error'
-                  }`}
-                  role="status"
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-                    <strong>{linkResult.message}</strong>
-                    {linkResult.configPath && (
-                      <span className="cz-mono-num" style={{ fontSize: '0.78rem' }}>
-                        配置文件：{linkResult.configPath}
-                        {linkResult.backupPath ? `（已自动备份：${linkResult.backupPath}）` : ''}
-                      </span>
-                    )}
-                    {linkResult.instructions.length > 0 && !linkResult.linked && (
-                      <div className="cz-onboard-manual-box">
-                        <ol>
-                          {linkResult.instructions.map((ins, i) => (
-                            <li key={i}>{ins}</li>
-                          ))}
-                        </ol>
-                        {linkResult.fallbackCommand && (
-                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <code style={{ flex: 1, fontSize: '0.76rem' }}>
-                              {linkResult.fallbackCommand}
-                            </code>
-                            <button
-                              type="button"
-                              className="cz-btn cz-btn-compact"
-                              onClick={() =>
-                                void handleCopy('link-cmd', linkResult.fallbackCommand!)
-                              }
-                            >
-                              <Copy size={13} />
-                              <span>{copiedKey === 'link-cmd' ? '已复制命令' : '复制命令'}</span>
-                            </button>
-                          </div>
-                        )}
-                        {linkResult.configSnippet && (
-                          <>
-                            <pre className="cz-onboard-code-pre">{linkResult.configSnippet}</pre>
-                            <div>
-                              <button
-                                type="button"
-                                className="cz-btn cz-btn-compact is-primary"
-                                onClick={() =>
-                                  void handleCopy('link-snippet', linkResult.configSnippet!)
-                                }
-                              >
-                                <Copy size={13} />
-                                <span>
-                                  {copiedKey === 'link-snippet' ? '✓ 已复制 MCP 配置' : '一键复制 MCP 配置'}
-                                </span>
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {loading && agents.length === 0 ? (
-                <div className="cz-onboard-agent-grid">
-                  <div className="cz-skeleton-card" style={{ height: 150 }} />
-                  <div className="cz-skeleton-card" style={{ height: 150 }} />
-                </div>
-              ) : (
-                <>
-                  {detectedAgents.length > 0 ? (
-                    <>
-                      <div className="cz-onboard-group-label">
-                        <CheckCircle2 size={14} aria-hidden="true" />
-                        <span>已在本机发现（{detectedAgents.length} 个）</span>
-                      </div>
-                      <div className="cz-onboard-agent-grid">
-                        {detectedAgents.map(renderAgentCard)}
-                      </div>
-                    </>
-                  ) : (
-                    <div className="cz-onboard-banner is-warn">
-                      <span>
-                        暂未在本机自动探测到已安装的 AI Agent。你仍可在下方查看支持的本地 Agent 并一键复制 MCP 配置，或直接跳过进入后续步骤。
-                      </span>
-                    </div>
-                  )}
-
-                  {undetectedAgents.length > 0 && (
-                    <details open={detectedAgents.length === 0}>
-                      <summary
-                        className="cz-onboard-group-label"
-                        style={{ cursor: 'pointer', padding: '4px 0' }}
-                      >
-                        <span>更多支持的本地 Agent（{undetectedAgents.length} 个）</span>
-                      </summary>
-                      <div className="cz-onboard-agent-grid" style={{ marginTop: 10 }}>
-                        {undetectedAgents.map(renderAgentCard)}
-                      </div>
-                    </details>
-                  )}
-                </>
-              )}
-            </>
-          )}
-
-          {/* ===================== STEP 2 ===================== */}
-          {step === 2 && (
-            <>
-              <div className="cz-onboard-section-head">
-                <div>
-                  <h3>2. 对话式接入知识库 & 外部信息源</h3>
-                  <p>
-                    点选本机自动发现的来源，或直接用自然语言告诉 AI Agent 你把笔记、对话、资讯存在哪，完全不用填配置表单。
-                  </p>
-                </div>
-                <span
-                  className={`cz-onboard-pill cz-mono-num${
-                    knowledgeUpdatedLive ? ' is-ready' : ''
-                  }`}
-                >
-                  <BookOpen size={13} aria-hidden="true" />
-                  <span>
-                    知识库 {kbDocCount} 篇 · 数据源 {connectorsConfiguredCount} 个
-                  </span>
-                </span>
-              </div>
-
-              {/* Discovered Local Knowledge Sources */}
-              {discovery && (
-                <div className="cz-onboard-discovery-grid" aria-label="自动发现的本机知识源">
-                  <div className="cz-onboard-discovery-card">
-                    <div className="cz-onboard-discovery-title">
-                      <span>Obsidian 笔记库 & 本地文档</span>
-                      <span className="cz-muted-text cz-mono-num">
-                        {discovery.discovery.obsidianVaults.length +
-                          discovery.discovery.localDocsFolders.length}{' '}
-                        项
-                      </span>
-                    </div>
-                    <div className="cz-onboard-source-chips">
-                      {discovery.discovery.obsidianVaults.map((v, idx) => {
-                        const tag = `Obsidian:${v.displayPath || v.path || v.name}`;
-                        const active = selectedSources.includes(tag);
-                        return (
-                          <button
-                            key={v.id ?? `obs-${idx}`}
-                            type="button"
-                            className={`cz-onboard-source-chip${active ? ' is-selected' : ''}`}
-                            aria-pressed={active}
-                            onClick={() => toggleSourceTag(tag)}
-                          >
-                            <FolderOpen size={13} aria-hidden="true" />
-                            <span>{v.name}</span>
-                            {v.displayPath && <small>{v.displayPath}</small>}
-                            {typeof v.estimatedMarkdownFiles === 'number' &&
-                              v.estimatedMarkdownFiles > 0 && (
-                                <small>· 约 {v.estimatedMarkdownFiles} 篇</small>
-                              )}
-                          </button>
-                        );
-                      })}
-                      {discovery.discovery.localDocsFolders.map((d, idx) => {
-                        const tag = `文档目录:${d.displayPath || d.path || d.name}`;
-                        const active = selectedSources.includes(tag);
-                        return (
-                          <button
-                            key={d.id ?? `doc-${idx}`}
-                            type="button"
-                            className={`cz-onboard-source-chip${active ? ' is-selected' : ''}`}
-                            aria-pressed={active}
-                            onClick={() => toggleSourceTag(tag)}
-                          >
-                            <FolderOpen size={13} aria-hidden="true" />
-                            <span>{d.name}</span>
-                            {d.displayPath && <small>{d.displayPath}</small>}
-                          </button>
-                        );
-                      })}
-                      {discovery.discovery.obsidianVaults.length === 0 &&
-                        discovery.discovery.localDocsFolders.length === 0 && (
-                          <span className="cz-muted-text" style={{ fontSize: '0.78rem' }}>
-                            未探测到默认笔记目录，可直接告诉 Agent 你的笔记文件夹路径。
-                          </span>
-                        )}
-                    </div>
-                  </div>
-
-                  <div className="cz-onboard-discovery-card">
-                    <div className="cz-onboard-discovery-title">
-                      <span>本地 Agent 对话记录 & 外部信息源</span>
-                      <span className="cz-muted-text cz-mono-num">
-                        {discovery.discovery.agentLogSources.length +
-                          discovery.discovery.externalFeedPresets.length}{' '}
-                        项
-                      </span>
-                    </div>
-                    <div className="cz-onboard-source-chips">
-                      {discovery.discovery.agentLogSources.map((src, idx) => {
-                        const tag = `Agent日志:${src.agentName} (${src.displayPath})`;
-                        const active = selectedSources.includes(tag);
-                        return (
-                          <button
-                            key={src.id ?? `log-${idx}`}
-                            type="button"
-                            className={`cz-onboard-source-chip${active ? ' is-selected' : ''}`}
-                            aria-pressed={active}
-                            onClick={() => toggleSourceTag(tag)}
-                          >
-                            <Bot size={13} aria-hidden="true" />
-                            <span>{src.agentName}</span>
-                            {typeof src.estimatedSessions === 'number' &&
-                              src.estimatedSessions > 0 && (
-                                <small>{src.estimatedSessions} 会话</small>
-                              )}
-                          </button>
-                        );
-                      })}
-                      {discovery.discovery.externalFeedPresets.map((feed) => {
-                        const tag = `外部资讯:${feed.name}[${feed.id}]`;
-                        const active = selectedSources.includes(tag);
-                        return (
-                          <button
-                            key={feed.id}
-                            type="button"
-                            className={`cz-onboard-source-chip${active ? ' is-selected' : ''}`}
-                            aria-pressed={active}
-                            onClick={() => toggleSourceTag(tag)}
-                          >
-                            <Sparkles size={13} aria-hidden="true" />
-                            <span>{feed.name}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Conversational Execution Panel */}
-              <div className="cz-onboard-chat-box">
-                <div className="cz-onboard-chat-head">
-                  <strong style={{ fontSize: '0.88rem' }}>
-                    当前执勤 Agent：{activeAgent?.name ?? '本地 AI Agent'}
-                    {activeCliAdapter && agentPrefs.defaultModels?.[activeCliAdapter]
-                      ? ` · ${agentPrefs.defaultModels[activeCliAdapter]}`
-                      : ''}
-                  </strong>
-                  <div className="cz-onboard-mode-switch" role="group" aria-label="切换执行方式">
-                    {activeCliAdapter && (
-                      <button
-                        type="button"
-                        className={`cz-onboard-mode-btn${
-                          knowledgeDeliveryMode === 'cli' ? ' is-active' : ''
-                        }`}
-                        onClick={() => setKnowledgeModeOverride('cli')}
-                      >
-                        工作台内直连对话
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className={`cz-onboard-mode-btn${
-                        knowledgeDeliveryMode === 'gui' ? ' is-active' : ''
-                      }`}
-                      onClick={() => setKnowledgeModeOverride('gui')}
-                    >
-                      复制给桌面端 Agent 执行
-                    </button>
-                  </div>
-                </div>
-
-                {knowledgeDeliveryMode === 'cli' && activeCliAdapter ? (
-                  <>
-                    <div className="cz-onboard-quick-intents" aria-label="知识库快捷指令">
-                      {KNOWLEDGE_QUICK_INTENTS.map((intent) => (
-                        <button
-                          key={intent.id}
-                          type="button"
-                          className="cz-onboard-intent-pill"
-                          disabled={streamingStep !== null}
-                          onClick={() => void runEmbeddedAgentTurn(2, intent.prompt)}
-                        >
-                          <Sparkles size={13} aria-hidden="true" />
-                          <span>{intent.label}</span>
-                        </button>
-                      ))}
-                    </div>
-
-                    {renderInlineTurns(knowledgeTurns)}
-
-                    <div className="cz-onboard-composer">
-                      <textarea
-                        className="cz-textarea"
-                        aria-label="告诉 Agent 你想接入哪些知识库或外部信息源"
-                        placeholder="告诉 Agent 你平时把笔记、对话、资讯存在哪（如：我的 Obsidian 在 ~/Documents/Notes，另外帮我订阅 AI 前沿资讯）…"
-                        value={knowledgeInput}
-                        disabled={streamingStep !== null}
-                        onChange={(e) => setKnowledgeInput(e.target.value)}
-                      />
-                      {streamingStep === 2 ? (
-                        <button
-                          type="button"
-                          className="cz-btn"
-                          onClick={() => abortRef.current?.abort()}
-                        >
-                          <Square size={14} />
-                          <span>停止</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="cz-btn is-primary"
-                          disabled={!knowledgeInput.trim() || streamingStep !== null}
-                          onClick={() => void runEmbeddedAgentTurn(2, knowledgeInput)}
-                        >
-                          <Send size={14} />
-                          <span>交给 Agent 接入</span>
-                        </button>
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <div className="cz-onboard-gui-panel">
-                    <textarea
-                      className="cz-textarea"
-                      rows={2}
-                      aria-label="补充你想接入的本地笔记或信息源说明"
-                      placeholder="可选补充说明（如：我的笔记在 ~/Documents/Obsidian，还想订阅 AI 产品资讯）…"
-                      value={knowledgeInput}
-                      onChange={(e) => setKnowledgeInput(e.target.value)}
-                    />
-                    <pre className="cz-onboard-code-pre">{composeKnowledgeGuiPrompt}</pre>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                      <button
-                        type="button"
-                        className="cz-btn is-primary"
-                        onClick={() =>
-                          void handleCopy('gui-kb-prompt', composeKnowledgeGuiPrompt)
-                        }
-                      >
-                        <Copy size={14} />
-                        <span>
-                          {copiedKey === 'gui-kb-prompt'
-                            ? `✓ 已复制，粘贴给 ${activeAgent?.name ?? '本地 Agent'} 即可`
-                            : `一键复制给 ${activeAgent?.name ?? '本地 Agent'} 执行`}
-                        </span>
-                      </button>
-                      {onOpenConnectors && (
-                        <button
-                          type="button"
-                          className="cz-btn cz-btn-compact"
-                          onClick={() => {
-                            onClose({ completed: false });
-                            onOpenConnectors();
-                          }}
-                        >
-                          打开数据源手动向导 →
-                        </button>
-                      )}
-                    </div>
-                    <div
-                      className={`cz-onboard-sse-watch${
-                        knowledgeUpdatedLive ? ' is-updated' : ''
-                      }`}
-                      role="status"
-                    >
-                      <span className="cz-onboard-pulse-dot" aria-hidden="true" />
-                      <span>
-                        {knowledgeUpdatedLive
-                          ? `已自动检测到知识库更新！新增 ${Math.max(0, kbDelta)} 篇文档 / ${Math.max(0, connDelta)} 个数据源，可以进入下一步。`
-                          : `等待 ${activeAgent?.name ?? 'Agent'} 通过 MCP 完成接入，完成后此处自动亮灯刷新…`}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-
-          {/* ===================== STEP 3 ===================== */}
-          {step === 3 && (
-            <>
-              <div className="cz-onboard-section-head">
-                <div>
-                  <h3>3. 你平时有哪些热爱、习惯或正在推进的目标？</h3>
-                  <p>
-                    官方已有模板直接按需启用；现有模板没有的小众爱好，AI Agent 会遵循统一审美现场为你捏一个独立模块直接放上桌面。
-                  </p>
-                </div>
-                {onOpenManualHobbyStudio && (
-                  <button
-                    type="button"
-                    className="cz-btn cz-btn-compact"
+            )}
+            {step === 1 ? renderAssistant() : (
+              <>
+                {isKnowledge ? renderKnowledge() : renderHobbies()}
+                {renderRequest()}
+                {manual && (
+                  <button type="button" className="cz-onboard-link cz-onboard-manual" disabled={busy}
                     onClick={() => {
                       onClose({ completed: false });
-                      onOpenManualHobbyStudio();
-                    }}
-                  >
-                    <Palette size={14} aria-hidden="true" />
-                    <span>打开手动爱好挑选</span>
+                      manual();
+                    }}>
+                    {isKnowledge ? '手动设置数据源' : '手动选择模块'} <ArrowRight size={13} />
                   </button>
                 )}
-              </div>
-
-              {/* Inspiration Tags */}
-              <div className="cz-onboard-discovery-grid">
-                <div className="cz-onboard-discovery-card">
-                  <div className="cz-onboard-discovery-title">
-                    <span>官方精选生活模块（按需开启）</span>
-                  </div>
-                  <div className="cz-onboard-source-chips">
-                    {OFFICIAL_HOBBY_INSPIRATIONS.map((tag) => {
-                      const active = selectedHobbies.includes(tag);
-                      return (
-                        <button
-                          key={tag}
-                          type="button"
-                          className={`cz-onboard-source-chip${active ? ' is-selected' : ''}`}
-                          aria-pressed={active}
-                          onClick={() => toggleHobbyTag(tag)}
-                        >
-                          {tag}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="cz-onboard-discovery-card">
-                  <div className="cz-onboard-discovery-title">
-                    <span>小众热爱灵感（AI 现场捏独立模块）</span>
-                  </div>
-                  <div className="cz-onboard-source-chips">
-                    {NICHE_HOBBY_INSPIRATIONS.map((tag) => {
-                      const active = selectedHobbies.includes(tag);
-                      return (
-                        <button
-                          key={tag}
-                          type="button"
-                          className={`cz-onboard-source-chip${active ? ' is-selected' : ''}`}
-                          aria-pressed={active}
-                          onClick={() => toggleHobbyTag(tag)}
-                        >
-                          <Sparkles size={12} aria-hidden="true" />
-                          <span>{tag}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Conversational Hobby & Module Crafting Box */}
-              <div className="cz-onboard-chat-box">
-                <div className="cz-onboard-chat-head">
-                  <strong style={{ fontSize: '0.88rem' }}>
-                    对话定制桌面模块 · {activeAgent?.name ?? '本地 AI Agent'}
-                  </strong>
-                  <div className="cz-onboard-mode-switch" role="group" aria-label="切换定制执行方式">
-                    {activeCliAdapter && (
-                      <button
-                        type="button"
-                        className={`cz-onboard-mode-btn${
-                          hobbyDeliveryMode === 'cli' ? ' is-active' : ''
-                        }`}
-                        onClick={() => setHobbyModeOverride('cli')}
-                      >
-                        工作台内直连定制
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className={`cz-onboard-mode-btn${
-                        hobbyDeliveryMode === 'gui' ? ' is-active' : ''
-                      }`}
-                      onClick={() => setHobbyModeOverride('gui')}
-                    >
-                      复制给桌面端 Agent 定制
-                    </button>
-                  </div>
-                </div>
-
-                {hobbyDeliveryMode === 'cli' && activeCliAdapter ? (
-                  <>
-                    {renderInlineTurns(hobbyTurns)}
-
-                    <div className="cz-onboard-composer">
-                      <textarea
-                        className="cz-textarea"
-                        aria-label="描述你的爱好或想让 AI 现场捏的专属模块"
-                        placeholder="告诉我你的热爱或目标（例如：帮我开启健身板块，再现场捏一个「胶片摄影暗房」专属模块放到桌面）…"
-                        value={hobbyInput}
-                        disabled={streamingStep !== null}
-                        onChange={(e) => setHobbyInput(e.target.value)}
-                      />
-                      {streamingStep === 3 ? (
-                        <button
-                          type="button"
-                          className="cz-btn"
-                          onClick={() => abortRef.current?.abort()}
-                        >
-                          <Square size={14} />
-                          <span>停止</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="cz-btn is-primary"
-                          disabled={
-                            (!hobbyInput.trim() && selectedHobbies.length === 0) ||
-                            streamingStep !== null
-                          }
-                          onClick={() =>
-                            void runEmbeddedAgentTurn(
-                              3,
-                              hobbyInput.trim() ||
-                                `请根据我勾选的兴趣（${selectedHobbies.join('、')}）为我定制个人桌面：已有官方模板直接启用，没有覆盖的请通过 workbench_create_custom_pack 现场捏成审美统一的独立模块并放上桌面。`
-                            )
-                          }
-                        >
-                          <Sparkles size={14} />
-                          <span>让 Agent 现场定制</span>
-                        </button>
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <div className="cz-onboard-gui-panel">
-                    <textarea
-                      className="cz-textarea"
-                      rows={2}
-                      aria-label="补充你的爱好或定制想法"
-                      placeholder="说说你平时喜欢什么、想追踪什么习惯或项目（上方标签可直接点击勾选）…"
-                      value={hobbyInput}
-                      onChange={(e) => setHobbyInput(e.target.value)}
-                    />
-                    <pre className="cz-onboard-code-pre">{composeHobbyGuiPrompt}</pre>
-                    <div>
-                      <button
-                        type="button"
-                        className="cz-btn is-primary"
-                        onClick={() => void handleCopy('gui-hobby-prompt', composeHobbyGuiPrompt)}
-                      >
-                        <Copy size={14} />
-                        <span>
-                          {copiedKey === 'gui-hobby-prompt'
-                            ? `✓ 已复制，粘贴给 ${activeAgent?.name ?? '本地 Agent'} 即可`
-                            : `一键复制给 ${activeAgent?.name ?? '本地 Agent'} 现场定制`}
-                        </span>
-                      </button>
-                    </div>
-                    <div
-                      className={`cz-onboard-sse-watch${
-                        newlyAddedPackIds.length > 0 ? ' is-updated' : ''
-                      }`}
-                      role="status"
-                    >
-                      <span className="cz-onboard-pulse-dot" aria-hidden="true" />
-                      <span>
-                        {newlyAddedPackIds.length > 0
-                          ? `已实时收到 ${newlyAddedPackIds.length} 个新模块并自动放上桌面！`
-                          : `等待 ${activeAgent?.name ?? 'Agent'} 通过 MCP 启用或现场创建模块，完成后此处自动亮灯刷新…`}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Live Enabled / Newly Crafted Packs Preview */}
-              <div className="cz-onboard-packs-strip" aria-label="当前桌面已启用模块预览">
-                <div className="cz-onboard-discovery-title">
-                  <span>当前桌面模块（SSE 实时同步）</span>
-                  <span className="cz-muted-text cz-mono-num">{enabledPacks.length} 个板块</span>
-                </div>
-                <div className="cz-onboard-pack-chips">
-                  {enabledPacks.map((pack) => {
-                    const isNew = newlyAddedPackIds.includes(pack.manifest.id);
-                    const token = pack.accentOverride ?? pack.manifest.accentToken;
-                    return (
-                      <span
-                        key={pack.manifest.id}
-                        className={`cz-onboard-pack-chip${isNew ? ' is-new' : ''}`}
-                      >
-                        <span
-                          className="cz-onboard-pack-dot"
-                          style={{ background: `var(--cz-pack-${token})` }}
-                          aria-hidden="true"
-                        />
-                        <span>{pack.customTitle || pack.manifest.name}</span>
-                        {pack.manifest.category === 'custom' && (
-                          <small className="cz-muted-text">专属定制</small>
-                        )}
-                        {isNew && <small style={{ color: '#15803d' }}>新上桌</small>}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-
-        <footer className="cz-onboard-footer">
-          <div className="cz-onboard-footer-group">
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact"
-              onClick={() => onClose({ completed: false })}
-            >
-              稍后再配，先逛工作台
-            </button>
-          </div>
-          <div className="cz-onboard-footer-group">
-            {step > 1 && (
-              <button
-                type="button"
-                className="cz-btn"
-                onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
-              >
-                上一步
-              </button>
+              </>
             )}
-            {step < 3 ? (
-              <button
-                type="button"
-                className="cz-btn is-primary"
-                onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
-              >
-                <span>下一步</span>
-                <ArrowRight size={15} aria-hidden="true" />
+            {copiedKey === 'failed' && <div role="alert">复制失败，请展开内容手动复制。</div>}
+          </div>
+          <footer className="cz-onboard-footer">
+            {step === 1 ? (
+              <button type="button" className="cz-onboard-link" disabled={busy} onClick={() => onClose({ completed: false })}>
+                稍后设置
               </button>
             ) : (
-              <button
-                type="button"
-                className="cz-btn is-primary"
-                onClick={() => onClose({ completed: true })}
-              >
-                <Check size={15} aria-hidden="true" />
-                <span>完成，回到我的桌面</span>
+              <button type="button" className="cz-onboard-link" disabled={busy} onClick={() => setStep(step === 3 ? 2 : 1)}>
+                <ArrowLeft size={15} /> 上一步
               </button>
             )}
-          </div>
-        </footer>
+            {showAction && !streamingStep && (
+              <button type="button" className="cz-onboard-link" disabled={busy} onClick={next}>
+                {step === 3 ? '完成' : step === 2 && !direct ? '下一步' : '跳过此步'}
+              </button>
+            )}
+            {renderAction()}
+          </footer>
+        </div>
       </div>
     </div>
   );

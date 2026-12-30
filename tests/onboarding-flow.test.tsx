@@ -783,18 +783,18 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     fireEvent.click(within(agentStrip).getByRole('button', { name: /一键关联并开启 AI 零门槛编排/ }));
     const modal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
 
-    // Step 1: detected agents grouped & 1-click MCP link + default model persistence
-    expect(await within(modal).findByText(/已在本机发现（3 个）/)).toBeTruthy();
-    const linkButtons = within(modal).getAllByRole('button', { name: /一键关联/ });
-    fireEvent.click(linkButtons[0]);
-
-    await waitFor(() => {
-      expect(within(modal).getByText(/已一键关联 Codex MCP 服务/)).toBeTruthy();
-      expect(within(modal).getByText(/config\.toml\.bak\.20261230/)).toBeTruthy();
-    });
-
-    // Click a recommended model chip -> persists via PATCH /api/agents/preferences
-    fireEvent.click(within(modal).getByRole('button', { name: 'o4-mini' }));
+    // Selecting a different assistant switches the single, optional model picker without linking.
+    const ui = within(modal);
+    expect(await ui.findByText('本机已发现 3 个助手')).toBeTruthy();
+    expect(ui.getAllByRole('radio')).toHaveLength(3);
+    expect(ui.getByText('模型与连接设置').closest('details')?.open).toBe(false);
+    fireEvent.click(ui.getByRole('radio', { name: /Antigravity/ }));
+    expect(ui.getByText('Gemini 2.5 Pro')).toBeTruthy();
+    expect(ui.queryByText('o4-mini')).toBeNull();
+    expect(net.calls.some((call) => call.url === '/api/agents/link')).toBe(false);
+    fireEvent.click(ui.getByRole('radio', { name: /Codex/ }));
+    fireEvent.click(ui.getByText('模型与连接设置'));
+    fireEvent.change(ui.getByLabelText('默认模型'), { target: { value: 'o4-mini' } });
     await waitFor(() => {
       const prefCall = net.calls.find(
         (c) => c.method === 'PATCH' && c.url === '/api/agents/preferences'
@@ -803,14 +803,24 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
       expect(prefCall?.body).toMatchObject({ defaultModels: { codex: 'o4-mini' } });
     });
 
-    // Step 2: discovered local knowledge sources & CLI conversational streaming with injected playbook prompt
-    fireEvent.click(within(modal).getByRole('button', { name: /下一步/ }));
-    expect(await within(modal).findByText('SecondBrain 笔记库')).toBeTruthy();
-    expect(within(modal).getByText('Codex 对话记录')).toBeTruthy();
-    expect(within(modal).getByText('AI 与科技前沿')).toBeTruthy();
+    fireEvent.click(ui.getByRole('button', { name: '连接并继续' }));
+    expect(await ui.findByText(/已连接 Codex/)).toBeTruthy();
+    expect(net.calls.find((call) => call.url === '/api/agents/link')?.body).toMatchObject({
+      agentId: 'codex', defaultModel: 'o4-mini'
+    });
+    fireEvent.click(ui.getByRole('button', { name: '上一步' }));
+    expect(ui.getByText(/已一键关联 Codex MCP 服务/)).toBeTruthy();
+    fireEvent.click(ui.getByText('查看配置与备份路径'));
+    expect(ui.getByText(/config\.toml\.bak\.20261230/)).toBeTruthy();
+    fireEvent.click(ui.getByRole('button', { name: '下一步' }));
 
-    // Click quick intent pill -> streams via /api/chat/stream with hydrated systemPromptHint + default model
-    fireEvent.click(within(modal).getByRole('button', { name: /接入我的 Obsidian 笔记库/ }));
+    // A source selection alone is sufficient. Nothing is sent until the user submits.
+    expect(ui.getByText('Codex 对话记录')).toBeTruthy();
+    expect(ui.getByText('AI 与科技前沿')).toBeTruthy();
+    fireEvent.click(ui.getByText('笔记与文档'));
+    fireEvent.click(ui.getByRole('checkbox', { name: /SecondBrain 笔记库/ }));
+    expect(net.calls.some((call) => call.url === '/api/chat/stream')).toBe(false);
+    fireEvent.click(ui.getByRole('button', { name: '接入知识库' }));
     await waitFor(() => {
       expect(within(modal).getByText(/已完成扫描并为你接入 SecondBrain 笔记库/)).toBeTruthy();
       expect(within(modal).getByText('connector_discover')).toBeTruthy();
@@ -820,13 +830,14 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     expect(streamCall?.body).toMatchObject({
       adapterId: 'codex',
       model: 'o4-mini',
+      message: expect.stringContaining('~/Documents/SecondBrain'),
       systemPromptHint: 'SYSTEM_PLAYBOOK_KNOWLEDGE_ONBOARDING_V2'
     });
 
     // Step 3: conversational hobby crafting with inspiration tags & live module preview
     fireEvent.click(within(modal).getByRole('button', { name: /下一步/ }));
     fireEvent.click(within(modal).getByRole('button', { name: '胶片摄影' }));
-    fireEvent.click(within(modal).getByRole('button', { name: /让 Agent 现场定制/ }));
+    fireEvent.click(within(modal).getByRole('button', { name: /定制桌面/ }));
 
     await waitFor(() => {
       const hobbyStream = net.calls.filter(
@@ -837,6 +848,39 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
         systemPromptHint: 'SYSTEM_PLAYBOOK_HOBBY_CRAFTING_V2'
       });
     });
+  });
+
+  it('keeps manual connection instructions available and previews quick requests before sending', async () => {
+    const snap = await buildOnboardingSnapshot();
+    const net = installOnboardingMockNetwork(snap, createMockAgentsStatus(), createMockDiscovery(), createMockPrompts());
+    restoreNet = net.restore;
+    render(
+      <ZeroBarrierOnboardingModal
+        open
+        packs={snap.packs}
+        enabledPackIds={['core-focus']}
+        kbDocCount={0}
+        connectorsConfiguredCount={0}
+        onClose={vi.fn()}
+        onWorkbenchMutated={vi.fn()}
+      />
+    );
+
+    const ui = within(screen.getByRole('dialog'));
+    fireEvent.click(await ui.findByRole('button', { name: '更多助手' }));
+    fireEvent.click(ui.getByRole('radio', { name: /WorkBuddy/ }));
+    fireEvent.click(ui.getByRole('button', { name: '查看连接方法' }));
+    expect(await ui.findByText('该客户端需手动粘贴 MCP 配置。')).toBeTruthy();
+    expect(ui.getByRole('tab', { name: '连接 AI' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(ui.getByRole('button', { name: '复制 MCP 配置' }));
+    await waitFor(() => expect(net.writeTextMock).toHaveBeenCalledWith(expect.stringContaining('czero-workbench')));
+    fireEvent.click(ui.getByRole('radio', { name: /Codex/ }));
+    expect(ui.queryByText('该客户端需手动粘贴 MCP 配置。')).toBeNull();
+    fireEvent.click(ui.getByRole('tab', { name: '接入知识库' }));
+    fireEvent.click(ui.getByText('快捷接入'));
+    fireEvent.click(ui.getByRole('button', { name: '接入我的 Obsidian 笔记库' }));
+    expect((ui.getByRole('textbox') as HTMLTextAreaElement).value).toContain('Obsidian');
+    expect(net.calls.some((call) => call.url === '/api/chat/stream')).toBe(false);
   });
 
   it('supports GUI-only Agent copy-ready prompt workflow and live SSE refresh indicators in ZeroBarrierOnboardingModal', async () => {
@@ -873,16 +917,17 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     );
 
     const modal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
-    const step3TabBefore = within(modal).getByRole('tab', { name: /定制爱好/ });
+    const step3TabBefore = within(modal).getByRole('tab', { name: /定制桌面/ });
     expect(step3TabBefore.className).not.toContain('is-done');
-    const copyBtn = await within(modal).findByRole('button', { name: /一键复制给 Antigravity 执行/ });
+    await within(modal).findByText('Antigravity');
+    const copyBtn = within(modal).getByRole('button', { name: '复制指令' });
     fireEvent.click(copyBtn);
     await waitFor(() => {
       expect(net.writeTextMock).toHaveBeenCalledWith(
         expect.stringContaining('~/Documents/SecondBrain')
       );
     });
-    expect(within(modal).getByText(/等待 Antigravity 通过 MCP 完成接入/)).toBeTruthy();
+    expect(within(modal).getByText(/粘贴到 Antigravity 中发送/)).toBeTruthy();
 
     // Simulate live SSE update increasing kbDocCount & adding newly crafted custom pack
     rerender(
@@ -898,10 +943,10 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
       />
     );
 
-    expect(within(modal).getByText(/已自动检测到知识库更新！新增 12 篇文档/)).toBeTruthy();
+    expect(within(modal).getByText(/知识库已更新，新增 12 篇文档/)).toBeTruthy();
 
     // Jump to Step 3 and verify live newly crafted module badge ONLY appears on newly added pack
-    const step3TabAfter = within(modal).getByRole('tab', { name: /定制爱好/ });
+    const step3TabAfter = within(modal).getByRole('tab', { name: /定制桌面/ });
     expect(step3TabAfter.className).toContain('is-done');
     fireEvent.click(step3TabAfter);
     expect(within(modal).getByText('胶片暗房工坊')).toBeTruthy();
@@ -963,7 +1008,7 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
 
     const modal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
     // Step 3 stepper tab must show "3" (not completed) until a module is actually customized/crafted
-    const step3Tab = within(modal).getByRole('tab', { name: /定制爱好/ });
+    const step3Tab = within(modal).getByRole('tab', { name: /定制桌面/ });
     expect(step3Tab.className).not.toContain('is-done');
     expect(step3Tab.textContent).toContain('3');
 
@@ -973,8 +1018,8 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     expect(within(modal).queryByText('新上桌')).toBeNull();
 
     // Step 2 must NOT claim new docs were detected yet when kbDocCount hasn't changed since open
-    fireEvent.click(within(modal).getByRole('tab', { name: /对话式接入知识库/ }));
-    expect(within(modal).queryByText(/已自动检测到知识库更新/)).toBeNull();
+    fireEvent.click(within(modal).getByRole('tab', { name: /接入知识库/ }));
+    expect(within(modal).queryByText(/知识库已更新/)).toBeNull();
 
     // When 5 more docs arrive via SSE while modal is open, delta must be +5 (not 15)
     rerender(
@@ -989,7 +1034,7 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
         onWorkbenchMutated={vi.fn()}
       />
     );
-    expect(within(modal).getByText(/已自动检测到知识库更新！新增 5 篇文档/)).toBeTruthy();
+    expect(within(modal).getByText(/知识库已更新，新增 5 篇文档/)).toBeTruthy();
   });
 
   it('honors saved defaultAdapter/defaultModel in JarvisChatDrawer, supports model switch & magic playbook starters, and upgrades AutopilotMcpHub', async () => {
@@ -1131,8 +1176,8 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     const modal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
     expect(modal).toBeTruthy();
 
-    // Closing via "稍后再配，先逛工作台" closes modal & persists autoLaunchZeroBarrier: false + zeroBarrierDismissedAt
-    fireEvent.click(within(modal).getByRole('button', { name: '稍后再配，先逛工作台' }));
+    // Closing via "稍后设置" closes modal & persists autoLaunchZeroBarrier: false + zeroBarrierDismissedAt
+    fireEvent.click(within(modal).getByRole('button', { name: '稍后设置' }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'AI 零门槛开箱引导' })).toBeNull();
     });
@@ -1177,9 +1222,9 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     fireEvent.click(within(resetDialog).getByRole('button', { name: '确认备份并从零开始' }));
 
     const reopenedModal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
-    // Navigate to Step 3 and click "完成，回到我的桌面" -> persists zeroBarrierCompleted: true
-    fireEvent.click(within(reopenedModal).getByRole('tab', { name: /定制爱好/ }));
-    fireEvent.click(within(reopenedModal).getByRole('button', { name: /完成，回到我的桌面/ }));
+    // Navigate to Step 3 and click "完成，回到桌面" -> persists zeroBarrierCompleted: true
+    fireEvent.click(within(reopenedModal).getByRole('tab', { name: /定制桌面/ }));
+    fireEvent.click(await within(reopenedModal).findByRole('button', { name: /完成，回到桌面/ }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'AI 零门槛开箱引导' })).toBeNull();
