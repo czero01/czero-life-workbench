@@ -290,6 +290,26 @@ export async function handlePluginApiRequest(
     return true;
   }
 
+  // DELETE /api/plugins/:id/token (loopback or private LAN)
+  if (method === 'DELETE' && tail === 'token') {
+    const access = assertLocalOrLanRequest(req, { resolveRemoteAddress });
+    if (!access.ok) {
+      sendError(res, access.status, access.code, access.message);
+      return true;
+    }
+    const outcome = await pluginManager.revokeIngestToken(pluginId);
+    broadcastEvent('plugin-updated', {
+      reason: 'token-revoked',
+      pluginId,
+      timestamp: new Date().toISOString()
+    });
+    sendJson(res, 200, {
+      ok: true,
+      plugin: outcome.plugin
+    });
+    return true;
+  }
+
   // GET /api/plugins/:id/health
   if (method === 'GET' && tail === 'health') {
     const health = await pluginManager.checkHealth(pluginId);

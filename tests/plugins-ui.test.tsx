@@ -577,6 +577,143 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     expect(onRefreshWorkbench).toHaveBeenCalledTimes(1);
   });
 
+  it('hides the revoke token action when no token is active and renders 未开启', () => {
+    const plugin = makeRemotePlugin({
+      hasIngestToken: false,
+      ingestTokenPreview: undefined
+    });
+
+    render(
+      <PackManagerDrawer
+        open={true}
+        targetId={plugin.id}
+        layout={SAMPLE_LAYOUT}
+        packs={[SAMPLE_PACK]}
+        plugins={[plugin]}
+        onClose={() => undefined}
+        onUpdateLayout={async () => undefined}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '数据推送与 Token' }));
+    expect(screen.getByText('未开启')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '生成 Token' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '关闭 Token' })).not.toBeInTheDocument();
+  });
+
+  it('requires confirmation to close an active token, calls DELETE, and clears the revealed token banner', async () => {
+    const plugin = makeRemotePlugin();
+    const revokedPlugin = makeRemotePlugin({
+      hasIngestToken: false,
+      ingestTokenPreview: undefined
+    });
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            plugin,
+            ingestToken: 'czp_live_one_time_token_111122223333'
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            plugin: revokedPlugin
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+    const onRefreshWorkbench = vi.fn();
+
+    const view = render(
+      <PackManagerDrawer
+        open={true}
+        targetId={plugin.id}
+        layout={SAMPLE_LAYOUT}
+        packs={[SAMPLE_PACK]}
+        plugins={[plugin]}
+        onClose={() => undefined}
+        onUpdateLayout={async () => undefined}
+        onRefreshWorkbench={onRefreshWorkbench}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '数据推送与 Token' }));
+    fireEvent.click(screen.getByRole('button', { name: '轮换 Token' }));
+    await waitFor(() => {
+      expect(screen.getByText('czp_live_one_time_token_111122223333')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭 Token' }));
+    expect(screen.getByText(/确认关闭「自媒体运营台」的推送 Token/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('button', { name: '确认关闭' })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭 Token' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认关闭' }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        '/api/plugins/creator-studio/token',
+        expect.objectContaining({ method: 'DELETE' })
+      );
+    });
+    expect(screen.queryByText('czp_live_one_time_token_111122223333')).not.toBeInTheDocument();
+    expect(screen.getByText(/已关闭「自媒体运营台」的推送 Token/)).toBeInTheDocument();
+    expect(onRefreshWorkbench).toHaveBeenCalledTimes(2);
+
+    view.rerender(
+      <PackManagerDrawer
+        open={true}
+        targetId={plugin.id}
+        layout={SAMPLE_LAYOUT}
+        packs={[SAMPLE_PACK]}
+        plugins={[revokedPlugin]}
+        onClose={() => undefined}
+        onUpdateLayout={async () => undefined}
+        onRefreshWorkbench={onRefreshWorkbench}
+      />
+    );
+    expect(screen.getByText('未开启')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '生成 Token' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '关闭 Token' })).not.toBeInTheDocument();
+  });
+
+  it('shows an error alert when revoking a plugin token fails', async () => {
+    const plugin = makeRemotePlugin();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { message: '撤销 Token 失败：权限不足' } }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    render(
+      <PackManagerDrawer
+        open={true}
+        targetId={plugin.id}
+        layout={SAMPLE_LAYOUT}
+        packs={[SAMPLE_PACK]}
+        plugins={[plugin]}
+        onClose={() => undefined}
+        onUpdateLayout={async () => undefined}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '数据推送与 Token' }));
+    fireEvent.click(screen.getByRole('button', { name: '关闭 Token' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认关闭' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('撤销 Token 失败：权限不足');
+  });
+
   it('protects official core plugins from removal, allows removing Agent-created custom plugins, and embeds draft idea in copied prompt', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { writeText } });

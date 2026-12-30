@@ -217,6 +217,7 @@ dialog.pm-dialog {
 .pm-tools .cz-control-group .cz-btn:first-child { margin-left: -7px; }
 .pm-tools .cz-control-group .cz-btn:is(:hover, .is-active) { background: var(--cz-bg-surface-muted); color: var(--cz-text-primary); }
 .pm-details .cz-plugin-ingest-box, .pm-details .cz-plugin-slot-select, .pm-row + .cz-pack-upload-note { margin-bottom: 12px; }
+.pm-details .cz-plugin-ingest-box .cz-plugin-slot-select { margin: 2px 0 0; }
 .pm-footer { padding: 14px var(--pm-gutter); border-top: 1px solid var(--cz-border-subtle); justify-content: space-between; gap: 12px; color: var(--pm-muted); font-size: 12px; }
 .pm-footer span:last-child { gap: 5px; white-space: nowrap; }
 .pm-footer svg { color: var(--cz-pack-sage); }

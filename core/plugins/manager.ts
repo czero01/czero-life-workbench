@@ -894,6 +894,31 @@ export class PluginManager {
     return { plugin, ingestToken };
   }
 
+  async revokeIngestToken(
+    pluginId: string
+  ): Promise<{ plugin: ResolvedPlugin }> {
+    const idCheck = safeIdSchema.safeParse(pluginId);
+    if (!idCheck.success) {
+      throw new SpaceOperationError('VALIDATION_ERROR', `Invalid plugin ID "${pluginId}".`, {
+        statusCode: 400
+      });
+    }
+    const lookup = await this.getPluginLookup(pluginId);
+    if (!lookup) {
+      throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+        statusCode: 404
+      });
+    }
+    await deletePluginTokenRecord(this.spaceDir, pluginId);
+    const plugin = await this.getPlugin(pluginId);
+    if (!plugin) {
+      throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+        statusCode: 404
+      });
+    }
+    return { plugin };
+  }
+
   async checkHealth(pluginId: string): Promise<PluginHealthResult> {
     const startedAt = Date.now();
     const checkedAt = new Date().toISOString();

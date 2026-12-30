@@ -88,6 +88,11 @@ export interface RotatePluginTokenResponse {
   ingestToken: string;
 }
 
+export interface RevokePluginTokenResponse {
+  ok: true;
+  plugin: ResolvedPlugin;
+}
+
 async function parseApiError(res: Response, fallback: string): Promise<string> {
   try {
     const text = await res.text();
@@ -179,6 +184,22 @@ export async function rotatePluginTokenApi(
     throw new Error(await parseApiError(res, '重置板块 Token 失败'));
   }
   return (await res.json()) as RotatePluginTokenResponse;
+}
+
+export async function revokePluginTokenApi(
+  pluginId: string
+): Promise<RevokePluginTokenResponse> {
+  const res = await fetch(
+    `/api/plugins/${encodeURIComponent(pluginId)}/token`,
+    {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' }
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '关闭板块 Token 失败'));
+  }
+  return (await res.json()) as RevokePluginTokenResponse;
 }
 
 export async function checkPluginHealthApi(

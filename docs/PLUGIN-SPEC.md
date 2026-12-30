@@ -169,6 +169,7 @@ my-space/
 
 - **Endpoint**：`POST /api/plugins/<plugin-id>/ingest`
 - **Headers**：`Authorization: Bearer <czp_token>`（或 `X-CZero-Plugin-Token: <czp_token>`），`Content-Type: application/json`
+- **生命周期管理**：可在工作台 **「插件管理 → 数据推送与 Token」** 中随时生成、轮换（`POST /api/plugins/<plugin-id>/token/rotate`）或关闭（`DELETE /api/plugins/<plugin-id>/token`）专属 Token；关闭后密钥文件立即删除，原 Token 推送请求返回 `401`。
 - **权限隔离**：每个插件的 Token 仅能写入**自身声明的卡片**（`cards:write:self`）及**自身名下的知识库分区**（`kb:write:self`，即 `my-space/kb/sources/<plugin-id>/`），绝无跨板块越权写权限。
 
 ---

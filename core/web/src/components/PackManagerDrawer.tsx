@@ -8,6 +8,7 @@ import {
   KeyRound,
   Loader2,
   PanelLeft,
+  ShieldOff,
   Sparkles,
   Trash2,
   X
@@ -27,6 +28,7 @@ import {
   buildPluginIngestCurlExample,
   checkPluginHealthApi,
   deletePluginApi,
+  revokePluginTokenApi,
   rotatePluginTokenApi,
   updatePluginApi
 } from '../hooks/usePluginApi.js';
@@ -151,6 +153,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   const [healthMap, setHealthMap] = useState<Record<string, PluginHealthResult>>({});
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmRevokeTokenId, setConfirmRevokeTokenId] = useState<string | null>(null);
 
   const [uploadingPackId, setUploadingPackId] = useState<string | null>(null);
   const [uploadedAssets, setUploadedAssets] = useState<
@@ -177,6 +180,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     setErrorMsg(null);
     setNoticeMsg(null);
     setConfirmDeleteId(null);
+    setConfirmRevokeTokenId(null);
     return () => dialog.close?.();
   }, [open, targetId]);
 
@@ -295,6 +299,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       if (nextEnabled) setExpandedId(plugin.id);
       else if (currentId === plugin.id) setExpandedId(null);
       setConfirmDeleteId(null);
+      setConfirmRevokeTokenId(null);
       setExpandedIngestId(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '切换插件状态失败');
@@ -338,6 +343,8 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   const handleRotateToken = async (plugin: ResolvedPlugin) => {
     setBusyPluginId(plugin.id);
     setErrorMsg(null);
+    setNoticeMsg(null);
+    setConfirmRevokeTokenId(null);
     try {
       const res = await rotatePluginTokenApi(plugin.id);
       setRevealedToken({ plugin: res.plugin, token: res.ingestToken });
@@ -345,6 +352,25 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       await onRefreshWorkbench?.();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '生成 Token 失败');
+    } finally {
+      setBusyPluginId(null);
+    }
+  };
+
+  const handleRevokeToken = async (plugin: ResolvedPlugin) => {
+    setBusyPluginId(plugin.id);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      await revokePluginTokenApi(plugin.id);
+      setConfirmRevokeTokenId(null);
+      if (revealedToken?.plugin.id === plugin.id) {
+        setRevealedToken(null);
+      }
+      setNoticeMsg(`已关闭「${plugin.manifest.name}」的推送 Token，原 Token 已失效。`);
+      await onRefreshWorkbench?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '关闭 Token 失败');
     } finally {
       setBusyPluginId(null);
     }
@@ -370,6 +396,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       await deletePluginApi(plugin.id, plugin.source);
       if (expandedIngestId === plugin.id) setExpandedIngestId(null);
       setConfirmDeleteId(null);
+      setConfirmRevokeTokenId(null);
       if (revealedToken?.plugin.id === plugin.id) {
         setRevealedToken(null);
       }
@@ -468,6 +495,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     if (show) void creationPrompt.copy();
     setFormOpen(show);
     setConfirmDeleteId(null);
+    setConfirmRevokeTokenId(null);
     setErrorMsg(null);
     setNoticeMsg(null);
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
@@ -483,6 +511,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       onCancel={event => {
         event.preventDefault();
         if (confirmDeleteId) setConfirmDeleteId(null);
+        else if (confirmRevokeTokenId) setConfirmRevokeTokenId(null);
         else if (formOpen) showForm(false);
         else onClose();
       }}
@@ -618,6 +647,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                       onClick={() => {
                         setExpandedId(expanded ? null : plugin.id);
                         setConfirmDeleteId(null);
+                        setConfirmRevokeTokenId(null);
                         setExpandedIngestId(null);
                       }}>
                       <span className="pm-name">
@@ -715,9 +745,10 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                             type="button"
                             className={`cz-btn cz-btn-compact${isIngestOpen ? ' is-active' : ''}`}
                             aria-expanded={isIngestOpen}
-                            onClick={() =>
-                              setExpandedIngestId(isIngestOpen ? null : plugin.id)
-                            }
+                            onClick={() => {
+                              setExpandedIngestId(isIngestOpen ? null : plugin.id);
+                              if (isIngestOpen) setConfirmRevokeTokenId(null);
+                            }}
                           >
                             <KeyRound size={13} />
                             <span>数据推送与 Token</span><ChevronDown size={13} aria-hidden />
@@ -731,7 +762,10 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                             aria-label={`删除插件 ${boardTitle}`}
                             aria-expanded={confirmDeleteId === plugin.id}
                             disabled={busyPluginId !== null}
-                            onClick={() => setConfirmDeleteId(confirmDeleteId === plugin.id ? null : plugin.id)}
+                            onClick={() => {
+                              setConfirmDeleteId(confirmDeleteId === plugin.id ? null : plugin.id);
+                              setConfirmRevokeTokenId(null);
+                            }}
                           >
                             <Trash2 size={13} aria-hidden="true" />
                             <span>删除</span>
@@ -788,7 +822,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                             <code>
                               {plugin.hasIngestToken
                                 ? plugin.ingestTokenPreview || '已配置'
-                                : '尚未生成'}
+                                : '未开启'}
                             </code>
                           </span>
                         </div>
@@ -805,6 +839,24 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                               {plugin.hasIngestToken ? '轮换 Token' : '生成 Token'}
                             </span>
                           </button>
+
+                          {plugin.hasIngestToken && (
+                            <button
+                              type="button"
+                              className="cz-btn cz-btn-compact cz-btn-danger-outline"
+                              aria-expanded={confirmRevokeTokenId === plugin.id}
+                              disabled={isBusy}
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                setConfirmRevokeTokenId(
+                                  confirmRevokeTokenId === plugin.id ? null : plugin.id
+                                );
+                              }}
+                            >
+                              <ShieldOff size={13} aria-hidden="true" />
+                              <span>关闭 Token</span>
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -843,6 +895,37 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                             </button>
                           )}
                         </div>
+
+                        {plugin.hasIngestToken && confirmRevokeTokenId === plugin.id && (
+                          <div
+                            className="cz-plugin-slot-select"
+                            role="group"
+                            aria-label={`确认关闭 ${boardTitle} 推送 Token`}
+                          >
+                            <span role="status">
+                              确认关闭「{boardTitle}」的推送 Token？关闭后原 Token 将立即失效，外部推送会被拒绝。
+                            </span>
+                            <div className="cz-control-group">
+                              <button
+                                type="button"
+                                className="cz-btn cz-btn-compact"
+                                autoFocus
+                                disabled={isBusy}
+                                onClick={() => setConfirmRevokeTokenId(null)}
+                              >
+                                取消
+                              </button>
+                              <button
+                                type="button"
+                                className="cz-btn cz-btn-compact cz-btn-danger-solid"
+                                disabled={isBusy}
+                                onClick={() => void handleRevokeToken(plugin)}
+                              >
+                                确认关闭
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>}

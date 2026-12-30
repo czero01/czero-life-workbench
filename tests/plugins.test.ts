@@ -387,6 +387,55 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     });
     expect(newTokenTry.status).toBe(200);
 
+    // 10b. Revoke token deletes the secret file, blocks ingest with 401, is idempotent, and can be re-enabled by rotating
+    const revokeRes = await fetch(`${baseUrl}/api/plugins/creator-studio/token`, {
+      method: 'DELETE'
+    });
+    expect(revokeRes.status).toBe(200);
+    const revoked = (await revokeRes.json()) as {
+      ok: boolean;
+      plugin: { hasIngestToken: boolean; ingestTokenPreview?: string };
+    };
+    expect(revoked.ok).toBe(true);
+    expect(revoked.plugin.hasIngestToken).toBe(false);
+    expect(revoked.plugin.ingestTokenPreview).toBeUndefined();
+    await expect(
+      fs.access(path.join(spaceDir, '.secrets', 'plugin-creator-studio.json'))
+    ).rejects.toThrow();
+
+    const revokedTokenTry = await fetch(`${baseUrl}/api/plugins/creator-studio/ingest`, {
+      method: 'POST',
+      headers: {
+        'X-CZero-Plugin-Token': rotated.ingestToken,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        documents: [{ externalId: 'd2b', title: 'Revoked', content: 'Should fail after revoke' }]
+      })
+    });
+    expect(revokedTokenTry.status).toBe(401);
+
+    const revokeAgainRes = await fetch(`${baseUrl}/api/plugins/creator-studio/token`, {
+      method: 'DELETE'
+    });
+    expect(revokeAgainRes.status).toBe(200);
+
+    const revokeUnknownRes = await fetch(`${baseUrl}/api/plugins/nonexistent-plugin/token`, {
+      method: 'DELETE'
+    });
+    expect(revokeUnknownRes.status).toBe(404);
+
+    // Re-generate token so step 11 verifies PLUGIN_DISABLED (403) with a valid token
+    const reissuedRes = await fetch(`${baseUrl}/api/plugins/creator-studio/token/rotate`, {
+      method: 'POST'
+    });
+    expect(reissuedRes.status).toBe(200);
+    const reissued = (await reissuedRes.json()) as {
+      ingestToken: string;
+      plugin: { hasIngestToken: boolean };
+    };
+    expect(reissued.plugin.hasIngestToken).toBe(true);
+
     // 11. Disable plugin -> blocks ingest & removes from enabledPacks
     const disableRes = await fetch(`${baseUrl}/api/plugins/creator-studio`, {
       method: 'PATCH',
@@ -398,7 +447,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     const disabledIngest = await fetch(`${baseUrl}/api/plugins/creator-studio/ingest`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${rotated.ingestToken}`,
+        Authorization: `Bearer ${reissued.ingestToken}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
