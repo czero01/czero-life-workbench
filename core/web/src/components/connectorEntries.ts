@@ -567,7 +567,7 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
 
   'agent-logs': {
     connectorId: 'agent-logs',
-    cardSummary: '离线只读扫描 Codex / Claude Code / Antigravity / OpenCode / Cursor 本地对话，自动脱敏入库。',
+    cardSummary: '自动查找本机的 AI 会话，一键导入知识库。',
     pickerTitle: '选择本机 AI 对话记录来源',
     pickerSubtitle: '零密钥、100% 离线只读，自动剔除工具噪声与敏感令牌。',
     detectActiveEntryId: (settings) => {
@@ -598,7 +598,7 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
         group: '一键自动发现',
         badge: '推荐',
         presetSettings: {
-          sources: ['codex', 'claude-code', 'opencode', 'antigravity', 'cursor'],
+          sources: ['codex', 'claude-code', 'opencode', 'antigravity', 'cursor', 'gemini-cli'],
           directories: [],
           redactSecrets: true
         },

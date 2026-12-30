@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  discoverLocalKnowledgeSources,
+  discoverAgentLogSources,
   type AgentLogPlatformId
 } from '../../core/connectors/discovery.js';
 import type {
@@ -26,6 +26,7 @@ const DEFAULT_SOURCES: readonly AgentLogPlatformId[] = [
   'cursor'
 ];
 
+const MAX_SCAN = 20_000;
 const SUPPORTED_LOG_EXTENSIONS = new Set(['.jsonl', '.json', '.md', '.markdown', '.txt']);
 
 interface FileCursorEntry {
@@ -117,11 +118,10 @@ export async function resolveAgentLogTargets(
         : new Set<string>();
 
   if (requestedSources.size > 0) {
-    const discovered = await discoverLocalKnowledgeSources({
-      homeDir,
-      platform: options?.platform ?? process.platform
-    });
-    for (const src of discovered.agentLogSources) {
+    const discovered = await discoverAgentLogSources(
+      homeDir, options?.platform ?? process.platform, undefined, requestedSources
+    );
+    for (const src of discovered) {
       const resolved = path.resolve(src.path);
       const existing = targetByPath.get(resolved);
       if (existing) {
@@ -130,7 +130,6 @@ export async function resolveAgentLogTargets(
         }
         continue;
       }
-      if (!requestedSources.has(src.agentId)) continue;
       const entry: AgentLogTargetDir = { dir: resolved, agentHint: src.agentId };
       targetByPath.set(resolved, entry);
       targets.push(entry);
@@ -154,22 +153,23 @@ async function scanAgentLogFiles(
   options: {
     maxBytes: number;
     cutoffMs: number;
-    maxScan: number;
   }
 ): Promise<ScannedLogFile[]> {
   const files: ScannedLogFile[] = [];
+  const seen = new Set<string>();
 
   for (const target of targets) {
     let stat;
     try {
-      stat = await fs.stat(target.dir);
+      if (isSensitiveAgentFilePath(await fs.realpath(target.dir))) continue;
+      stat = await fs.lstat(target.dir);
       if (!stat.isDirectory()) continue;
     } catch {
       continue;
     }
 
     const walk = async (currentDir: string, depth: number): Promise<void> => {
-      if (depth > 6 || files.length >= options.maxScan) return;
+      if (depth > 6 || files.length >= MAX_SCAN) return;
       if (isSensitiveAgentFilePath(currentDir)) return;
 
       let entries;
@@ -200,10 +200,10 @@ async function scanAgentLogFiles(
       }
 
       for (const entry of entries) {
-        if (files.length >= options.maxScan) break;
+        if (files.length >= MAX_SCAN) break;
         if (entry.isSymbolicLink()) continue;
         const fullPath = path.join(currentDir, entry.name);
-        if (isSensitiveAgentFilePath(fullPath)) continue;
+        if (isSensitiveAgentFilePath(fullPath) || seen.has(fullPath)) continue;
 
         if (entry.isDirectory()) {
           if (entry.name.startsWith('.') && entry.name !== '.system_generated') {
@@ -226,6 +226,7 @@ async function scanAgentLogFiles(
             const fileStat = await fs.stat(fullPath);
             if (fileStat.size <= 0 || fileStat.size > options.maxBytes) continue;
             if (options.cutoffMs > 0 && fileStat.mtimeMs < options.cutoffMs) continue;
+            seen.add(fullPath);
             files.push({
               fullPath,
               rootDir: target.dir,
@@ -257,7 +258,7 @@ function resolveAgentLogsLimits(settings: Record<string, unknown>, now: Date) {
   const maxSessionsPerSync =
     Number.isFinite(Number(settings.maxSessionsPerSync)) &&
     Number(settings.maxSessionsPerSync) > 0
-      ? Math.min(Math.floor(Number(settings.maxSessionsPerSync)), 500)
+      ? Math.max(1, Math.min(Math.floor(Number(settings.maxSessionsPerSync)), 500))
       : 80;
   const maxFileSizeMb =
     Number.isFinite(Number(settings.maxFileSizeMb)) && Number(settings.maxFileSizeMb) > 0
@@ -276,38 +277,55 @@ function resolveAgentLogsLimits(settings: Record<string, unknown>, now: Date) {
   };
 }
 
+/** Read-only export uses the same filters as import, always with redaction.
+ * Only emit the parsed title, timestamp and conversation summary. */
+export async function* exportAgentSessionSummaries(settings: Record<string, unknown>) {
+  const targets = await resolveAgentLogTargets(settings);
+  const files = await scanAgentLogFiles(targets, resolveAgentLogsLimits(settings, new Date()));
+  for (const item of files) {
+    const buffer = await fs.readFile(item.fullPath).catch(() => null);
+    if (!buffer) continue;
+    const parsed = parseAgentSessionBuffer(item.fullPath, buffer, {
+      fallbackIso: new Date(item.mtimeMs).toISOString(),
+      agentHint: item.agentHint,
+      redactSecrets: true
+    });
+    if (parsed) yield `# ${parsed.title}\n\n${parsed.occurredAt}\n\n${parsed.content}\n\n---\n\n`;
+  }
+}
+
 export const agentLogsAdapter: ConnectorAdapter = {
   id: 'agent-logs',
 
-  async testConnection(settings: Record<string, unknown>): Promise<ConnectorTestResult> {
+  async testConnection(settings, _secrets, context): Promise<ConnectorTestResult> {
     const targets = await resolveAgentLogTargets(settings);
-    if (targets.length === 0) {
-      return {
-        ok: false,
-        summary: '未在本机发现可用的 AI Agent 对话目录，也未配置自定义目录',
-        hint: '请先在本机使用 Codex / Claude Code / OpenCode / Antigravity / Cursor，或在 directories 中填写导出日志目录。'
-      };
-    }
-
     const limits = resolveAgentLogsLimits(settings, new Date());
-    const files = await scanAgentLogFiles(targets, {
-      maxBytes: limits.maxBytes,
-      cutoffMs: limits.cutoffMs,
-      maxScan: 400
-    });
-
+    const files = await scanAgentLogFiles(targets, limits);
+    const previous = (context?.cursor?.files ?? {}) as Record<string, FileCursorEntry>;
+    const bySource: Record<string, number> = {};
     const perDir: Record<string, number> = {};
+    let pendingCount = 0;
     for (const t of targets) perDir[t.dir] = 0;
     for (const f of files) {
-      perDir[f.rootDir] = (perDir[f.rootDir] ?? 0) + 1;
+      perDir[f.rootDir] += 1;
+      const source = f.agentHint ?? 'custom';
+      bySource[source] = (bySource[source] ?? 0) + 1;
+      const prev = previous[f.fullPath];
+      if (!prev || prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) pendingCount += 1;
     }
 
     return {
-      ok: true,
-      summary: `检测成功！扫描到 ${targets.length} 个对话目录、共 ${files.length} 个可读会话记录文件（已启用密钥自动脱敏）。`,
+      ok: targets.length > 0,
+      summary: targets.length
+        ? `扫描到 ${targets.length} 个对话目录，共 ${files.length} 个会话文件。`
+        : '未找到本机 AI 会话目录',
       details: {
         directories: perDir,
+        bySource,
         totalMatched: files.length,
+        pendingCount,
+        scanLimitReached: files.length === MAX_SCAN,
+        maxSessionsPerSync: limits.maxSessionsPerSync,
         redactSecrets: limits.redactSecrets
       }
     };
@@ -330,11 +348,7 @@ export const agentLogsAdapter: ConnectorAdapter = {
     }
 
     const limits = resolveAgentLogsLimits(settings, context.now);
-    const files = await scanAgentLogFiles(targets, {
-      maxBytes: limits.maxBytes,
-      cutoffMs: limits.cutoffMs,
-      maxScan: Math.max(limits.maxSessionsPerSync * 40, 20_000)
-    });
+    const files = await scanAgentLogFiles(targets, limits);
 
     const prevFiles: Record<string, FileCursorEntry> =
       context.mode === 'full' || !cursor.files || typeof cursor.files !== 'object'

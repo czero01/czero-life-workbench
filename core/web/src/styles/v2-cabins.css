@@ -2896,3 +2896,53 @@
   flex-wrap: wrap;
   gap: 12px 20px;
 }
+
+/* Local conversation import */
+.cz-session-preview {
+  display: grid;
+  gap: 8px;
+}
+
+.cz-session-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--cz-text-muted);
+  font-size: 0.84rem;
+}
+
+.cz-session-preview-head .cz-wizard-close-btn {
+  margin-right: -10px;
+  gap: 6px;
+}
+
+.cz-session-preview strong {
+  color: var(--cz-accent-primary);
+  font-size: 1.8rem;
+  letter-spacing: -0.04em;
+}
+
+.cz-session-fields {
+  min-width: 0;
+  margin-inline: 0;
+}
+
+.cz-session-fields .cz-wizard-schedule-row,
+.cz-session-foot {
+  flex-wrap: wrap;
+}
+
+.cz-session-foot {
+  font-size: 0.82rem;
+}
+
+.cz-session-foot .is-primary {
+  margin-left: auto;
+}
+
+.cz-session-frequency {
+  margin-top: -10px;
+  padding-left: 21px;
+  color: var(--cz-text-muted);
+  font-size: 0.78rem;
+}

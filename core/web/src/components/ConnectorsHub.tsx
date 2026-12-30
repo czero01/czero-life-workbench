@@ -660,10 +660,10 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                     className={`cz-btn cz-btn-compact${conn.configured ? '' : ' is-primary'}`}
                     onClick={() => openConnectorEntry(conn, null)}
                   >
-                    {conn.configured ? '修改配置' : '选择接入 →'}
+                    {conn.id === 'agent-logs' ? '同步会话' : conn.configured ? '修改配置' : '选择接入 →'}
                   </button>
 
-                  {conn.configured && (
+                  {conn.configured && conn.id !== 'agent-logs' && (
                     <>
                       <button
                         type="button"

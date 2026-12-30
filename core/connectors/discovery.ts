@@ -578,15 +578,17 @@ const AGENT_LOG_PROBES: readonly AgentLogProbeSpec[] = [
   }
 ];
 
-async function discoverAgentLogSources(
+export async function discoverAgentLogSources(
   homeDir: string,
   platform: NodeJS.Platform,
-  maxCandidates: number
+  maxCandidates = 12,
+  requestedSources?: ReadonlySet<string>
 ): Promise<DiscoveredAgentLogSource[]> {
   const results: DiscoveredAgentLogSource[] = [];
   const seenPaths = new Set<string>();
 
   for (const probe of AGENT_LOG_PROBES) {
+    if (requestedSources && !requestedSources.has(probe.agentId)) continue;
     if (results.length >= maxCandidates) break;
     for (const candidatePath of probe.candidatePaths(homeDir, platform)) {
       const resolved = path.resolve(candidatePath);

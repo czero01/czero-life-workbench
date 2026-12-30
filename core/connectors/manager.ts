@@ -305,7 +305,8 @@ export class ConnectorManager {
 
     try {
       const res = await adapter.testConnection(effectiveSettings, effectiveSecrets, {
-        spaceDir: this.spaceDir
+        spaceDir: this.spaceDir,
+        cursor: validId === 'agent-logs' ? (await this.readCursorsFile()).cursors[validId]?.cursor : undefined
       });
       return {
         ...res,

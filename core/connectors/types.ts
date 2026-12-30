@@ -226,7 +226,7 @@ export interface ConnectorAdapter {
   testConnection(
     settings: Record<string, unknown>,
     secrets: Record<string, string>,
-    context: { spaceDir: string }
+    context: { spaceDir: string; cursor?: Record<string, unknown> }
   ): Promise<ConnectorTestResult>;
   sync(
     settings: Record<string, unknown>,

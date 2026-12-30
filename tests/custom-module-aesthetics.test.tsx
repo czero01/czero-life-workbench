@@ -707,7 +707,7 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
       detectConfiguredSubEntry('agent-logs', true, { sources: [], directories: ['~/chats'] })?.id
     ).toBe('custom-dir');
 
-    // 3. ConnectorWizardModal renders picker -> auto-all config step with Agent source toggles & directory presets
+    // 3. Detect immediately, and only show the form on request.
     const rawManifest = await fs.readFile(
       path.join(resolveRepoRoot(), 'connectors', 'agent-logs', 'connector.json'),
       'utf-8'
@@ -725,54 +725,85 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
     };
 
     const origFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/system/common-dirs') {
-        return new Response(JSON.stringify({ ok: true, dirs: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        });
+    const calls: Array<{ url: string; body: any }> = [];
+    let total = 93;
+    let pending = 82;
+    let fail = false;
+    let batch = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, body: JSON.parse(String(init?.body ?? '{}')) });
+      if (url.endsWith('/test')) {
+        if (fail) throw new Error('无法访问');
+        return Response.json({ ok: total > 0, details: { totalMatched: total, pendingCount: pending } });
       }
-      if (url === '/api/system/check-path') {
-        return new Response(
-          JSON.stringify({ ok: true, exists: true, isDirectory: true, resolvedPath: '/tmp/codex' }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
+      if (url.endsWith('/config')) return Response.json({ ok: true, connector: agentLogsConnector });
+      if (url.endsWith('/sync')) {
+        const added = batch++ === 0 ? 80 : 2;
+        return Response.json({ ok: true, stats: { added, fetched: added, skipped: 0, updated: 0 } });
       }
-      return new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      });
-    }) as unknown as typeof fetch;
+      if (url.endsWith('/check-path')) return Response.json({ ok: true, exists: true, isDirectory: true });
+      throw new Error('Unexpected request ' + url);
+    }) as typeof fetch;
 
     try {
-      render(
-        <ConnectorWizardModal
-          open
-          connector={agentLogsConnector}
-          onClose={vi.fn()}
-        />
+      const onSaved = vi.fn();
+      const modal = render(
+        <ConnectorWizardModal open connector={agentLogsConnector} onClose={vi.fn()} onSaved={onSaved} />
       );
+      expect(screen.queryByText('下一步')).toBeNull();
+      expect(screen.queryByLabelText('快捷切换本机 AI 智能体来源')).toBeNull();
+      expect(screen.queryByLabelText('后台增量拉取频率')).toBeNull();
+      expect(screen.getByRole('button', { name: '一键导入' }).hasAttribute('disabled')).toBe(true);
+      expect(await screen.findByText('93')).toBeTruthy();
+      expect(screen.getByText(/其中 82 条/)).toBeTruthy();
+      expect(calls.map((r) => r.url)).toEqual(['/api/connectors/agent-logs/test']);
+      expect(calls[0].body.settings.sources).toHaveLength(6);
 
-      // Picker shows studio-native Chinese entry options
-      expect(screen.getByText('选择本机 AI 对话记录来源')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: /自动扫描全部本机 AI 对话/ }));
-
-      // Config step shows Agent source toggle chips, quick log dir presets, and zero-secret offline footnote
-      expect(screen.getByText('确认自动扫描的本机 AI 来源')).toBeTruthy();
-      expect(screen.getByText(/完全离线只读扫描/)).toBeTruthy();
-
+      fireEvent.click(screen.getByRole('button', { name: '高级选项' }));
       const sourcesGroup = screen.getByLabelText('快捷切换本机 AI 智能体来源');
       const geminiChip = sourcesGroup.querySelector('button:last-child')!;
-      expect(geminiChip.getAttribute('aria-pressed')).toBe('false');
-      fireEvent.click(geminiChip);
       expect(geminiChip.getAttribute('aria-pressed')).toBe('true');
-
-      // Quick-fill directory preset triggers live path verification
+      fireEvent.click(geminiChip);
+      expect(geminiChip.getAttribute('aria-pressed')).toBe('false');
       const dirsGroup = screen.getByLabelText('常见 Agent 日志目录快捷填入');
-      const codexDirBtn = dirsGroup.querySelector('button')!;
-      fireEvent.click(codexDirBtn);
+      fireEvent.click(dirsGroup.querySelector('button')!);
       expect(await screen.findByText('✓ 目录存在')).toBeTruthy();
+      fireEvent.change(screen.getByLabelText('后台增量拉取频率'), { target: { value: '0' } });
+      fireEvent.click(screen.getByRole('button', { name: '高级选项' }));
+      expect(await screen.findByText('93')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '一键导入' }));
+      expect(await screen.findByText('导入完成，新增 82 条，更新 0 条')).toBeTruthy();
+      expect(onSaved).toHaveBeenCalledTimes(1);
+      const config = calls.find((r) => r.url.endsWith('/config'))!.body;
+      expect(config.settings.directories).toEqual(['~/.codex/sessions']);
+      expect(config.settings.sources).not.toContain('gemini-cli');
+      expect(config.intervalMinutes).toBe(0);
+      expect(calls.filter((r) => r.url.endsWith('/sync')).map((r) => r.body.mode))
+        .toEqual(['incremental', 'incremental']);
+
+      // Saved subsets must survive reopening and status refreshes.
+      const saved = { ...agentLogsConnector, configured: true, enabled: true,
+        settings: { sources: ['codex', 'claude-code'], lookbackDays: 30 } };
+      modal.rerender(<ConnectorWizardModal open={false} connector={null} onClose={vi.fn()} />);
+      total = 0;
+      pending = 0;
+      modal.rerender(<ConnectorWizardModal open connector={saved} onClose={vi.fn()} />);
+      expect(await screen.findByText('暂未发现会话')).toBeTruthy();
+      expect(calls.at(-1)?.body.settings.sources).toEqual(saved.settings.sources);
+      expect(screen.getByRole('button', { name: '一键导入' }).hasAttribute('disabled')).toBe(true);
+      fail = true;
+      fireEvent.click(screen.getByRole('button', { name: '重新检测' }));
+      expect(await screen.findByText(/检测失败/)).toBeTruthy();
+      fail = false;
+      total = 11;
+      fireEvent.click(screen.getByRole('button', { name: '重新检测' }));
+      expect(await screen.findByText(/已是最新/)).toBeTruthy();
+      expect(screen.getByRole('button', { name: '完成' })).toBeTruthy();
+      modal.rerender(<ConnectorWizardModal open connector={saved} initialEntryId="codex" onClose={vi.fn()} />);
+      expect(await screen.findByText('11')).toBeTruthy();
+      expect(calls.at(-1)?.body.settings.sources).toEqual(['codex']);
+      expect(screen.queryByText(/补充 Codex 会话目录/)).toBeNull();
     } finally {
       globalThis.fetch = origFetch;
     }

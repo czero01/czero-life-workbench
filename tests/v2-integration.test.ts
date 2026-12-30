@@ -301,6 +301,38 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect(reindexJson.stats.totalDocuments).toBe(16);
   });
 
+  it('exports redacted local AI summaries without configuring or importing sessions', async () => {
+    const root = await makeTempDir('czero-session-export-');
+    const logs = path.join(root, 'logs');
+    await fs.mkdir(logs);
+    await fs.writeFile(path.join(logs, 'demo.md'), '# 测试笔记\n\n整理一下产品会议讨论的要点 sk-proj-abcde1234567890123456789');
+    await fs.writeFile(path.join(logs, 'auth.json'), '{"secret":"DO_NOT_EXPORT"}');
+    let remote = '127.0.0.1';
+    const srv = createWorkbenchServer({
+      port: 0, host: '127.0.0.1', spaceDir: path.join(root, 'space'),
+      resolveRemoteAddress: () => remote
+    });
+    cleanups.push(() => srv.close());
+    const base = `http://127.0.0.1:${await srv.start()}/api/connectors`;
+    const download = () => fetch(`${base}/agent-logs/export`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: { directories: [logs], redactSecrets: false } })
+    });
+    const res = await download();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/markdown');
+    const markdown = await res.text();
+    expect(markdown).toContain('产品会议');
+    expect(markdown).toContain('[REDACTED]');
+    expect(markdown).not.toMatch(/sk-proj-|DO_NOT_EXPORT/);
+    expect(markdown).not.toContain(logs);
+    const list = await (await fetch(base)).json();
+    expect(list.connectors.find((c: { id: string }) => c.id === 'agent-logs'))
+      .toMatchObject({ configured: false, totalSyncedDocs: 0 });
+    remote = '192.168.1.50';
+    expect((await download()).status).toBe(403);
+  });
+
   it('handles connector config/masking/delete, unsaved test override, sync, 10MB import, manual chat, and strict loopback webhook', async () => {
     const repoRoot = resolveRepoRoot();
     const spaceDir = path.join(await makeTempDir('czero-v2-conn-'), 'my-space');

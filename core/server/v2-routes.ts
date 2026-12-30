@@ -1,4 +1,6 @@
 import fsSync from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { exportAgentSessionSummaries } from '../../connectors/agent-logs/index.js';
 import os from 'node:os';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -744,6 +746,22 @@ export async function handleV2ApiRequest(
       }
       throw err;
     }
+    return true;
+  }
+
+  if (pathname === '/api/connectors/agent-logs/export' && method === 'POST') {
+    if (!enforceLoopback(ctx, req, res)) return true;
+    const parsed = z.object({ settings: z.record(z.unknown()) }).safeParse(await readJsonBody(req));
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', '请提供要导出的会话来源。');
+      return true;
+    }
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="ai-sessions.md"');
+    res.setHeader('Cache-Control', 'no-store');
+    await pipeline(exportAgentSessionSummaries(parsed.data.settings), res).catch((err) => {
+      if (!res.destroyed) throw err;
+    });
     return true;
   }
 

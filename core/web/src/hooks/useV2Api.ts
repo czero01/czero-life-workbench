@@ -209,6 +209,18 @@ export async function testConnector(
   );
 }
 
+export async function exportAgentSessions(settings: Record<string, unknown>): Promise<Blob> {
+  const res = await fetch('/api/connectors/agent-logs/export', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ settings })
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, '导出会话失败'));
+  const file = await res.blob();
+  if (!file.size) throw new Error('未找到可导出的有效对话。');
+  return file;
+}
+
 export async function syncConnector(
   connectorId: string,
   mode: 'incremental' | 'full' = 'incremental'

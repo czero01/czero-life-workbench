@@ -40,6 +40,7 @@ import {
   type EntryFieldOverride,
   type EntryGuideStep
 } from './connectorEntries.js';
+import { AgentLogImport } from './AgentLogImport.js';
 import { SourceIcon } from './SourceIcon.js';
 
 export interface ConnectorWizardModalProps {
@@ -192,6 +193,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
   >({});
 
   const manifest = connector?.manifest;
+  const isAgentLog = connector?.id === 'agent-logs';
   const entrySpec = useMemo(
     () => (connector ? getConnectorEntrySpec(connector.id) : null),
     [connector]
@@ -233,7 +235,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       if (activeEntry.configStep) {
         list.push({ kind: 'config', id: `${activeEntry.id}-config`, config: activeEntry.configStep });
       }
-      list.push({ kind: 'finish', id: `${activeEntry.id}-finish` });
+      if (!isAgentLog) list.push({ kind: 'finish', id: `${activeEntry.id}-finish` });
       return list;
     }
 
@@ -245,7 +247,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       })),
       { kind: 'finish' as const, id: 'test-and-sync' }
     ];
-  }, [manifest, entrySpec, activeEntry]);
+  }, [manifest, entrySpec, activeEntry, isAgentLog]);
 
   // Group entries for the picker view
   const groupedEntries = useMemo(() => {
@@ -285,7 +287,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     const spec = getConnectorEntrySpec(connector.id);
     const explicitEntry = findConnectorSubEntry(connector.id, initialEntryId);
     const detectedEntry =
-      !explicitEntry && connector.configured
+      connector.configured && (!explicitEntry || isAgentLog)
         ? detectConfiguredSubEntry(connector.id, connector.configured, connector.settings)
         : null;
 
@@ -295,12 +297,22 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       return;
     }
 
-    const chosenEntry = explicitEntry ?? detectedEntry ?? null;
-    const mergedSettings = applyEntryPresets(
-      baseSettings,
-      chosenEntry,
-      Boolean(detectedEntry && !explicitEntry)
-    );
+    const chosenEntry = explicitEntry ?? detectedEntry ??
+      (isAgentLog ? findConnectorSubEntry(connector.id, 'auto-all') : null);
+    // A multi-source selection can be a subset of the auto-all preset. Never
+    // expand a saved selection or reset a directory-only setup on reopen.
+    const reuseAgentSettings = isAgentLog && connector.configured &&
+      (!explicitEntry || explicitEntry.id === detectedEntry?.id);
+    if (reuseAgentSettings) {
+      const hasDirs = Array.isArray(baseSettings.directories) && baseSettings.directories.length > 0;
+      if (!connector.settings.sources && hasDirs) baseSettings.sources = [];
+      if (!hasDirs && Array.isArray(baseSettings.sources) && !baseSettings.sources.length) {
+        baseSettings.sources = manifestFieldMap.get('sources')?.defaultValue;
+      }
+    }
+    const mergedSettings = reuseAgentSettings
+      ? baseSettings
+      : applyEntryPresets(baseSettings, chosenEntry, Boolean(detectedEntry && !explicitEntry));
 
     // When editing an already-configured entry directly, land on the form step so users don't re-read setup tips
     const initialStep =
@@ -325,7 +337,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     setFieldErrors({});
     setDraftPathStatus(null);
     setTagPathStatuses({});
-  }, [open, connector, initialEntryId]);
+  }, [open, connector, initialEntryId, isAgentLog, manifestFieldMap]);
 
   const currentStep = steps[stepIndex] ?? steps[0];
   const hasDirectoriesFieldOnStep = useMemo(() => {
@@ -341,7 +353,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
 
   // Fetch common OS directories whenever the local-folder step is active
   useEffect(() => {
-    if (!open || !hasDirectoriesFieldOnStep) return;
+    if (!open || !hasDirectoriesFieldOnStep || isAgentLog) return;
     let cancelled = false;
     void fetchCommonDirs()
       .then((res) => {
@@ -355,7 +367,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, hasDirectoriesFieldOnStep]);
+  }, [open, hasDirectoriesFieldOnStep, isAgentLog]);
 
   // Live-check typed directory path draft with short debounce
   const directoriesDraft = tagDrafts.directories ?? '';
@@ -557,8 +569,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     setFieldErrors({});
   };
 
-  const buildSanitizedPayload = () => {
-    const committedSettings = commitPendingTagDrafts();
+  const buildSanitizedPayload = (committedSettings = commitPendingTagDrafts()) => {
     const cleanedSettings: Record<string, unknown> = {};
     const cleanedSecrets: Record<string, string> = {};
 
@@ -1164,7 +1175,41 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     );
   };
 
-  const dialogAriaLabel = activeEntry
+  const schedule = (
+    <section className="cz-wizard-action-box cz-wizard-schedule-compact">
+      <div className="cz-wizard-schedule-row">
+        <label className="cz-wiz-label" htmlFor={`cz-sync-interval-${connector.id}`}>
+          后台自动同步
+        </label>
+        <select
+          id={`cz-sync-interval-${connector.id}`}
+          aria-label="后台增量拉取频率"
+          className="cz-select cz-wiz-interval-select"
+          value={intervalMinutes}
+          onChange={(e) => setIntervalMinutes(Number(e.target.value))}
+        >
+          {SYNC_INTERVAL_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <label className="cz-wiz-checkbox-row">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => setEnabled(e.target.checked)}
+        />
+        <span className="cz-wiz-checkbox-label">
+          {isAgentLog ? '启用会话同步' : '启用该连接器（后台 0 AI 额度增量同步）'}
+        </span>
+      </label>
+    </section>
+  );
+
+  const dialogAriaLabel = isAgentLog ? '同步本地 AI 会话' : activeEntry
     ? `${manifest.name} · ${activeEntry.name} 接入引导向导`
     : `${manifest.name} 接入引导向导`;
 
@@ -1184,7 +1229,9 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
           <div className="cz-wizard-head-left">
             <SourceIcon id={manifest.id} />
             <div className="cz-wizard-head-text">
-              {isPickerMode ? (
+              {isAgentLog ? (
+                <h2 className="cz-wizard-title">同步本地 AI 会话</h2>
+              ) : isPickerMode ? (
                 <>
                   <h2 className="cz-wizard-title">{entrySpec?.pickerTitle ?? manifest.name}</h2>
                   <p className="cz-wizard-intro">{entrySpec?.pickerSubtitle ?? manifest.wizard.intro}</p>
@@ -1241,8 +1288,30 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
           </div>
         )}
 
+        {isAgentLog && activeEntry?.configStep && (
+          <AgentLogImport
+            key={activeEntry.id}
+            settings={buildSanitizedPayload(settingsValues).settings}
+            enabled={enabled}
+            intervalMinutes={intervalMinutes}
+            saving={saving}
+            setSaving={setSaving}
+            onClose={onClose}
+            onSaved={onSaved}
+            sourceNames={AGENT_LOG_SOURCE_PRESETS}
+            customDirectory={activeEntry.id === 'custom-dir' && initialEntryId === 'custom-dir'}
+            hasDraft={Object.values(tagDrafts).some((draft) => draft.trim().length > 0)}
+          >
+            {[...activeEntry.configStep.primaryFields, ...(activeEntry.configStep.advancedFields ?? [])].map((key) => {
+              const field = manifestFieldMap.get(key);
+              return field && renderField(field, activeEntry.configStep?.fieldOverrides?.[key]);
+            })}
+            {schedule}
+          </AgentLogImport>
+        )}
+
         {/* Body */}
-        <div className="cz-wizard-body">
+        {!isAgentLog && <div className="cz-wizard-body">
           {errorMsg && (
             <div className="cz-card-error" role="alert">
               {errorMsg}
@@ -1407,37 +1476,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
                 )}
               </section>
 
-              <section className="cz-wizard-action-box cz-wizard-schedule-compact">
-                <div className="cz-wizard-schedule-row">
-                  <label className="cz-wiz-label" htmlFor={`cz-sync-interval-${connector.id}`}>
-                    后台自动同步
-                  </label>
-                  <select
-                    id={`cz-sync-interval-${connector.id}`}
-                    aria-label="后台增量拉取频率"
-                    className="cz-select cz-wiz-interval-select"
-                    value={intervalMinutes}
-                    onChange={(e) => setIntervalMinutes(Number(e.target.value))}
-                  >
-                    {SYNC_INTERVAL_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <label className="cz-wiz-checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={enabled}
-                    onChange={(e) => setEnabled(e.target.checked)}
-                  />
-                  <span className="cz-wiz-checkbox-label">
-                    启用该连接器（后台 0 AI 额度增量同步）
-                  </span>
-                </label>
-              </section>
+              {schedule}
 
               {syncResult && (
                 <div
@@ -1464,17 +1503,13 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
           {!isPickerMode && (
             <div className="cz-wiz-footnote">
               <ShieldCheck size={14} aria-hidden="true" />
-              <span>
-                {connector.id === 'agent-logs'
-                  ? '完全离线只读扫描 · 自动剔除工具噪声与敏感令牌（零密钥、零上传）'
-                  : '只读接入 · 密钥仅以 0600 权限保存在本机 .secrets/'}
-              </span>
+              <span>只读接入 · 密钥仅以 0600 权限保存在本机 .secrets/</span>
             </div>
           )}
-        </div>
+        </div>}
 
         {/* Footer (hidden on picker screen — clicking any entry immediately enters) */}
-        {!isPickerMode && (
+        {!isAgentLog && !isPickerMode && (
           <div className="cz-wizard-foot">
             <div className="cz-wizard-foot-left">
               {stepIndex > 0 ? (

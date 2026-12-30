@@ -373,6 +373,12 @@ describe('connectors/agent-logs — End-to-End ConnectorManager & FTS5 KB Integr
     const testRes = await manager.testConnector('agent-logs');
     expect(testRes.ok).toBe(true);
     expect(testRes.details?.totalMatched).toBe(2); // auth.json excluded!
+    expect(testRes.details?.pendingCount).toBe(2);
+    expect(testRes.details?.bySource).toEqual({ custom: 2 });
+    const overlap = await manager.testConnector('agent-logs', {
+      settings: { directories: [logsDir, codexSub] }
+    });
+    expect(overlap.details?.totalMatched).toBe(2);
 
     // Sync directly into real SQLite FTS5 KnowledgeBase
     const kb = createKnowledgeBase(spaceDir);
@@ -386,6 +392,9 @@ describe('connectors/agent-logs — End-to-End ConnectorManager & FTS5 KB Integr
       expect(sync1.ok).toBe(true);
       expect(sync1.stats.added).toBe(1);
       expect(sync1.stats.filteredNoise).toBe(1);
+      const preview = await manager.testConnector('agent-logs');
+      expect(preview.details?.totalMatched).toBe(2);
+      expect(preview.details?.pendingCount).toBe(0);
 
       const searchRes = await kb.search({
         query: '星辰工作台 零门槛',
