@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -814,7 +815,10 @@ export class PluginManager {
     });
   }
 
-  async unregisterPlugin(pluginId: string): Promise<{ ok: true; pluginId: string }> {
+  async unregisterPlugin(
+    pluginId: string,
+    expectedSource = 'registered'
+  ): Promise<{ ok: true; pluginId: string }> {
     const idCheck = safeIdSchema.safeParse(pluginId);
     if (!idCheck.success) {
       throw new SpaceOperationError('VALIDATION_ERROR', `Invalid plugin ID "${pluginId}".`, {
@@ -829,28 +833,42 @@ export class PluginManager {
           statusCode: 404
         });
       }
-      if (lookup.source !== 'registered') {
+      // A stale request for a user board must never uninstall a same-ID extension.
+      if (lookup.source === 'official' || lookup.source !== expectedSource) {
         throw new SpaceOperationError(
           'PLUGIN_NOT_REMOVABLE',
-          `Directory plugin "${pluginId}" (${lookup.source}) cannot be deleted via API; disable it or remove its folder in plugins/installed/${pluginId}.`,
+          lookup.source === 'official' ? '官方内置插件只能关闭。' : '插件来源不匹配，请刷新后重试。',
           { statusCode: 400 }
         );
       }
 
-      await this.syncPluginLayoutMembership(
-        lookup.manifest,
-        lookup.source,
-        false,
-        false
-      );
+      // Discovery skips dot directories. Keep the full extension recoverable and
+      // free up its original directory for a future installation.
+      let archivedDir: string | undefined;
+      if (lookup.source === 'installed') {
+        const parent = resolveSafeChild(this.repoRoot, lookup.isLegacyPack ? 'packs' : 'plugins', 'installed');
+        const installedDir = resolveSafeChild(parent, pluginId);
+        if (lookup.pluginDir !== installedDir) {
+          throw new SecurityError('插件目录与插件 ID 不匹配。');
+        }
+        archivedDir = resolveSafeChild(parent, `.removed-${pluginId}-${randomUUID()}`);
+        await fs.rename(installedDir, archivedDir);
+      }
 
-      await deleteUserPluginFiles(this.spaceDir, pluginId);
+      try {
+        await this.syncPluginLayoutMembership(lookup.manifest, lookup.source, false, false);
+        if (lookup.source === 'registered') {
+          await deleteUserPluginFiles(this.spaceDir, pluginId);
+        }
 
-      const states = await this.readStates();
-      delete states[pluginId];
-      await this.writeStates(states);
-
-      await deletePluginTokenRecord(this.spaceDir, pluginId);
+        const states = await this.readStates();
+        delete states[pluginId];
+        await this.writeStates(states);
+        await deletePluginTokenRecord(this.spaceDir, pluginId);
+      } catch (err) {
+        if (archivedDir && lookup.pluginDir) await fs.rename(archivedDir, lookup.pluginDir);
+        throw err;
+      }
 
       return { ok: true, pluginId };
     });

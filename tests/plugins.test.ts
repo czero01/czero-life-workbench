@@ -737,10 +737,26 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
       }
     }
 
-    // Directory plugin cannot be deleted via DELETE API
+    // A stale user-board deletion cannot uninstall a directory plugin.
     const delRes = await fetch(`${baseUrl}/api/plugins/local-clipper`, {
       method: 'DELETE'
     });
     expect(delRes.status).toBe(400);
+    const rotate = await fetch(`${baseUrl}/api/plugins/local-clipper/token/rotate`, { method: 'POST' });
+    expect(rotate.status).toBe(200);
+    const uninstall = await fetch(`${baseUrl}/api/plugins/local-clipper?source=installed`, {
+      method: 'DELETE'
+    });
+    expect(uninstall.status).toBe(200);
+    const remaining = await (await fetch(`${baseUrl}/api/plugins`)).json();
+    expect(remaining.plugins.map((p: { id: string }) => p.id)).toEqual(['core-focus']);
+    expect(remaining.warnings).toEqual([]);
+    const installed = path.dirname(pluginDir);
+    const archive = (await fs.readdir(installed)).find(name => name.startsWith('.removed-local-clipper-'));
+    expect(archive).toBeDefined();
+    expect(await fs.readFile(path.join(installed, archive!, 'web/index.html'), 'utf8')).toContain('Local Clipper');
+    await expect(fs.access(path.join(spaceDir, '.secrets', 'plugin-local-clipper.json'))).rejects.toThrow();
+    const state = JSON.parse(await fs.readFile(path.join(spaceDir, 'plugins/state.json'), 'utf8'));
+    expect(state.states).not.toHaveProperty('local-clipper');
   });
 });

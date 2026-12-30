@@ -151,14 +151,16 @@ export async function updatePluginApi(
 }
 
 export async function deletePluginApi(
-  pluginId: string
+  pluginId: string,
+  source: ResolvedPlugin['source'] = 'registered'
 ): Promise<{ ok: true; pluginId: string }> {
-  const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}`, {
+  const query = source === 'registered' ? '' : `?source=${source}`;
+  const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}${query}`, {
     method: 'DELETE',
     headers: { Accept: 'application/json' }
   });
   if (!res.ok) {
-    throw new Error(await parseApiError(res, '移除板块失败'));
+    throw new Error(await parseApiError(res, '删除插件失败'));
   }
   return (await res.json()) as { ok: true; pluginId: string };
 }

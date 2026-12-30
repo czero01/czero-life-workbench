@@ -257,7 +257,7 @@ export async function handlePluginApiRequest(
       sendError(res, access.status, access.code, access.message);
       return true;
     }
-    const outcome = await pluginManager.unregisterPlugin(pluginId);
+    const outcome = await pluginManager.unregisterPlugin(pluginId, searchParams.get('source') ?? 'registered');
     const nowIso = new Date().toISOString();
     broadcastWorkbenchUpdate('plugin-unregistered', `plugins/${pluginId}`);
     broadcastEvent('plugin-updated', {

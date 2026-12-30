@@ -423,6 +423,31 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     });
   });
 
+  it('requires confirmation to delete a disabled installed service and refreshes the list', async () => {
+    const plugin = makeRemotePlugin({ source: 'installed', enabled: false, editable: false });
+    const refresh = vi.fn();
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, pluginId: plugin.id }))
+    );
+    render(
+      <PackManagerDrawer open layout={SAMPLE_LAYOUT} packs={[SAMPLE_PACK]} plugins={[plugin]}
+        onClose={vi.fn()} onUpdateLayout={vi.fn()} onRefreshWorkbench={refresh} />
+    );
+    const remove = screen.getByRole('button', { name: '删除插件 自媒体运营台' });
+    fireEvent.click(remove);
+    expect(screen.getByText(/插件文件将归档/)).toHaveTextContent('卡片数据会保留');
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('button', { name: '确认删除' })).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(request).toHaveBeenCalledWith('/api/plugins/creator-studio?source=installed',
+      expect.objectContaining({ method: 'DELETE' }));
+    expect(screen.getByText(/已删除插件/)).toBeVisible();
+  });
+
   it('registers an external plugin via PackManagerDrawer with creator preset and displays one-time ingest token', async () => {
     const registeredPlugin = makeRemotePlugin();
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
@@ -555,11 +580,11 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
 
     const coreRow = within(screen.getByText('今日主焦').closest('section')!);
     expect(coreRow.getByText('核心插件')).toBeInTheDocument();
-    expect(coreRow.queryByRole('button', { name: /移除板块/ })).not.toBeInTheDocument();
+    expect(coreRow.queryByRole('button', { name: /删除插件/ })).not.toBeInTheDocument();
 
     const customRow = within(screen.getByText('播客制作间').closest('section')!);
     expect(customRow.getByText('自建插件')).toBeInTheDocument();
-    expect(customRow.getByRole('button', { name: '移除板块 播客制作间' })).toBeInTheDocument();
+    expect(customRow.getByRole('button', { name: '删除插件 播客制作间' })).toBeInTheDocument();
 
     // Draft idea inside single "+ 添加板块" panel embeds directly into copied Agent prompt
     fireEvent.click(screen.getByRole('button', { name: '添加板块' }));

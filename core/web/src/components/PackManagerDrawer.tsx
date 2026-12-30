@@ -343,15 +343,16 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     setBusyPluginId(plugin.id);
     setErrorMsg(null);
     try {
-      await deletePluginApi(plugin.id);
+      await deletePluginApi(plugin.id, plugin.source);
+      if (expandedIngestId === plugin.id) setExpandedIngestId(null);
       setConfirmDeleteId(null);
       if (revealedToken?.plugin.id === plugin.id) {
         setRevealedToken(null);
       }
-      setNoticeMsg(`已移除板块「${plugin.manifest.name}」（原有卡片数据已安全保留在本地空间）`);
+      setNoticeMsg(`已删除插件「${plugin.manifest.name}」，本地卡片数据已保留。`);
       await onRefreshWorkbench?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '移除板块失败');
+      setErrorMsg(err instanceof Error ? err.message : '删除插件失败');
     } finally {
       setBusyPluginId(null);
     }
@@ -597,6 +598,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
               const accentToken = pack?.accentOverride ?? plugin.manifest.accentToken;
               const boardTitle = pack?.customTitle || plugin.manifest.name;
               const canUploadIcon = plugin.editable;
+              const canDelete = plugin.source === 'registered' || plugin.source === 'installed';
               const uploaded = uploadedAssets[plugin.id];
               const effectiveIconAsset =
                 uploaded?.iconAsset ??
@@ -801,39 +803,47 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                         </button>
                       </div>
 
-                      {plugin.editable && (
-                        <div className="cz-control-group">
-                          {confirmDeleteId === plugin.id ? (
-                            <>
-                              <button
-                                type="button"
-                                className="cz-btn cz-btn-compact"
-                                onClick={() => setConfirmDeleteId(null)}
-                              >
-                                取消
-                              </button>
-                              <button
-                                type="button"
-                                className="cz-btn cz-btn-compact is-danger"
-                                disabled={isBusy}
-                                onClick={() => void handleDelete(plugin)}
-                              >
-                                确认移除
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              className="cz-btn cz-btn-compact"
-                              aria-label={`移除板块 ${boardTitle}`}
-                              onClick={() => setConfirmDeleteId(plugin.id)}
-                            >
-                              <Trash2 size={13} />
-                              <span>移除</span>
-                            </button>
-                          )}
-                        </div>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact cz-btn-danger-outline"
+                          aria-label={`删除插件 ${boardTitle}`}
+                          aria-expanded={confirmDeleteId === plugin.id}
+                          disabled={busyPluginId !== null}
+                          onClick={() => setConfirmDeleteId(confirmDeleteId === plugin.id ? null : plugin.id)}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                          <span>删除</span>
+                        </button>
                       )}
+                    </div>
+                  )}
+
+                  {backedByPluginApi && canDelete && confirmDeleteId === plugin.id && (
+                    <div className="cz-plugin-slot-select" role="group" aria-label={`确认删除 ${boardTitle}`}>
+                      <span role="status">
+                        确认删除「{boardTitle}」？卡片数据会保留，推送 Token 将失效。
+                        {plugin.source === 'installed' && '插件文件将归档。'}
+                      </span>
+                      <div className="cz-control-group">
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact"
+                          autoFocus
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact cz-btn-danger-solid"
+                          disabled={busyPluginId !== null}
+                          onClick={() => void handleDelete(plugin)}
+                        >
+                          确认删除
+                        </button>
+                      </div>
                     </div>
                   )}
 

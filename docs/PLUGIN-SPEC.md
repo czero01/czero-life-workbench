@@ -29,8 +29,12 @@
 | 层级 | 插件清单与静态资源目录（可升级替换） | 来源标识 (`source`) | 可否通过 UI/API 删除 |
 |---|---|---|---|
 | **官方内置插件** | `plugins/<id>/plugin.json` (+ `defaults/*`) | `official` (`category: "core" \| "official"`) | 仅可开关，不可物理删除 |
-| **本地安装扩展包** | `plugins/installed/<id>/plugin.json` (+ `web/*`, `defaults/*`，Git 忽略) | `installed` | 仅可开关，移除目录即卸载 |
+| **本地安装扩展包** | `plugins/installed/<id>/plugin.json` (+ `web/*`, `defaults/*`，Git 忽略) | `installed` | 支持在插件管理中删除，卸载时归档原目录 |
 | **用户 / Agent 自建插件** | `my-space/plugins/<id>/plugin.json`（纳入飞书云同步） | `registered` (`editable: true`) | 支持 UI/API 编辑与移除（移除时保留 `my-space/data/<id>/` 历史数据） |
+
+在「插件管理」中点击「删除」并确认后，工作台会移除对应的首页卡片、插件状态和推送 Token，保留卡片数据和已入库的文档。删除本地安装的扩展时，工作台将插件目录重命名为同级隐藏目录 `.removed-<id>-<uuid>`。如需恢复，将目录改回原名，再重新配置推送 Token。外部服务和独立定时任务需单独管理。
+
+调用 `DELETE /api/plugins/<id>` 默认只删除自建插件。卸载本地安装的扩展需显式传入 `?source=installed`，以免误删同名插件。
 
 ### 用户空间（`my-space/`）运行态与数据分布
 
