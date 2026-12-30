@@ -23,7 +23,9 @@ export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
     name === '.backups' ||
     name === '.secrets' ||
     name === '.vault' ||
+    lowerName === 'bills.enc.json' ||
     lowerName.endsWith('.vault.enc.json') ||
+    lowerName.endsWith('.bills.enc.json') ||
     /\.vault\.plain\.[a-z0-9]+$/.test(lowerName) ||
     lowerName.startsWith('czero-vault-plaintext-') ||
     name.startsWith('.tmp-') ||
@@ -41,6 +43,8 @@ export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
       normalizedRel === '.vault' ||
       normalizedRel.startsWith('.vault/') ||
       lowerRel.endsWith('.vault.enc.json') ||
+      lowerRel.endsWith('.bills.enc.json') ||
+      lowerRel === 'bills.enc.json' ||
       /\.vault\.plain\.[a-z0-9]+$/.test(lowerRel) ||
       normalizedRel === 'kb/index.sqlite' ||
       normalizedRel.startsWith('kb/index.sqlite-') ||

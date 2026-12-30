@@ -12,7 +12,7 @@ import type {
   IngestedDocument
 } from '../../core/connectors/types.js';
 import { decodeBufferSmart } from '../local-docs/parsers.js';
-import { parseBillCsvBuffer } from './bills-parser.js';
+import { parseBillFileBuffer } from './bills-parser.js';
 import { calendarEventsToDocuments, parseIcsCalendar } from './ics-parser.js';
 
 const PROTECTED_CAL_SEGMENTS = new Set(['.vault', '.secrets', '.ssh', '.gnupg', '.aws']);
@@ -53,8 +53,8 @@ export function parseCalendarOrBillFile(
     const { calendarName, events } = parseIcsCalendar(icsText);
     return calendarEventsToDocuments(calendarName, events, filename);
   }
-  if (ext === '.csv') {
-    const parsed = parseBillCsvBuffer(filename, buffer, {
+  if (ext === '.csv' || ext === '.xlsx') {
+    const parsed = parseBillFileBuffer(filename, buffer, {
       emitPerTransaction: options?.emitPerTransaction
     });
     return parsed.documents;
@@ -98,7 +98,7 @@ export const calendarBillsAdapter: ConnectorAdapter = {
     await fs.mkdir(importDir, { recursive: true });
     const entries = await fs.readdir(importDir, { withFileTypes: true });
     const localFiles = entries.filter(
-      (e) => e.isFile() && /\.(ics|ical|csv)$/i.test(e.name) && !e.name.startsWith('.')
+      (e) => e.isFile() && /\.(ics|ical|csv|xlsx)$/i.test(e.name) && !e.name.startsWith('.')
     );
 
     const icsUrls = parseUrls(settings.icsUrls);
@@ -178,7 +178,7 @@ export const calendarBillsAdapter: ConnectorAdapter = {
     const entries = await fs.readdir(importDir, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.isSymbolicLink() || !entry.isFile() || entry.name.startsWith('.')) continue;
-      if (!/\.(ics|ical|csv)$/i.test(entry.name)) continue;
+      if (!/\.(ics|ical|csv|xlsx)$/i.test(entry.name)) continue;
 
       const fullPath = path.join(importDir, entry.name);
       const stat = await fs.stat(fullPath);

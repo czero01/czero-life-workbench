@@ -2,6 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import {
   VaultAutoLockMinutesSchema,
+  VaultBillDirectionSchema,
+  VaultBillProviderSchema,
   VaultCategorySchema,
   VaultError,
   VaultPlaintextExportFormatSchema,
@@ -14,6 +16,7 @@ import {
 
 export const VAULT_SESSION_HEADER = 'x-czero-vault-token';
 const MAX_VAULT_BACKUP_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_VAULT_BILLS_IMPORT_BODY_BYTES = 20 * 1024 * 1024;
 
 export interface HandleVaultApiRequestParams {
   req: IncomingMessage;
@@ -53,6 +56,28 @@ const ExportPlaintextBodySchema = z.object({
   masterPassword: z.string(),
   acknowledgePlaintextRisk: z.boolean(),
   format: VaultPlaintextExportFormatSchema.optional()
+});
+
+const BillsImportItemSchema = z
+  .object({
+    name: z.string().min(1).max(260).optional(),
+    filename: z.string().min(1).max(260).optional(),
+    contentBase64: z.string().optional(),
+    contentText: z.string().optional()
+  })
+  .refine((v) => Boolean((v.name ?? v.filename)?.trim()), {
+    message: '每个账单文件必须提供文件名（name / filename）。'
+  })
+  .refine((v) => v.contentBase64 !== undefined || v.contentText !== undefined, {
+    message: '每个账单文件必须提供 contentBase64 或 contentText 内容。'
+  });
+
+const ImportBillsBodySchema = z.object({
+  files: z.array(BillsImportItemSchema).min(1).max(20)
+});
+
+const UpdateBillsAiPolicyBodySchema = z.object({
+  allowAiRead: z.boolean()
 });
 
 function sendVaultJson(
@@ -391,6 +416,127 @@ export async function handleVaultApiRequest(
         masterPassword: parsed.data.masterPassword,
         overwriteExisting: parsed.data.overwriteExisting
       });
+      sendVaultJson(res, 200, {
+        ok: true,
+        ...result
+      });
+      return true;
+    }
+
+    // =========================================================================
+    // Shared-Master-Password Encrypted Bills Endpoints (/api/vault/bills*)
+    // =========================================================================
+
+    // GET /api/vault/bills
+    if (method === 'GET' && pathname === '/api/vault/bills') {
+      const month = searchParams.get('month')?.trim() || undefined;
+      const rawProvider = searchParams.get('provider')?.trim();
+      let provider;
+      if (rawProvider && rawProvider !== 'all') {
+        const provCheck = VaultBillProviderSchema.safeParse(rawProvider);
+        if (!provCheck.success) {
+          sendVaultError(res, 400, 'VALIDATION_ERROR', `无效的账单渠道筛选 "${rawProvider}"。`);
+          return true;
+        }
+        provider = provCheck.data;
+      }
+      const rawDirection = searchParams.get('direction')?.trim();
+      let direction;
+      if (rawDirection && rawDirection !== 'all') {
+        const dirCheck = VaultBillDirectionSchema.safeParse(rawDirection);
+        if (!dirCheck.success) {
+          sendVaultError(res, 400, 'VALIDATION_ERROR', `无效的收支方向筛选 "${rawDirection}"。`);
+          return true;
+        }
+        direction = dirCheck.data;
+      }
+      const category = searchParams.get('category')?.trim() || undefined;
+      const query = searchParams.get('q') ?? searchParams.get('query') ?? undefined;
+      const rawLimit = searchParams.get('limit');
+      const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+
+      const overview = await vaultManager.getBillsOverview(token, {
+        month,
+        provider,
+        direction,
+        category,
+        query,
+        limit: Number.isFinite(limit) ? limit : undefined
+      });
+      sendVaultJson(res, 200, {
+        ok: true,
+        ...overview
+      });
+      return true;
+    }
+
+    // POST /api/vault/bills/import
+    if (method === 'POST' && pathname === '/api/vault/bills/import') {
+      const body = await readJsonBody(req, MAX_VAULT_BILLS_IMPORT_BODY_BYTES);
+      const parsed = ImportBillsBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendVaultError(
+          res,
+          400,
+          'VALIDATION_ERROR',
+          parsed.error.issues[0]?.message ?? '账单导入参数无效。',
+          { issues: parsed.error.issues }
+        );
+        return true;
+      }
+
+      const files = parsed.data.files.map((item) => ({
+        filename: (item.name ?? item.filename)!,
+        content:
+          item.contentBase64 !== undefined
+            ? Buffer.from(item.contentBase64, 'base64')
+            : Buffer.from(item.contentText!, 'utf-8')
+      }));
+
+      const result = await vaultManager.importBillFiles(token, files);
+      sendVaultJson(res, 200, {
+        ok: true,
+        ...result
+      });
+      return true;
+    }
+
+    // PATCH /api/vault/bills/ai-policy
+    if (method === 'PATCH' && pathname === '/api/vault/bills/ai-policy') {
+      const body = await readJsonBody(req);
+      const parsed = UpdateBillsAiPolicyBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendVaultError(
+          res,
+          400,
+          'VALIDATION_ERROR',
+          '请提供有效的 AI 读取授权布尔值（allowAiRead）。',
+          { issues: parsed.error.issues }
+        );
+        return true;
+      }
+      const result = await vaultManager.updateBillsAiPolicy(token, parsed.data.allowAiRead);
+      sendVaultJson(res, 200, {
+        ok: true,
+        ...result
+      });
+      return true;
+    }
+
+    // DELETE /api/vault/bills/imports/:id
+    const billBatchMatch = /^\/api\/vault\/bills\/imports\/([^/]+)$/.exec(pathname);
+    if (method === 'DELETE' && billBatchMatch) {
+      const result = await vaultManager.deleteBillImportBatch(token, billBatchMatch[1]);
+      sendVaultJson(res, 200, {
+        ok: true,
+        ...result
+      });
+      return true;
+    }
+
+    // DELETE /api/vault/bills
+    if (method === 'DELETE' && pathname === '/api/vault/bills') {
+      const result = await vaultManager.clearAllBills(token);
       sendVaultJson(res, 200, {
         ok: true,
         ...result

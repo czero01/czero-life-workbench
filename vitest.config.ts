@@ -26,6 +26,7 @@ export default defineConfig({
             'tests/card-crud-and-reset.test.ts',
             'tests/packs-domain-empty.test.ts',
             'tests/vault.test.ts',
+            'tests/vault-bills.test.ts',
             'tests/privacy-isolation.test.ts'
           ]
         }
@@ -47,7 +48,8 @@ export default defineConfig({
             'tests/pack-icon-system.test.tsx',
             'tests/jarvis-handoff.test.tsx',
             'tests/kb-reader-ui.test.tsx',
-            'tests/vault-ui.test.tsx'
+            'tests/vault-ui.test.tsx',
+            'tests/vault-bills-ui.test.tsx'
           ]
         }
       }

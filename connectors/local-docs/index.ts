@@ -34,7 +34,9 @@ function isProtectedLocalDocsName(name: string): boolean {
   if (HARD_EXCLUDES.has(name) || HARD_EXCLUDES.has(lower)) return true;
   if (
     lower === 'vault.enc.json' ||
+    lower === 'bills.enc.json' ||
     lower.endsWith('.vault.enc.json') ||
+    lower.endsWith('.bills.enc.json') ||
     /\.vault\.plain\.[a-z0-9]+$/.test(lower) ||
     lower.startsWith('czero-vault-plaintext-')
   ) {

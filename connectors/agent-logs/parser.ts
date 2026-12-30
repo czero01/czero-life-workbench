@@ -35,7 +35,7 @@ const HARD_SENSITIVE_DIR_SEGMENTS = new Set([
 ]);
 
 const HARD_SENSITIVE_FILENAME_REGEX =
-  /(^|[._-])(secrets?|tokens?|credentials?|auth|keychain|cookies?|password|id_rsa|id_ed25519|vault(?:\.enc)?|mcp_oauth_tokens|byok-secrets)(\.|$)|^\.env(\.|$)|\.(?:pb|sqlite3?|db|vscdb)(?:-(?:wal|shm))?$/i;
+  /(^|[._-])(secrets?|tokens?|credentials?|auth|keychain|cookies?|password|id_rsa|id_ed25519|(?:vault|bills)(?:\.enc)?|mcp_oauth_tokens|byok-secrets)(\.|$)|^\.env(\.|$)|\.(?:pb|sqlite3?|db|vscdb)(?:-(?:wal|shm))?$/i;
 
 const SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,

@@ -528,6 +528,7 @@ export interface StreamChatTurnParams {
   thinkingDepth?: ThinkingDepth;
   attachedContext?: AttachedKbSnippet[];
   customCommand?: string;
+  vaultSessionToken?: string | null;
   signal?: AbortSignal;
   onEvent: (event: AgentStreamEvent) => void;
 }
@@ -536,12 +537,17 @@ export interface StreamChatTurnParams {
  * Streams `POST /api/chat/stream` SSE frames (`event: agent-event\ndata: {...}\n\n`).
  */
 export async function streamChatTurn(params: StreamChatTurnParams): Promise<void> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream'
+  };
+  if (params.vaultSessionToken) {
+    headers['X-CZero-Vault-Token'] = params.vaultSessionToken;
+  }
+
   const res = await fetch('/api/chat/stream', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream'
-    },
+    headers,
     body: JSON.stringify({
       sessionId: params.sessionId,
       adapterId: params.adapterId,

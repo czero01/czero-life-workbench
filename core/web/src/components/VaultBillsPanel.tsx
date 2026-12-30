@@ -1,0 +1,578 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Bot,
+  FileSpreadsheet,
+  FolderUp,
+  Search,
+  ShieldCheck,
+  ShieldOff,
+  Trash2
+} from 'lucide-react';
+import {
+  clearAllVaultBills,
+  deleteVaultBillImportBatch,
+  fetchVaultBills,
+  importVaultBills,
+  updateVaultBillsAiPolicy,
+  type VaultBillDirection,
+  type VaultBillProvider,
+  type VaultBillsOverviewResponse
+} from '../hooks/useVaultApi.js';
+
+export interface VaultBillsPanelProps {
+  sessionToken: string;
+  onSessionExpiresUpdate: (expiresAt: string) => void;
+  onStatusSummarySync?: (summary: { billsCount: number; allowAiRead: boolean }) => void;
+  onToast: (msg: string, durationMs?: number) => void;
+  onError: (err: unknown) => void;
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error(`读取文件失败: ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function providerBadgeLabel(provider: VaultBillProvider): string {
+  if (provider === 'wechat-pay') return '微信支付';
+  if (provider === 'alipay') return '支付宝';
+  return '个人账单';
+}
+
+function directionLabel(direction: VaultBillDirection): string {
+  if (direction === 'expense') return '支出';
+  if (direction === 'income') return '收入';
+  return '中性';
+}
+
+function formatMoney(amount: number): string {
+  return `¥${amount.toLocaleString('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}`;
+}
+
+export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
+  sessionToken,
+  onSessionExpiresUpdate,
+  onStatusSummarySync,
+  onToast,
+  onError
+}) => {
+  const [overview, setOverview] = useState<VaultBillsOverviewResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [importing, setImporting] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [togglingAi, setTogglingAi] = useState(false);
+  const [busyBatchId, setBusyBatchId] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+
+  // Filters
+  const [monthFilter, setMonthFilter] = useState<string>('all');
+  const [providerFilter, setProviderFilter] = useState<VaultBillProvider | 'all'>('all');
+  const [directionFilter, setDirectionFilter] = useState<VaultBillDirection | 'all'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadBills = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await fetchVaultBills(sessionToken, {
+        month: monthFilter,
+        provider: providerFilter,
+        direction: directionFilter,
+        category: categoryFilter,
+        query: searchQuery,
+        limit: 300
+      });
+      setOverview(data);
+      onSessionExpiresUpdate(data.expiresAt);
+      onStatusSummarySync?.({
+        billsCount: data.totalTransactions,
+        allowAiRead: data.allowAiRead
+      });
+    } catch (err) {
+      onError(err);
+    } finally {
+      setLoading(false);
+    }
+  }, [
+    sessionToken,
+    monthFilter,
+    providerFilter,
+    directionFilter,
+    categoryFilter,
+    searchQuery,
+    onSessionExpiresUpdate,
+    onStatusSummarySync,
+    onError
+  ]);
+
+  useEffect(() => {
+    void loadBills();
+  }, [loadBills]);
+
+  const handleImportFiles = async (fileList: FileList | File[]) => {
+    const filesArr = Array.from(fileList);
+    if (filesArr.length === 0) return;
+
+    setImporting(true);
+    try {
+      const payloads: Array<{ name: string; contentBase64: string }> = [];
+      for (const file of filesArr) {
+        const contentBase64 = await readFileAsBase64(file);
+        payloads.push({ name: file.name, contentBase64 });
+      }
+      const res = await importVaultBills(sessionToken, payloads);
+      onSessionExpiresUpdate(res.expiresAt);
+      onStatusSummarySync?.({
+        billsCount: res.totalTransactions,
+        allowAiRead: res.allowAiRead
+      });
+      onToast(res.summary, 4800);
+      await loadBills();
+    } catch (err) {
+      onError(err);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleToggleAiRead = async () => {
+    if (!overview || togglingAi) return;
+    const nextValue = !overview.allowAiRead;
+    setTogglingAi(true);
+    try {
+      const res = await updateVaultBillsAiPolicy(sessionToken, nextValue);
+      onSessionExpiresUpdate(res.expiresAt);
+      setOverview((prev) => (prev ? { ...prev, allowAiRead: res.allowAiRead } : prev));
+      onStatusSummarySync?.({
+        billsCount: overview.totalTransactions,
+        allowAiRead: res.allowAiRead
+      });
+      onToast(
+        res.allowAiRead
+          ? '已开启授权：当前密钥库解锁期间，工作台 AI 对话可临时只读加密账单汇总与明细'
+          : '已关闭授权：AI 助手现已无法读取任何加密账单数据',
+        4000
+      );
+    } catch (err) {
+      onError(err);
+    } finally {
+      setTogglingAi(false);
+    }
+  };
+
+  const handleDeleteBatch = async (importId: string, filename: string) => {
+    setBusyBatchId(importId);
+    try {
+      const res = await deleteVaultBillImportBatch(sessionToken, importId);
+      onSessionExpiresUpdate(res.expiresAt);
+      onToast(`已删除批次「${filename}」（移除 ${res.removedTransactions} 笔流水）`);
+      await loadBills();
+    } catch (err) {
+      onError(err);
+    } finally {
+      setBusyBatchId(null);
+    }
+  };
+
+  const handleClearAll = async () => {
+    setBusyBatchId('__all__');
+    try {
+      const res = await clearAllVaultBills(sessionToken);
+      onSessionExpiresUpdate(res.expiresAt);
+      setConfirmClearAll(false);
+      onToast(`已清空全部 ${res.clearedTransactions} 笔加密账单`);
+      await loadBills();
+    } catch (err) {
+      onError(err);
+    } finally {
+      setBusyBatchId(null);
+    }
+  };
+
+  const allowAiRead = Boolean(overview?.allowAiRead);
+
+  return (
+    <div className="cz-vault-bills-panel">
+      {/* AI Read Authorization Control Banner */}
+      <section
+        className={`cz-vault-ai-policy-card${allowAiRead ? ' is-allowed' : ''}`}
+        aria-label="加密账单 AI 读取授权控制"
+      >
+        <div className="cz-vault-ai-policy-info">
+          <div className="cz-vault-ai-policy-title">
+            {allowAiRead ? (
+              <ShieldCheck size={16} aria-hidden="true" />
+            ) : (
+              <ShieldOff size={16} aria-hidden="true" />
+            )}
+            <strong>
+              AI 读账单授权：{allowAiRead ? '已开启（仅当前解锁会话有效）' : '已关闭（默认禁止 AI 读取）'}
+            </strong>
+          </div>
+          <p className="cz-muted-text">
+            {allowAiRead
+              ? '当前密钥库处于解锁状态，工作台内贾维斯对话可临时从内存只读账单统计与明细。点击「立即锁定」、超时自动锁定或关闭本开关后，AI 立即失去权限；账单绝不写明文、绝不进知识库，且「密钥条目」中的 API Key / 密码始终对 AI 100% 隔离。'
+              : '账单与密钥库共用同一主密码加密存储在 my-space/.vault/bills.enc.json（0600 权限）。当前未授权 AI 读取；如需让贾维斯帮你分析消费，可随时手动打开右侧开关。'}
+          </p>
+        </div>
+
+        <label className="cz-vault-ai-switch">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="允许 AI 读取已解锁账单"
+            checked={allowAiRead}
+            disabled={togglingAi || !overview}
+            onChange={() => void handleToggleAiRead()}
+          />
+          <span className="cz-vault-ai-switch-track" aria-hidden="true" />
+          <span className="cz-vault-ai-switch-text">
+            <Bot size={14} aria-hidden="true" />
+            {allowAiRead ? '已允许 AI 读账单' : '不允许 AI 读账单'}
+          </span>
+        </label>
+      </section>
+
+      {/* Upload / Dropzone Strip */}
+      <section
+        className={`cz-vault-bills-dropzone${dragging ? ' is-dragging' : ''}`}
+        aria-label="导入微信或支付宝加密账单"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          if (e.dataTransfer.files?.length) {
+            void handleImportFiles(e.dataTransfer.files);
+          }
+        }}
+      >
+        <div className="cz-vault-bills-drop-copy">
+          <FileSpreadsheet size={20} aria-hidden="true" />
+          <div>
+            <strong>拖拽或选择微信支付 / 支付宝账单文件（支持 .xlsx 与 .csv）</strong>
+            <p className="cz-muted-text">
+              离线解析后直接用你的密钥库主密码 AES-256-GCM 加密写入 <code>bills.enc.json</code>，自动去重，不在知识库留存任何明文。
+            </p>
+          </div>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept=".xlsx,.csv"
+          className="cz-sr-only"
+          aria-label="选择微信或支付宝账单文件"
+          onChange={(e) => {
+            const files = e.target.files ? Array.from(e.target.files) : [];
+            e.target.value = '';
+            if (files.length > 0) {
+              void handleImportFiles(files);
+            }
+          }}
+        />
+
+        <button
+          type="button"
+          className="cz-btn is-primary"
+          disabled={importing}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <FolderUp size={15} aria-hidden="true" />
+          {importing ? '正在加密解析入库…' : '导入微信 / 支付宝账单'}
+        </button>
+      </section>
+
+      {loading && !overview ? (
+        <section className="cz-vault-empty-card">
+          <p className="cz-muted-text">正在解密加载个人账单…</p>
+        </section>
+      ) : !overview || overview.totalTransactions === 0 ? (
+        <section className="cz-vault-empty-card">
+          <FileSpreadsheet size={28} aria-hidden="true" />
+          <h3>还没有已加密的个人账单</h3>
+          <p className="cz-muted-text">
+            微信支付导出流程：手机微信 →「我」→「服务」→「钱包」→ 右上角「账单」→「常见问题」→「下载账单」→「用于个人对账」，用 6 位解压码解压邮箱压缩包后上传 <code>.xlsx</code>（或 <code>.csv</code>）。
+          </p>
+        </section>
+      ) : (
+        <>
+          {/* Summary KPI Strip */}
+          <section className="cz-vault-bills-kpis" aria-label="筛选范围内收支统计">
+            <div className="cz-vault-bill-kpi">
+              <span className="cz-muted-text">累计支出</span>
+              <strong className="cz-mono-num is-expense">{formatMoney(overview.totalExpense)}</strong>
+            </div>
+            <div className="cz-vault-bill-kpi">
+              <span className="cz-muted-text">累计收入</span>
+              <strong className="cz-mono-num is-income">{formatMoney(overview.totalIncome)}</strong>
+            </div>
+            <div className="cz-vault-bill-kpi">
+              <span className="cz-muted-text">净结余</span>
+              <strong className="cz-mono-num">
+                {overview.net >= 0 ? `+${formatMoney(overview.net)}` : `-${formatMoney(Math.abs(overview.net))}`}
+              </strong>
+            </div>
+            <div className="cz-vault-bill-kpi">
+              <span className="cz-muted-text">当前流水 / 总笔数</span>
+              <strong className="cz-mono-num">
+                {overview.filteredTotal} / {overview.totalTransactions} 笔
+              </strong>
+            </div>
+          </section>
+
+          {/* Top Categories & Top Merchants */}
+          {(overview.topCategories.length > 0 || overview.topMerchants.length > 0) && (
+            <section className="cz-vault-bills-insights">
+              <div className="cz-vault-bills-insight-box">
+                <h4>支出分类排行</h4>
+                {overview.topCategories.length === 0 ? (
+                  <p className="cz-muted-text">当前筛选范围内无支出记录</p>
+                ) : (
+                  <ul className="cz-vault-bills-rank-list">
+                    {overview.topCategories.slice(0, 6).map((c) => (
+                      <li key={c.category}>
+                        <div className="cz-vault-bills-rank-row">
+                          <span>{c.category}</span>
+                          <span className="cz-mono-num">
+                            {formatMoney(c.amount)} ({Math.round(c.ratio * 100)}%)
+                          </span>
+                        </div>
+                        <div className="cz-vault-bills-rank-bar">
+                          <span style={{ width: `${Math.max(4, Math.round(c.ratio * 100))}%` }} />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="cz-vault-bills-insight-box">
+                <h4>高频 / 高额商户 Top 6</h4>
+                {overview.topMerchants.length === 0 ? (
+                  <p className="cz-muted-text">当前筛选范围内无支出商户</p>
+                ) : (
+                  <ul className="cz-vault-bills-rank-list">
+                    {overview.topMerchants.slice(0, 6).map((m) => (
+                      <li key={m.merchant} className="cz-vault-bills-merchant-row">
+                        <span className="cz-vault-bills-merchant-name">{m.merchant}</span>
+                        <span className="cz-mono-num">
+                          {formatMoney(m.amount)} · {m.count} 笔
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* Filters */}
+          <section className="cz-vault-filter-bar" aria-label="筛选加密账单流水">
+            <div className="cz-vault-bills-filter-controls">
+              <div className="cz-vault-search-wrap">
+                <Search size={15} className="cz-vault-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  className="cz-input cz-vault-search-input"
+                  aria-label="搜索账单商户或商品"
+                  placeholder="搜索商户、商品、分类或备注…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+
+              <select
+                className="cz-input cz-vault-bill-select"
+                aria-label="按月份筛选"
+                value={monthFilter}
+                onChange={(e) => setMonthFilter(e.target.value)}
+              >
+                <option value="all">全部月份 ({overview.months.length})</option>
+                {overview.months.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="cz-input cz-vault-bill-select"
+                aria-label="按渠道筛选"
+                value={providerFilter}
+                onChange={(e) => setProviderFilter(e.target.value as VaultBillProvider | 'all')}
+              >
+                <option value="all">全部渠道</option>
+                <option value="wechat-pay">微信支付</option>
+                <option value="alipay">支付宝</option>
+                <option value="generic">其他账单</option>
+              </select>
+
+              <select
+                className="cz-input cz-vault-bill-select"
+                aria-label="按收支筛选"
+                value={directionFilter}
+                onChange={(e) => setDirectionFilter(e.target.value as VaultBillDirection | 'all')}
+              >
+                <option value="all">全部收支</option>
+                <option value="expense">仅看支出</option>
+                <option value="income">仅看收入</option>
+                <option value="neutral">中性交易</option>
+              </select>
+
+              <select
+                className="cz-input cz-vault-bill-select"
+                aria-label="按分类筛选"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+              >
+                <option value="all">全部分类</option>
+                {overview.categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </section>
+
+          {/* Transactions Table */}
+          <section className="cz-vault-bills-table-wrap" aria-label="加密账单流水明细">
+            {overview.transactions.length === 0 ? (
+              <p className="cz-muted-text cz-vault-bills-table-empty">当前筛选条件下没有匹配流水。</p>
+            ) : (
+              <table className="cz-vault-bills-table">
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>渠道</th>
+                    <th>交易对方 / 商品</th>
+                    <th>分类</th>
+                    <th className="is-right">金额</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {overview.transactions.map((tx) => (
+                    <tr key={tx.id}>
+                      <td className="cz-mono-num cz-vault-bill-time">
+                        {tx.occurredAt.slice(0, 16).replace('T', ' ')}
+                      </td>
+                      <td>
+                        <span className="cz-badge">{providerBadgeLabel(tx.provider)}</span>
+                      </td>
+                      <td>
+                        <div className="cz-vault-bill-merchant">{tx.merchant}</div>
+                        {tx.item && tx.item !== tx.merchant && (
+                          <div className="cz-muted-text cz-vault-bill-item">{tx.item}</div>
+                        )}
+                      </td>
+                      <td>{tx.category}</td>
+                      <td
+                        className={`cz-mono-num is-right ${
+                          tx.direction === 'expense'
+                            ? 'is-expense'
+                            : tx.direction === 'income'
+                              ? 'is-income'
+                              : ''
+                        }`}
+                      >
+                        {tx.direction === 'expense' ? '-' : tx.direction === 'income' ? '+' : ''}
+                        {formatMoney(tx.amount)}
+                        <span className="cz-vault-bill-dir-tag">{directionLabel(tx.direction)}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {overview.filteredTotal > overview.transactions.length && (
+              <p className="cz-muted-text cz-vault-bills-table-foot">
+                已显示最新 {overview.transactions.length} 笔，共 {overview.filteredTotal} 笔匹配流水（可通过月份或关键词进一步筛选）。
+              </p>
+            )}
+          </section>
+
+          {/* Import Batches Management */}
+          {overview.imports.length > 0 && (
+            <section className="cz-vault-bills-batches" aria-label="已导入的账单批次">
+              <div className="cz-vault-bills-batches-head">
+                <h4>导入记录（{overview.imports.length} 个文件）</h4>
+                {confirmClearAll ? (
+                  <div className="cz-inline-confirm">
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact cz-btn-danger-solid"
+                      disabled={busyBatchId !== null}
+                      onClick={() => void handleClearAll()}
+                    >
+                      确认清空全部账单
+                    </button>
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact"
+                      onClick={() => setConfirmClearAll(false)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact cz-btn-danger-outline"
+                    onClick={() => setConfirmClearAll(true)}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                    清空全部账单
+                  </button>
+                )}
+              </div>
+
+              <div className="cz-vault-bills-batch-list">
+                {overview.imports.map((batch) => (
+                  <div key={batch.id} className="cz-vault-bills-batch-row">
+                    <div>
+                      <strong>{batch.filename}</strong>
+                      <div className="cz-muted-text cz-mono-num">
+                        {providerBadgeLabel(batch.provider)} · 新增 {batch.addedCount} 笔
+                        {batch.skippedDuplicateCount > 0
+                          ? `（去重 ${batch.skippedDuplicateCount} 笔）`
+                          : ''}
+                        {batch.months.length > 0 ? ` · ${batch.months.join(', ')}` : ''} · 支出{' '}
+                        {formatMoney(batch.totalExpense)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact"
+                      disabled={busyBatchId !== null}
+                      onClick={() => void handleDeleteBatch(batch.id, batch.filename)}
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                      移除批次
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+};

@@ -1259,9 +1259,9 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
 
   'calendar-bills': {
     connectorId: 'calendar-bills',
-    cardSummary: '离线解析微信/支付宝账单 CSV 与 ICS / CalDAV 日程。',
+    cardSummary: '加密解析微信新版 .xlsx / 支付宝 .csv 账单（同密钥库主密码），并支持 ICS / CalDAV 日程。',
     pickerTitle: '选择日历或账单来源',
-    pickerSubtitle: '财务账单 100% 在本机离线解析，绝不上传云端。',
+    pickerSubtitle: '个人账单使用密钥库主密码本地 AES-256-GCM 加密存储，支持自主开关 AI 读取授权。',
     detectActiveEntryId: (settings) => {
       if (typeof settings.caldavUrl === 'string' && settings.caldavUrl.trim()) return 'caldav';
       if (typeof settings.icsUrls === 'string' && settings.icsUrls.trim()) return 'ics-calendar';
@@ -1271,32 +1271,33 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
       {
         id: 'wechat-bill',
         shortLabel: '微信账单',
-        name: '微信支付账单 CSV',
-        hint: '自动生成消费明细与月度汇总',
-        group: '个人消费账单（本机离线）',
+        name: '微信支付账单 (.xlsx / .csv)',
+        hint: '同密钥库主密码加密入库，自动去重与汇总',
+        group: '个人消费账单（本机加密）',
         badge: '常用',
         guideStep: {
           title: '导出微信支付账单',
-          subtitle: '在手机微信申请「用于个人对账」的 CSV 账单。',
+          subtitle: '在手机微信申请「用于个人对账」账单（支持新版 .xlsx 与 .csv），上传后使用密钥库主密码加密保存。',
           steps: [
             '手机微信 →「我」→「服务」→「钱包」→ 右上角「账单」',
             '点击右上角「常见问题」→「下载账单」→「用于个人对账」',
-            '解压邮箱收到的 CSV 文件到本机目录'
+            '用微信发来的 6 位解压密码解压邮箱压缩包，得到 .xlsx（或 .csv）文件'
           ],
-          nextLabel: '已导出 CSV，下一步'
+          nextLabel: '已解压账单文件，下一步'
         },
         configStep: {
-          title: '配置微信账单目录',
+          title: '加密导入微信账单',
+          subtitle: '推荐点击下方按钮直接上传 .xlsx / .csv：将使用与「密钥库」相同的主密码加密存入 bills.enc.json，不落盘明文。',
           primaryFields: ['importDir', 'emitPerTransaction'],
           fieldOverrides: {
             importDir: {
-              label: '账单存放目录（可选）',
+              label: '本地日历目录（可选，账单推荐直接下方加密上传）',
               placeholder: '留空默认 my-space/inbox/calendar-bills',
               helpText: ''
             }
           },
           secondaryQuickAction: {
-            label: '或直接上传微信账单 CSV',
+            label: '直接加密上传微信账单（.xlsx / .csv）',
             action: 'import-file'
           }
         }
@@ -1304,31 +1305,32 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
       {
         id: 'alipay-bill',
         shortLabel: '支付宝账单',
-        name: '支付宝账单 CSV',
-        hint: '自动兼容 GBK 编码与表头说明',
-        group: '个人消费账单（本机离线）',
+        name: '支付宝账单 (.csv / .xlsx)',
+        hint: '同密钥库主密码加密，自动兼容 GBK 编码',
+        group: '个人消费账单（本机加密）',
         guideStep: {
           title: '导出支付宝账单',
-          subtitle: '在手机支付宝开具「用于个人对账」的 CSV 流水。',
+          subtitle: '在手机支付宝开具「用于个人对账」的 CSV 流水，上传后使用密钥库主密码加密保存。',
           steps: [
             '手机支付宝 →「我的」→「账单」',
             '点右上角「开具交易流水证明」→「用于个人对账」',
-            '下载并解压 CSV 文件到本机目录'
+            '下载并解压 .csv 文件后直接上传加密入库'
           ],
-          nextLabel: '已导出 CSV，下一步'
+          nextLabel: '已导出账单，下一步'
         },
         configStep: {
-          title: '配置支付宝账单目录',
+          title: '加密导入支付宝账单',
+          subtitle: '推荐点击下方按钮直接上传 .csv / .xlsx：自动处理 GBK 编码并用密钥库主密码加密保存。',
           primaryFields: ['importDir', 'emitPerTransaction'],
           fieldOverrides: {
             importDir: {
-              label: '账单存放目录（可选）',
+              label: '本地日历目录（可选，账单推荐直接下方加密上传）',
               placeholder: '留空默认 my-space/inbox/calendar-bills',
               helpText: ''
             }
           },
           secondaryQuickAction: {
-            label: '或直接上传支付宝账单 CSV',
+            label: '直接加密上传支付宝账单（.csv / .xlsx）',
             action: 'import-file'
           }
         }
@@ -1378,10 +1380,10 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
       {
         id: 'direct-import',
         shortLabel: '上传账单/日历',
-        name: '直接上传 .csv / .ics 文件',
-        hint: '免配目录，拖入即解析入库',
+        name: '直接上传 .xlsx / .csv / .ics 文件',
+        hint: '账单同密钥库主密码加密入库，日历免配目录',
         group: '日程与快捷上传',
-        badge: '免配置',
+        badge: '推荐',
         quickAction: 'import-file'
       }
     ]

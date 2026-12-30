@@ -29,7 +29,82 @@ export interface VaultStatusResponse {
   loopbackOnly: true;
   aiIsolated: true;
   entryCount?: number;
+  billsCount?: number;
+  billsAllowAiRead?: boolean;
   lockedReason?: string;
+}
+
+export type VaultBillProvider = 'wechat-pay' | 'alipay' | 'generic';
+export type VaultBillDirection = 'expense' | 'income' | 'neutral';
+
+export interface VaultBillTransaction {
+  id: string;
+  provider: VaultBillProvider;
+  occurredAt: string;
+  month: string;
+  merchant: string;
+  item: string;
+  category: string;
+  direction: VaultBillDirection;
+  amount: number;
+  paymentMethod?: string;
+  status?: string;
+  note?: string;
+  sourceFile?: string;
+  importId?: string;
+}
+
+export interface VaultBillImportBatch {
+  id: string;
+  filename: string;
+  provider: VaultBillProvider;
+  importedAt: string;
+  transactionCount: number;
+  addedCount: number;
+  skippedDuplicateCount: number;
+  months: string[];
+  totalExpense: number;
+  totalIncome: number;
+}
+
+export interface VaultBillsMonthlySummary {
+  month: string;
+  totalExpense: number;
+  totalIncome: number;
+  net: number;
+  transactionCount: number;
+  byCategory: Record<string, number>;
+  topMerchants: Array<{ merchant: string; amount: number; count: number }>;
+}
+
+export interface VaultBillsOverviewResponse {
+  ok: true;
+  allowAiRead: boolean;
+  totalTransactions: number;
+  filteredTotal: number;
+  totalExpense: number;
+  totalIncome: number;
+  net: number;
+  months: string[];
+  categories: string[];
+  providers: VaultBillProvider[];
+  monthlySummaries: VaultBillsMonthlySummary[];
+  topCategories: Array<{ category: string; amount: number; ratio: number }>;
+  topMerchants: Array<{ merchant: string; amount: number; count: number }>;
+  imports: VaultBillImportBatch[];
+  transactions: VaultBillTransaction[];
+  expiresAt: string;
+}
+
+export interface VaultBillsImportResponse {
+  ok: true;
+  batches: VaultBillImportBatch[];
+  addedCount: number;
+  skippedDuplicateCount: number;
+  totalTransactions: number;
+  allowAiRead: boolean;
+  summary: string;
+  expiresAt: string;
 }
 
 export interface VaultUnlockResponse {
@@ -329,6 +404,81 @@ export function restoreVaultBackup(payload: {
   return vaultFetchJson<VaultUnlockResponse>('/api/vault/restore', {
     method: 'POST',
     body: payload
+  });
+}
+
+export function fetchVaultBills(
+  token: string,
+  params?: {
+    month?: string;
+    provider?: VaultBillProvider | 'all';
+    direction?: VaultBillDirection | 'all';
+    category?: string;
+    query?: string;
+    limit?: number;
+  }
+): Promise<VaultBillsOverviewResponse> {
+  const qs = new URLSearchParams();
+  if (params?.month && params.month !== 'all') qs.set('month', params.month);
+  if (params?.provider && params.provider !== 'all') qs.set('provider', params.provider);
+  if (params?.direction && params.direction !== 'all') qs.set('direction', params.direction);
+  if (params?.category && params.category !== 'all') qs.set('category', params.category);
+  if (params?.query?.trim()) qs.set('q', params.query.trim());
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return vaultFetchJson<VaultBillsOverviewResponse>(`/api/vault/bills${suffix}`, { token });
+}
+
+export function importVaultBills(
+  token: string,
+  files: Array<{ name: string; contentBase64?: string; contentText?: string }>
+): Promise<VaultBillsImportResponse> {
+  return vaultFetchJson<VaultBillsImportResponse>('/api/vault/bills/import', {
+    method: 'POST',
+    token,
+    body: { files }
+  });
+}
+
+export function updateVaultBillsAiPolicy(
+  token: string,
+  allowAiRead: boolean
+): Promise<{ ok: true; allowAiRead: boolean; expiresAt: string }> {
+  return vaultFetchJson<{ ok: true; allowAiRead: boolean; expiresAt: string }>(
+    '/api/vault/bills/ai-policy',
+    {
+      method: 'PATCH',
+      token,
+      body: { allowAiRead }
+    }
+  );
+}
+
+export function deleteVaultBillImportBatch(
+  token: string,
+  importId: string
+): Promise<{
+  ok: true;
+  deletedBatchId: string;
+  removedTransactions: number;
+  totalTransactions: number;
+  expiresAt: string;
+}> {
+  return vaultFetchJson(
+    `/api/vault/bills/imports/${encodeURIComponent(importId)}`,
+    {
+      method: 'DELETE',
+      token
+    }
+  );
+}
+
+export function clearAllVaultBills(
+  token: string
+): Promise<{ ok: true; clearedTransactions: number; expiresAt: string }> {
+  return vaultFetchJson('/api/vault/bills', {
+    method: 'DELETE',
+    token
   });
 }
 

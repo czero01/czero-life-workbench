@@ -557,7 +557,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   const insecureSecretFiles: string[] = [];
   let vaultModeOctal: string | null = null;
   let vaultPermissionInsecure = false;
-  let vaultFileInsecure = false;
+  const insecureVaultFiles: string[] = [];
 
   if (hasSecretsDir && platform !== 'win32') {
     try {
@@ -589,11 +589,13 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
       if ((vPerm & 0o077) !== 0) {
         vaultPermissionInsecure = true;
       }
-      const vaultEncPath = path.join(vaultDir, 'vault.enc.json');
-      if (await pathExists(vaultEncPath)) {
-        const fStat = await fs.stat(vaultEncPath);
-        if (((fStat.mode & 0o777) & 0o077) !== 0) {
-          vaultFileInsecure = true;
+      for (const encFile of ['vault.enc.json', 'bills.enc.json']) {
+        const encPath = path.join(vaultDir, encFile);
+        if (await pathExists(encPath)) {
+          const fStat = await fs.stat(encPath);
+          if (((fStat.mode & 0o777) & 0o077) !== 0) {
+            insecureVaultFiles.push(encFile);
+          }
         }
       }
     } catch {
@@ -622,7 +624,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     secretsPermissionInsecure ||
     insecureSecretFiles.length > 0 ||
     vaultPermissionInsecure ||
-    vaultFileInsecure
+    insecureVaultFiles.length > 0
   ) {
     const fixParts: string[] = [];
     if (secretsPermissionInsecure) {
@@ -634,8 +636,8 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     if (vaultPermissionInsecure) {
       fixParts.push(`chmod 700 "${vaultDir}"`);
     }
-    if (vaultFileInsecure) {
-      fixParts.push(`chmod 600 "${path.join(vaultDir, 'vault.enc.json')}"`);
+    for (const badFile of insecureVaultFiles) {
+      fixParts.push(`chmod 600 "${path.join(vaultDir, badFile)}"`);
     }
     const issuesText: string[] = [];
     if (secretsPermissionInsecure || insecureSecretFiles.length > 0) {
@@ -643,9 +645,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
         `.secrets 权限过宽（当前 ${secretsModeOctal ?? '未知'}${insecureSecretFiles.length > 0 ? `，另有 ${insecureSecretFiles.length} 个密钥文件权限过宽` : ''}）`
       );
     }
-    if (vaultPermissionInsecure || vaultFileInsecure) {
+    if (vaultPermissionInsecure || insecureVaultFiles.length > 0) {
       issuesText.push(
-        `.vault 加密密钥库权限过宽（当前 ${vaultModeOctal ?? '未知'}${vaultFileInsecure ? '，vault.enc.json 权限过宽' : ''}）`
+        `.vault 加密密钥库权限过宽（当前 ${vaultModeOctal ?? '未知'}${insecureVaultFiles.length > 0 ? `，${insecureVaultFiles.join(' / ')} 权限过宽` : ''}）`
       );
     }
     checks.push({
@@ -661,7 +663,8 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
         insecureSecretFiles,
         vaultModeOctal,
         vaultPermissionInsecure,
-        vaultFileInsecure
+        vaultFileInsecure: insecureVaultFiles.length > 0,
+        insecureVaultFiles
       },
       fixCommand: fixParts.join(' && '),
       fixHint: '仅允许当前系统用户读取 .secrets 与 .vault 目录，防止本机其他账户访问敏感文件。'

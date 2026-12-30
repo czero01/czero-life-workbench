@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import type { IngestedDocument } from '../../core/connectors/types.js';
 import { parseCsvRows } from '../creator-accounts/index.js';
-import { decodeBufferSmart } from '../local-docs/parsers.js';
+import { decodeBufferSmart, readZipEntries } from '../local-docs/parsers.js';
 
 export type BillProvider = 'wechat-pay' | 'alipay' | 'generic';
 export type BillDirection = 'expense' | 'income' | 'neutral';
@@ -40,6 +41,19 @@ function parseAmount(raw: string): number {
 
 function normalizeBillDate(raw: string): { iso: string; month: string } {
   const trimmed = raw.trim().replace(/\//g, '-');
+  // Handle Excel serial date numbers (e.g. 46086.3833333333 -> 2026-03-05 09:12:00)
+  if (/^\d{5}(?:\.\d+)?$/.test(trimmed)) {
+    const serial = Number.parseFloat(trimmed);
+    if (Number.isFinite(serial) && serial >= 36526 && serial <= 73050) {
+      const excelEpochUtcMs = Date.UTC(1899, 11, 30, 0, 0, 0);
+      const ms = Math.round((excelEpochUtcMs + serial * 86_400_000) / 1000) * 1000;
+      const dt = new Date(ms);
+      if (!Number.isNaN(dt.getTime())) {
+        const iso = dt.toISOString();
+        return { iso, month: iso.slice(0, 7) };
+      }
+    }
+  }
   const match = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/.exec(
     trimmed
   );
@@ -56,6 +70,199 @@ function normalizeBillDate(raw: string): { iso: string; month: string } {
   }
   const fallback = new Date().toISOString();
   return { iso: fallback, month: fallback.slice(0, 7) };
+}
+
+function decodeSpreadsheetXmlText(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec: string) => {
+      const cp = Number.parseInt(dec, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/_x([0-9a-fA-F]{4})_/g, (_, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    });
+}
+
+function columnLettersToIndex(letters: string): number {
+  let idx = 0;
+  const upper = letters.toUpperCase();
+  for (let i = 0; i < upper.length; i++) {
+    const code = upper.charCodeAt(i);
+    if (code >= 65 && code <= 90) {
+      idx = idx * 26 + (code - 64);
+    }
+  }
+  return Math.max(0, idx - 1);
+}
+
+function extractInlineTextElements(xmlFragment: string): string {
+  // Strip phonetic ruby runs (<rPh>...</rPh>) so they don't duplicate text
+  const withoutPhonetic = xmlFragment.replace(
+    /<(?:[a-zA-Z0-9_-]+:)?rPh\b[^>]*>[\s\S]*?<\/(?:[a-zA-Z0-9_-]+:)?rPh>/g,
+    ''
+  );
+  const parts: string[] = [];
+  const tRegex = /<(?:[a-zA-Z0-9_-]+:)?t\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?t>/g;
+  let m: RegExpExecArray | null;
+  while ((m = tRegex.exec(withoutPhonetic)) !== null) {
+    parts.push(decodeSpreadsheetXmlText(m[1]));
+  }
+  return parts.join('');
+}
+
+function parseSharedStringsXml(xml: string): string[] {
+  const strings: string[] = [];
+  const siRegex = /<(?:[a-zA-Z0-9_-]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?si>/g;
+  let m: RegExpExecArray | null;
+  while ((m = siRegex.exec(xml)) !== null) {
+    strings.push(extractInlineTextElements(m[1]));
+  }
+  return strings;
+}
+
+function resolveFirstWorksheetXml(normalizedEntries: Map<string, Buffer>): string | null {
+  const wbBuf = normalizedEntries.get('xl/workbook.xml');
+  const relsBuf = normalizedEntries.get('xl/_rels/workbook.xml.rels');
+
+  if (wbBuf && relsBuf) {
+    const wbXml = wbBuf.toString('utf-8');
+    const relsXml = relsBuf.toString('utf-8');
+    const sheetMatch = /<(?:[a-zA-Z0-9_-]+:)?sheet\b[^>]*\b(?:r:)?id="([^"]+)"/i.exec(wbXml);
+    if (sheetMatch) {
+      const targetRid = sheetMatch[1];
+      const relRegex = /<Relationship\b([^>]+)\/?>/gi;
+      let rm: RegExpExecArray | null;
+      while ((rm = relRegex.exec(relsXml)) !== null) {
+        const attrs = rm[1];
+        const idMatch = /\bId="([^"]+)"/i.exec(attrs);
+        const targetMatch = /\bTarget="([^"]+)"/i.exec(attrs);
+        if (idMatch?.[1] === targetRid && targetMatch?.[1]) {
+          const rawTarget = targetMatch[1].replace(/\\/g, '/').replace(/^\/+/, '');
+          const candidateKey = rawTarget.startsWith('xl/')
+            ? rawTarget.toLowerCase()
+            : `xl/${rawTarget.replace(/^\.\//, '')}`.toLowerCase();
+          const buf = normalizedEntries.get(candidateKey);
+          if (buf) return buf.toString('utf-8');
+        }
+      }
+    }
+  }
+
+  const direct = normalizedEntries.get('xl/worksheets/sheet1.xml');
+  if (direct) return direct.toString('utf-8');
+
+  const sheetKeys = Array.from(normalizedEntries.keys())
+    .filter((k) => /^xl\/worksheets\/sheet\d*\.xml$/i.test(k))
+    .sort();
+  if (sheetKeys.length > 0) {
+    const first = normalizedEntries.get(sheetKeys[0]);
+    if (first) return first.toString('utf-8');
+  }
+  return null;
+}
+
+/**
+ * Zero-dependency OOXML (.xlsx) worksheet row parser.
+ * Supports shared strings, inline strings, numeric cells, sparse column references,
+ * and WeChat Pay / Alipay exported Excel bill workbooks.
+ */
+export function parseXlsxRows(buffer: Buffer): string[][] {
+  if (
+    buffer.length < 4 ||
+    buffer[0] !== 0x50 ||
+    buffer[1] !== 0x4b
+  ) {
+    return [];
+  }
+
+  const rawEntries = readZipEntries(buffer);
+  if (rawEntries.size === 0) return [];
+
+  const normalizedEntries = new Map<string, Buffer>();
+  for (const [key, val] of rawEntries.entries()) {
+    const norm = key.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '').toLowerCase();
+    normalizedEntries.set(norm, val);
+  }
+
+  const sharedStringsBuf = normalizedEntries.get('xl/sharedstrings.xml');
+  const sharedStrings = sharedStringsBuf
+    ? parseSharedStringsXml(sharedStringsBuf.toString('utf-8'))
+    : [];
+
+  const sheetXml = resolveFirstWorksheetXml(normalizedEntries);
+  if (!sheetXml) return [];
+
+  const rows: string[][] = [];
+  const rowRegex =
+    /<(?:[a-zA-Z0-9_-]+:)?row\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?row>)/g;
+  const cellRegex =
+    /<(?:[a-zA-Z0-9_-]+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?c>)/g;
+  const vRegex = /<(?:[a-zA-Z0-9_-]+:)?v\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?v>/;
+  const isRegex = /<(?:[a-zA-Z0-9_-]+:)?is\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?is>/;
+
+  let rowMatch: RegExpExecArray | null;
+  while ((rowMatch = rowRegex.exec(sheetXml)) !== null) {
+    const rowBody = rowMatch[1];
+    if (!rowBody) continue;
+
+    const cells: string[] = [];
+    let fallbackCol = 0;
+    cellRegex.lastIndex = 0;
+
+    let cellMatch: RegExpExecArray | null;
+    while ((cellMatch = cellRegex.exec(rowBody)) !== null) {
+      const attrs = cellMatch[1] ?? '';
+      const cellBody = cellMatch[2] ?? '';
+
+      const refMatch = /\br="([A-Za-z]+)\d+"/i.exec(attrs);
+      const colIdx = refMatch ? columnLettersToIndex(refMatch[1]) : fallbackCol;
+      fallbackCol = colIdx + 1;
+
+      const typeMatch = /\bt="([^"]+)"/i.exec(attrs);
+      const cellType = typeMatch ? typeMatch[1] : '';
+
+      let value = '';
+      if (cellType === 'inlineStr') {
+        const isMatch = isRegex.exec(cellBody);
+        value = isMatch ? extractInlineTextElements(isMatch[1]) : extractInlineTextElements(cellBody);
+      } else {
+        const vMatch = vRegex.exec(cellBody);
+        const rawV = vMatch ? decodeSpreadsheetXmlText(vMatch[1]) : '';
+        if (cellType === 's') {
+          const idx = Number.parseInt(rawV.trim(), 10);
+          value = Number.isFinite(idx) && idx >= 0 && idx < sharedStrings.length
+            ? sharedStrings[idx]
+            : '';
+        } else if (cellType === 'b') {
+          value = rawV.trim() === '1' ? 'TRUE' : 'FALSE';
+        } else {
+          value = rawV;
+        }
+      }
+
+      while (cells.length < colIdx) {
+        cells.push('');
+      }
+      cells[colIdx] = value.trim();
+    }
+
+    if (cells.some((c) => c.length > 0)) {
+      rows.push(cells);
+    }
+  }
+
+  return rows;
 }
 
 function parseDirection(raw: string): BillDirection {
@@ -86,30 +293,23 @@ function findHeaderCol(headers: string[], patterns: RegExp[]): number {
   return -1;
 }
 
-/**
- * Parses WeChat Pay & Alipay bill CSV exports:
- * - Auto-decodes UTF-8 BOM and GB18030/GBK (common in Alipay exports)
- * - Strips preamble metadata/divider rows automatically
- * - Extracts transactions (merchant/amount/category/date) and builds monthly spending summary docs
- */
-export function parseBillCsvBuffer(
-  filename: string,
-  buffer: Buffer,
-  options?: { emitPerTransaction?: boolean; maxTransactionDocs?: number }
-): {
+export interface ParsedBillResult {
   provider: BillProvider;
   transactions: ParsedBillTransaction[];
   summaries: MonthlyBillSummary[];
   documents: IngestedDocument[];
-} {
-  const decoded = decodeBufferSmart(buffer);
-  const allRows = parseCsvRows(decoded);
+}
 
-  // Scan up to first 40 rows for the real transaction table header row
+export function parseBillRows(
+  filename: string,
+  allRows: string[][],
+  options?: { emitPerTransaction?: boolean; maxTransactionDocs?: number }
+): ParsedBillResult {
+  // Scan up to first 60 rows for the real transaction table header row
   let headerRowIdx = -1;
-  for (let i = 0; i < Math.min(allRows.length, 40); i++) {
+  for (let i = 0; i < Math.min(allRows.length, 60); i++) {
     const joined = allRows[i].join(',');
-    const hasTime = /交易时间|交易创建时间|付款时间|date|time/i.test(joined);
+    const hasTime = /交易时间|交易创建时间|付款时间|入账时间|date|time/i.test(joined);
     const hasAmount = /金额|amount/i.test(joined);
     if (hasTime && hasAmount && allRows[i].length >= 4) {
       headerRowIdx = i;
@@ -128,7 +328,7 @@ export function parseBillCsvBuffer(
   const headers = allRows[headerRowIdx];
   const provider = detectBillProvider(preambleText, headers, filename);
 
-  const colTime = findHeaderCol(headers, [/交易时间|交易创建时间|付款时间|time|date/i]);
+  const colTime = findHeaderCol(headers, [/交易时间|交易创建时间|付款时间|入账时间|time|date/i]);
   const colCategory = findHeaderCol(headers, [/交易分类|交易类型|分类|类型|category/i]);
   const colMerchant = findHeaderCol(headers, [/交易对方|商户|商家|对方|merchant/i]);
   const colItem = findHeaderCol(headers, [/商品说明|商品名称|商品|摘要|description|item/i]);
@@ -145,7 +345,15 @@ export function parseBillCsvBuffer(
     const row = allRows[r];
     if (row.length < 3) continue;
     const rawTime = (colTime >= 0 ? row[colTime] : '').trim();
-    if (!rawTime || /^[-=]+/.test(rawTime) || !/\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(rawTime)) {
+    if (!rawTime || /^[-=]+/.test(rawTime)) {
+      continue;
+    }
+    const isStringDate = /\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(rawTime);
+    const isExcelSerial =
+      /^\d{5}(?:\.\d+)?$/.test(rawTime) &&
+      Number.parseFloat(rawTime) >= 36526 &&
+      Number.parseFloat(rawTime) <= 73050;
+    if (!isStringDate && !isExcelSerial) {
       continue;
     }
 
@@ -320,4 +528,55 @@ export function parseBillCsvBuffer(
   }
 
   return { provider, transactions, summaries, documents };
+}
+
+/**
+ * Parses WeChat Pay & Alipay bill CSV exports:
+ * - Auto-decodes UTF-8 BOM and GB18030/GBK (common in Alipay exports)
+ * - Strips preamble metadata/divider rows automatically
+ * - Extracts transactions (merchant/amount/category/date) and builds monthly spending summary docs
+ */
+export function parseBillCsvBuffer(
+  filename: string,
+  buffer: Buffer,
+  options?: { emitPerTransaction?: boolean; maxTransactionDocs?: number }
+): ParsedBillResult {
+  const decoded = decodeBufferSmart(buffer);
+  const allRows = parseCsvRows(decoded);
+  return parseBillRows(filename, allRows, options);
+}
+
+/**
+ * Parses WeChat Pay & Alipay bill Excel (.xlsx) exports zero-dependency.
+ */
+export function parseBillXlsxBuffer(
+  filename: string,
+  buffer: Buffer,
+  options?: { emitPerTransaction?: boolean; maxTransactionDocs?: number }
+): ParsedBillResult {
+  const allRows = parseXlsxRows(buffer);
+  return parseBillRows(filename, allRows, options);
+}
+
+/**
+ * Unified bill file parser supporting both .xlsx (WeChat Pay newer default) and .csv (WeChat / Alipay).
+ */
+export function parseBillFileBuffer(
+  filename: string,
+  buffer: Buffer,
+  options?: { emitPerTransaction?: boolean; maxTransactionDocs?: number }
+): ParsedBillResult {
+  const ext = path.extname(filename).toLowerCase();
+  if (ext === '.xlsx') {
+    return parseBillXlsxBuffer(filename, buffer, options);
+  }
+  if (ext === '.csv') {
+    return parseBillCsvBuffer(filename, buffer, options);
+  }
+  // Fallback: detect ZIP/XLSX magic header if extension was omitted
+  if (buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b) {
+    const xlsxRes = parseBillXlsxBuffer(filename, buffer, options);
+    if (xlsxRes.transactions.length > 0) return xlsxRes;
+  }
+  return { provider: 'generic', transactions: [], summaries: [], documents: [] };
 }

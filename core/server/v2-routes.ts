@@ -49,6 +49,8 @@ import {
   AutopilotBriefingPatchSchema,
   type TieredScheduler
 } from '../scheduler/index.js';
+import type { VaultSessionManager } from '../vault/index.js';
+import { VAULT_SESSION_HEADER } from './vault-routes.js';
 import { buildAllOnboardingPrompts } from '../prompts/index.js';
 import {
   type AgentPreferences,
@@ -92,6 +94,7 @@ export interface V2RouteContext {
   kb: KnowledgeBase;
   connectorManager: ConnectorManager;
   scheduler: TieredScheduler;
+  vaultManager?: VaultSessionManager;
   ingestDocuments: IngestDocumentsFn;
   broadcastEvent: (eventName: string, payload: unknown) => void;
   broadcastWorkbenchUpdate: (reason: string, relPath?: string | null) => void;
@@ -1566,6 +1569,21 @@ export async function handleV2ApiRequest(
     req.on('aborted', handleDisconnect);
     res.on('close', handleDisconnect);
 
+    const rawVaultTokenHeader = req.headers[VAULT_SESSION_HEADER];
+    const vaultToken = Array.isArray(rawVaultTokenHeader)
+      ? rawVaultTokenHeader[0]?.trim()
+      : rawVaultTokenHeader?.trim();
+    const authorizedBillsContext = ctx.vaultManager?.getAuthorizedAiBillsContext(
+      vaultToken,
+      message
+    );
+    const mergedSystemPromptHint = [
+      parsed.data.systemPromptHint?.trim(),
+      authorizedBillsContext
+    ]
+      .filter((part): part is string => Boolean(part && part.length > 0))
+      .join('\n\n') || undefined;
+
     try {
       await runCliChatTurn({
         adapterId: parsed.data.adapterId,
@@ -1577,7 +1595,7 @@ export async function handleV2ApiRequest(
         model: resolvedModel,
         thinkingDepth: resolvedThinkingDepth,
         customCommandTemplate,
-        systemPromptHint: parsed.data.systemPromptHint,
+        systemPromptHint: mergedSystemPromptHint,
         timeoutMs: parsed.data.timeoutMs,
         signal: abortController.signal,
         persistSession: true,

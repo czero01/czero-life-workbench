@@ -120,6 +120,9 @@ export interface JarvisChatDrawerProps {
   onGoToMcpHub: () => void;
   preferredAdapterId?: CliAdapterId | null;
   onWorkbenchMutated?: () => void;
+  vaultSessionToken?: string | null;
+  billsAiSummary?: { billsCount: number; allowAiRead: boolean };
+  onOpenVaultBills?: () => void;
 }
 
 interface StarterPromptItem {
@@ -212,7 +215,10 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   onOpenKbDoc,
   onGoToMcpHub,
   preferredAdapterId,
-  onWorkbenchMutated
+  onWorkbenchMutated,
+  vaultSessionToken,
+  billsAiSummary,
+  onOpenVaultBills
 }) => {
   const [cliReport, setCliReport] = useState<CliDetectionReport | null>(null);
   const [detectedAgents, setDetectedAgents] = useState<DetectedAgentInfo[]>([]);
@@ -750,6 +756,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
         systemPromptHint: effectiveSystemHint,
         attachedContext: contextToSend.length > 0 ? contextToSend : undefined,
         customCommand: selectedAdapter === 'custom' ? customCommand.trim() || undefined : undefined,
+        vaultSessionToken: vaultSessionToken ?? undefined,
         signal: controller.signal,
         onEvent: (evt) => {
           if (evt.type === 'status') {
@@ -1570,8 +1577,27 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
               </section>
             )}
             <div className="j-composer">
-              {attachedSnippets.length > 0 && (
+              {(attachedSnippets.length > 0 ||
+                (Boolean(vaultSessionToken) && Boolean(billsAiSummary?.billsCount))) && (
                 <div className="cz-attached-chips-bar" aria-label="已附加的知识库上下文片段">
+                  {Boolean(vaultSessionToken) && Boolean(billsAiSummary?.billsCount) && (
+                    <button
+                      type="button"
+                      className="cz-context-chip"
+                      title={
+                        billsAiSummary?.allowAiRead
+                          ? '已开启授权：本次对话可临时只读内存中的加密账单，点击前往管理授权'
+                          : '当前未授权 AI 读取加密账单，点击前往密钥库开启或关闭'
+                      }
+                      onClick={() => onOpenVaultBills?.()}
+                    >
+                      <span className="cz-context-chip-title">
+                        {billsAiSummary?.allowAiRead
+                          ? `加密账单已授权 AI（${billsAiSummary.billsCount} 笔）`
+                          : `加密账单未授权 AI（${billsAiSummary?.billsCount ?? 0} 笔）`}
+                      </span>
+                    </button>
+                  )}
                   {attachedSnippets.map((chip) => {
                     return (
                       <span key={chip.docId} className="cz-context-chip">

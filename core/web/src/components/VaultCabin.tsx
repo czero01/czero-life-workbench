@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   FileKey2,
+  FileSpreadsheet,
   KeyRound,
   Lock,
   LockKeyhole,
@@ -46,11 +47,17 @@ import {
   type VaultPlaintextExportFormat,
   type VaultStatusResponse
 } from '../hooks/useVaultApi.js';
+import { VaultBillsPanel } from './VaultBillsPanel.js';
+
+export type VaultCabinSection = 'entries' | 'bills';
 
 export interface VaultCabinProps {
   /** In-memory only session token owned by App React state (NEVER stored in browser storage). */
   sessionToken: string | null;
   onSessionTokenChange: (token: string | null) => void;
+  initialSection?: VaultCabinSection | null;
+  onConsumeInitialSection?: () => void;
+  onBillsPolicySync?: (summary: { billsCount: number; allowAiRead: boolean }) => void;
 }
 
 const REVEAL_AUTO_HIDE_SECONDS = 25;
@@ -126,10 +133,20 @@ function formatDateCompact(iso: string): string {
 
 export const VaultCabin: React.FC<VaultCabinProps> = ({
   sessionToken,
-  onSessionTokenChange
+  onSessionTokenChange,
+  initialSection,
+  onConsumeInitialSection,
+  onBillsPolicySync
 }) => {
   const [status, setStatus] = useState<VaultStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activeSection, setActiveSection] = useState<VaultCabinSection>(
+    initialSection === 'bills' ? 'bills' : 'entries'
+  );
+  const [billsSummary, setBillsSummary] = useState<{ billsCount: number; allowAiRead: boolean }>({
+    billsCount: 0,
+    allowAiRead: false
+  });
   const [loopbackBlockedMsg, setLoopbackBlockedMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -282,6 +299,12 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
         setAutoLockMinutes(nextStatus.autoLockMinutes);
         if (nextStatus.unlocked && activeToken) {
           setExpiresAtMs(nextStatus.expiresAt ? Date.parse(nextStatus.expiresAt) : null);
+          const nextBillsSummary = {
+            billsCount: nextStatus.billsCount ?? 0,
+            allowAiRead: Boolean(nextStatus.billsAllowAiRead)
+          };
+          setBillsSummary(nextBillsSummary);
+          onBillsPolicySync?.(nextBillsSummary);
           const list = await listVaultEntries(activeToken);
           setEntries(list.entries);
           if (list.expiresAt) setExpiresAtMs(Date.parse(list.expiresAt));
@@ -290,6 +313,8 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
             onSessionTokenChange(null);
           }
           setEntries([]);
+          setBillsSummary({ billsCount: 0, allowAiRead: false });
+          onBillsPolicySync?.({ billsCount: 0, allowAiRead: false });
           setExpiresAtMs(null);
           setRevealedMap({});
         }
@@ -299,8 +324,15 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
         setLoading(false);
       }
     },
-    [sessionToken, onSessionTokenChange, handleApiError]
+    [sessionToken, onSessionTokenChange, onBillsPolicySync, handleApiError]
   );
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection);
+      onConsumeInitialSection?.();
+    }
+  }, [initialSection, onConsumeInitialSection]);
 
   useEffect(() => {
     void loadVaultState();
@@ -922,7 +954,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           </div>
           <h2 className="cz-cabin-page-title">本地加密密钥库</h2>
           <p className="cz-cabin-page-desc">
-            统一收纳 API Key、账号密码、Token、SSH 私钥与恢复备忘。磁盘仅存高强度密文，任何 AI 助手、MCP 工具、本地知识库与局域网设备均绝对不可触达。
+            统一收纳 API Key、账号密码、Token、SSH 私钥、恢复备忘，并可用同一主密码加密存放微信/支付宝个人账单。密钥条目对 AI 始终 100% 物理隔离；加密账单支持由你自主开关 AI 只读授权。
           </p>
         </div>
 
@@ -1257,6 +1289,51 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
             </div>
           </section>
 
+          <nav className="cz-vault-section-tabs" role="tablist" aria-label="密钥库功能分区">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSection === 'entries'}
+              className={`cz-vault-section-tab${activeSection === 'entries' ? ' is-active' : ''}`}
+              onClick={() => setActiveSection('entries')}
+            >
+              <KeyRound size={15} aria-hidden="true" />
+              <span>密钥条目</span>
+              <span className="cz-vault-tab-count cz-mono-num">{entries.length}</span>
+              <span className="cz-vault-tab-tag">AI 永不可读</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSection === 'bills'}
+              className={`cz-vault-section-tab${activeSection === 'bills' ? ' is-active' : ''}`}
+              onClick={() => setActiveSection('bills')}
+            >
+              <FileSpreadsheet size={15} aria-hidden="true" />
+              <span>加密账单</span>
+              <span className="cz-vault-tab-count cz-mono-num">{billsSummary.billsCount}</span>
+              <span
+                className={`cz-vault-tab-tag${billsSummary.allowAiRead ? ' is-ai-on' : ''}`}
+              >
+                {billsSummary.allowAiRead ? 'AI 已授权' : 'AI 未授权'}
+              </span>
+            </button>
+          </nav>
+
+          {activeSection === 'bills' && sessionToken ? (
+            <VaultBillsPanel
+              sessionToken={sessionToken}
+              onSessionExpiresUpdate={(iso) => setExpiresAtMs(Date.parse(iso))}
+              onStatusSummarySync={(summary) => {
+                setBillsSummary(summary);
+                onBillsPolicySync?.(summary);
+              }}
+              onToast={showToast}
+              onError={handleApiError}
+            />
+          ) : (
+            <>
           <section className="cz-vault-filter-bar" aria-label="筛选与搜索密钥">
             <div className="cz-vault-search-wrap">
               <Search size={15} className="cz-vault-search-icon" aria-hidden="true" />
@@ -1481,6 +1558,8 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 );
               })}
             </section>
+          )}
+            </>
           )}
         </>
       )}

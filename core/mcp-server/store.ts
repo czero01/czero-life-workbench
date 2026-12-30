@@ -1406,7 +1406,9 @@ function assertSafeLocalDirectories(settings: Record<string, unknown>, spaceDir:
           (seg) =>
             PROTECTED_LOCAL_DIR_SEGMENTS.has(seg) ||
             seg === 'vault.enc.json' ||
-            seg.endsWith('.vault.enc.json')
+            seg === 'bills.enc.json' ||
+            seg.endsWith('.vault.enc.json') ||
+            seg.endsWith('.bills.enc.json')
         ) ||
         isInsideProtectedFolder(resolved, protectedVaultDir) ||
         isInsideProtectedFolder(resolved, protectedSecretsDir)

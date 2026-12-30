@@ -10,6 +10,12 @@ import {
   syncConnector,
   testConnector
 } from '../hooks/useV2Api.js';
+import {
+  fetchVaultStatus,
+  importVaultBills,
+  initVault,
+  unlockVault
+} from '../hooks/useVaultApi.js';
 import type {
   ConnectorCategory,
   ConnectorHealthSummary,
@@ -33,6 +39,10 @@ export interface ConnectorsHubProps {
   onDataMutated?: () => void;
   onGoToKnowledge?: (query?: string) => void;
   onOpenKnowledge?: (connectorId?: string) => void;
+  vaultSessionToken?: string | null;
+  onVaultSessionTokenChange?: (token: string | null) => void;
+  onBillsPolicySync?: (summary: { billsCount: number; allowAiRead: boolean }) => void;
+  onOpenVaultBills?: () => void;
 }
 
 const CATEGORY_FILTERS: Array<{ id: 'all' | ConnectorCategory; label: string }> = [
@@ -89,7 +99,11 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   onClearInitialConnector,
   onDataMutated,
   onGoToKnowledge,
-  onOpenKnowledge
+  onOpenKnowledge,
+  vaultSessionToken,
+  onVaultSessionTokenChange,
+  onBillsPolicySync,
+  onOpenVaultBills
 }) => {
   const [connectors, setConnectors] = useState<ConnectorSummary[]>([]);
   const [health, setHealth] = useState<ConnectorHealthSummary | null>(null);
@@ -101,7 +115,12 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     entryId: string | null;
   } | null>(null);
   const [busyMap, setBusyMap] = useState<Record<string, string>>({});
-  const [toast, setToast] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+  const [toast, setToast] = useState<{
+    type: 'ok' | 'error';
+    text: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
   const [confirmDisconnectId, setConfirmDisconnectId] = useState<string | null>(null);
   const [disconnectPurgeDocs, setDisconnectPurgeDocs] = useState(false);
 
@@ -117,6 +136,16 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   const [importDragging, setImportDragging] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Inline Vault master-password gate when importing personal bills while vault is locked
+  const [pendingBillPayloads, setPendingBillPayloads] = useState<
+    Array<{ name: string; contentBase64: string }>
+  >([]);
+  const [billVaultMode, setBillVaultMode] = useState<'none' | 'unlock' | 'init'>('none');
+  const [billVaultPassword, setBillVaultPassword] = useState('');
+  const [billVaultConfirm, setBillVaultConfirm] = useState('');
+  const [billVaultError, setBillVaultError] = useState<string | null>(null);
+  const [billVaultSubmitting, setBillVaultSubmitting] = useState(false);
 
   const [demoSeeding, setDemoSeeding] = useState(false);
 
@@ -226,8 +255,31 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     return connectors.filter((c) => c.manifest.category === categoryFilter);
   }, [connectors, categoryFilter]);
 
-  const showToast = (type: 'ok' | 'error', text: string) => {
-    setToast({ type, text });
+  const showToast = (
+    type: 'ok' | 'error',
+    text: string,
+    action?: { label: string; onClick: () => void }
+  ) => {
+    setToast({
+      type,
+      text,
+      actionLabel: action?.label,
+      onAction: action?.onClick
+    });
+  };
+
+  const resetBillVaultGate = () => {
+    setPendingBillPayloads([]);
+    setBillVaultMode('none');
+    setBillVaultPassword('');
+    setBillVaultConfirm('');
+    setBillVaultError(null);
+    setBillVaultSubmitting(false);
+  };
+
+  const closeImportModal = () => {
+    resetBillVaultGate();
+    setImportTarget(null);
   };
 
   const handleSeedDemo = async () => {
@@ -353,31 +405,156 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     }
   };
 
+  const runEncryptedBillImport = async (
+    token: string,
+    billPayloads: Array<{ name: string; contentBase64: string }>
+  ) => {
+    const billRes = await importVaultBills(token, billPayloads);
+    onBillsPolicySync?.({
+      billsCount: billRes.totalTransactions,
+      allowAiRead: billRes.allowAiRead
+    });
+    showToast(
+      'ok',
+      billRes.summary,
+      onOpenVaultBills
+        ? { label: '前往加密账单查看 / 设置 AI 授权 →', onClick: onOpenVaultBills }
+        : undefined
+    );
+    resetBillVaultGate();
+    setImportTarget(null);
+    onDataMutated?.();
+  };
+
+  const handleBillVaultUnlockAndImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pendingBillPayloads.length === 0) return;
+    setBillVaultError(null);
+
+    if (billVaultMode === 'init') {
+      if (billVaultPassword.length < 8) {
+        setBillVaultError('主密码至少需要 8 位字符。');
+        return;
+      }
+      if (billVaultPassword !== billVaultConfirm) {
+        setBillVaultError('两次输入的主密码不一致，请重新确认。');
+        return;
+      }
+    } else if (!billVaultPassword) {
+      setBillVaultError('请输入密钥库主密码。');
+      return;
+    }
+
+    setBillVaultSubmitting(true);
+    try {
+      const authRes =
+        billVaultMode === 'init'
+          ? await initVault({ masterPassword: billVaultPassword })
+          : await unlockVault(billVaultPassword);
+      onVaultSessionTokenChange?.(authRes.sessionToken);
+      setBillVaultPassword('');
+      setBillVaultConfirm('');
+      await runEncryptedBillImport(authRes.sessionToken, pendingBillPayloads);
+    } catch (err) {
+      setBillVaultError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBillVaultSubmitting(false);
+    }
+  };
+
   const handleImportFilesList = async (fileList: FileList | File[]) => {
     if (!importTarget) return;
     const filesArr = Array.from(fileList);
     if (filesArr.length === 0) return;
 
     setImportBusy(true);
+    setBillVaultError(null);
     try {
-      const payloads: Array<{ name: string; contentText?: string; contentBase64?: string }> = [];
+      const isCalendarBills = importTarget.id === 'calendar-bills';
+      const billFiles: File[] = [];
+      const regularFiles: File[] = [];
+
       for (const file of filesArr) {
         const lower = file.name.toLowerCase();
-        if (lower.endsWith('.pdf') || lower.endsWith('.docx')) {
-          const contentBase64 = await readFileAsBase64(file);
-          payloads.push({ name: file.name, contentBase64 });
+        const looksLikePersonalBill =
+          /(?:微信|支付宝|wechat|alipay).*\.(?:xlsx|csv|xls|zip)$/i.test(file.name) ||
+          /(?:账单|交易流水).*\.(?:xlsx|csv|xls|zip)$/i.test(file.name);
+        if (
+          (isCalendarBills &&
+            (lower.endsWith('.xlsx') ||
+              lower.endsWith('.csv') ||
+              lower.endsWith('.xls') ||
+              lower.endsWith('.zip'))) ||
+          looksLikePersonalBill
+        ) {
+          billFiles.push(file);
         } else {
-          const contentText = await readFileAsText(file);
-          payloads.push({ name: file.name, contentText });
+          regularFiles.push(file);
         }
       }
 
-      const res = await importConnectorFiles(importTarget.id, payloads);
-      showToast(
-        'ok',
-        `已向「${importTarget.manifest.name}」导入 ${res.importedCount} 份文档（新增 ${res.result.added} / 更新 ${res.result.updated}）`
-      );
-      setImportTarget(null);
+      let regularImportedDocs = 0;
+      let regularAdded = 0;
+      let regularUpdated = 0;
+      if (regularFiles.length > 0) {
+        const payloads: Array<{ name: string; contentText?: string; contentBase64?: string }> = [];
+        for (const file of regularFiles) {
+          const lower = file.name.toLowerCase();
+          if (
+            lower.endsWith('.pdf') ||
+            lower.endsWith('.docx') ||
+            lower.endsWith('.xlsx') ||
+            lower.endsWith('.csv')
+          ) {
+            const contentBase64 = await readFileAsBase64(file);
+            payloads.push({ name: file.name, contentBase64 });
+          } else {
+            const contentText = await readFileAsText(file);
+            payloads.push({ name: file.name, contentText });
+          }
+        }
+
+        const res = await importConnectorFiles(importTarget.id, payloads);
+        regularImportedDocs = res.importedCount;
+        regularAdded = res.result.added;
+        regularUpdated = res.result.updated;
+      }
+
+      if (billFiles.length > 0) {
+        const billPayloads: Array<{ name: string; contentBase64: string }> = [];
+        for (const file of billFiles) {
+          const contentBase64 = await readFileAsBase64(file);
+          billPayloads.push({ name: file.name, contentBase64 });
+        }
+
+        const vaultStatus = await fetchVaultStatus(vaultSessionToken);
+        if (vaultStatus.unlocked && vaultSessionToken) {
+          await runEncryptedBillImport(vaultSessionToken, billPayloads);
+        } else {
+          if (vaultSessionToken && !vaultStatus.unlocked) {
+            onVaultSessionTokenChange?.(null);
+          }
+          setPendingBillPayloads(billPayloads);
+          setBillVaultMode(vaultStatus.initialized ? 'unlock' : 'init');
+          setBillVaultPassword('');
+          setBillVaultConfirm('');
+        }
+        await loadConnectors();
+        return;
+      }
+
+      if (regularImportedDocs === 0) {
+        showToast(
+          'error',
+          `未能从所选文件中解析出有效内容（已解析 0 篇）。请确认文件格式受支持且表头完整。`
+        );
+      } else {
+        showToast(
+          'ok',
+          `已向「${importTarget.manifest.name}」导入 ${regularImportedDocs} 份文档（新增 ${regularAdded} / 更新 ${regularUpdated}）`
+        );
+        closeImportModal();
+      }
       await loadConnectors();
       onDataMutated?.();
     } catch (err) {
@@ -518,6 +695,19 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
           role="status"
         >
           <span>{toast.text}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact"
+              onClick={() => {
+                const fn = toast.onAction;
+                setToast(null);
+                fn?.();
+              }}
+            >
+              {toast.actionLabel}
+            </button>
+          )}
           <button
             type="button"
             className="cz-toast-close"
@@ -891,13 +1081,15 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
           aria-modal="true"
           aria-label={`向 ${importTarget.manifest.name} 导入文件`}
           onClick={() => {
-            if (!importBusy) setImportTarget(null);
+            if (!importBusy && !billVaultSubmitting) closeImportModal();
           }}
         >
           <div className="cz-modal cz-modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="cz-panel-header">
               <div>
-                <div className="cz-section-mini-label">本地导入</div>
+                <div className="cz-section-mini-label">
+                  {importTarget.id === 'calendar-bills' ? '本地加密导入' : '本地导入'}
+                </div>
                 <h3 className="cz-modal-title">
                   向「{importTarget.manifest.name}」导入文件
                 </h3>
@@ -905,8 +1097,8 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
               <button
                 type="button"
                 className="cz-btn cz-btn-ghost"
-                disabled={importBusy}
-                onClick={() => setImportTarget(null)}
+                disabled={importBusy || billVaultSubmitting}
+                onClick={() => closeImportModal()}
               >
                 关闭
               </button>
@@ -933,29 +1125,101 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                 </div>
                 <strong>拖拽文件到此处，或点击选择本地文件</strong>
                 <p className="cz-muted-text">
-                  支持 .md / .txt / .csv / .json / .jsonl / .html / .ics / .docx / .pdf（单次总大小上限 10MB）
+                  {importTarget.id === 'calendar-bills'
+                    ? '支持微信新版 .xlsx、微信/支付宝 .csv 账单（将使用密钥库主密码加密保存到 bills.enc.json）以及 .ics 日历文件'
+                    : '支持 .md / .txt / .csv / .xlsx / .json / .jsonl / .html / .ics / .docx / .pdf（单次总大小上限 10MB）'}
                 </p>
                 <input
                   ref={fileInputRef}
                   type="file"
                   multiple
+                  accept={
+                    importTarget.id === 'calendar-bills'
+                      ? '.xlsx,.csv,.ics,.ical'
+                      : undefined
+                  }
                   className="cz-sr-only"
                   aria-label="选择要导入的文件"
                   onChange={(e) => {
-                    if (e.target.files?.length) {
-                      void handleImportFilesList(e.target.files);
+                    const files = e.target.files ? Array.from(e.target.files) : [];
+                    e.target.value = '';
+                    if (files.length > 0) {
+                      void handleImportFilesList(files);
                     }
                   }}
                 />
                 <button
                   type="button"
                   className="cz-btn is-primary"
-                  disabled={importBusy}
+                  disabled={importBusy || billVaultSubmitting}
                   onClick={() => fileInputRef.current?.click()}
                 >
                   {importBusy ? '正在解析并入库...' : '选择本地文件'}
                 </button>
               </div>
+
+              {billVaultMode !== 'none' && pendingBillPayloads.length > 0 && (
+                <form
+                  className="cz-vault-inline-unlock-box"
+                  onSubmit={(e) => void handleBillVaultUnlockAndImport(e)}
+                >
+                  <div>
+                    <strong>
+                      <LockKeyhole size={14} aria-hidden="true" />{' '}
+                      {billVaultMode === 'init'
+                        ? '首次加密导入账单：设置统一主密码（与本地加密密钥库共用）'
+                        : '请输入密钥库主密码以解锁并加密导入账单'}
+                    </strong>
+                    <p className="cz-muted-text" style={{ margin: '4px 0 0', fontSize: '0.8rem' }}>
+                      待加密文件：{pendingBillPayloads.map((f) => f.name).join('、')}。账单将直接用 AES-256-GCM 加密写入 <code>my-space/.vault/bills.enc.json</code>，不在知识库留存明文；解锁后可在密钥库自主开关是否授权 AI 读取。
+                    </p>
+                  </div>
+
+                  {billVaultError && (
+                    <div className="cz-connector-error-note" role="alert">
+                      ⚠ {billVaultError}
+                    </div>
+                  )}
+
+                  <div className="cz-vault-inline-unlock-row">
+                    <input
+                      type="password"
+                      className="cz-input"
+                      autoComplete={billVaultMode === 'init' ? 'new-password' : 'current-password'}
+                      placeholder={
+                        billVaultMode === 'init'
+                          ? '设置主密码（至少 8 位，与密钥库共用）'
+                          : '输入你的密钥库主密码'
+                      }
+                      value={billVaultPassword}
+                      onChange={(e) => setBillVaultPassword(e.target.value)}
+                      required
+                    />
+                    {billVaultMode === 'init' && (
+                      <input
+                        type="password"
+                        className="cz-input"
+                        autoComplete="new-password"
+                        placeholder="再次确认主密码"
+                        value={billVaultConfirm}
+                        onChange={(e) => setBillVaultConfirm(e.target.value)}
+                        required
+                      />
+                    )}
+                    <button
+                      type="submit"
+                      className="cz-btn is-primary"
+                      disabled={billVaultSubmitting}
+                    >
+                      {billVaultSubmitting
+                        ? '正在加密入库…'
+                        : billVaultMode === 'init'
+                          ? '初始化并加密导入'
+                          : '解锁并加密导入'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </div>

@@ -37,7 +37,9 @@ export function isIgnoredWatchPath(filePath: string): boolean {
     baseName.includes('.tmp-') ||
     baseName === 'chat-sessions.json' ||
     baseName === 'scheduler-state.json' ||
+    lowerBase === 'bills.enc.json' ||
     lowerBase.endsWith('.vault.enc.json') ||
+    lowerBase.endsWith('.bills.enc.json') ||
     /\.vault\.plain\.[a-z0-9]+$/.test(lowerBase) ||
     lowerBase.startsWith('czero-vault-plaintext-')
   ) {

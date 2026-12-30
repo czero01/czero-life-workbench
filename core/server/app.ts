@@ -325,6 +325,7 @@ export function createWorkbenchServer(
     kb,
     connectorManager,
     scheduler,
+    vaultManager,
     ingestDocuments,
     broadcastEvent,
     broadcastWorkbenchUpdate: (reason, relPath = null) => {

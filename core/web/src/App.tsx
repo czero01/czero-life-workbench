@@ -22,7 +22,7 @@ import {
   ProfileAppearanceModal,
   TopBar
 } from './components/TopBar.js';
-import { VaultCabin } from './components/VaultCabin.js';
+import { VaultCabin, type VaultCabinSection } from './components/VaultCabin.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
 import {
   fetchConnectors,
@@ -55,8 +55,19 @@ export const App: React.FC = () => {
   const [activeCabin, setActiveCabin] = useState<CabinId>(() =>
     window.location.hash === '#vault' ? 'vault' : 'desk'
   );
-  // In-memory only vault session token (NEVER persisted to storage, NEVER passed to AI/chat/packs)
+  // In-memory only vault session token (NEVER persisted to storage; vault secrets remain 100% AI-isolated)
   const [vaultSessionToken, setVaultSessionToken] = useState<string | null>(null);
+  const [vaultInitialSection, setVaultInitialSection] = useState<VaultCabinSection | null>(null);
+  const [billsAiSummary, setBillsAiSummary] = useState<{
+    billsCount: number;
+    allowAiRead: boolean;
+  }>({ billsCount: 0, allowAiRead: false });
+
+  useEffect(() => {
+    if (!vaultSessionToken) {
+      setBillsAiSummary({ billsCount: 0, allowAiRead: false });
+    }
+  }, [vaultSessionToken]);
   const mobile = useMobileLayout();
 
   const navigate = useCallback(
@@ -780,6 +791,13 @@ export const App: React.FC = () => {
                 navigate('knowledge');
               }}
               onOpenKnowledge={handleOpenKnowledgeWithConnector}
+              vaultSessionToken={vaultSessionToken}
+              onVaultSessionTokenChange={setVaultSessionToken}
+              onBillsPolicySync={setBillsAiSummary}
+              onOpenVaultBills={() => {
+                setVaultInitialSection('bills');
+                navigate('vault');
+              }}
             />
           )}
 
@@ -799,11 +817,14 @@ export const App: React.FC = () => {
             />
           )}
 
-          {/* Cabin 4: Encrypted Local-Only Key Vault (AI Physically Isolated) */}
+          {/* Cabin 4: Encrypted Local-Only Key Vault (AI Physically Isolated) + Shared-Password Encrypted Bills */}
           {activeCabin === 'vault' && (
             <VaultCabin
               sessionToken={vaultSessionToken}
               onSessionTokenChange={setVaultSessionToken}
+              initialSection={vaultInitialSection}
+              onConsumeInitialSection={() => setVaultInitialSection(null)}
+              onBillsPolicySync={setBillsAiSummary}
             />
           )}
 
@@ -889,6 +910,13 @@ export const App: React.FC = () => {
           onGoToMcpHub={() => navigate('autopilot')}
           preferredAdapterId={preferredChatAdapter}
           onWorkbenchMutated={handleV2DataMutated}
+          vaultSessionToken={vaultSessionToken}
+          billsAiSummary={billsAiSummary}
+          onOpenVaultBills={() => {
+            setChatOpen(false);
+            setVaultInitialSection('bills');
+            navigate('vault');
+          }}
         />
 
         {/* Shared KB Document Detail Reader Slide-Over */}

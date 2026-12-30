@@ -5,6 +5,9 @@ export const VAULT_DIR_NAME = '.vault' as const;
 export const VAULT_FILE_NAME = 'vault.enc.json' as const;
 export const VAULT_FORMAT = 'czero-vault-v1' as const;
 export const VAULT_VERSION = 1 as const;
+export const VAULT_BILLS_FILE_NAME = 'bills.enc.json' as const;
+export const VAULT_BILLS_FORMAT = 'czero-bills-vault-v1' as const;
+export const VAULT_BILLS_VERSION = 1 as const;
 export const VAULT_DIR_MODE = 0o700;
 export const VAULT_FILE_MODE = 0o600;
 
@@ -153,6 +156,110 @@ export const VaultEncryptedEnvelopeSchema = z.object({
 
 export type VaultEncryptedEnvelope = z.infer<typeof VaultEncryptedEnvelopeSchema>;
 
+// =========================================================================
+// Shared-Master-Password Encrypted Personal Bills Store (bills.enc.json)
+// =========================================================================
+
+export const VaultBillProviderSchema = z.enum(['wechat-pay', 'alipay', 'generic']);
+export type VaultBillProvider = z.infer<typeof VaultBillProviderSchema>;
+
+export const VaultBillDirectionSchema = z.enum(['expense', 'income', 'neutral']);
+export type VaultBillDirection = z.infer<typeof VaultBillDirectionSchema>;
+
+export const VaultBillTransactionSchema = z.object({
+  id: z.string().min(1).max(160),
+  provider: VaultBillProviderSchema,
+  occurredAt: z.string().min(1),
+  month: z.string().regex(/^\d{4}-\d{2}$/),
+  merchant: z.string().min(1).max(200),
+  item: z.string().min(1).max(400),
+  category: z.string().min(1).max(120),
+  direction: VaultBillDirectionSchema,
+  amount: z.number().nonnegative(),
+  paymentMethod: z.string().max(120).optional(),
+  status: z.string().max(120).optional(),
+  note: z.string().max(500).optional(),
+  sourceFile: z.string().max(260).optional(),
+  importId: z.string().max(100).optional()
+});
+
+export type VaultBillTransaction = z.infer<typeof VaultBillTransactionSchema>;
+
+export const VaultBillImportBatchSchema = z.object({
+  id: safeIdSchema,
+  filename: z.string().min(1).max(260),
+  provider: VaultBillProviderSchema,
+  importedAt: z.string().min(1),
+  transactionCount: z.number().int().nonnegative(),
+  addedCount: z.number().int().nonnegative(),
+  skippedDuplicateCount: z.number().int().nonnegative(),
+  months: z.array(z.string()).default([]),
+  totalExpense: z.number().nonnegative(),
+  totalIncome: z.number().nonnegative()
+});
+
+export type VaultBillImportBatch = z.infer<typeof VaultBillImportBatchSchema>;
+
+export const VaultBillsPlaintextPayloadSchema = z.object({
+  schemaVersion: z.literal(1),
+  allowAiRead: z.boolean().default(false),
+  imports: z.array(VaultBillImportBatchSchema).default([]),
+  transactions: z.array(VaultBillTransactionSchema).default([])
+});
+
+export type VaultBillsPlaintextPayload = z.infer<typeof VaultBillsPlaintextPayloadSchema>;
+
+export const VaultBillsEncryptedEnvelopeSchema = z.object({
+  format: z.literal(VAULT_BILLS_FORMAT),
+  version: z.literal(VAULT_BILLS_VERSION),
+  vaultId: z.string().min(8).max(128),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  kdf: VaultKdfParamsSchema,
+  cipher: VaultCipherParamsSchema,
+  ciphertext: z.string().min(1)
+});
+
+export type VaultBillsEncryptedEnvelope = z.infer<typeof VaultBillsEncryptedEnvelopeSchema>;
+
+export interface VaultBillsMonthlySummary {
+  month: string;
+  totalExpense: number;
+  totalIncome: number;
+  net: number;
+  transactionCount: number;
+  byCategory: Record<string, number>;
+  topMerchants: Array<{ merchant: string; amount: number; count: number }>;
+}
+
+export interface VaultBillsOverviewResult {
+  allowAiRead: boolean;
+  totalTransactions: number;
+  filteredTotal: number;
+  totalExpense: number;
+  totalIncome: number;
+  net: number;
+  months: string[];
+  categories: string[];
+  providers: VaultBillProvider[];
+  monthlySummaries: VaultBillsMonthlySummary[];
+  topCategories: Array<{ category: string; amount: number; ratio: number }>;
+  topMerchants: Array<{ merchant: string; amount: number; count: number }>;
+  imports: VaultBillImportBatch[];
+  transactions: VaultBillTransaction[];
+  expiresAt: string;
+}
+
+export interface VaultBillsImportResult {
+  batches: VaultBillImportBatch[];
+  addedCount: number;
+  skippedDuplicateCount: number;
+  totalTransactions: number;
+  allowAiRead: boolean;
+  summary: string;
+  expiresAt: string;
+}
+
 export interface VaultEntrySummary {
   id: string;
   title: string;
@@ -182,6 +289,8 @@ export interface VaultStatusSnapshot {
   loopbackOnly: true;
   aiIsolated: true;
   entryCount?: number;
+  billsCount?: number;
+  billsAllowAiRead?: boolean;
   lockedReason?: string;
 }
 
