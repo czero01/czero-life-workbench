@@ -330,7 +330,7 @@
   .obs-candidate-row .cz-btn { flex: none; white-space: nowrap; }
   .cz-plugin-host .obs-empty-actions { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); }
   .obs-empty-actions .cz-btn { min-height: 44px; font-size: 14px; }
-  .cz-plugin-host .obs-shell { min-height: 340px; height: calc(100dvh - 66px - var(--dock-clearance) - env(safe-area-inset-top)); }
+  .cz-plugin-host .obs-shell { min-height: 380px; height: calc(100dvh - 64px - var(--dock-clearance) - env(safe-area-inset-top)); }
   .cz-plugin-host .obs-modal .cz-input { min-width: 0; width: 100%; font-size: 16px; }
 
   .cz-plugin-host .obs-sidebar-right {
@@ -338,42 +338,52 @@
     position: absolute;
     inset: 44px 0 0 auto;
     z-index: 30;
-    box-shadow: -10px 0 24px #0002;
+    border-radius: 0 0 0 16px;
+    box-shadow: -12px 0 32px #0002;
   }
-  .cz-plugin-host .obs-sidebar-left { top: 44px; }
-  .obs-shell .obs-tabbar { height: 44px; padding-inline: 4px; }
-  .obs-shell .obs-tab { max-width: 100%; height: 34px; }
+  .cz-plugin-host .obs-sidebar-left { top: 44px; border-radius: 0 0 16px 0; }
+  .obs-shell .obs-tabbar { height: 44px; padding-inline: 6px; }
+  .obs-shell .obs-tab { max-width: 152px; height: 32px; }
   .obs-shell :is(.obs-icon-btn, .obs-fmt-btn, .obs-tab-new) { width: 34px; height: 34px; }
   .obs-shell .obs-note-header {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
-    padding: 6px 10px 8px;
-    gap: 6px;
+    padding: 8px 10px 9px;
+    gap: 7px 6px;
   }
   .obs-shell .obs-note-controls { display: contents; }
-  .obs-shell .obs-note-breadcrumb { grid-row: 1; grid-column: 1; }
-  .obs-shell .obs-breadcrumb-folder { max-width: 30%; }
+  .obs-shell .obs-note-breadcrumb {
+    grid-row: 1;
+    grid-column: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .obs-shell .obs-breadcrumb-folder { max-width: 100%; }
   .obs-shell .obs-inline-title-input { min-width: 0; width: 100%; font-size: 16px; }
-  .obs-shell :is(.obs-save-btn, .obs-jarvis-btn) { grid-row: 1; height: 34px; padding: 0 7px; }
+  .obs-shell :is(.obs-save-btn, .obs-jarvis-btn) { grid-row: 1; height: 34px; }
   .obs-shell .obs-mode-switch { grid-column: 1 / -1; grid-row: 2; }
   .obs-shell .obs-mode-switch button {
     flex: 1 0 auto;
     justify-content: center;
     white-space: nowrap;
-    font-size: 13px;
+    font-size: 12.5px;
     padding: 0 4px;
-    min-height: 34px;
+    min-height: 32px;
   }
-  .obs-shell .obs-format-bar { padding: 3px 6px; }
+  .obs-shell .obs-format-bar { padding: 3px 22px 3px 8px; }
   .obs-shell .obs-stage-body.is-split { flex-direction: column; }
   .obs-shell .obs-stage-body.is-split > div {
     min-height: 0;
     padding: 10px 14px;
     border-right: 0;
   }
-  .obs-shell .obs-split-preview { border-top: 1px solid var(--cz-border-subtle); }
-  .obs-shell .obs-note-column { padding: 12px 16px 48px; }
-  .obs-shell .obs-statusbar { font-size: 12px; height: 34px; padding-inline: 10px; }
+  .obs-shell .obs-split-preview {
+    border-top: 2px solid color-mix(in srgb, var(--obs-accent, #7c3aed) 22%, var(--cz-border-subtle));
+    background: color-mix(in srgb, var(--cz-bg-surface-muted) 26%, var(--cz-bg-surface));
+  }
+  .obs-shell .obs-note-column { padding: 14px 16px 40px; }
+  .obs-shell .obs-statusbar { font-size: 11.5px; height: 30px; padding-inline: 12px; }
 
   /* Card editors and plugin sheets */
   .cz-desk-layout :is(.cz-mold-quickinput, .cz-mold-input, .cz-mold-select, .cz-mold-textarea) {

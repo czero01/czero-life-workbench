@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useMobileLayout } from '../../hooks/useMobileLayout.js';
+import { useMobileLayout, useNarrowDesktop } from '../../hooks/useMobileLayout.js';
 import {
   AlertTriangle,
   Bold,
@@ -31,6 +31,7 @@ import {
   ListTree,
   Loader2,
   MessageSquareQuote,
+  MoreHorizontal,
   Network,
   PanelLeft,
   PanelRight,
@@ -40,6 +41,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Settings2,
   Sigma,
   Sparkles,
   Strikethrough,
@@ -278,6 +280,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   sseTick = 0,
   onAskInChat,
   onOpenConnectors,
+  onOpenPluginManager,
   onDataMutated
 }) => {
   const pluginSettings = plugin.settings ?? {};
@@ -317,21 +320,34 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   const [noteLoading, setNoteLoading] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(defaultEditorMode);
 
-  // Panels & overlays
+  // Panels & overlays (responsive: mobile drawers <=720px, narrow tablet right drawer <=1099px)
   const mobile = useMobileLayout();
+  const narrow = useNarrowDesktop();
   const [desktopLeft, setDesktopLeft] = useState(true);
   const [desktopRight, setDesktopRight] = useState(true);
+  const [narrowRight, setNarrowRight] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<'left' | 'right' | null>(null);
+  const [touchActionPath, setTouchActionPath] = useState<string | null>(null);
+
   const leftOpen = mobile ? mobilePanel === 'left' : desktopLeft;
-  const rightOpen = mobile ? mobilePanel === 'right' : desktopRight;
+  const rightOpen = mobile ? mobilePanel === 'right' : narrow ? narrowRight : desktopRight;
+  const hasOverlayDrawer =
+    (mobile && mobilePanel !== null) || (!mobile && narrow && narrowRight);
+
   const setLeftOpen = useCallback((open: boolean) => {
     if (mobile) setMobilePanel(open ? 'left' : null);
     else setDesktopLeft(open);
   }, [mobile]);
-  const setRightOpen = (open: boolean) => {
+  const setRightOpen = useCallback((open: boolean) => {
     if (mobile) setMobilePanel(open ? 'right' : null);
+    else if (narrow) setNarrowRight(open);
     else setDesktopRight(open);
-  };
+  }, [mobile, narrow]);
+  const closeOverlayDrawers = useCallback(() => {
+    setMobilePanel(null);
+    setNarrowRight(false);
+    setTouchActionPath(null);
+  }, []);
   const [leftTab, setLeftTab] = useState<LeftPanelTab>('files');
   const [rightTab, setRightTab] = useState<RightPanelTab>('outline');
   const [propsExpanded, setPropsExpanded] = useState(false);
@@ -363,6 +379,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   const editorRef = useRef<ObsidianEditorHandle>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const vaultMenuRef = useRef<HTMLDivElement>(null);
+  const tabsStripRef = useRef<HTMLDivElement>(null);
   const readingScrollRef = useRef<HTMLDivElement>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -582,12 +599,17 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     void loadVaultTree(activeVault.id);
   }, [activeVault?.id, loadVaultTree]);
 
-  // Persist open note tabs per vault
+  // Persist open note tabs per vault & keep active tab scrolled into view on narrow screens
   useEffect(() => {
     if (!activeVault?.id) return;
     const notePaths = tabs.filter((t) => t.kind === 'note' && t.path).map((t) => t.path!);
     writeJsonStorage(`${RECENT_TABS_STORAGE_PREFIX}${activeVault.id}`, notePaths.slice(0, 12));
   }, [tabs, activeVault?.id]);
+
+  useEffect(() => {
+    const activeEl = tabsStripRef.current?.querySelector<HTMLElement>('.obs-tab.is-active');
+    activeEl?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
+  }, [activeTabId, mobile]);
 
   // Load Global Graph when graph tab is active
   const refreshGlobalGraph = useCallback(async () => {
@@ -1095,7 +1117,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
 
   // Jump to Outline Heading
   const handleOutlineClick = (heading: { slug: string; line: number }) => {
-    setMobilePanel(null);
+    closeOverlayDrawers();
     if (viewMode === 'reading') {
       const el = readingScrollRef.current?.querySelector<HTMLElement>(
         `[data-obs-slug="${CSS.escape(heading.slug)}"]`
@@ -1108,6 +1130,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
 
   // Graph node click
   const handleSelectGraphNode = (node: ObsidianGraphNode) => {
+    closeOverlayDrawers();
     if (node.exists) {
       void openNote(node.id);
     } else {
@@ -1121,10 +1144,11 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     return nodes.map((node) => {
       if (node.type === 'folder') {
         const isOpen = expandedFolders.has(node.path);
+        const actionsOpen = mobile && touchActionPath === node.path;
         return (
           <div key={node.path} className="obs-tree-branch">
             <div
-              className="obs-tree-row is-folder"
+              className={`obs-tree-row is-folder${actionsOpen ? ' has-touch-actions' : ''}`}
               style={{ paddingLeft: `${10 + depth * 14}px` }}
               onClick={() =>
                 setExpandedFolders((prev) => {
@@ -1144,46 +1168,64 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                 <Folder size={14} className="obs-tree-icon is-folder" aria-hidden="true" />
               )}
               <span className="obs-tree-label">{node.name}</span>
+              {mobile && (
+                <button
+                  type="button"
+                  className={`obs-tree-touch-more${actionsOpen ? ' is-open' : ''}`}
+                  aria-label={`操作文件夹 ${node.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTouchActionPath((prev) => (prev === node.path ? null : node.path));
+                  }}
+                >
+                  <MoreHorizontal size={14} />
+                </button>
+              )}
               <span
-                className="obs-tree-row-actions"
+                className={`obs-tree-row-actions${actionsOpen ? ' is-visible' : ''}`}
                 onClick={(e) => e.stopPropagation()}
               >
                 <button
                   type="button"
                   title="在此文件夹新建笔记"
-                  onClick={() => setDialog({ kind: 'new-note', folder: node.path, value: '' })}
+                  onClick={() => {
+                    setTouchActionPath(null);
+                    setDialog({ kind: 'new-note', folder: node.path, value: '' });
+                  }}
                 >
-                  <FilePlus2 size={12} />
+                  <FilePlus2 size={13} />
                 </button>
                 <button
                   type="button"
                   title="重命名文件夹"
-                  onClick={() =>
+                  onClick={() => {
+                    setTouchActionPath(null);
                     setDialog({
                       kind: 'rename',
                       oldPath: node.path,
                       isFolder: true,
                       value: node.path,
                       updateLinks: false
-                    })
-                  }
+                    });
+                  }}
                 >
-                  <Pencil size={12} />
+                  <Pencil size={13} />
                 </button>
                 <button
                   type="button"
                   title="删除文件夹"
-                  onClick={() =>
+                  onClick={() => {
+                    setTouchActionPath(null);
                     setDialog({
                       kind: 'delete',
                       targetPath: node.path,
                       name: node.name,
                       isFolder: true,
                       permanent: !useVaultTrash
-                    })
-                  }
+                    });
+                  }}
                 >
-                  <Trash2 size={12} />
+                  <Trash2 size={13} />
                 </button>
               </span>
             </div>
@@ -1197,11 +1239,12 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
       const isActive = activeNotePath === node.path;
       const isDirty = Boolean(drafts[node.path]?.dirty);
       const displayName = node.name.replace(/\.(?:md|markdown)$/i, '');
+      const actionsOpen = mobile && touchActionPath === node.path;
 
       return (
         <div
           key={node.path}
-          className={`obs-tree-row is-file${isActive ? ' is-active' : ''}`}
+          className={`obs-tree-row is-file${isActive ? ' is-active' : ''}${actionsOpen ? ' has-touch-actions' : ''}`}
           style={{ paddingLeft: `${24 + depth * 14}px` }}
           onClick={() => void openNote(node.path)}
           title={node.path}
@@ -1209,36 +1252,54 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
           <FileText size={13.5} className="obs-tree-icon" aria-hidden="true" />
           <span className="obs-tree-label">{displayName}</span>
           {isDirty && <span className="obs-dirty-dot" title="未保存更改" />}
-          <span className="obs-tree-row-actions" onClick={(e) => e.stopPropagation()}>
+          {mobile && (
+            <button
+              type="button"
+              className={`obs-tree-touch-more${actionsOpen ? ' is-open' : ''}`}
+              aria-label={`操作笔记 ${displayName}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setTouchActionPath((prev) => (prev === node.path ? null : node.path));
+              }}
+            >
+              <MoreHorizontal size={14} />
+            </button>
+          )}
+          <span
+            className={`obs-tree-row-actions${actionsOpen ? ' is-visible' : ''}`}
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
               type="button"
               title="重命名笔记"
-              onClick={() =>
+              onClick={() => {
+                setTouchActionPath(null);
                 setDialog({
                   kind: 'rename',
                   oldPath: node.path,
                   isFolder: false,
                   value: node.path,
                   updateLinks: true
-                })
-              }
+                });
+              }}
             >
-              <Pencil size={12} />
+              <Pencil size={13} />
             </button>
             <button
               type="button"
               title="删除笔记"
-              onClick={() =>
+              onClick={() => {
+                setTouchActionPath(null);
                 setDialog({
                   kind: 'delete',
                   targetPath: node.path,
                   name: displayName,
                   isFolder: false,
                   permanent: !useVaultTrash
-                })
-              }
+                });
+              }}
             >
-              <Trash2 size={12} />
+              <Trash2 size={13} />
             </button>
           </span>
         </div>
@@ -1335,28 +1396,52 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   }
 
   return (
-    <section className="obs-shell" aria-label="Obsidian 笔记工作区">
+    <section
+      className={`obs-shell${hasOverlayDrawer ? ' has-overlay-drawer' : ''}`}
+      aria-label="Obsidian 笔记工作区"
+    >
+      {/* Dimmed Backdrop Scrim for Mobile & Narrow-Tablet Drawers */}
+      {hasOverlayDrawer && (
+        <div
+          className="obs-drawer-scrim"
+          aria-hidden="true"
+          onClick={closeOverlayDrawers}
+        />
+      )}
+
       {/* Left Sidebar: Vault Switcher + File Tree / Search / Tags */}
       {leftOpen && (
         <aside className="obs-sidebar-left" aria-label="仓库导航栏">
           <div className="obs-vault-header" ref={vaultMenuRef}>
-            <button
-              type="button"
-              className="obs-vault-switcher-btn"
-              onClick={() => setVaultMenuOpen((v) => !v)}
-              title={activeVault?.displayPath}
-            >
-              <span className="obs-vault-badge-icon">
-                <Gem size={14} />
-              </span>
-              <span className="obs-vault-name-wrap">
-                <strong>{activeVault?.name ?? '加载中…'}</strong>
-                <small className="cz-mono-num">
-                  {activeVault ? `${activeVault.noteCount} 篇笔记` : ''}
-                </small>
-              </span>
-              <ChevronDown size={14} />
-            </button>
+            <div className="obs-vault-header-row">
+              <button
+                type="button"
+                className="obs-vault-switcher-btn"
+                onClick={() => setVaultMenuOpen((v) => !v)}
+                title={activeVault?.displayPath}
+              >
+                <span className="obs-vault-badge-icon">
+                  <Gem size={14} />
+                </span>
+                <span className="obs-vault-name-wrap">
+                  <strong>{activeVault?.name ?? '加载中…'}</strong>
+                  <small className="cz-mono-num">
+                    {activeVault ? `${activeVault.noteCount} 篇笔记` : ''}
+                  </small>
+                </span>
+                <ChevronDown size={14} />
+              </button>
+              {mobile && (
+                <button
+                  type="button"
+                  className="obs-drawer-close-btn"
+                  aria-label="收起文件栏"
+                  onClick={closeOverlayDrawers}
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
 
             {vaultMenuOpen && (
               <div className="obs-vault-popover" role="menu">
@@ -1422,6 +1507,20 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                   <FolderPlus size={14} />
                   <span>添加其他本地目录 / Vault…</span>
                 </button>
+                {onOpenPluginManager && (
+                  <button
+                    type="button"
+                    className="obs-vault-add-btn"
+                    onClick={() => {
+                      setVaultMenuOpen(false);
+                      closeOverlayDrawers();
+                      onOpenPluginManager();
+                    }}
+                  >
+                    <Settings2 size={14} />
+                    <span>Obsidian 插件设置</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -1647,7 +1746,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
             <PanelLeft size={15} />
           </button>
 
-          <div className="obs-tabs-strip" role="tablist" aria-label="已打开的笔记标签页">
+          <div ref={tabsStripRef} className="obs-tabs-strip" role="tablist" aria-label="已打开的笔记标签页">
             {tabs.map((tab) => {
               const isActive = tab.id === activeTabId;
               const isDirty = tab.path ? Boolean(drafts[tab.path]?.dirty) : false;
@@ -2198,40 +2297,52 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
       {/* Right Inspector Sidebar: Outline / Backlinks & Outgoing / Local Graph */}
       {rightOpen && (
         <aside className="obs-sidebar-right" aria-label="笔记大纲与双链侧栏">
-          <div className="obs-right-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={rightTab === 'outline'}
-              className={rightTab === 'outline' ? 'is-active' : ''}
-              onClick={() => setRightTab('outline')}
-            >
-              <ListTree size={13.5} />
-              <span>大纲</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={rightTab === 'links'}
-              className={rightTab === 'links' ? 'is-active' : ''}
-              onClick={() => setRightTab('links')}
-            >
-              <GitBranch size={13.5} />
-              <span>双链</span>
-              {activeDraft && activeDraft.detail.backlinks.length > 0 && (
-                <small className="cz-mono-num">{activeDraft.detail.backlinks.length}</small>
-              )}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={rightTab === 'local-graph'}
-              className={rightTab === 'local-graph' ? 'is-active' : ''}
-              onClick={() => setRightTab('local-graph')}
-            >
-              <Network size={13.5} />
-              <span>图谱</span>
-            </button>
+          <div className="obs-right-head-row">
+            <div className="obs-right-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === 'outline'}
+                className={rightTab === 'outline' ? 'is-active' : ''}
+                onClick={() => setRightTab('outline')}
+              >
+                <ListTree size={13.5} />
+                <span>大纲</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === 'links'}
+                className={rightTab === 'links' ? 'is-active' : ''}
+                onClick={() => setRightTab('links')}
+              >
+                <GitBranch size={13.5} />
+                <span>双链</span>
+                {activeDraft && activeDraft.detail.backlinks.length > 0 && (
+                  <small className="cz-mono-num">{activeDraft.detail.backlinks.length}</small>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === 'local-graph'}
+                className={rightTab === 'local-graph' ? 'is-active' : ''}
+                onClick={() => setRightTab('local-graph')}
+              >
+                <Network size={13.5} />
+                <span>图谱</span>
+              </button>
+            </div>
+            {(mobile || narrow) && (
+              <button
+                type="button"
+                className="obs-drawer-close-btn"
+                aria-label="收起右侧大纲栏"
+                onClick={closeOverlayDrawers}
+              >
+                <X size={16} />
+              </button>
+            )}
           </div>
 
           <div className="obs-right-body">
@@ -2376,7 +2487,17 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                   }
                 }}
               />
-              <kbd>ESC</kbd>
+              {mobile ? (
+                <button
+                  type="button"
+                  className="obs-switcher-cancel"
+                  onClick={() => setSwitcherOpen(false)}
+                >
+                  取消
+                </button>
+              ) : (
+                <kbd>ESC</kbd>
+              )}
             </div>
 
             <div className="obs-switcher-list">
