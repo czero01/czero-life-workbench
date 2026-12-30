@@ -407,14 +407,6 @@ export const App: React.FC = () => {
     [navigateToTab]
   );
 
-  const handleSaveProfile = useCallback(
-    async (patch: { nickname?: string; greeting?: string; bio?: string }) => {
-      await updateLayout({ profilePatch: patch });
-      showShellToast('个人资料已保存');
-    },
-    [updateLayout, showShellToast]
-  );
-
   const handleChangeTheme = useCallback(
     async (patch: { activeTheme?: string; colorMode?: ColorMode }) => {
       await updateLayout(patch);
@@ -1050,12 +1042,10 @@ export const App: React.FC = () => {
 
         <ProfileAppearanceModal
           open={profileModalOpen}
-          profile={snapshot.profile}
           themes={snapshot.themes}
           activeTheme={snapshot.layout.activeTheme}
           colorMode={snapshot.layout.colorMode}
           onClose={() => setProfileModalOpen(false)}
-          onSaveProfile={handleSaveProfile}
           onChangeTheme={handleChangeTheme}
         />
 

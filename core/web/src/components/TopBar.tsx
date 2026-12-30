@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, LayoutGrid, Puzzle,
   LockKeyhole, Monitor, Moon, Palette, QrCode, Settings, ShieldCheck, Smartphone,
-  Sparkles, Sun, UserRoundPen, X
+  Sparkles, Sun, X
 } from 'lucide-react';
 import { useTheme } from '../../../theme-runtime/index.js';
 import type { ColorMode } from '../../../schema/layout.js';
@@ -271,7 +271,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <strong>{profile.nickname}</strong>
           {(profile.bio || profile.todayInsight) && <p>{profile.bio || profile.todayInsight}</p>}
           {onOpenProfileAppearance && (
-            <button type="button" onClick={onOpenProfileAppearance}><UserRoundPen />个人资料与主题外观</button>
+            <button type="button" onClick={onOpenProfileAppearance}><Palette />主题外观</button>
           )}
           {onOpenZeroBarrierOnboarding && (
             <button type="button" onClick={() => onOpenZeroBarrierOnboarding(1)}>
@@ -350,16 +350,14 @@ export const TopBar: React.FC<TopBarProps> = ({
 };
 
 /* =========================================================
-   Profile & Appearance Quick Modal (Decoupled from Pack Layout)
+   Appearance Quick Modal (Decoupled from Pack Layout)
    ========================================================= */
 export interface ProfileAppearanceModalProps {
   open: boolean;
-  profile: Profile;
   themes: ResolvedTheme[];
   activeTheme: string;
   colorMode: ColorMode;
   onClose: () => void;
-  onSaveProfile: (patch: { nickname?: string; greeting?: string; bio?: string }) => Promise<void>;
   onChangeTheme: (patch: { activeTheme?: string; colorMode?: ColorMode }) => Promise<void>;
 }
 
@@ -371,40 +369,31 @@ const COLOR_MODES: Array<{ value: ColorMode; label: string; icon: React.Componen
 
 export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
   open,
-  profile,
   themes,
   activeTheme,
   colorMode,
   onClose,
-  onSaveProfile,
   onChangeTheme
 }) => {
-  const [nickname, setNickname] = useState(profile.nickname);
-  const [greeting, setGreeting] = useState(profile.greeting ?? '');
-  const [bio, setBio] = useState(profile.bio ?? '');
-  const [savingProfile, setSavingProfile] = useState(false);
   const { resolvedColorMode } = useTheme();
   const [savingTheme, setSavingTheme] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setNickname(profile.nickname);
-    setGreeting(profile.greeting ?? '');
-    setBio(profile.bio ?? '');
     setNotice(null);
-  }, [open, profile.nickname, profile.greeting, profile.bio]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !savingProfile && !savingTheme) {
+      if (e.key === 'Escape' && !savingTheme) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, savingProfile, savingTheme, onClose]);
+  }, [open, savingTheme, onClose]);
 
   if (!open) return null;
 
@@ -414,26 +403,6 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
       selectedThemeObj.manifest.dimensions.palette.light.bgCanvas !==
         selectedThemeObj.manifest.dimensions.palette.dark.bgCanvas
   );
-
-  const handleSubmitProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmedNick = nickname.trim();
-    if (!trimmedNick || savingProfile) return;
-    setSavingProfile(true);
-    setNotice(null);
-    try {
-      await onSaveProfile({
-        nickname: trimmedNick.slice(0, 40),
-        greeting: greeting.trim().slice(0, 120),
-        bio: bio.trim().slice(0, 300)
-      });
-      setNotice({ kind: 'ok', text: '个人资料已保存（不影响已开启的板块）' });
-    } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : '保存失败' });
-    } finally {
-      setSavingProfile(false);
-    }
-  };
 
   const handleThemePick = async (patch: { activeTheme?: string; colorMode?: ColorMode }) => {
     if (savingTheme) return;
@@ -454,25 +423,25 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
       className="cz-backdrop is-center rail-popup"
       role="dialog"
       aria-modal="true"
-      aria-label="个人资料与主题外观"
+      aria-label="主题外观"
       onClick={() => {
-        if (!savingProfile && !savingTheme) onClose();
+        if (!savingTheme) onClose();
       }}
     >
       <div className="cz-modal cz-shell-modal" onClick={(e) => e.stopPropagation()}>
         <div className="cz-panel-header">
           <div className="cz-cabin-header-main">
-            <div className="cz-section-mini-label">PROFILE & APPEARANCE</div>
-            <h2 className="cz-cabin-title">个人资料与主题外观</h2>
+            <div className="cz-section-mini-label">APPEARANCE</div>
+            <h2 className="cz-cabin-title">主题外观</h2>
             <p className="bento-card-subtitle">
-              独立修改称呼、问候语、简介与外观，不会覆盖或重置已开启的板块。
+              切换视觉主题与明暗模式，不会覆盖或重置已开启的板块。
             </p>
           </div>
           <button
             type="button"
             className="cz-btn cz-close-btn"
-            aria-label="关闭个人资料与主题外观"
-            disabled={savingProfile || savingTheme}
+            aria-label="关闭主题外观"
+            disabled={savingTheme}
             onClick={onClose}
           >
             <X size={16} />
@@ -488,58 +457,6 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
               {notice.text}
             </div>
           )}
-
-          <form className="cz-shell-form" onSubmit={(e) => void handleSubmitProfile(e)}>
-            <div className="cz-shell-field">
-              <label htmlFor="cz-profile-nickname">称呼</label>
-              <input
-                id="cz-profile-nickname"
-                type="text"
-                className="cz-mold-input"
-                value={nickname}
-                maxLength={40}
-                required
-                placeholder="输入你的称呼"
-                onChange={(e) => setNickname(e.target.value)}
-              />
-            </div>
-
-            <div className="cz-shell-field">
-              <label htmlFor="cz-profile-greeting">首页问候语</label>
-              <input
-                id="cz-profile-greeting"
-                type="text"
-                className="cz-mold-input"
-                value={greeting}
-                maxLength={120}
-                placeholder="如：早安，小林 · 今天专注最重要的一件事（用 · 分隔副标题）"
-                onChange={(e) => setGreeting(e.target.value)}
-              />
-            </div>
-
-            <div className="cz-shell-field">
-              <label htmlFor="cz-profile-bio">个人简介</label>
-              <textarea
-                id="cz-profile-bio"
-                className="cz-mold-textarea cz-shell-textarea"
-                rows={2}
-                value={bio}
-                maxLength={300}
-                placeholder="一句话记录你目前关注的节奏或目标（可选）"
-                onChange={(e) => setBio(e.target.value)}
-              />
-            </div>
-
-            <div className="cz-shell-form-foot">
-              <button
-                type="submit"
-                className="cz-btn is-primary"
-                disabled={savingProfile || !nickname.trim()}
-              >
-                {savingProfile ? '保存中…' : '保存个人资料'}
-              </button>
-            </div>
-          </form>
 
           <section className="cz-shell-section" aria-label="视觉主题与明暗模式">
             <h3 className="cz-shell-section-title">视觉主题</h3>

@@ -1047,8 +1047,8 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.click(shortcuts.getByRole('button', { name: '宽屏' }));
     expect(shortcuts.getByRole('button', { name: '宽屏', pressed: true })).toBeTruthy();
     fireEvent.click(shortcuts.getByRole('button', { name: '主题外观' }));
-    expect(screen.getByRole('dialog', { name: '个人资料与主题外观' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '关闭个人资料与主题外观' }));
+    expect(screen.getByRole('dialog', { name: '主题外观' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '关闭主题外观' }));
     expect(shortcuts.getByRole('button', { name: '手机扫码看' })).toBeTruthy();
     view.unmount();
     render(<App />);

@@ -406,7 +406,7 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     expect(screen.queryByRole('dialog', { name: /深度分舱/ })).toBeNull();
   });
 
-  it('opens Profile & Appearance modal from Profile Menu (without duplicate reset/pack entries) and Clean-Start modal from Demo Banner, supporting Escape close', async () => {
+  it('opens Appearance modal from Profile Menu (without profile form or duplicate reset/pack entries) and Clean-Start modal from Demo Banner, supporting Escape close', async () => {
     const snap = await buildCleanStartSnapshot({ isDemoFallback: true });
     const net = installShellMockNetwork(snap);
     restoreNet = net.restore;
@@ -428,34 +428,34 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     expect(menuSheet).toBeTruthy();
     expect(within(menuSheet).queryByRole('button', { name: /清空示例数据 · 从零开始/ })).toBeNull();
     expect(menuSheet.querySelector('.menu-packs')).toBeNull();
+    expect(within(menuSheet).queryByRole('button', { name: /个人资料/ })).toBeNull();
 
-    // Open Profile & Appearance modal from Profile Menu
-    fireEvent.click(within(menuSheet).getByRole('button', { name: /个人资料与主题外观/ }));
+    // Open Appearance modal from Profile Menu -> profile fields are removed, theme/mode switching works
+    fireEvent.click(within(menuSheet).getByRole('button', { name: '主题外观' }));
 
-    const profileDialog = await screen.findByRole('dialog', { name: '个人资料与主题外观' });
-    fireEvent.change(within(profileDialog).getByLabelText('称呼'), {
-      target: { value: '星野' }
-    });
-    fireEvent.change(within(profileDialog).getByLabelText('首页问候语'), {
-      target: { value: '早安，星野 · 保持节奏' }
-    });
-    fireEvent.click(within(profileDialog).getByRole('button', { name: '保存个人资料' }));
+    const appearanceDialog = await screen.findByRole('dialog', { name: '主题外观' });
+    expect(within(appearanceDialog).queryByLabelText('称呼')).toBeNull();
+    expect(within(appearanceDialog).queryByLabelText('首页问候语')).toBeNull();
+    expect(within(appearanceDialog).queryByLabelText('个人简介')).toBeNull();
+    expect(within(appearanceDialog).queryByRole('button', { name: '保存个人资料' })).toBeNull();
+
+    fireEvent.click(within(appearanceDialog).getByRole('button', { name: '深色' }));
 
     expect(
-      await within(profileDialog).findByText(/个人资料已保存/)
+      await within(appearanceDialog).findByText(/主题外观设置已更新/)
     ).toBeTruthy();
 
     const patchCall = net.calls.find(
       (c) =>
         c.url === '/api/layout' &&
-        (c.body as { profilePatch?: { nickname?: string } })?.profilePatch?.nickname === '星野'
+        (c.body as { colorMode?: string })?.colorMode === 'dark'
     );
     expect(patchCall).toBeTruthy();
     expect(patchCall?.body).not.toHaveProperty('enabledPacks');
 
-    // Escape closes Profile modal
+    // Escape closes Appearance modal
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByRole('dialog', { name: '个人资料与主题外观' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '主题外观' })).toBeNull();
 
     // Open Clean-Start modal from Demo Banner -> submit reset
     fireEvent.click(demoResetBtn);
