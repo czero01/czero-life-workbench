@@ -6,128 +6,60 @@
   "category": "official",
   "icon": "reading",
   "accentToken": "teal",
-  "description": "每日精选少量高价值内容精读，结合资讯降噪摘要、旧笔记回顾与精读打卡，把收藏真正转化为吸收。",
+  "description": "挑出最值得看的好文章、书单与播客，看完顺手划掉，不让收藏夹吃灰。",
   "author": "C-Zero LifeOS",
-  "aesthetic": {
-    "style": "editorial",
-    "badgeLabel": "精读吸收",
-    "headerSubtitle": "少收多读，用每天 20 分钟稳定消化真正值得留下的内容",
-    "layoutPreset": "hero-first"
-  },
   "crossPackLinks": [
     {
       "targetPackId": "core-inbox",
-      "relation": "承接灵感记录中顺手存下的长文链接与书单，筛选进入每日精读"
-    },
-    {
-      "targetPackId": "core-focus",
-      "relation": "结合当前推进的任务，从本地旧笔记与收藏中召回相关参考"
+      "relation": "读完产生的想法与摘录可随手记入灵感记录"
     }
   ],
   "connectorRefs": ["industry-radar", "local-docs"],
   "slots": {
     "nav": "pack",
     "navLabel": "收藏与精读",
-    "navOrder": 14,
+    "navOrder": 12,
     "workspace": {
       "kind": "molds"
     },
     "bentoCards": [
       {
         "id": "daily-picks",
-        "title": "今日精选 3 条",
-        "eyebrow": "精读清单",
-        "subtitle": "核心结论摘要 · 预计阅读时长",
-        "tone": "accent",
+        "title": "收藏与精读",
+        "subtitle": "待看精选 · 已读",
         "mold": "checklist-card",
         "dataFile": "daily-picks.json",
         "defaultSize": "2x1",
         "homeFeatured": true,
-        "description": "每天只保留 3 条高信噪比长文或深度资料，附结论摘要与时长，读完即勾选。"
-      },
-      {
-        "id": "signal-brief",
-        "title": "今日资讯降噪摘要",
-        "eyebrow": "信号提炼",
-        "subtitle": "滤除重复快讯后的关键变化",
-        "tone": "subtle",
-        "mold": "markdown-note",
-        "dataFile": "signal-brief.md",
-        "defaultSize": "1x1",
-        "homeFeatured": true,
-        "description": "把订阅源和行业动态压缩成几条真正有增量的信号，省去反复刷信息流。"
-      },
-      {
-        "id": "resurfaced-notes",
-        "title": "相关旧笔记与收藏回顾",
-        "eyebrow": "旧知召回",
-        "subtitle": "与当前任务匹配的既有资料",
-        "tone": "subtle",
-        "mold": "gallery-shelf",
-        "dataFile": "resurfaced-notes.json",
-        "defaultSize": "2x1",
-        "homeFeatured": false,
-        "description": "根据当下在做的事情主动翻出过去写过或收藏过的笔记，避免知识沉睡。"
-      },
-      {
-        "id": "reading-streak",
-        "title": "每日精读热力图",
-        "eyebrow": "消化节律",
-        "subtitle": "连续精读天数与每日完成篇数",
-        "tone": "subtle",
-        "mold": "heatmap-streak",
-        "dataFile": "reading-streak.json",
-        "defaultSize": "1x1",
-        "homeFeatured": false,
-        "description": "记录每天实际读完并消化吸收的内容篇数，维持稳定而克制的输入习惯。"
+        "description": "每天只留几条最想看的内容，看完勾选归档。"
       }
     ],
     "quickPrompts": [
       {
-        "id": "pick-daily-three",
-        "label": "从资讯源精选今日 3 条",
-        "description": "扫描近期资讯源并降噪，挑出 3 条最值得精读的文章写入今日清单",
-        "prompt": "请调用 workbench_get_context 查看我当前的关注主题（core-focus、core-context-vault 与 core-reading-digest），再使用 kb_search（限定 connectorIds: [\"industry-radar\"]）检索近 3 天同步的订阅文章与行业动态。过滤掉重复快讯与低信息密度内容，精选 3 条最值得精读的文章，为每条写出一句核心结论和预计阅读时长，调用 workbench_upsert_data 更新 packId=\"core-reading-digest\"、cardId=\"daily-picks\"（operation=\"replace\"），同时将今日降噪要点写入 cardId=\"signal-brief\"。"
+        "id": "pick-today-reads",
+        "label": "帮我挑今天最值得看的 3 篇",
+        "description": "从近期资讯和旧收藏里筛出精华",
+        "prompt": "帮我从最近的资讯和收藏笔记里，挑出今天最值得看的 3 篇放进收藏与精读。"
       },
       {
-        "id": "resurface-old-notes",
-        "label": "结合待办回顾相关旧笔记",
-        "description": "围绕当前待办与主线任务，从本地文档库召回高相关旧笔记",
-        "prompt": "请先调用 workbench_get_context 读取 core-focus（today-top3）与已开启板块的当前主线任务关键词，再使用 kb_search（限定 connectorIds: [\"local-docs\"]）在本地文档与历史收藏中检索最相关的 3～4 篇旧笔记。提炼每篇对当前任务的直接参考价值（附来源 docId），调用 workbench_upsert_data 更新 packId=\"core-reading-digest\"、cardId=\"resurfaced-notes\"（operation=\"replace\"）。"
-      },
-      {
-        "id": "summarize-and-archive",
-        "label": "总结刚看完的文章并归档",
-        "description": "将刚读完的文章提炼为 3 条核心收获，并记录今日精读打卡",
-        "prompt": "请根据我提供的文章正文、链接摘要或读后感想，提炼 3 条结构清晰的核心结论与 1 条可落地的行动启发。将精简摘要追加写入 packId=\"core-reading-digest\"、cardId=\"signal-brief\"（operation=\"append\"），同时调用 workbench_upsert_data 更新 cardId=\"reading-streak\"（operation=\"append\"，为今天记录 1 篇完成），若对应条目在 daily-picks 中请一并勾选完成。"
+        "id": "summarize-read",
+        "label": "总结刚看完的一篇文章",
+        "description": "提炼 3 条核心收获并帮你归档",
+        "prompt": "我刚看完一篇文章，发给你内容或链接，帮我提炼 3 条核心收获并记下来。"
       }
     ],
     "kb": {
       "enabled": true,
-      "defaultSourceType": "reading-digest",
-      "defaultTags": ["精读", "收藏摘要"]
+      "defaultSourceType": "reading-note",
+      "defaultTags": ["收藏与精读"]
     },
     "settingsSchema": [
       {
-        "key": "dailyPickCount",
-        "label": "每日精读上限（条）",
+        "key": "dailyPickLimit",
+        "label": "每日精读上限",
         "type": "number",
         "defaultValue": 3,
-        "description": "控制每天进入精读清单的条目数量，保持低负担高吸收"
-      },
-      {
-        "key": "readingMinutesBudget",
-        "label": "每日精读时长预算（分钟）",
-        "type": "number",
-        "defaultValue": 25,
-        "description": "精选文章时用于估算总阅读时间的参考预算"
-      },
-      {
-        "key": "interestTopics",
-        "label": "核心关注主题",
-        "type": "text",
-        "defaultValue": "效率工具, 产品设计, 本地 AI 工作流",
-        "description": "资讯降噪与旧笔记召回时优先匹配的领域关键词（逗号分隔）"
+        "description": "每天最多推荐几条，避免看不完产生负担"
       }
     ]
   },

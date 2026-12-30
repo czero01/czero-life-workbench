@@ -1,46 +1,38 @@
 {
-  "title": "重要联系人档案",
+  "title": "人脉备忘",
   "columns": 2,
   "items": [
     {
-      "id": "person-lin-yuanhang",
+      "id": "contact-lin",
       "title": "林远航",
-      "subtitle": "长期合作方 · 上次联系 2026-12-27",
-      "status": "近期活跃",
-      "rating": 5,
-      "coverEmoji": "🤝",
-      "comment": "负责技术咨询合作，做事干脆看重排期准确性；平时喜欢手冲浅烘豆和徒步。",
-      "tags": ["合作方", "产品工程"]
+      "subtitle": "合作伙伴 · 产品负责",
+      "status": "近期常联系",
+      "comment": "爱喝美式，做事喜欢先看结论；上次约好 1 月中旬一起吃午饭。",
+      "tags": ["合作", "产品"]
     },
     {
-      "id": "person-xu-jingan",
-      "title": "许静安",
-      "subtitle": "行业前辈 · 上次联系 2026-12-18",
-      "status": "已约会面",
-      "rating": 5,
-      "coverEmoji": "☕",
-      "comment": "独立出版与内容顾问，之前在知识产品定价上给过很中肯的建议；已约 1 月 4 日下午茶叙。",
-      "tags": ["行业前辈", "内容出版"]
-    },
-    {
-      "id": "person-zhou-mingxi",
+      "id": "contact-zhou",
       "title": "周明曦",
-      "subtitle": "设计伙伴 · 上次联系 2026-12-28",
-      "status": "协作中",
-      "rating": 4.8,
-      "coverEmoji": "🎨",
-      "comment": "独立品牌与界面设计师，审美细腻；正在合作新版工作台视觉细节，习惯在协作文档内集中看批注。",
-      "tags": ["设计师", "视觉协作"]
+      "subtitle": "老朋友 · 视觉设计师",
+      "status": "保持联系",
+      "comment": "养了两只英短，最近在整理个人作品集；不吃辣。",
+      "tags": ["朋友", "设计"]
     },
     {
-      "id": "person-chen-siyuan",
+      "id": "contact-shen",
+      "title": "沈书衡",
+      "subtitle": "行业同行 · 独立开发者",
+      "status": "待问候",
+      "comment": "分享过很实用的效率工具思路，有空可以约喝手冲咖啡聊聊近况。",
+      "tags": ["同行", "技术"]
+    },
+    {
+      "id": "contact-chen",
       "title": "陈思源",
-      "subtitle": "法务顾问 · 上次联系 2026-12-26",
-      "status": "待跟进",
-      "rating": 4.6,
-      "coverEmoji": "📑",
-      "comment": "熟悉 SaaS 与独立开发者合同条款，回复严谨；近期正协助审核年度服务协议补充条款。",
-      "tags": ["法务", "顾问"]
+      "subtitle": "法务顾问",
+      "status": "工作往来",
+      "comment": "审合同非常细致，平时习惯用邮件同步修改意见。",
+      "tags": ["法务"]
     }
   ]
 }

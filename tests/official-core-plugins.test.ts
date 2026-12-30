@@ -11,7 +11,6 @@ import {
 import { buildJarvisBaseSystemPrompt } from '../core/prompts/jarvis-system-prompt.js';
 import {
   MOLD_PAYLOAD_SCHEMAS,
-  MarkdownNotePayloadSchema,
   PluginManifestSchema,
   PluginQuickPromptSchema,
   type Profile,
@@ -21,7 +20,6 @@ import {
   ensureMinimalSpace,
   listAvailablePluginsWithWarnings,
   packManifestToPluginManifest,
-  parseMarkdownNoteFile,
   pluginToPackManifest,
   resolveRepoRoot,
   validateMoldPayload
@@ -33,18 +31,14 @@ const REPO_ROOT = resolveRepoRoot();
 const CORE_DEFAULT_ENABLED_IDS = ['core-focus', 'core-inbox'] as const;
 
 const NEW_OFFICIAL_PLUGIN_IDS = [
-  'core-context-vault',
-  'core-commitments',
   'core-subscriptions',
   'core-people-crm',
   'core-reading-digest',
-  'core-ai-ops',
-  'core-decision-lab',
   'core-energy-lab',
   'core-projects'
 ] as const;
 
-const ALL_11_OFFICIAL_PLUGIN_IDS = [
+const ALL_7_OFFICIAL_PLUGIN_IDS = [
   ...CORE_DEFAULT_ENABLED_IDS,
   ...NEW_OFFICIAL_PLUGIN_IDS
 ] as const;
@@ -56,6 +50,15 @@ const BANNED_SLANG_PATTERNS = [
   '防社死',
   '镇舱三宝',
   '人生外挂'
+];
+
+const TECHNICAL_JARGON_PATTERNS = [
+  'workbench_get_context',
+  'workbench_upsert_data',
+  'kb_search',
+  'connectorIds',
+  'operation:',
+  'packId'
 ];
 
 const SECRET_KEY_PATTERN = /(password|passwd|secret|token|apikey|api_key|auth_code)/i;
@@ -80,8 +83,8 @@ afterEach(async () => {
   }
 });
 
-describe('9 new official core plugins — manifests, defaults, quickPrompts & copy hygiene', () => {
-  it('validates all 9 official plugin manifests, quickPrompts, non-secret settings, and default seed payloads', async () => {
+describe('5 curated single-card official plugins — manifests, defaults, plain-language quickPrompts & copy hygiene', () => {
+  it('validates all 5 official plugin manifests as single-card boards with plain-Chinese quickPrompts and clean seed data', async () => {
     const seenNavOrders = new Set<number>();
 
     for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
@@ -106,22 +109,20 @@ describe('9 new official core plugins — manifests, defaults, quickPrompts & co
       expect(seenNavOrders.has(manifest.slots.navOrder)).toBe(false);
       seenNavOrders.add(manifest.slots.navOrder);
 
-      // 3-4 cards with 1-2 homeFeatured cards
-      expect(manifest.slots.bentoCards.length).toBeGreaterThanOrEqual(3);
-      expect(manifest.slots.bentoCards.length).toBeLessThanOrEqual(4);
-      const featuredCount = manifest.slots.bentoCards.filter((c) => c.homeFeatured).length;
-      expect(featuredCount).toBeGreaterThanOrEqual(1);
-      expect(featuredCount).toBeLessThanOrEqual(2);
+      // Single-card simplicity matching core-focus and core-inbox
+      expect(manifest.slots.bentoCards).toHaveLength(1);
+      expect(manifest.slots.bentoCards[0].homeFeatured).toBe(true);
 
-      // 2-3 declarative quickPrompts validated by PluginQuickPromptSchema
-      expect(manifest.slots.quickPrompts.length).toBeGreaterThanOrEqual(2);
-      expect(manifest.slots.quickPrompts.length).toBeLessThanOrEqual(6);
+      // 2 short plain-Chinese quickPrompts with ZERO programmer/MCP jargon
+      expect(manifest.slots.quickPrompts).toHaveLength(2);
       for (const qp of manifest.slots.quickPrompts) {
         expect(PluginQuickPromptSchema.safeParse(qp).success).toBe(true);
+        for (const jargon of TECHNICAL_JARGON_PATTERNS) {
+          expect(qp.prompt, `${pluginId}/${qp.id} prompt must use plain Chinese without "${jargon}"`).not.toContain(jargon);
+        }
       }
 
       // Non-secret settingsSchema only
-      expect(manifest.slots.settingsSchema.length).toBeGreaterThanOrEqual(2);
       for (const field of manifest.slots.settingsSchema) {
         expect(SECRET_KEY_PATTERN.test(field.key), `${pluginId} setting "${field.key}" must not be secret-like`).toBe(false);
       }
@@ -136,30 +137,24 @@ describe('9 new official core plugins — manifests, defaults, quickPrompts & co
       expect(roundTripped.slots.quickPrompts).toEqual(manifest.slots.quickPrompts);
       expect(roundTripped.connectorRefs).toEqual(manifest.connectorRefs);
 
-      // Every declared card MUST have a valid, non-empty default seed file under defaults/
-      for (const card of manifest.slots.bentoCards) {
-        const defaultPath = path.join(pluginDir, 'defaults', card.dataFile);
-        const rawData = await fs.readFile(defaultPath, 'utf-8');
-        for (const banned of BANNED_SLANG_PATTERNS) {
-          expect(rawData, `${pluginId}/defaults/${card.dataFile} must not contain "${banned}"`).not.toContain(banned);
-        }
+      // Only the declared card's default file should exist under defaults/
+      const defaultFiles = (await fs.readdir(path.join(pluginDir, 'defaults'))).filter(
+        (f) => !f.startsWith('.')
+      );
+      expect(defaultFiles).toEqual([manifest.slots.bentoCards[0].dataFile]);
 
-        if (card.dataFile.endsWith('.md')) {
-          expect(card.mold).toBe('markdown-note');
-          const parsedNote = parseMarkdownNoteFile(rawData, card.title);
-          const check = MarkdownNotePayloadSchema.safeParse(parsedNote);
-          expect(check.success, `Default md invalid: ${pluginId}/${card.dataFile}`).toBe(true);
-          if (check.success) {
-            expect(check.data.content.trim().length).toBeGreaterThan(20);
-          }
-        } else {
-          const jsonPayload = JSON.parse(rawData);
-          const directCheck = MOLD_PAYLOAD_SCHEMAS[card.mold].safeParse(jsonPayload);
-          const helperCheck = validateMoldPayload(card.mold, jsonPayload);
-          expect(directCheck.success, `MOLD_PAYLOAD_SCHEMAS failed: ${pluginId}/${card.dataFile}`).toBe(true);
-          expect(helperCheck.success, `validateMoldPayload failed: ${pluginId}/${card.dataFile}`).toBe(true);
-        }
+      const card = manifest.slots.bentoCards[0];
+      const defaultPath = path.join(pluginDir, 'defaults', card.dataFile);
+      const rawData = await fs.readFile(defaultPath, 'utf-8');
+      for (const banned of BANNED_SLANG_PATTERNS) {
+        expect(rawData, `${pluginId}/defaults/${card.dataFile} must not contain "${banned}"`).not.toContain(banned);
       }
+
+      const jsonPayload = JSON.parse(rawData);
+      const directCheck = MOLD_PAYLOAD_SCHEMAS[card.mold].safeParse(jsonPayload);
+      const helperCheck = validateMoldPayload(card.mold, jsonPayload);
+      expect(directCheck.success, `MOLD_PAYLOAD_SCHEMAS failed: ${pluginId}/${card.dataFile}`).toBe(true);
+      expect(helperCheck.success, `validateMoldPayload failed: ${pluginId}/${card.dataFile}`).toBe(true);
     }
   });
 
@@ -204,16 +199,16 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
     const port = await server.start();
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // 1. Fresh boot: only core-focus & core-inbox enabled; all 9 official plugins discoverable & disabled by default
+    // 1. Fresh boot: only core-focus & core-inbox enabled; all 5 official plugins discoverable & disabled by default
     const initialSnap = (await (await fetch(`${baseUrl}/api/workbench`)).json()) as WorkbenchSnapshot;
     expect(initialSnap.layout.enabledPacks).toEqual(['core-focus', 'core-inbox']);
     const officialList = (initialSnap.plugins ?? []).filter((p) => p.source === 'official');
-    expect(officialList.map((p) => p.id)).toEqual([...ALL_11_OFFICIAL_PLUGIN_IDS]);
+    expect(officialList.map((p) => p.id)).toEqual([...ALL_7_OFFICIAL_PLUGIN_IDS]);
     for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
       expect(officialList.find((p) => p.id === pluginId)?.enabled).toBe(false);
     }
 
-    // 2. Enable ALL 9 official plugins via PATCH /api/plugins/:id and verify defaults/* are copied into my-space/data/<id>/
+    // 2. Enable ALL 5 official plugins via PATCH /api/plugins/:id and verify defaults/* are copied into my-space/data/<id>/
     for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
       const res = await fetch(`${baseUrl}/api/plugins/${pluginId}`, {
         method: 'PATCH',
@@ -227,64 +222,69 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
           await fs.readFile(path.join(REPO_ROOT, 'plugins', pluginId, 'plugin.json'), 'utf-8')
         )
       );
-      for (const card of pluginManifest.slots.bentoCards) {
-        const seededPath = path.join(spaceDir, 'data', pluginId, card.dataFile);
-        const seededContent = await fs.readFile(seededPath, 'utf-8');
-        const defaultContent = await fs.readFile(
-          path.join(REPO_ROOT, 'plugins', pluginId, 'defaults', card.dataFile),
-          'utf-8'
-        );
-        // Must contain actual seeded data from defaults/, NEVER empty stub!
-        if (card.dataFile.endsWith('.md')) {
-          const parsedSeeded = parseMarkdownNoteFile(seededContent, card.title);
-          const parsedDefault = parseMarkdownNoteFile(defaultContent, card.title);
-          expect(parsedSeeded.content.trim().length).toBeGreaterThan(20);
-          expect(parsedSeeded.content).toBe(parsedDefault.content);
-        } else {
-          expect(JSON.parse(seededContent)).toEqual(JSON.parse(defaultContent));
-        }
-      }
+      const card = pluginManifest.slots.bentoCards[0];
+      const seededPath = path.join(spaceDir, 'data', pluginId, card.dataFile);
+      const seededContent = await fs.readFile(seededPath, 'utf-8');
+      const defaultContent = await fs.readFile(
+        path.join(REPO_ROOT, 'plugins', pluginId, 'defaults', card.dataFile),
+        'utf-8'
+      );
+      expect(JSON.parse(seededContent)).toEqual(JSON.parse(defaultContent));
     }
 
-    // 3. Verify snapshot has ZERO errors and every enabled pack card has valid populated data + quickPrompts projected
+    // 3. Verify snapshot has ZERO errors and every enabled pack has exactly 1 valid populated card + quickPrompts projected
     const allEnabledSnap = (await (await fetch(`${baseUrl}/api/workbench`)).json()) as WorkbenchSnapshot;
     expect(allEnabledSnap.warnings).toEqual([]);
     expect(allEnabledSnap.layout.enabledPacks).toEqual(
-      expect.arrayContaining([...ALL_11_OFFICIAL_PLUGIN_IDS])
+      expect.arrayContaining([...ALL_7_OFFICIAL_PLUGIN_IDS])
     );
 
     for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
       const pack = allEnabledSnap.packs.find((p) => p.manifest.id === pluginId);
       expect(pack, `Pack ${pluginId} missing from snapshot`).toBeTruthy();
-      expect(pack!.manifest.quickPrompts?.length).toBeGreaterThanOrEqual(2);
-      for (const card of pack!.cards) {
-        expect(card.error, `Card ${pluginId}/${card.id} should have no error`).toBeUndefined();
-        expect(card.data, `Card ${pluginId}/${card.id} should have non-null data`).not.toBeNull();
-      }
+      expect(pack!.cards).toHaveLength(1);
+      expect(pack!.manifest.quickPrompts).toHaveLength(2);
+      expect(pack!.cards[0].error).toBeUndefined();
+      expect(pack!.cards[0].data).not.toBeNull();
     }
 
     // 4. User edits a seeded file, disables & re-enables plugin -> user edits MUST be preserved!
-    const customBriefPath = path.join(spaceDir, 'data', 'core-commitments', 'daily-brief.md');
+    const customSubPath = path.join(spaceDir, 'data', 'core-subscriptions', 'renewal-calendar.json');
     await fs.writeFile(
-      customBriefPath,
-      '---\ntitle: 我的自定义跟进简报\ntags: [承诺]\n---\n\n今天 16:00 前把合同发给林总监。',
+      customSubPath,
+      JSON.stringify(
+        {
+          title: '我的自定义订阅',
+          events: [
+            {
+              id: 'custom-1',
+              label: '健身房年卡续费',
+              targetDate: '2027-02-01',
+              cycleDays: 365,
+              severity: 'warning'
+            }
+          ]
+        },
+        null,
+        2
+      ),
       'utf-8'
     );
-    const disableRes = await fetch(`${baseUrl}/api/plugins/core-commitments`, {
+    const disableRes = await fetch(`${baseUrl}/api/plugins/core-subscriptions`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: false })
     });
     expect(disableRes.status).toBe(200);
 
-    const reEnableRes = await fetch(`${baseUrl}/api/plugins/core-commitments`, {
+    const reEnableRes = await fetch(`${baseUrl}/api/plugins/core-subscriptions`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: true })
     });
     expect(reEnableRes.status).toBe(200);
-    const preserved = await fs.readFile(customBriefPath, 'utf-8');
-    expect(preserved).toContain('今天 16:00 前把合同发给林总监。');
+    const preserved = await fs.readFile(customSubPath, 'utf-8');
+    expect(preserved).toContain('健身房年卡续费');
   });
 
   it('auto-seeds defaults when enabling via MCP workbench_manage_layout and exposes quickPrompts + synergy hints in workbench_get_context & workbench_list_catalog', async () => {
@@ -293,7 +293,6 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
     const ctx = createMcpStoreContext({ repoRoot: REPO_ROOT, spaceDir });
 
     try {
-      // Uninitialized catalog check also marks non-core official plugins disabled by default
       const uninitPlugins = await listAvailablePluginsWithWarnings(REPO_ROOT);
       expect(
         uninitPlugins.plugins
@@ -301,27 +300,24 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
           .every((p) => p.enabled === false)
       ).toBe(true);
 
-      // Enable all 9 official plugins via workbench_manage_layout
       const managed = await manageLayout(ctx, {
         enablePacks: [...NEW_OFFICIAL_PLUGIN_IDS]
       });
       expect(managed.ok).toBe(true);
       const seededFiles = managed.seededFiles as string[];
-      expect(seededFiles.length).toBeGreaterThanOrEqual(30);
+      expect(seededFiles).toHaveLength(5);
 
-      // Check workbench_list_catalog projects quickPrompts and connectorRefs
       const catalog = await getCatalogInfo(ctx, { section: 'all' });
       for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
         const packItem = catalog.packs?.find((p) => p.id === pluginId);
         const pluginItem = catalog.plugins?.find((p) => p.id === pluginId);
         expect(packItem, `Catalog pack missing ${pluginId}`).toBeTruthy();
         expect(pluginItem, `Catalog plugin missing ${pluginId}`).toBeTruthy();
-        expect(packItem!.quickPrompts.length).toBeGreaterThanOrEqual(2);
-        expect(pluginItem!.slots.quickPrompts.length).toBeGreaterThanOrEqual(2);
+        expect(packItem!.quickPrompts).toHaveLength(2);
+        expect(pluginItem!.slots.quickPrompts).toHaveLength(2);
         expect(packItem!.connectorRefs.length).toBeGreaterThanOrEqual(1);
       }
 
-      // Check workbench_get_context surfaces sharp crossPackSynergyHints for all 9 plugins
       const context = await getWorkbenchContext(ctx, { includeCards: true });
       const hints = context.crossPackSynergyHints as Array<{
         id: string;
@@ -333,36 +329,16 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
       const hintIds = hints.map((h) => h.id);
       expect(hintIds).toEqual(
         expect.arrayContaining([
-          'context-vault-global-rules',
-          'commitments-focus-synergy',
           'subscriptions-bills-synergy',
           'people-crm-comms-synergy',
           'reading-digest-kb-synergy',
-          'ai-ops-agent-logs-synergy',
-          'decision-lab-review-synergy',
           'energy-lab-focus-synergy',
           'projects-focus-synergy'
         ])
       );
 
-      // Context pack & plugin entries expose quickPrompts and connectorRefs
-      const enabledPacks = context.enabledPacks as Array<{
-        id: string;
-        quickPrompts?: unknown[];
-        connectorRefs?: string[];
-      }>;
-      const enabledPlugins = context.enabledPlugins as Array<{
-        id: string;
-        quickPrompts?: unknown[];
-      }>;
-      for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
-        expect(enabledPacks.find((p) => p.id === pluginId)?.quickPrompts?.length).toBeGreaterThanOrEqual(2);
-        expect(enabledPlugins.find((p) => p.id === pluginId)?.quickPrompts?.length).toBeGreaterThanOrEqual(2);
-      }
-
-      // System prompt includes core-context-vault & crossPackSynergyHints guidance
       const sysPrompt = buildJarvisBaseSystemPrompt();
-      expect(sysPrompt).toContain('core-context-vault');
+      expect(sysPrompt).toContain('core-subscriptions');
       expect(sysPrompt).toContain('crossPackSynergyHints');
       expect(sysPrompt).toContain('my-space/.vault/');
     } finally {
@@ -370,7 +346,7 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
     }
   });
 
-  it('elevates subscription overspend and urgent commitment hints to warning severity in buildCrossPackSynergyHints', () => {
+  it('elevates urgent subscription renewals to warning severity in buildCrossPackSynergyHints', () => {
     const profile: Profile = {
       schemaVersion: '2.0.0',
       nickname: '测试者',
@@ -402,11 +378,11 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
         crossPackLinks: [],
         cards: [
           {
-            id: 'monthly-fixed-budget',
-            title: '本月固定订阅支出',
-            mold: 'progress-ring',
-            dataFile: 'monthly-fixed-budget.json',
-            defaultSize: '1x1',
+            id: 'renewal-calendar',
+            title: '订阅与到期',
+            mold: 'countdown-alert',
+            dataFile: 'renewal-calendar.json',
+            defaultSize: '2x1',
             homeFeatured: true
           }
         ]
@@ -414,20 +390,23 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
       source: 'official',
       cards: [
         {
-          id: 'monthly-fixed-budget',
-          title: '本月固定订阅支出',
-          mold: 'progress-ring',
-          dataFile: 'monthly-fixed-budget.json',
-          defaultSize: '1x1',
+          id: 'renewal-calendar',
+          title: '订阅与到期',
+          mold: 'countdown-alert',
+          dataFile: 'renewal-calendar.json',
+          defaultSize: '2x1',
           homeFeatured: true,
           data: {
-            title: '本月固定订阅支出',
-            label: '月度固定支出',
-            current: 960,
-            target: 800,
-            unit: '元',
-            variant: 'ring',
-            milestones: []
+            title: '订阅与到期',
+            events: [
+              {
+                id: 'sub-urgent',
+                label: '视频会员续费',
+                targetDate: '2027-01-03',
+                cycleDays: 90,
+                severity: 'urgent'
+              }
+            ]
           }
         }
       ]
@@ -441,6 +420,6 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
     const subHint = hints.find((h) => h.id === 'subscriptions-bills-synergy');
     expect(subHint).toBeTruthy();
     expect(subHint?.severity).toBe('warning');
-    expect(subHint?.message).toContain('超出预算上限');
+    expect(subHint?.message).toContain('临近到期');
   });
 });

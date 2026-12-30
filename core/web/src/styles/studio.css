@@ -192,95 +192,9 @@ button svg { flex-shrink: 0; }
 .buddy.core-inbox i { inset:2px 1px 2px; border-radius:52% 52% 34% 34% / 69% 69% 34% 34%; background:radial-gradient(ellipse at 35% 20%,#c39dff,#9765fb 54%,#6130cc 100%); }
 .buddy.core-inbox b { width:10px; height:6px; background:#733fde; bottom:0; border-radius:0 0 8px 8px; box-shadow:-8px -2px #874fee,8px -2px #6633d7; z-index:-1; }
 
-/* 9 bespoke 3D mini-buddies for official core plugins (30x30 canonical canvas) */
+/* 5 bespoke 3D mini-buddies for official plugins (30x30 canonical canvas) */
 
-/* 1. core-context-vault — deep sapphire-indigo cube + floating luminous crystal gem */
-.buddy.core-context-vault { transform:rotate(-5deg); }
-.buddy.core-context-vault i {
-  inset:8px 2.5px 1px;
-  border-radius:7.5px 7.5px 8.5px 8.5px;
-  background:radial-gradient(ellipse at 34% 20%,#8fa8ff,#4f6ef7 52%,#2636a8 98%);
-  box-shadow:inset 0px 1px 2px #ffffff7d;
-}
-.buddy.core-context-vault:before {
-  content:'';
-  position:absolute;
-  width:13px;
-  height:2.8px;
-  left:8.5px;
-  top:6.6px;
-  border-radius:50%;
-  background:radial-gradient(ellipse,#93c5fdcc 0%,#60a5fa4d 62%,transparent 100%);
-  z-index:1;
-}
-.buddy.core-context-vault b {
-  width:6.4px;
-  height:6.4px;
-  left:11.8px;
-  top:0.8px;
-  border-radius:1.5px;
-  transform:rotate(45deg);
-  background:linear-gradient(135deg,#f0f9ff 0%,#7dd3fc 34%,#3b82f6 74%,#1d4ed8 100%);
-  box-shadow:0 0 0 0.65px #2563eb66,0 0 5px 0.8px #60a5fab3,inset 0 1px 1px #ffffffeb;
-  z-index:2;
-}
-.buddy.core-context-vault b:before {
-  content:'';
-  position:absolute;
-  width:2.4px;
-  height:2.4px;
-  top:0.9px;
-  left:0.9px;
-  border-radius:50%;
-  background:#fffffffa;
-}
-
-/* 2. core-commitments — honey-amber bell-capsule + tilted navy courier visor & vermilion dot */
-.buddy.core-commitments { transform:rotate(6deg); }
-.buddy.core-commitments i {
-  inset:6px 2px 1px;
-  border-radius:48% 48% 36% 36% / 58% 58% 34% 34%;
-  background:radial-gradient(ellipse at 34% 20%,#ffd36e,#f59e0b 55%,#c26a04 98%);
-  box-shadow:inset 0px 1px 2px #fff8d688;
-}
-.buddy.core-commitments i:before,
-.buddy.core-commitments i:after { top:41%; }
-.buddy.core-commitments b {
-  width:17.5px;
-  height:7px;
-  left:4.5px;
-  top:1.5px;
-  border-radius:9px 9px 3px 3px;
-  background:linear-gradient(155deg,#3e5482 0%,#1e2b4b 58%,#11192e 100%);
-  box-shadow:inset 0 1px 1.5px #93b4ff5c,0 1.5px 2px #92400e55;
-  transform:rotate(-9deg);
-  z-index:2;
-}
-.buddy.core-commitments b:before {
-  content:'';
-  position:absolute;
-  width:10.5px;
-  height:3.2px;
-  right:-3.5px;
-  bottom:-1px;
-  border-radius:2px 6px 4px 2px;
-  background:linear-gradient(180deg,#2e4066,#162038);
-  box-shadow:inset 0 0.8px 0 #94a3b84a,0 1px 1.5px #00000033;
-  transform:rotate(7deg);
-}
-.buddy.core-commitments b:after {
-  content:'';
-  position:absolute;
-  width:4px;
-  height:4px;
-  left:4.5px;
-  top:1.5px;
-  border-radius:50%;
-  background:radial-gradient(circle at 35% 30%,#ff8c70,#ef4444 65%,#b91c1c);
-  box-shadow:0 0 0 0.7px #fef3c7aa,0 1px 1px #00000033;
-}
-
-/* 3. core-subscriptions — emerald-mint coin-pill + gleaming golden coin crown */
+/* 1. core-subscriptions — emerald-mint coin-pill + gleaming golden coin crown */
 .buddy.core-subscriptions { transform:rotate(-7deg); }
 .buddy.core-subscriptions i {
   inset:6.5px 1px 1px;
@@ -429,105 +343,7 @@ button svg { flex-shrink: 0; }
   background:#ffffff66;
 }
 
-/* 6. core-ai-ops — cobalt-steel bot + twin glowing cyan antennae & sleek dark brow visor */
-.buddy.core-ai-ops { transform:rotate(5deg); }
-.buddy.core-ai-ops i {
-  inset:6px 2px 1px;
-  border-radius:8px 8px 10px 10px;
-  background:radial-gradient(ellipse at 34% 20%,#7dd3fc,#0284c7 52%,#1e3a8a 98%);
-  box-shadow:inset 0px 1px 2px #ffffff82;
-}
-.buddy.core-ai-ops i:before,
-.buddy.core-ai-ops i:after { top:43%; }
-.buddy.core-ai-ops:before,
-.buddy.core-ai-ops:after {
-  content:'';
-  position:absolute;
-  width:5.4px;
-  height:8.6px;
-  top:0px;
-  z-index:-1;
-  background:
-    radial-gradient(circle 2.4px at 2.7px 2.5px,#ecfeff 0%,#67e8f9 44%,#06b6d4 82%,#0284c7 96%,transparent 100%),
-    linear-gradient(90deg,#94a3b8,#475569) center 4.4px / 1.8px 4.6px no-repeat;
-}
-.buddy.core-ai-ops:before {
-  left:5.8px;
-  transform:rotate(-20deg);
-}
-.buddy.core-ai-ops:after {
-  right:5.8px;
-  transform:rotate(20deg);
-}
-.buddy.core-ai-ops b {
-  width:21px;
-  height:4.8px;
-  left:4.5px;
-  top:6.3px;
-  border-radius:7px 7px 3px 3px;
-  background:linear-gradient(180deg,#24344d,#0f172a);
-  box-shadow:inset 0 1px 0 #7dd3fc88,0 1px 2px #0c192c4d;
-  z-index:2;
-}
-.buddy.core-ai-ops b:after {
-  content:'';
-  position:absolute;
-  width:11px;
-  height:1.4px;
-  left:5px;
-  bottom:1.1px;
-  border-radius:99px;
-  background:linear-gradient(90deg,#38bdf8,#cffafe,#38bdf8);
-  box-shadow:0 0 4px #67e8f9;
-}
-
-/* 7. core-decision-lab — plum-magenta dome + golden balance-scale crown */
-.buddy.core-decision-lab { transform:rotate(-6deg); }
-.buddy.core-decision-lab i {
-  inset:6px 2px 1px;
-  border-radius:44% 44% 38% 38% / 54% 54% 38% 38%;
-  background:radial-gradient(ellipse at 34% 20%,#f0abfc,#c026d3 54%,#86198f 98%);
-  box-shadow:inset 0px 1px 2px #ffffff80;
-}
-.buddy.core-decision-lab i:before,
-.buddy.core-decision-lab i:after { top:38%; }
-.buddy.core-decision-lab:before {
-  content:'';
-  position:absolute;
-  width:2.5px;
-  height:5.4px;
-  left:13.75px;
-  top:2.4px;
-  border-radius:2px;
-  background:linear-gradient(180deg,#fef08a,#d97706);
-  z-index:1;
-}
-.buddy.core-decision-lab b {
-  width:17.5px;
-  height:2.3px;
-  left:6.25px;
-  top:1.7px;
-  border-radius:99px;
-  background:linear-gradient(90deg,#f59e0b,#fef08a 50%,#d97706);
-  box-shadow:0 1px 1.5px #4a044e48;
-  transform:rotate(-5deg);
-  z-index:2;
-}
-.buddy.core-decision-lab b:before,
-.buddy.core-decision-lab b:after {
-  content:'';
-  position:absolute;
-  width:4.8px;
-  height:4.8px;
-  top:1.5px;
-  border-radius:50%;
-  background:radial-gradient(circle at 34% 28%,#fef9c3 0%,#fbbf24 55%,#b45309 100%);
-  box-shadow:0 1px 1.5px #4a044e48,inset 0 0.8px 0.8px #ffffffb3;
-}
-.buddy.core-decision-lab b:before { left:-1px; }
-.buddy.core-decision-lab b:after { right:-1px; }
-
-/* 8. core-energy-lab — sunlit lime teardrop/orb + vibrant golden-lime vitality leaf crest */
+/* 4. core-energy-lab — sunlit lime teardrop/orb + vibrant golden-lime vitality leaf crest */
 .buddy.core-energy-lab { transform:rotate(6deg); }
 .buddy.core-energy-lab i {
   inset:5.5px 2px 1px;
@@ -620,15 +436,11 @@ button svg { flex-shrink: 0; }
 .buddy i:before,.buddy i:after { animation:blink 6s infinite; }
 .buddy.core-review i:before,.buddy.core-review i:after { animation-delay:2s; }
 .buddy.core-inbox i:before,.buddy.core-inbox i:after { animation-delay:4s; }
-.buddy.core-context-vault i:before,.buddy.core-context-vault i:after { animation-delay:0.6s; }
-.buddy.core-commitments i:before,.buddy.core-commitments i:after { animation-delay:1.3s; }
-.buddy.core-decision-lab i:before,.buddy.core-decision-lab i:after { animation-delay:1.9s; }
-.buddy.core-subscriptions i:before,.buddy.core-subscriptions i:after { animation-delay:2.6s; }
-.buddy.core-people-crm i:before,.buddy.core-people-crm i:after { animation-delay:3.3s; }
-.buddy.core-energy-lab i:before,.buddy.core-energy-lab i:after { animation-delay:3.8s; }
-.buddy.core-reading-digest i:before,.buddy.core-reading-digest i:after { animation-delay:4.7s; }
-.buddy.core-ai-ops i:before,.buddy.core-ai-ops i:after { animation-delay:5.3s; }
-.buddy.core-projects i:before,.buddy.core-projects i:after { animation-delay:5.7s; }
+.buddy.core-subscriptions i:before,.buddy.core-subscriptions i:after { animation-delay:1.1s; }
+.buddy.core-people-crm i:before,.buddy.core-people-crm i:after { animation-delay:2.7s; }
+.buddy.core-reading-digest i:before,.buddy.core-reading-digest i:after { animation-delay:3.4s; }
+.buddy.core-energy-lab i:before,.buddy.core-energy-lab i:after { animation-delay:4.8s; }
+.buddy.core-projects i:before,.buddy.core-projects i:after { animation-delay:5.5s; }
 @keyframes blink { 0%, 96%, 100% {transform:scaleY(1);} 98% {transform:scaleY(.1);} }
 
 /* Compact molds share their data with the full views in the drawer. */
@@ -1443,26 +1255,8 @@ button svg { flex-shrink: 0; }
   filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.52));
 }
 
-:root[data-color-mode="dark"] .buddy.core-context-vault b {
-  box-shadow: 0 0 7px 1.2px #93c5fddd, inset 0 1px 1px #ffffff;
-}
-
-:root[data-color-mode="dark"] .buddy.core-commitments b {
-  background: linear-gradient(155deg, #4b6599 0%, #273760 58%, #16203a 100%);
-  box-shadow: 0 0 0 0.7px #93b4ff59, inset 0 1px 1.5px #bfdbfe6b, 0 2px 3px #00000055;
-}
-
-:root[data-color-mode="dark"] .buddy.core-commitments b:before {
-  background: linear-gradient(180deg, #3c5380, #1f2d4d);
-  box-shadow: 0 0 0 0.6px #93b4ff44, inset 0 0.8px 0 #cbd5e159;
-}
-
 :root[data-color-mode="dark"] .buddy.core-projects i {
   box-shadow: inset 0px 1.5px 2px #ffffff94, 0 0 0 0.65px #94a3b859;
-}
-
-:root[data-color-mode="dark"] .buddy.core-ai-ops b {
-  box-shadow: inset 0 1px 0 #7dd3fc9e, 0 0 0 0.6px #38bdf844, 0 1.5px 3px #00000066;
 }
 
 :root[data-color-mode="dark"] .bento-card.is-custom-module .bento-card-mold-pill {

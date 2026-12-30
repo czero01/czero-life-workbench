@@ -1,46 +1,42 @@
 {
-  "title": "在研项目全景",
+  "title": "项目管理",
   "columns": 2,
   "items": [
     {
-      "id": "workbench-v2-release",
-      "title": "个人工作台 v2.0 正式版",
-      "subtitle": "主攻项目 · 目标 2027-01-15",
-      "status": "冲刺中",
-      "rating": 4.6,
-      "coverEmoji": "🧩",
-      "comment": "官方核心板块与知识库联动收尾中，正在补齐自动化回归测试与界面细节。",
-      "tags": ["自研产品", "高优先"]
+      "id": "proj-site",
+      "title": "个人主页改版",
+      "subtitle": "主线项目 · 预计 1 月中完成",
+      "status": "进行中",
+      "rating": 4.5,
+      "comment": "下一步：完成首页作品区排版并在手机上检查效果。",
+      "tags": ["设计", "上线"]
     },
     {
-      "id": "client-brand-site",
-      "title": "木岸工作室官网改版",
-      "subtitle": "客户交付 · 目标 2027-01-08",
-      "status": "待验收",
-      "rating": 4.2,
-      "coverEmoji": "🌐",
-      "comment": "移动端排版与表单联调已就绪，等待对方周四确认最终首页文案与案例配图。",
-      "tags": ["客户项目", "设计交付"]
+      "id": "proj-guide",
+      "title": "季度复盘与年度计划",
+      "subtitle": "个人整理",
+      "status": "进行中",
+      "rating": 4,
+      "comment": "下一步：把去年的关键收获整理成一页总结。",
+      "tags": ["复盘"]
     },
     {
-      "id": "knowledge-cli-sync",
-      "title": "本地知识库增量同步工具",
-      "subtitle": "效率工具 · 维护迭代",
-      "status": "推进中",
-      "rating": 4.4,
-      "coverEmoji": "⚙️",
-      "comment": "增量游标与去重索引已稳定运行，下一步补齐弱网超时后的断点续传提示。",
-      "tags": ["效率工具", "自动化"]
+      "id": "proj-podcast",
+      "title": "播客第一季筹备",
+      "subtitle": "兴趣副业",
+      "status": "筹备中",
+      "rating": 3.5,
+      "comment": "下一步：确定前 3 期聊的话题和想邀请的朋友名单。",
+      "tags": ["创作"]
     },
     {
-      "id": "annual-handbook-2027",
-      "title": "2027 个人方法论小册",
-      "subtitle": "内容计划 · 暂缓排期",
-      "status": "已暂停",
-      "rating": 3.8,
-      "coverEmoji": "📘",
-      "comment": "目录大纲已定稿，按季度聚焦决定暂缓至 1 月下旬主版本上线后再重启。",
-      "tags": ["内容创作", "暂缓"]
+      "id": "proj-notes",
+      "title": "旧资料整理归档",
+      "subtitle": "轻维护",
+      "status": "已完成",
+      "rating": 5,
+      "comment": "已完成文档分类与备份，后续按月维护即可。",
+      "tags": ["归档"]
     }
   ]
 }

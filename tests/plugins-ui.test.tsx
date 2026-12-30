@@ -835,10 +835,10 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     });
   });
 
-  it('renders quickPrompts strip in DeepCabinDrawer and hands off exact prompt to JarvisChatDrawer without auto-sending', async () => {
+  it('renders quickPrompts strip in DeepCabinDrawer and hands off plain-language prompt to JarvisChatDrawer without auto-sending', async () => {
     const repoRoot = resolveRepoRoot();
     const rawManifest = JSON.parse(
-      await fs.readFile(path.join(repoRoot, 'plugins', 'core-commitments', 'plugin.json'), 'utf-8')
+      await fs.readFile(path.join(repoRoot, 'plugins', 'core-subscriptions', 'plugin.json'), 'utf-8')
     );
     const pluginManifest = PluginManifestSchema.parse(rawManifest);
     const packManifest = pluginToPackManifest(pluginManifest, 'official')!;
@@ -864,7 +864,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
       />
     );
 
-    const strip = screen.getByRole('region', { name: '承诺与跟进 AI 快捷指令' });
+    const strip = screen.getByRole('region', { name: '订阅管理 AI 快捷指令' });
     const firstQuickPrompt = packManifest.quickPrompts![0];
     const btn = within(strip).getByRole('button', {
       name: new RegExp(firstQuickPrompt.label)
@@ -873,8 +873,8 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
 
     expect(onTriggerQuickPrompt).toHaveBeenCalledTimes(1);
     expect(onTriggerQuickPrompt).toHaveBeenCalledWith({
-      packId: 'core-commitments',
-      packName: '承诺与跟进',
+      packId: 'core-subscriptions',
+      packName: '订阅管理',
       promptId: firstQuickPrompt.id,
       label: firstQuickPrompt.label,
       prompt: firstQuickPrompt.prompt
@@ -922,7 +922,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
         onGoToMcpHub={vi.fn()}
         pendingPrompt={{
           id: 42,
-          label: `承诺与跟进 · ${firstQuickPrompt.label}`,
+          label: `订阅管理 · ${firstQuickPrompt.label}`,
           prompt: firstQuickPrompt.prompt
         }}
         onConsumePendingPrompt={onConsumePendingPrompt}
@@ -941,18 +941,14 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     ).toBe(false);
   });
 
-  it('renders all 11 official plugins cleanly in PackManagerDrawer with search & status filtering', async () => {
+  it('renders all 7 official plugins cleanly in PackManagerDrawer with search & status filtering', async () => {
     const repoRoot = resolveRepoRoot();
     const officialIds = [
       'core-focus',
       'core-inbox',
-      'core-context-vault',
-      'core-commitments',
       'core-subscriptions',
       'core-people-crm',
       'core-reading-digest',
-      'core-ai-ops',
-      'core-decision-lab',
       'core-energy-lab',
       'core-projects'
     ] as const;
@@ -1010,15 +1006,15 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
       />
     );
 
-    expect(screen.getByText('已开启 2 / 11 个插件')).toBeInTheDocument();
+    expect(screen.getByText('已开启 2 / 7 个插件')).toBeInTheDocument();
     const searchInput = screen.getByRole('searchbox', { name: '搜索插件' });
     const filterGroup = screen.getByRole('group', { name: '按开启状态筛选' });
 
-    expect(screen.getAllByRole('switch')).toHaveLength(11);
+    expect(screen.getAllByRole('switch')).toHaveLength(7);
 
     fireEvent.click(within(filterGroup).getByRole('button', { name: /未开启/ }));
-    expect(screen.getAllByRole('switch')).toHaveLength(9);
-    expect(screen.getByRole('switch', { name: '个人记忆库' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getAllByRole('switch')).toHaveLength(5);
+    expect(screen.getByRole('switch', { name: '订阅管理' })).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByRole('switch', { name: '项目管理' })).toHaveAttribute('aria-checked', 'false');
 
     fireEvent.click(within(filterGroup).getByRole('button', { name: /已开启/ }));
@@ -1032,6 +1028,6 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     fireEvent.change(searchInput, { target: { value: '不存在的关键词xyz' } });
     expect(screen.getByText('没有找到匹配的插件')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '显示全部插件' }));
-    expect(screen.getAllByRole('switch')).toHaveLength(11);
+    expect(screen.getAllByRole('switch')).toHaveLength(7);
   });
 });

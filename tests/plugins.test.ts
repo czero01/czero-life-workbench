@@ -478,7 +478,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
       'core-focus',
       'core-inbox'
     ]);
-    expect(officialAfterDel.length).toBeGreaterThanOrEqual(11);
+    expect(officialAfterDel.length).toBeGreaterThanOrEqual(7);
     expect(afterDel.plugins.some((p) => p.id === 'creator-studio')).toBe(false);
     expect(afterDel.plugins.every((p) => p.source !== 'registered' && !p.editable)).toBe(true);
     await expect(
@@ -513,7 +513,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
       'core-inbox'
     ]);
     expect(officialInitial.filter((p) => p.category === 'official').every((p) => !p.enabled)).toBe(true);
-    expect(officialInitial.length).toBeGreaterThanOrEqual(11);
+    expect(officialInitial.length).toBeGreaterThanOrEqual(7);
     const nonRemovable = await fetch(`${baseUrl}/api/plugins/core-focus`, {
       method: 'DELETE'
     });

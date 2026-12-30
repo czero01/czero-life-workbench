@@ -454,9 +454,9 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               <div className="cabin-quick-prompts-head">
                 <span className="cabin-quick-prompts-kicker">
                   <Sparkles size={13} aria-hidden="true" />
-                  <span>贾维斯快捷协助</span>
+                  <span>问问贾维斯</span>
                 </span>
-                <span className="cabin-quick-prompts-hint">带入对话舱确认后执行</span>
+                <span className="cabin-quick-prompts-hint">点击后带入对话</span>
               </div>
               <div className="cabin-quick-prompts-list">
                 {quickPrompts.map((qp) => (

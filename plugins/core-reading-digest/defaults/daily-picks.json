@@ -1,49 +1,45 @@
 {
-  "title": "今日精选 3 条",
-  "subtitle": "少而精，读完即记下 1 句收获",
+  "title": "收藏与精读",
+  "subtitle": "待看精选 · 已读",
   "showProgress": true,
   "groups": [
     {
-      "id": "today-picks",
-      "label": "今日精选 3 条",
+      "id": "to-read",
+      "label": "待看精选",
       "items": [
         {
-          "id": "pick-local-first",
-          "text": "《本地优先软件的演进》：核心论点是把文件主权与同步层解耦，确保离线可用",
-          "checked": true,
-          "meta": "约 8 分钟 · 已读完",
-          "priority": "high",
-          "due": "2026-12-30"
+          "id": "pick-1",
+          "text": "如何把零散笔记整理成真正用得上的个人知识库",
+          "checked": false,
+          "meta": "约 6 分钟",
+          "priority": "high"
         },
         {
-          "id": "pick-calm-ui",
-          "text": "《信息密度与视觉克制》：对比 4 款桌面工具如何用留白和层级降低认知负荷",
+          "id": "pick-2",
+          "text": "播客笔记：改善午后犯困的三个作息小习惯",
           "checked": false,
-          "meta": "约 10 分钟 · 产品设计",
-          "priority": "high",
-          "due": "2026-12-30"
+          "meta": "约 5 分钟",
+          "priority": "normal"
         },
         {
-          "id": "pick-agent-memory",
-          "text": "《个人 Agent 的结构化记忆实践》：拆分长期画像与短期任务上下文更易维护",
+          "id": "pick-3",
+          "text": "书摘：《卡片笔记写作法》第三章重点回顾",
           "checked": false,
-          "meta": "约 7 分钟 · AI 工作流",
-          "priority": "normal",
-          "due": "2026-12-30"
+          "meta": "约 8 分钟",
+          "priority": "low"
         }
       ]
     },
     {
-      "id": "weekend-queue",
-      "label": "周末深度备选",
+      "id": "done",
+      "label": "已读",
       "items": [
         {
-          "id": "pick-annual-review",
-          "text": "《如何做一次不流于形式的年度复盘》：聚焦能量来源、决策质量与时间分配",
-          "checked": false,
-          "meta": "约 15 分钟 · 长文",
-          "priority": "low",
-          "due": "2027-01-02"
+          "id": "pick-4",
+          "text": "年度复盘模板：用 30 分钟理清明年最想做的三件事",
+          "checked": true,
+          "meta": "已整理",
+          "priority": "normal"
         }
       ]
     }
