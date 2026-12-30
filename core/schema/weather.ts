@@ -1,0 +1,169 @@
+import { z } from 'zod';
+
+export const WeatherSkySchema = z.enum([
+  'sun',
+  'night',
+  'cloud',
+  'rain',
+  'storm',
+  'snow',
+  'fog',
+  'wind'
+]);
+
+export type Sky = z.infer<typeof WeatherSkySchema>;
+
+const CONDITIONS: Partial<Record<number, [string, Sky]>> = {
+  0: ['晴', 'sun'],
+  1: ['晴间多云', 'sun'],
+  2: ['多云', 'cloud'],
+  3: ['阴', 'cloud'],
+  45: ['雾', 'fog'],
+  48: ['雾凇', 'fog'],
+  51: ['毛毛雨', 'rain'],
+  53: ['毛毛雨', 'rain'],
+  55: ['毛毛雨', 'rain'],
+  56: ['冻毛毛雨', 'rain'],
+  57: ['冻毛毛雨', 'rain'],
+  61: ['小雨', 'rain'],
+  63: ['中雨', 'rain'],
+  65: ['大雨', 'rain'],
+  66: ['冻雨', 'rain'],
+  67: ['冻雨', 'rain'],
+  71: ['小雪', 'snow'],
+  73: ['中雪', 'snow'],
+  75: ['大雪', 'snow'],
+  77: ['雪粒', 'snow'],
+  80: ['阵雨', 'rain'],
+  81: ['阵雨', 'rain'],
+  82: ['强阵雨', 'rain'],
+  85: ['阵雪', 'snow'],
+  86: ['强阵雪', 'snow'],
+  95: ['雷雨', 'storm'],
+  96: ['雷雨伴冰雹', 'storm'],
+  97: ['强雷雨', 'storm'],
+  99: ['雷雨伴冰雹', 'storm']
+};
+
+export function condition(code: number, day = true, wind = 0) {
+  const [label, sky] = CONDITIONS[code] ?? ['天气未知', undefined];
+  if ((sky === 'sun' || sky === 'cloud') && wind >= 39) {
+    return { label: label + ' · 大风', sky: 'wind' as const };
+  }
+  return { label, sky: sky === 'sun' && !day ? ('night' as const) : sky };
+}
+
+export function roundWeatherCoordinate(value: number): number {
+  return +value.toFixed(2);
+}
+
+export function normalizeCitySearchQuery(name: string): string {
+  return name.trim().replace(/^(\p{Script=Han}{2,})市$/u, '$1');
+}
+
+export const weatherCoordinateSchema = z.object({
+  latitude: z.number().finite().min(-90).max(90),
+  longitude: z.number().finite().min(-180).max(180)
+});
+
+export const citySchema = weatherCoordinateSchema.extend({
+  name: z.string().trim().min(1).max(120)
+});
+
+export type City = z.infer<typeof citySchema>;
+
+export const citySearchResultSchema = citySchema.extend({
+  admin1: z.string().optional(),
+  admin2: z.string().optional(),
+  country: z.string().optional()
+});
+
+export type CitySearchResult = z.infer<typeof citySearchResultSchema>;
+
+export const openMeteoSearchSchema = z.object({
+  results: z.array(citySearchResultSchema).default([])
+});
+
+export const openMeteoForecastSchema = z.object({
+  utc_offset_seconds: z.number().finite(),
+  current: z.object({
+    temperature_2m: z.number().finite(),
+    weather_code: z.number().int(),
+    is_day: z.union([z.literal(0), z.literal(1)]),
+    wind_speed_10m: z.number().finite(),
+    time: z.string().min(16)
+  }),
+  daily: z.object({
+    time: z.tuple([z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]),
+    weather_code: z.tuple([z.number()]),
+    temperature_2m_min: z.tuple([z.number().finite()]),
+    temperature_2m_max: z.tuple([z.number().finite()])
+  })
+});
+
+export const weatherSnapshotSchema = z.object({
+  city: citySchema,
+  label: z.string().min(1).max(60),
+  sky: WeatherSkySchema.optional(),
+  temp: z.number().int(),
+  today: z.string().min(1).max(60),
+  min: z.number().int(),
+  max: z.number().int(),
+  time: z.string().min(4).max(16),
+  midnight: z.number().finite(),
+  fetchedAt: z.number().finite()
+});
+
+export type WeatherSnapshot = z.infer<typeof weatherSnapshotSchema>;
+
+export const weatherModeSchema = z.enum(['auto', 'city']);
+export type WeatherMode = z.infer<typeof weatherModeSchema>;
+
+export const deskWeatherStateSchema = z.object({
+  mode: weatherModeSchema.nullable().default(null),
+  city: citySchema.nullable().default(null),
+  weather: weatherSnapshotSchema.nullable().default(null),
+  updatedAt: z.string().nullable().default(null)
+});
+
+export type DeskWeatherState = z.infer<typeof deskWeatherStateSchema>;
+
+export const deskPreferencesSchema = z.object({
+  sidebarChecklists: z
+    .array(z.string().trim().min(1).max(160))
+    .max(12)
+    .nullable()
+    .default(null),
+  updatedAt: z.string().nullable().default(null)
+});
+
+export type DeskPreferences = z.infer<typeof deskPreferencesSchema>;
+
+export function parseOpenMeteoForecast(
+  city: City,
+  rawData: unknown,
+  nowMs: number = Date.now()
+): WeatherSnapshot {
+  const { current, daily, utc_offset_seconds } = openMeteoForecastSchema.parse(rawData);
+  const midnight =
+    Date.parse(daily.time[0] + 'T00:00:00Z') + 86_400_000 - utc_offset_seconds * 1000;
+  if (!Number.isFinite(midnight) || midnight <= nowMs) {
+    throw new Error('预报已过期');
+  }
+  const normalizedCity: City = {
+    name: city.name.trim(),
+    latitude: roundWeatherCoordinate(city.latitude),
+    longitude: roundWeatherCoordinate(city.longitude)
+  };
+  return {
+    city: normalizedCity,
+    ...condition(current.weather_code, !!current.is_day, current.wind_speed_10m),
+    temp: Math.round(current.temperature_2m),
+    today: condition(daily.weather_code[0]).label,
+    min: Math.round(daily.temperature_2m_min[0]),
+    max: Math.round(daily.temperature_2m_max[0]),
+    time: current.time.slice(11, 16),
+    midnight,
+    fetchedAt: nowMs
+  };
+}

@@ -63,6 +63,7 @@ import {
   type VaultSessionManager,
   createVaultSessionManager
 } from '../vault/index.js';
+import { createDeskPreferencesRouteHandler } from './desk-preferences-routes.js';
 import {
   assertLocalOrLanRequest,
   readJsonBody,
@@ -76,6 +77,7 @@ import { resetWorkbenchSpace } from './space-reset.js';
 import { handleSyncApiRequest } from './sync-routes.js';
 import { handleVaultApiRequest } from './vault-routes.js';
 import { handleVoice } from './voice.js';
+import { createWeatherRouteHandler } from './weather-routes.js';
 import { type V2RouteContext, handleV2ApiRequest } from './v2-routes.js';
 import {
   type SpaceWatcherHandle,
@@ -100,6 +102,7 @@ export interface CreateWorkbenchServerOptions {
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
   pluginFetch?: typeof fetch;
   feishuSyncFetch?: typeof fetch;
+  weatherFetch?: typeof fetch;
   disableFeishuSyncBackground?: boolean;
 }
 
@@ -282,6 +285,19 @@ export function createWorkbenchServer(
     }
   });
 
+  const weatherRoutes = createWeatherRouteHandler({
+    spaceDir,
+    broadcastEvent,
+    resolveRemoteAddress: options.resolveRemoteAddress,
+    weatherFetch: options.weatherFetch
+  });
+
+  const deskPreferencesRoutes = createDeskPreferencesRouteHandler({
+    spaceDir,
+    broadcastEvent,
+    resolveRemoteAddress: options.resolveRemoteAddress
+  });
+
   const v2RouteContext: V2RouteContext = {
     repoRoot,
     spaceDir,
@@ -315,7 +331,21 @@ export function createWorkbenchServer(
       return;
     }
 
-    if (pathname === '/api/voice') return handleVoice(req, res);
+    if (pathname === '/api/voice') {
+      return handleVoice(req, res, {
+        resolveRemoteAddress: options.resolveRemoteAddress
+      });
+    }
+
+    if (
+      await weatherRoutes.handleRequest(req, res, method, pathname, searchParams)
+    ) {
+      return;
+    }
+
+    if (await deskPreferencesRoutes.handleRequest(req, res, method, pathname)) {
+      return;
+    }
 
     if (method === 'GET' && pathname === '/api/health') {
       const access = assertLocalOrLanRequest(req, {

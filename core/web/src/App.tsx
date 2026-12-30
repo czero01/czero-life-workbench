@@ -101,7 +101,7 @@ export const App: React.FC = () => {
         }
       })
       .catch(() => {
-        // Silently ignore on LAN mobile devices (loopback-only endpoint) or demo mode
+        // Silently ignore when Feishu sync is unavailable or in demo mode
       });
     return () => {
       cancelled = true;
@@ -786,6 +786,8 @@ export const App: React.FC = () => {
           kbDocCount={kbDocCount}
           connectorsConfiguredCount={connectorsConfiguredCount}
           vaultUnlocked={Boolean(vaultSessionToken)}
+          weatherTick={v2Events.weather ?? 0}
+          deskPreferencesTick={v2Events.deskPreferences ?? 0}
           feishuSyncSummary={feishuSyncSummary}
           onOpenFeishuSync={() => navigate('feishu-sync')}
           mobile={mobile}

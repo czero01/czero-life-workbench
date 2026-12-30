@@ -16,6 +16,7 @@ interface SidebarProps {
   defaultWide?: boolean;
   packs: ResolvedPack[];
   extraPackPlugins?: ResolvedPlugin[];
+  deskPreferencesTick?: number;
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
   onSelectPlugin?: (pluginId: string, source?: HTMLElement) => void;
   onOpenPackManager: () => void;
@@ -131,6 +132,7 @@ export function WorkbenchSidebar({
   defaultWide = false,
   packs,
   extraPackPlugins = [],
+  deskPreferencesTick = 0,
   onSelectPack,
   onSelectPlugin,
   onOpenPackManager
@@ -145,6 +147,47 @@ export function WorkbenchSidebar({
     const ids = readPreference(pinsKey);
     return Array.isArray(ids) ? ids.filter(id => typeof id === 'string').slice(0, maxPins) : [];
   });
+  const pinsMigratedRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/desk-preferences', {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' }
+    })
+      .then(async (res) => {
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { sidebarChecklists?: unknown };
+        if (cancelled) return;
+        if (Array.isArray(data.sidebarChecklists)) {
+          const synced = data.sidebarChecklists
+            .filter((id): id is string => typeof id === 'string')
+            .slice(0, maxPins);
+          pinsMigratedRef.current = true;
+          setPins(synced);
+          savePreference(pinsKey, synced);
+        } else if (data.sidebarChecklists === null && !pinsMigratedRef.current) {
+          pinsMigratedRef.current = true;
+          const localIds = readPreference(pinsKey);
+          if (Array.isArray(localIds) && localIds.length > 0) {
+            const migrated = localIds
+              .filter((id): id is string => typeof id === 'string')
+              .slice(0, maxPins);
+            if (migrated.length > 0) {
+              void fetch('/api/desk-preferences', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sidebarChecklists: migrated })
+              }).catch(() => undefined);
+            }
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [deskPreferencesTick]);
   const [hint, setHint] = useState<{ label: string; detail?: string; y: number } | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLButtonElement>(null);
@@ -166,8 +209,14 @@ export function WorkbenchSidebar({
   function changePin(id: string, checked: boolean) {
     const ids = visible.map(list => list.id);
     const next = checked ? [...ids, id] : ids.filter(key => key !== id);
+    pinsMigratedRef.current = true;
     setPins(next);
     savePreference(pinsKey, next);
+    void fetch('/api/desk-preferences', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sidebarChecklists: next })
+    }).catch(() => undefined);
   }
 
   function changeWidth() {

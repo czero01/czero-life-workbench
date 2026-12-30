@@ -3,20 +3,26 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { isLoopbackRemoteAddress, readJsonBody, sendError, sendJson } from './http-utils.js';
+import { assertLocalOrLanRequest, readJsonBody, sendError, sendJson } from './http-utils.js';
 
 let pending = 0;
 
 // The caller supplies plain text only. No shell, arbitrary speaker, SSML, file path,
 // audio upload or system audio playback. Temporary output lives outside the workbench.
-export async function handleVoice(req: IncomingMessage, res: ServerResponse) {
-  const local = process.platform === 'darwin' && isLoopbackRemoteAddress(req.socket.remoteAddress);
+export async function handleVoice(
+  req: IncomingMessage,
+  res: ServerResponse,
+  options?: { resolveRemoteAddress?: (req: IncomingMessage) => string | undefined }
+) {
+  const access = assertLocalOrLanRequest(req, {
+    resolveRemoteAddress: options?.resolveRemoteAddress
+  });
+  const local = process.platform === 'darwin' && access.ok;
   if (req.method === 'GET') return sendJson(res, 200, { native: local });
   if (
     !local ||
     req.method !== 'POST' ||
-    req.headers['sec-fetch-site'] === 'cross-site' ||
-    req.headers['content-type']?.split(';')[0] !== 'application/json'
+    req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json'
   ) {
     return sendError(res, 403, 'LOCAL_ONLY', 'Local speech synthesis is unavailable.');
   }

@@ -130,7 +130,9 @@ export function useWorkbench(): UseWorkbenchResult {
     sync: 0,
     chat: 0,
     vault: 0,
-    agents: 0
+    agents: 0,
+    weather: 0,
+    deskPreferences: 0
   });
   const liveConnectedRef = useRef<boolean>(false);
   const lastResyncAtRef = useRef<number>(0);
@@ -174,7 +176,9 @@ export function useWorkbench(): UseWorkbenchResult {
       sync: (prev.sync ?? 0) + 1,
       chat: (prev.chat ?? 0) + 1,
       vault: (prev.vault ?? 0) + 1,
-      agents: (prev.agents ?? 0) + 1
+      agents: (prev.agents ?? 0) + 1,
+      weather: (prev.weather ?? 0) + 1,
+      deskPreferences: (prev.deskPreferences ?? 0) + 1
     }));
   }, [refresh]);
 
@@ -260,6 +264,20 @@ export function useWorkbench(): UseWorkbenchResult {
         agents: (prev.agents ?? 0) + 1
       }));
     };
+    const handleWeatherUpdated = () => {
+      markActivity();
+      setV2Events((prev) => ({
+        ...prev,
+        weather: (prev.weather ?? 0) + 1
+      }));
+    };
+    const handleDeskPreferencesUpdated = () => {
+      markActivity();
+      setV2Events((prev) => ({
+        ...prev,
+        deskPreferences: (prev.deskPreferences ?? 0) + 1
+      }));
+    };
     const handleHeartbeat = () => {
       markActivity();
       if (!liveConnectedRef.current) {
@@ -280,6 +298,8 @@ export function useWorkbench(): UseWorkbenchResult {
       eventSource.removeEventListener('chat-updated', handleChatUpdated);
       eventSource.removeEventListener('vault-updated', handleVaultUpdated);
       eventSource.removeEventListener('agent-updated', handleAgentUpdated);
+      eventSource.removeEventListener('weather-updated', handleWeatherUpdated);
+      eventSource.removeEventListener('desk-preferences-updated', handleDeskPreferencesUpdated);
       eventSource.removeEventListener('heartbeat', handleHeartbeat);
       eventSource.close();
       eventSource = null;
@@ -314,6 +334,8 @@ export function useWorkbench(): UseWorkbenchResult {
       next.addEventListener('chat-updated', handleChatUpdated);
       next.addEventListener('vault-updated', handleVaultUpdated);
       next.addEventListener('agent-updated', handleAgentUpdated);
+      next.addEventListener('weather-updated', handleWeatherUpdated);
+      next.addEventListener('desk-preferences-updated', handleDeskPreferencesUpdated);
       next.addEventListener('heartbeat', handleHeartbeat);
     };
 

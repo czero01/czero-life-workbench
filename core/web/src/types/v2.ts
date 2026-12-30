@@ -937,4 +937,6 @@ export interface V2SseCounters {
   chat?: number;
   vault?: number;
   agents?: number;
+  weather?: number;
+  deskPreferences?: number;
 }

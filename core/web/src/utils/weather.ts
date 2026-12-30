@@ -1,104 +1,264 @@
 import { z } from 'zod';
+import {
+  type City,
+  type CitySearchResult,
+  type DeskWeatherState,
+  type Sky,
+  type WeatherMode,
+  type WeatherSnapshot,
+  citySchema,
+  citySearchResultSchema,
+  condition,
+  deskWeatherStateSchema,
+  parseOpenMeteoForecast,
+  roundWeatherCoordinate,
+  weatherCoordinateSchema
+} from '../../../schema/weather.js';
 
-export type Sky = 'sun' | 'night' | 'cloud' | 'rain' | 'storm' | 'snow' | 'fog' | 'wind';
-
-const conditions: Partial<Record<number, [string, Sky]>> = {
-  0: ['晴', 'sun'], 1: ['晴间多云', 'sun'], 2: ['多云', 'cloud'], 3: ['阴', 'cloud'],
-  45: ['雾', 'fog'], 48: ['雾凇', 'fog'],
-  51: ['毛毛雨', 'rain'], 53: ['毛毛雨', 'rain'], 55: ['毛毛雨', 'rain'],
-  56: ['冻毛毛雨', 'rain'], 57: ['冻毛毛雨', 'rain'],
-  61: ['小雨', 'rain'], 63: ['中雨', 'rain'], 65: ['大雨', 'rain'],
-  66: ['冻雨', 'rain'], 67: ['冻雨', 'rain'],
-  71: ['小雪', 'snow'], 73: ['中雪', 'snow'], 75: ['大雪', 'snow'], 77: ['雪粒', 'snow'],
-  80: ['阵雨', 'rain'], 81: ['阵雨', 'rain'], 82: ['强阵雨', 'rain'],
-  85: ['阵雪', 'snow'], 86: ['强阵雪', 'snow'],
-  95: ['雷雨', 'storm'], 96: ['雷雨伴冰雹', 'storm'], 97: ['强雷雨', 'storm'], 99: ['雷雨伴冰雹', 'storm']
+export {
+  citySchema,
+  condition,
+  type City,
+  type CitySearchResult,
+  type DeskWeatherState,
+  type Sky,
+  type WeatherMode
 };
 
-export function condition(code: number, day = true, wind = 0) {
-  const [label, sky] = conditions[code] ?? ['天气未知', undefined];
-  if ((sky === 'sun' || sky === 'cloud') && wind >= 39) {
-    return { label: label + ' · 大风', sky: 'wind' as const };
-  }
-  return { label, sky: sky === 'sun' && !day ? 'night' as const : sky };
+export type Weather = WeatherSnapshot;
+
+export interface DeskWeatherApiResponse extends DeskWeatherState {
+  stale?: boolean;
+  refreshError?: string;
 }
 
-const coordinate = z.object({
-  latitude: z.number().min(-90).max(90),
-  longitude: z.number().min(-180).max(180)
-});
-export const citySchema = coordinate.extend({ name: z.string().trim().min(1).max(120) });
-export type City = z.infer<typeof citySchema>;
-const searchSchema = z.object({
-  results: z.array(citySchema.extend({ admin1: z.string().optional(), admin2: z.string().optional(),
-    country: z.string().optional() })).default([])
-});
-const forecastSchema = z.object({
-  utc_offset_seconds: z.number(),
-  current: z.object({
-    temperature_2m: z.number(), weather_code: z.number().int(), is_day: z.union([z.literal(0), z.literal(1)]),
-    wind_speed_10m: z.number(), time: z.string()
-  }),
-  daily: z.object({
-    time: z.tuple([z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]), weather_code: z.tuple([z.number()]),
-    temperature_2m_min: z.tuple([z.number()]), temperature_2m_max: z.tuple([z.number()])
-  })
+const deskWeatherApiResponseSchema = deskWeatherStateSchema.extend({
+  ok: z.boolean().optional(),
+  stale: z.boolean().optional(),
+  refreshError: z.string().optional()
 });
 
-async function getJson(endpoint: string, params: Record<string, string>, signal: AbortSignal): Promise<unknown> {
+const citySearchApiResponseSchema = z.object({
+  ok: z.boolean().optional(),
+  results: z.array(citySearchResultSchema).default([])
+});
+
+const reverseGeocodeApiResponseSchema = z.object({
+  ok: z.boolean().optional(),
+  name: z.string().trim().min(1).max(120)
+});
+
+async function getJson(
+  endpoint: string,
+  params: Record<string, string>,
+  signal: AbortSignal
+): Promise<unknown> {
   const response = await fetch(endpoint + '?' + new URLSearchParams(params), {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-    credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store'
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    cache: 'no-store'
   });
   if (!response.ok) throw new Error('天气服务暂不可用');
   return response.json();
 }
 
-export async function searchCities(name: string, signal: AbortSignal) {
-  const data = await getJson('https://geocoding-api.open-meteo.com/v1/search',
-    { name: name.replace(/^(\p{Script=Han}{2,})市$/u, '$1'), count: '5', language: 'zh' }, signal);
-  return searchSchema.parse(data).results;
+async function readHostApiError(response: Response, fallback: string): Promise<string> {
+  try {
+    const json = (await response.json()) as {
+      error?: { message?: string } | string;
+      message?: string;
+    };
+    if (typeof json.error === 'string' && json.error.trim()) return json.error;
+    if (json.error && typeof json.error === 'object' && json.error.message) {
+      return json.error.message;
+    }
+    if (typeof json.message === 'string' && json.message.trim()) return json.message;
+  } catch {
+    // ignore non-JSON error body
+  }
+  return fallback;
+}
+
+function isInsecureLanContext(): boolean {
+  return typeof window !== 'undefined' && window.isSecureContext === false;
+}
+
+export async function fetchHostWeather(
+  signal?: AbortSignal
+): Promise<DeskWeatherApiResponse | null> {
+  const response = await fetch('/api/weather', {
+    ...(signal ? { signal } : {}),
+    cache: 'no-store',
+    headers: { Accept: 'application/json' }
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(await readHostApiError(response, '天气更新失败，请检查网络后重试。'));
+  }
+  return deskWeatherApiResponseSchema.parse(await response.json());
+}
+
+export async function saveHostWeather(
+  mode: WeatherMode,
+  city: City,
+  signal: AbortSignal
+): Promise<DeskWeatherApiResponse> {
+  const response = await fetch('/api/weather', {
+    method: 'PUT',
+    signal,
+    cache: 'no-store',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      mode,
+      city: {
+        name: city.name.trim(),
+        latitude: roundWeatherCoordinate(city.latitude),
+        longitude: roundWeatherCoordinate(city.longitude)
+      }
+    })
+  });
+  if (!response.ok) {
+    throw new Error(await readHostApiError(response, '天气更新失败，请检查网络后重试。'));
+  }
+  return deskWeatherApiResponseSchema.parse(await response.json());
+}
+
+export async function refreshHostWeather(
+  signal: AbortSignal,
+  city?: City
+): Promise<DeskWeatherApiResponse> {
+  const response = await fetch('/api/weather/refresh', {
+    method: 'POST',
+    signal,
+    cache: 'no-store',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(
+      city
+        ? {
+            city: {
+              name: city.name.trim(),
+              latitude: roundWeatherCoordinate(city.latitude),
+              longitude: roundWeatherCoordinate(city.longitude)
+            }
+          }
+        : {}
+    )
+  });
+  if (!response.ok) {
+    throw new Error(await readHostApiError(response, '天气更新失败，请检查网络后重试。'));
+  }
+  return deskWeatherApiResponseSchema.parse(await response.json());
+}
+
+export async function clearHostWeather(): Promise<void> {
+  const response = await fetch('/api/weather', {
+    method: 'DELETE',
+    cache: 'no-store',
+    headers: { Accept: 'application/json' }
+  });
+  if (!response.ok && response.status !== 404) {
+    throw new Error(await readHostApiError(response, '清除天气设置失败。'));
+  }
+}
+
+export async function searchCities(
+  name: string,
+  signal: AbortSignal
+): Promise<CitySearchResult[]> {
+  const response = await fetch(
+    '/api/weather/search?' + new URLSearchParams({ q: name.trim() }),
+    {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      cache: 'no-store',
+      headers: { Accept: 'application/json' }
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await readHostApiError(response, '搜索失败，请稍后重试。'));
+  }
+  return citySearchApiResponseSchema.parse(await response.json()).results;
 }
 
 export async function locateCity(signal: AbortSignal): Promise<City> {
-  if (!navigator.geolocation) throw new Error('此环境不支持定位，请使用 HTTPS、localhost 或手动选城市。');
+  if (!navigator.geolocation) {
+    throw new Error(
+      isInsecureLanContext()
+        ? '当前为局域网 HTTP 访问，浏览器限制直接定位；请在电脑端定位（会自动同步到此设备）或手动选城市。'
+        : '此环境不支持定位，请使用 HTTPS、localhost 或手动选城市。'
+    );
+  }
   const { coords } = await new Promise<GeolocationPosition>((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(resolve, error => reject(new Error(error.code === 1
-      ? '定位未获授权，可在浏览器设置中允许定位，或手动选城市。'
-      : '暂时无法定位，请重试或手动选城市。')),
-    { enableHighAccuracy: false, timeout: 10_000, maximumAge: 300_000 });
+    navigator.geolocation.getCurrentPosition(
+      resolve,
+      (error) => {
+        if (error.code === 1 && isInsecureLanContext()) {
+          reject(
+            new Error(
+              '当前为局域网 HTTP 访问，浏览器限制直接定位；请在电脑端定位（会自动同步到此设备）或手动选城市。'
+            )
+          );
+          return;
+        }
+        reject(
+          new Error(
+            error.code === 1
+              ? '定位未获授权，可在浏览器设置中允许定位，或手动选城市。'
+              : '暂时无法定位，请重试或手动选城市。'
+          )
+        );
+      },
+      { enableHighAccuracy: false, timeout: 10_000, maximumAge: 300_000 }
+    );
   });
   signal.throwIfAborted();
+
   // Only resolve a live browser position. Never send saved or manually selected cities here.
-  const point = coordinate.parse(coords);
+  const point = weatherCoordinateSchema.parse(coords);
+  const latitude = roundWeatherCoordinate(point.latitude);
+  const longitude = roundWeatherCoordinate(point.longitude);
   let name = '当前位置';
   try {
-    const data = await getJson('https://api.bigdatacloud.net/data/reverse-geocode-client', {
-      latitude: String(point.latitude), longitude: String(point.longitude), localityLanguage: 'zh'
-    }, signal);
-    const locality = z.object({ city: z.string().optional(), locality: z.string().optional() }).parse(data);
-    name = locality.city?.trim() || locality.locality?.trim() || name;
+    const response = await fetch(
+      '/api/weather/reverse-geocode?' +
+        new URLSearchParams({
+          latitude: String(latitude),
+          longitude: String(longitude)
+        }),
+      {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        cache: 'no-store',
+        headers: { Accept: 'application/json' }
+      }
+    );
+    if (response.ok) {
+      const parsed = reverseGeocodeApiResponseSchema.parse(await response.json());
+      name = parsed.name || name;
+    }
   } catch {
     signal.throwIfAborted(); // City lookup is optional when the forecast is available.
   }
-  return { name, latitude: +point.latitude.toFixed(2), longitude: +point.longitude.toFixed(2) };
+  return { name, latitude, longitude };
 }
 
-export async function getWeather(city: City, signal: AbortSignal) {
-  const data = await getJson('https://api.open-meteo.com/v1/forecast', {
-    latitude: city.latitude.toFixed(2), longitude: city.longitude.toFixed(2),
-    current: 'temperature_2m,weather_code,is_day,wind_speed_10m',
-    daily: 'temperature_2m_max,temperature_2m_min,weather_code', timezone: 'auto', forecast_days: '1'
-  }, signal);
-  const { current, daily, utc_offset_seconds } = forecastSchema.parse(data);
-  const midnight = Date.parse(daily.time[0] + 'T00:00:00Z') + 86_400_000 - utc_offset_seconds * 1000;
-  if (!Number.isFinite(midnight) || midnight <= Date.now()) throw new Error('预报已过期');
-  return {
-    city, ...condition(current.weather_code, !!current.is_day, current.wind_speed_10m),
-    temp: Math.round(current.temperature_2m),
-    today: condition(daily.weather_code[0]).label,
-    min: Math.round(daily.temperature_2m_min[0]), max: Math.round(daily.temperature_2m_max[0]),
-    time: current.time.slice(11, 16), midnight
-  };
+export async function getWeather(city: City, signal: AbortSignal): Promise<Weather> {
+  const data = await getJson(
+    'https://api.open-meteo.com/v1/forecast',
+    {
+      latitude: city.latitude.toFixed(2),
+      longitude: city.longitude.toFixed(2),
+      current: 'temperature_2m,weather_code,is_day,wind_speed_10m',
+      daily: 'temperature_2m_max,temperature_2m_min,weather_code',
+      timezone: 'auto',
+      forecast_days: '1'
+    },
+    signal
+  );
+  return parseOpenMeteoForecast(city, data);
 }
-export type Weather = Awaited<ReturnType<typeof getWeather>>;

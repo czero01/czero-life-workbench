@@ -105,9 +105,9 @@ export function DeskWeather({ weather, busy, error, preference, select, clear, r
         <LocateFixed size={16} />{preference === 'auto' ? '重新定位' : '使用当前位置'}
       </button>
       <CitySearch select={select} />
-      <small>允许定位后，<a href="https://www.bigdatacloud.com/free-api/free-reverse-geocode-to-city-api"
-        target="_blank" rel="noreferrer">BigDataCloud</a> 用设备坐标识别城市，<a href="https://open-meteo.com/"
-        target="_blank" rel="noreferrer">Open-Meteo</a> 用近似坐标提供天气。</small>
+      <small>定位或选定城市后由本机服务统一同步到局域网设备；<a href="https://www.bigdatacloud.com/free-api/free-reverse-geocode-to-city-api"
+        target="_blank" rel="noreferrer">BigDataCloud</a> 用近似坐标识别城市，<a href="https://open-meteo.com/"
+        target="_blank" rel="noreferrer">Open-Meteo</a> 提供天气。</small>
       {preference && <button type="button" className="weather-clear" onClick={clear}>清除选择并停用天气</button>}
     </div>}
   </div>;

@@ -216,4 +216,204 @@ describe('Private LAN Access Boundary & Multi-Device Real-Time Sync', () => {
     expect(sseText).not.toContain('sk-phone-sync-secret-4242');
     expect(sseText).not.toContain('.vault');
   });
+
+  it('syncs desk weather, sidebar checklist pins, and host voice capability between desktop and LAN devices via host server and SSE', async () => {
+    const spaceDir = await makeTempSpace('czero-lan-weather-');
+    let simulatedRemoteIp = '127.0.0.1';
+    let upstreamForecastCalls = 0;
+
+    const makeOpenMeteoForecast = (weatherCode: number, temp: number) => {
+      const date = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+      return {
+        utc_offset_seconds: 28800,
+        current: {
+          time: `${date}T10:30`,
+          temperature_2m: temp,
+          weather_code: weatherCode,
+          is_day: 1,
+          wind_speed_10m: 12
+        },
+        daily: {
+          time: [date],
+          weather_code: [weatherCode],
+          temperature_2m_min: [temp - 4],
+          temperature_2m_max: [temp + 5]
+        }
+      };
+    };
+
+    const weatherFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('geocoding-api.open-meteo.com')) {
+        return Response.json({
+          results: [
+            { name: '上海', latitude: 31.23, longitude: 121.47, admin1: '上海', country: '中国' }
+          ]
+        });
+      }
+      if (url.includes('bigdatacloud.net')) {
+        return Response.json({ city: '杭州市' });
+      }
+      if (url.includes('api.open-meteo.com/v1/forecast')) {
+        upstreamForecastCalls += 1;
+        if (url.includes('latitude=31.23')) {
+          return Response.json(makeOpenMeteoForecast(0, 21.4));
+        }
+        return Response.json(makeOpenMeteoForecast(63, 12.6));
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: REPO_ROOT,
+      spaceDir,
+      disableScheduler: true,
+      disableFeishuSyncBackground: true,
+      debounceMs: 25,
+      resolveRemoteAddress: () => simulatedRemoteIp,
+      weatherFetch
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Subscribe to SSE from a LAN client
+    simulatedRemoteIp = '192.168.1.88';
+    const sseChunks: string[] = [];
+    const sseAbort = new AbortController();
+    const ssePromise = fetch(`${baseUrl}/api/events`, { signal: sseAbort.signal })
+      .then(async (res) => {
+        const reader = res.body?.getReader();
+        if (!reader) return;
+        const decoder = new TextDecoder();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseChunks.push(decoder.decode(value, { stream: true }));
+        }
+      })
+      .catch(() => undefined);
+
+    await new Promise((r) => setTimeout(r, 50));
+
+    // 1. Desktop resolves auto location via host reverse-geocode and saves weather on host server
+    simulatedRemoteIp = '127.0.0.1';
+    const reverseRes = await fetch(
+      `${baseUrl}/api/weather/reverse-geocode?latitude=30.2936&longitude=120.1614`
+    );
+    expect(reverseRes.status).toBe(200);
+    const reverseJson = (await reverseRes.json()) as {
+      ok: boolean;
+      name: string;
+      latitude: number;
+      longitude: number;
+    };
+    expect(reverseJson).toEqual({
+      ok: true,
+      name: '杭州市',
+      latitude: 30.29,
+      longitude: 120.16
+    });
+
+    const putDesktopWeather = await fetch(`${baseUrl}/api/weather`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'auto',
+        city: { name: reverseJson.name, latitude: reverseJson.latitude, longitude: reverseJson.longitude }
+      })
+    });
+    expect(putDesktopWeather.status).toBe(200);
+    expect(upstreamForecastCalls).toBe(1);
+
+    // 2. LAN phone immediately gets host's weather from GET /api/weather without geolocation or extra upstream call
+    simulatedRemoteIp = '192.168.1.88';
+    const phoneWeatherRes = await fetch(`${baseUrl}/api/weather`);
+    expect(phoneWeatherRes.status).toBe(200);
+    expect(phoneWeatherRes.headers.get('cache-control')).toContain('no-store');
+    const phoneWeatherJson = (await phoneWeatherRes.json()) as {
+      mode: string;
+      city: { name: string };
+      weather: { sky: string; temp: number; label: string };
+    };
+    expect(phoneWeatherJson.mode).toBe('auto');
+    expect(phoneWeatherJson.city.name).toBe('杭州市');
+    expect(phoneWeatherJson.weather.sky).toBe('rain');
+    expect(phoneWeatherJson.weather.temp).toBe(13);
+    expect(upstreamForecastCalls).toBe(1); // served from host's fresh cache
+
+    // 3. LAN phone searches cities through host and switches to Shanghai -> desktop immediately sees Shanghai
+    const phoneSearchRes = await fetch(`${baseUrl}/api/weather/search?q=${encodeURIComponent('上海市')}`);
+    expect(phoneSearchRes.status).toBe(200);
+    const phoneSearchJson = (await phoneSearchRes.json()) as {
+      results: Array<{ name: string; latitude: number; longitude: number }>;
+    };
+    expect(phoneSearchJson.results[0]?.name).toBe('上海');
+
+    const phoneSwitchRes = await fetch(`${baseUrl}/api/weather`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'city', city: phoneSearchJson.results[0] })
+    });
+    expect(phoneSwitchRes.status).toBe(200);
+
+    simulatedRemoteIp = '127.0.0.1';
+    const desktopAfterSwitch = (await (await fetch(`${baseUrl}/api/weather`)).json()) as {
+      mode: string;
+      city: { name: string };
+      weather: { sky: string; temp: number };
+    };
+    expect(desktopAfterSwitch.mode).toBe('city');
+    expect(desktopAfterSwitch.city.name).toBe('上海');
+    expect(desktopAfterSwitch.weather.sky).toBe('sun');
+    expect(desktopAfterSwitch.weather.temp).toBe(21);
+
+    // 4. Desktop updates sidebar checklist pins -> LAN phone sees exact same pins
+    const patchPrefs = await fetch(`${baseUrl}/api/desk-preferences`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sidebarChecklists: ['core-focus:today-top3'] })
+    });
+    expect(patchPrefs.status).toBe(200);
+
+    simulatedRemoteIp = '192.168.1.88';
+    const phonePrefs = (await (await fetch(`${baseUrl}/api/desk-preferences`)).json()) as {
+      sidebarChecklists: string[];
+    };
+    expect(phonePrefs.sidebarChecklists).toEqual(['core-focus:today-top3']);
+
+    // 5. LAN phone sees host native voice synthesis capability
+    const lanVoiceRes = await fetch(`${baseUrl}/api/voice`);
+    expect(lanVoiceRes.status).toBe(200);
+    expect(await lanVoiceRes.json()).toEqual({ native: process.platform === 'darwin' });
+
+    // 6. LAN phone clears weather -> desktop also sees cleared weather
+    const clearRes = await fetch(`${baseUrl}/api/weather`, { method: 'DELETE' });
+    expect(clearRes.status).toBe(200);
+
+    simulatedRemoteIp = '127.0.0.1';
+    const desktopCleared = (await (await fetch(`${baseUrl}/api/weather`)).json()) as {
+      mode: string | null;
+      weather: unknown;
+    };
+    expect(desktopCleared.mode).toBeNull();
+    expect(desktopCleared.weather).toBeNull();
+
+    // 7. Public internet IPs remain strictly blocked on weather, desk-preferences, and voice
+    simulatedRemoteIp = '203.0.113.99';
+    expect((await fetch(`${baseUrl}/api/weather`)).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/weather/search?q=hangzhou`)).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/desk-preferences`)).status).toBe(403);
+    expect(await (await fetch(`${baseUrl}/api/voice`)).json()).toEqual({ native: false });
+
+    await new Promise((r) => setTimeout(r, 80));
+    sseAbort.abort();
+    await ssePromise;
+
+    const sseText = sseChunks.join('');
+    expect(sseText).toContain('event: weather-updated');
+    expect(sseText).toContain('event: desk-preferences-updated');
+  });
 });

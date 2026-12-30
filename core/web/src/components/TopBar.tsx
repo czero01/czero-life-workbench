@@ -37,6 +37,8 @@ export interface TopBarProps {
   connectorsConfiguredCount?: number;
   vaultUnlocked?: boolean;
   attachedCount?: number;
+  weatherTick?: number;
+  deskPreferencesTick?: number;
   feishuSyncSummary?: FeishuSyncBadgeSummary | null;
   onOpenFeishuSync?: () => void;
   onChangeCabin?: (cabin: CabinId, source?: HTMLElement) => void;
@@ -63,12 +65,13 @@ const tabs = [
 export const TopBar: React.FC<TopBarProps> = ({
   profile, mobile = false, defaultWide, isDemoFallback, liveConnected, packs = [], plugins = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
+  weatherTick = 0, deskPreferencesTick = 0,
   feishuSyncSummary, onOpenFeishuSync,
   onChangeCabin, onSelectPack, onSelectPlugin, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
   onOpenEditNickname, onOpenProfileAppearance, onOpenCleanStart
 }) => {
-  const deskWeather = useDeskWeather(activeCabin === 'desk');
+  const deskWeather = useDeskWeather(activeCabin === 'desk', weatherTick);
   const [now, setNow] = useState(() => new Date());
   const [menu, setMenu] = useState(false);
   const profileMenu = useRef<HTMLDivElement>(null);
@@ -302,6 +305,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     ) : (
       <WorkbenchSidebar brand={brand} tools={tools} packs={enabledPacks}
         defaultWide={defaultWide}
+        deskPreferencesTick={deskPreferencesTick}
         shortcuts={<>
           {onOpenProfileAppearance && (
             <button type="button" className="tool-icon" aria-label="主题外观" title="主题外观"
