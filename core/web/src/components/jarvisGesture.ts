@@ -5,6 +5,10 @@ export function bindJarvisGesture(stage: HTMLElement, invalidate: () => void) {
     x: 0,
     y: 0,
     hover: 0,
+    zoom: 1,
+    speed: 0,
+    gazeX: 0,
+    gazeY: 0,
     charge: 0,
     spinX: 0,
     spinY: 0,
@@ -15,7 +19,10 @@ export function bindJarvisGesture(stage: HTMLElement, invalidate: () => void) {
     velocityX: 0,
     velocityY: 0
   };
-  let targetX = 0,
+  let baseRadius = 40,
+    zoomLimit = 1,
+    zoomTarget = 1,
+    targetX = 0,
     targetY = 0,
     inside = false,
     dragged = false,
@@ -37,15 +44,32 @@ export function bindJarvisGesture(stage: HTMLElement, invalidate: () => void) {
     }
     inside = true;
   }
-  function radius() {
-    return Math.max(
-      40,
-      Math.min(
-        stage.clientHeight * 0.38,
-        stage.clientWidth * (stage.clientWidth < 650 ? 0.31 : 0.2),
-        264
-      )
-    );
+  // Keep the hit area, both renderers and drag sensitivity on the same scale.
+  function resize(width: number, height: number) {
+    const expanded = stage.dataset.expanded === 'true';
+    const widthLimit = width * (width <= 650 ? 0.306 : expanded ? 0.233 : 0.201);
+    baseRadius = Math.min(widthLimit, height * (expanded ? 0.438 : 0.379), expanded ? 420 : 264);
+    zoomLimit = Math.min(1.24, (height * 0.492) / Math.max(1, baseRadius));
+    motion.zoom = zoomTarget = 1;
+    stage.style.setProperty('--orbit-radius', baseRadius + 'px');
+    return baseRadius;
+  }
+  function wheel(e: WheelEvent) {
+    if (
+      e.ctrlKey ||
+      e.metaKey ||
+      e.shiftKey ||
+      down ||
+      reduced?.matches ||
+      stage.dataset.expanded !== 'true' ||
+      stage.dataset.preview !== 'off' ||
+      !(e.target as Element).closest('.j-heart')
+    ) return;
+    const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 300 : 1);
+    if (!delta) return;
+    e.preventDefault();
+    zoomTarget = Math.max(0.76, Math.min(zoomLimit, zoomTarget * Math.exp(-delta * 0.0018)));
+    invalidate();
   }
   function move(e: PointerEvent) {
     if (!e.isPrimary || (down && e.pointerId !== down.id)) return;
@@ -55,7 +79,7 @@ export function bindJarvisGesture(stage: HTMLElement, invalidate: () => void) {
     if (down) {
       if (Math.hypot(targetX - down.x, targetY - down.y) > 5) dragged = true;
       if (dragged) {
-        const rate = 1.68 / radius();
+        const rate = 1.68 / Math.max(40, baseRadius * motion.zoom);
         const dx = (targetX - oldX) * rate,
           dy = (targetY - oldY) * rate;
         motion.spinX += dx;
@@ -66,7 +90,7 @@ export function bindJarvisGesture(stage: HTMLElement, invalidate: () => void) {
         describe('drag');
       }
       down.last = e.timeStamp;
-    } else describe(Math.hypot(targetX, targetY) < radius() * 1.18 ? 'hover' : 'idle');
+    } else describe(Math.hypot(targetX, targetY) < baseRadius * motion.zoom * 1.18 ? 'hover' : 'idle');
     if (reduced?.matches && down) invalidate();
   }
   function press(e: PointerEvent) {
@@ -104,6 +128,7 @@ export function bindJarvisGesture(stage: HTMLElement, invalidate: () => void) {
   }
   function leave() {
     if (!down) {
+      zoomTarget = 1;
       inside = false;
       describe('idle');
     }
@@ -117,12 +142,14 @@ export function bindJarvisGesture(stage: HTMLElement, invalidate: () => void) {
   }
   function cancel() {
     down = null;
+    zoomTarget = 1;
     inside = false;
     motion.velocityX = motion.velocityY = 0;
     describe('idle');
   }
   const abort = new AbortController();
   const signal = abort.signal;
+  stage.addEventListener('wheel', wheel, { signal, passive: false });
   stage.addEventListener('pointermove', move, { signal, passive: true });
   stage.addEventListener('pointerdown', press, { signal });
   stage.addEventListener('pointerup', release, { signal });
@@ -132,14 +159,27 @@ export function bindJarvisGesture(stage: HTMLElement, invalidate: () => void) {
   window.addEventListener('blur', cancel, { signal });
   return {
     motion,
+    resize,
     advance(dt: number) {
       const m = motion;
       const damp = (x: number, v: number, speed: number) => x + (v - x) * (1 - Math.exp(-dt * speed));
+      if (stage.dataset.preview !== 'off' || reduced?.matches) zoomTarget = 1;
+      if (m.zoom !== zoomTarget) {
+        m.zoom = reduced?.matches ? 1 : damp(m.zoom, zoomTarget, 12);
+        if (Math.abs(m.zoom - zoomTarget) < 0.001) m.zoom = zoomTarget;
+        stage.style.setProperty('--orbit-radius', baseRadius * m.zoom + 'px');
+      }
       if (reduced?.matches) {
-        m.hover = m.charge = m.velocityX = m.velocityY = 0;
+        m.hover = m.charge = m.speed = m.gazeX = m.gazeY = m.velocityX = m.velocityY = 0;
         m.wave = 2;
         return;
       }
+      const distance = Math.hypot(targetX - m.x, targetY - m.y);
+      const range = Math.max(1, baseRadius);
+      m.speed = damp(m.speed, inside ? Math.min(1, distance / (range * 0.33)) : 0, 9);
+      const aim = (v: number) => (inside ? Math.tanh(v / range) : 0);
+      m.gazeX = damp(m.gazeX, aim(targetX), 5);
+      m.gazeY = damp(m.gazeY, aim(targetY), 5);
       m.x = damp(m.x, targetX, 25);
       m.y = damp(m.y, targetY, 25);
       m.hover = damp(m.hover, inside ? 1 : 0, inside ? 18 : 5);

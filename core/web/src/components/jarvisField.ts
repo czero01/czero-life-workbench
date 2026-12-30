@@ -17,7 +17,7 @@ export type FieldInput = {
 const uniformsGL = `
   uniform float time, life, intensity, dpr, intro, ripple, branch, sourceCount;
   uniform vec2 screenSize, gaze;
-  uniform float radius, hover, charge, shock, strength, lens;
+  uniform float radius, hover, charge, shock, strength, lens, speed, zoom;
   uniform vec2 touch, spin, origin;
   uniform vec3 accent;
   uniform vec4 voice; // listening, thinking, speaking, level
@@ -118,6 +118,9 @@ const glassFragment =
     float sheen=.58+.34*cos(a*3.-t*1.25)+.08*sin(7.*a+t*2.);
     float border=exp(-abs(rim)*125.)*.83+exp(-abs(rim)*19.)*.245;
     vec3 light=mix(colour,vec3(1.),.15)*border*(.45+sheen);
+    // A moving highlight catches the edge nearest the cursor.
+    float beam=exp(-dot(nearFinger,nearFinger)*3.8)*hover;
+    light+=mix(colour,vec3(1.),.35)*beam*(.16+border*.72+speed*.14);
     light+=colour*.12*exp(-abs(rim)*6.)*(.65+sheen);
     if(rim<0.){
       vec2 xy=q/breath;
@@ -278,6 +281,50 @@ const ribbonVertex =
   }
 `;
 
+// Project a family of elliptical orbits. Negative depth slips behind the glass,
+// while the foreground filaments pass across the lower hemisphere.
+const diskVertex =
+  uniformsGL +
+  `
+  attribute vec3 detail;
+  void main() {
+    float band=position.y;
+    float a=position.x+life*(.19-.07*band)+spin.x*.47;
+    float tilt=.17+.045*sin(life*.29)+.105*gaze.x+.09*sin(spin.y);
+    float inclination=.225+.065*gaze.y+.085*sin(spin.y*.91+life*.19);
+    float edge=2.13+band*.36+.058*sin(3.*a+life*.41+band*3.);
+    float spread=screenSize.x <= 650. ? .46 : .355;
+    float scale=min(1.,screenSize.x*spread/(radius*2.55));
+    float wake=strength*exp(-shock*3.6)*sin(shock*9.);
+    edge*=1.-.22*charge+.17*wake;
+    float depth=-sin(a);
+    float thickness=position.z*(.016+.027*abs(band)+.033*speed);
+    vec2 p=vec2(edge*cos(a)*scale,edge*sin(a)*inclination+thickness);
+    p.y+=.045*sin(2.*a+.5*life+band*3.)+.018*cos(5.*a-life+band);
+    p=rotation(tilt)*p;
+    float front=smoothstep(-.28,.25,depth);
+    float clear=smoothstep(.875,1.01,length(p));
+    float visible=mix(clear,1.,front)*(1.-lens*(1.-clear));
+    float sweep=pow(.5+.5*cos(2.*a-1.42*life+band*1.7),6.);
+    float filament=.52+.48*cos(19.*band+2.2*sin(4.*band));
+    float glow=exp(-abs(band)*3.5)+.28*filament+.11;
+    float power=detail.y*glow*(.61+.93*sweep+.34*front+.42*speed);
+    power*=clamp(radius/211.,.52,1.2)*mix(.74,1.,scale);
+    vec3 c=spectrum(vec2(.58*p.x,.27*p.y+.14*sin(a*3.)));
+    c=mix(c,vec3(1.,.94,.89),.21+.36*sweep+.16*filament);
+    #ifdef DOTS
+      gl_PointSize=dpr*detail.z*(1.+.45*sweep);
+      if(detail.x>.998) {
+        gl_PointSize=dpr*(12.+16.*sweep);
+        power*=.23+.28*sweep;
+      }
+    #endif
+    p*=radius*(1.+.45*(1.-intro));
+    tint=vec4(c,power*visible*intro*(1.+1.3*waveAt(p)));
+    gl_Position=vec4(2.*warp(p,.54)/screenSize,0.,1.);
+  }
+`;
+
 // Fine oblique orbit lines and their moving beads make the direction of a
 // rotation readable even when the core is seen head-on.
 const orbitVertex =
@@ -324,7 +371,12 @@ const sparkVertex =
     vec2 skew=vec2(-axis.y,axis.x);
     float dist=(.022+.18*position.z+.10*seed)*radius;
     vec2 p=center+axis*dist*(1.-charge*.66)+skew*radius*.1*sin(time*2.+a*2.)*seed;
-    float weight=hover*(1.-seed*.9)*(.29+.71*charge);
+    float weight=hover*(1.-seed*.9)*(.14+.71*charge+.86*speed);
+    if(detail.x>.76){
+      float curl=sin(seed*9.-time*3.+detail.z*2.);
+      p=center+axis*radius*(.013+.12*seed)*(.45+.55*curl);
+      weight*=1.65;
+    }
     if(detail.x<.45) {
       p=origin+axis*radius*(shock*2.68+.17*position.z+.045*sin(9.*a+life))*mix(.93,1.12,seed);
       weight=exp(-shock*2.9)*strength*(1.-smoothstep(.78,1.1,shock));
@@ -378,7 +430,7 @@ const skyVertex =
     p*=1.+(1.-intro)*.23;
     float wave=.5+.5*cos(k*6.+life*1.8+group*2.);
     float pointerLight=hover*exp(-5.*pow(distance(p,touch)/radius,2.));
-    float ambient=mix(.74,.36,lens);
+    float ambient=mix(.56,.24,lens);
     float energy=ambient+chosen*2.06+intensity*.38+sourceCount*.035+pointerLight*3.8+waveAt(p)*4.;
     p=warp(p,.73);
     float voiceMix=voice.x+voice.y+voice.z;
@@ -386,9 +438,10 @@ const skyVertex =
     tint=vec4(dye,detail.y*energy*(.77+.23*wave)*intro*(1.-.42*voiceMix));
     #ifdef TRAIL
       float v=detail.z;
+      p*=mix(1.,zoom,v*v);
       float flowing=fract(life*.25-v+group*.37);
       float crest=pow(1.-flowing,17.);
-      tint.a*=.69+4.24*crest+.54*chosen;
+      tint.a*=.86+4.24*crest+.54*chosen;
       tint.rgb+=vec3(.2,.14,.1)*crest;
       p.y+=sin(v*3.14159)*sin(v*5.+life*.5+group)*10.;
     #endif
@@ -451,6 +504,8 @@ export function createJarvisField(
     origin: { value: new THREE.Vector2() },
     hover: { value: 0 },
     charge: { value: 0 },
+    speed: { value: 0 },
+    zoom: { value: 1 },
     trail: { value: Array.from({ length: 14 }, () => new THREE.Vector2()) },
     shock: { value: 2 },
     strength: { value: 0 },
@@ -612,6 +667,29 @@ export function createJarvisField(
   setData(addLayer(ribbonVertex, lineFragment), ribbons);
   setData(addLayer(ribbonVertex, dotFragment), grains);
 
+  const diskLines: number[] = [], diskDust: number[] = [];
+  const lanes = mobile ? 22 : 38;
+  const steps = mobile ? 136 : 232;
+  for (let i = 0; i < lanes; i++) {
+    const band = (2 * i) / (lanes - 1) - 1;
+    const alpha = i % 7 === 0 ? 0.74 : 0.13 + random() * 0.19;
+    for (let j = 0; j < steps; j++) {
+      diskLines.push(
+        (j * tau) / steps, band, 0, 0, alpha, 0,
+        ((j + 1) * tau) / steps, band, 0, 0, alpha, 0
+      );
+    }
+  }
+  for (let i = 0; i < (mobile ? 3600 : 10800); i++) {
+    const size = random();
+    diskDust.push(random() * tau, random() * 2 - 1, (random() - 0.5) * 3,
+      size, 0.32 + size ** 4, 1.2 + size ** 5 * 3.4);
+  }
+  const disk = addLayer(diskVertex, lineFragment);
+  const dust = addLayer(diskVertex, dotFragment);
+  setData(disk, diskLines);
+  setData(dust, diskDust);
+
   const orbits: number[] = [],
     beads: number[] = [];
   for (let i = 0; i < 2; i++) {
@@ -716,7 +794,7 @@ export function createJarvisField(
   }
 
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const pointer = new THREE.Vector2();
+  let baseRadius = 0;
   const start = performance.now();
   let last = start,
     raf = 0,
@@ -738,6 +816,11 @@ export function createJarvisField(
     last = now;
     gesture.advance(dt);
     const hand = gesture.motion;
+    u.radius.value = baseRadius * hand.zoom;
+    u.gaze.value.set(hand.gazeX, hand.gazeY);
+    u.speed.value = hand.speed;
+    u.zoom.value = hand.zoom;
+    disk.visible = dust.visible = stage.dataset.expanded === 'true';
     u.touch.value.set(hand.x, hand.y);
     const trail = u.trail.value;
     if (hand.hover < 0.02 || u.hover.value < 0.02) {
@@ -787,7 +870,6 @@ export function createJarvisField(
       u.intensity.value += (levels[input.phase] - u.intensity.value) * (1 - Math.exp(-dt * 4));
       u.time.value += dt;
       u.life.value += dt * (0.72 + 1.68 * u.intensity.value + hand.charge * 1.45);
-      u.gaze.value.lerp(pointer, 1 - Math.exp(-dt * 3.4));
       if (lastPulse !== input.pulse) u.ripple.value = 1;
       u.ripple.value *= Math.exp(-dt * 2.6);
     }
@@ -821,26 +903,14 @@ export function createJarvisField(
     const dpr = Math.min(2, devicePixelRatio || 1, Math.sqrt(3900000 / (width * height)));
     uniforms.dpr.value = dpr;
     uniforms.screenSize.value.set(width, height);
-    const r = Math.min(width * (width < 650 ? 0.302 : 0.201), height * 0.379, 264);
-    uniforms.radius.value = r;
-    stage.style.setProperty('--orbit-radius', r + 'px');
+    baseRadius = gesture.resize(width, height);
     if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr);
     renderer.setSize(width, height, false);
-    mapSky(width, height, r);
+    mapSky(width, height, baseRadius);
     resume();
-  }
-  function move(event: PointerEvent) {
-    const rect = stage.getBoundingClientRect();
-    pointer
-      .set(
-        ((event.clientX - rect.left) / rect.width) * 2 - 1,
-        ((event.clientY - rect.top) / rect.height) * 2 - 1
-      )
-      .clampScalar(-1, 1);
   }
   const observer = new ResizeObserver(resize);
   observer.observe(stage);
-  stage.addEventListener('pointermove', move, { passive: true });
   reduced.addEventListener('change', resume);
   document.addEventListener('visibilitychange', resume);
   canvas.addEventListener('webglcontextrestored', resume);
@@ -856,7 +926,6 @@ export function createJarvisField(
       document.removeEventListener('visibilitychange', resume);
       canvas.removeEventListener('webglcontextrestored', resume);
       reduced.removeEventListener('change', resume);
-      stage.removeEventListener('pointermove', move);
       for (const obj of scene.children) {
         if (
           obj instanceof THREE.Points ||

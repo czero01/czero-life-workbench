@@ -14,6 +14,7 @@ export function createCanvasField(
   let width = 0,
     height = 0,
     r = 0,
+    baseRadius = 0,
     dpr = 1,
     frame = 0,
     time = 0,
@@ -40,6 +41,7 @@ export function createCanvasField(
     const beat = energy?.syllable ? Math.exp(-Math.max(0, now - energy.syllable) / 160) : 0;
     const sound = reduced.matches ? 0 : Math.max(energy?.level ?? 0, beat * 0.7);
     gesture.advance(dt);
+    r = baseRadius * m.zoom;
     if (!reduced.matches) time += dt * (thinking ? 1.85 : state.phase === 'idle' ? 0.56 : 1.28);
     lens += ((state.lens >= 0 ? 1 : 0) - lens) * (reduced.matches ? 1 : 1 - Math.exp(-dt * 9));
     ctx.setTransform(dpr, 0, 0, -dpr, width * dpr * 0.5, height * dpr * 0.5);
@@ -167,6 +169,37 @@ export function createCanvasField(
       }
       ctx.stroke();
     }
+    if (stage.dataset.expanded === 'true') {
+      ctx.save();
+      ctx.rotate(0.17 + 0.105 * m.gazeX + 0.09 * Math.sin(m.spinY));
+      const inclination = 0.225 + 0.065 * m.gazeY + 0.085 * Math.sin(m.spinY + time * 0.19);
+      const scale = Math.min((width * (width <= 650 ? 0.46 : 0.355)) / (2.55 * r), 1);
+      const ringRadius = (1 - 0.22 * m.charge) * r;
+      for (let i = -10; i <= 10; i++) {
+        const edge = (2.13 + i * 0.033) * ringRadius;
+        const major = scale * edge;
+        const minor = edge * inclination;
+        const cutoff = Math.asin(Math.min(1, r / major));
+        ctx.globalAlpha = (0.11 + 0.45 * Math.exp(-Math.abs(i) * 0.42)) * (1 + 0.7 * m.speed);
+        ctx.beginPath();
+        const start = Math.PI / 2 + cutoff;
+        ctx.ellipse(0, 0, major, minor, 0, start, 1.5 * Math.PI - cutoff * lens);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(0, 0, major, minor, 0, 1.5 * Math.PI + cutoff * lens, 2.5 * Math.PI - cutoff);
+        ctx.stroke();
+      }
+      for (const [a, b, size] of seeds) {
+        const angle = a * tau + time * (0.4 + b * 0.18) + m.spinX;
+        const edge = (2.13 + b * 0.72) * ringRadius;
+        const x = edge * scale * Math.cos(angle);
+        const y = edge * inclination * Math.sin(angle);
+        if (Math.abs(x) < r && (y > 0 || lens > 0.5)) continue;
+        ctx.globalAlpha = 0.46 + 0.38 * size;
+        ctx.fillRect(x, y + size * 3, 1.7 + size, 1.7 + size);
+      }
+      ctx.restore();
+    }
     for (let i = 0; i < 2; i++) {
       ctx.globalAlpha = 0.29;
       ctx.beginPath();
@@ -196,8 +229,7 @@ export function createCanvasField(
     width = stage.clientWidth;
     height = stage.clientHeight;
     dpr = Math.min(1.6, window.devicePixelRatio || 1);
-    r = Math.min(width * (width < 650 ? 0.302 : 0.201), height * 0.379, 264);
-    stage.style.setProperty('--orbit-radius', r + 'px');
+    r = baseRadius = gesture.resize(width, height);
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     hubs.length = 0;

@@ -43,26 +43,47 @@ export function JarvisNetwork({
   const alternate = useRef<HTMLCanvasElement>(null);
   const scene = useRef<Scene | null>(null);
   const [renderer, setRenderer] = useState<'loading' | 'webgl' | 'canvas' | 'poster'>('loading');
+  const [hovered, setHovered] = useState<number | null>(null);
+  const [focused, setFocused] = useState<number | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const promptPage = useRef<number | null>(null);
   const input = useRef<FieldInput>({ phase, sources, active: -2, pulse: 0, lens: -1 });
   const items = useMemo(() => jarvisBrief(packs, kbDocCount), [packs, kbDocCount]);
   const current = compact || voice ? null : brief;
   const slide = current === null ? null : items[current];
-  const active = compact ? (retrieving ? 2 : -2) : (current ?? -2);
+  const expanded = !compact && !voice;
+  const target = expanded && current === null ? hovered ?? focused : null;
+  const lens = current ?? (target === preview ? preview : null);
+  const metric = lens === null ? null : items[lens];
+  const active = compact ? (retrieving ? 2 : -2) : (target ?? current ?? -2);
+
+  // Light the path immediately, but only open the iris if the pointer settles.
+  useEffect(() => {
+    setPreview(null);
+    if (target === null) return;
+    const timer = window.setTimeout(() => setPreview(target), 150);
+    return () => window.clearTimeout(timer);
+  }, [target]);
+  useEffect(() => {
+    if (!expanded || current !== null) {
+      setHovered(null);
+      setFocused(null);
+    }
+  }, [expanded, current]);
 
   useEffect(() => {
     const state = input.current;
-    if (sources > state.sources || phase !== state.phase || state.lens !== (current ?? -1))
+    if (sources > state.sources || phase !== state.phase || state.lens !== (lens ?? -1))
       state.pulse++;
     state.phase = phase;
     if (state.voice?.phase !== voice?.phase) state.pulse++;
     state.voice = voice;
     state.sources = sources;
-    state.lens = current ?? -1;
+    state.lens = lens ?? -1;
     state.active = active;
     scene.current?.redraw();
-  }, [sources, phase, current, active, voice]);
+  }, [sources, phase, lens, active, voice]);
 
   // Follow a question staged by a node, but never create a draft during hands-free playback.
   useEffect(() => {
@@ -133,10 +154,6 @@ export function JarvisNetwork({
     };
   }, []);
 
-  function highlight(index: number) {
-    input.current.active = index;
-    scene.current?.redraw();
-  }
   function start() {
     onBrief(0);
     setPlaying(!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
@@ -158,7 +175,8 @@ export function JarvisNetwork({
         data-state={phase}
         data-ready={renderer !== 'poster' && renderer !== 'loading'}
         data-renderer={renderer}
-        data-preview={current ?? 'off'}
+        data-preview={lens ?? 'off'}
+        data-expanded={expanded}
       >
         <div className="j-halo" aria-hidden="true" />
         <canvas ref={canvas} className="j-gl" aria-hidden="true" />
@@ -196,12 +214,12 @@ export function JarvisNetwork({
             }
           }}
         >
-          {slide && (
-            <span key={current} className="j-metric" aria-live="polite">
-              <slide.icon size={21} strokeWidth={1.65} />
-              <span>{slide.label}</span>
-              <strong>{slide.value}</strong>
-              <small>{slide.unit}</small>
+          {metric && (
+            <span key={lens} className="j-metric" aria-live={slide ? 'polite' : 'off'}>
+              <metric.icon size={21} strokeWidth={1.65} />
+              <span>{metric.label}</span>
+              <strong>{metric.value}</strong>
+              <small>{metric.unit}</small>
             </span>
           )}
         </button>
@@ -213,10 +231,23 @@ export function JarvisNetwork({
             disabled={compact || !!voice}
             aria-pressed={current === i}
             aria-label={'询问贾维斯 · ' + label}
-            onPointerEnter={() => highlight(i)}
-            onPointerLeave={() => highlight(active)}
-            onFocus={() => highlight(i)}
-            onBlur={() => highlight(active)}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== 'touch' && !event.buttons && !slide) setHovered(i);
+            }}
+            onPointerMove={(event) => {
+              if (event.pointerType !== 'mouse' || event.buttons) return;
+              const node = event.currentTarget;
+              const rect = node.getBoundingClientRect();
+              const x = (event.clientX - rect.left) / rect.width - 0.5;
+              const y = (event.clientY - rect.top) / rect.height - 0.5;
+              node.style.setProperty('--pull-x', 14 * x + 'px');
+              node.style.setProperty('--pull-y', 12 * y + 'px');
+            }}
+            onPointerLeave={() => setHovered(null)}
+            onFocus={(event) => {
+              if (event.currentTarget.matches(':focus-visible') && !slide) setFocused(i);
+            }}
+            onBlur={() => setFocused(null)}
             onClick={() => {
               input.current.pulse++;
               promptPage.current = i;
@@ -292,7 +323,8 @@ export function JarvisNetwork({
               <div id="j-hint" className="j-hint">
                 <Move size={13} strokeWidth={1.6} />
                 <span className="j-instruction">
-                  拖动旋转<span> · 长按聚拢</span>
+                  拖动旋转<span className="j-zoom-hint"> · 滚轮缩放</span>
+                  <span> · 长按聚拢</span>
                 </span>
                 <span className="j-holding">松开释放</span>
                 <button type="button" onClick={start}>

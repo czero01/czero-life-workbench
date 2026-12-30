@@ -1578,6 +1578,42 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(within(chatDialog).queryByLabelText('已附加的知识库上下文片段')).toBeNull();
   });
 
+  it('zooms only the expanded Jarvis globe and returns to its starting radius on leave', () => {
+    const stage = document.createElement('div');
+    stage.dataset.expanded = 'true';
+    stage.dataset.preview = 'off';
+    const heart = document.createElement('button');
+    heart.className = 'j-heart';
+    stage.append(heart);
+    const gesture = bindJarvisGesture(stage, () => {});
+    const wheel = (target: HTMLElement, ctrlKey = false) => {
+      const e = new WheelEvent('wheel', { deltaY: -360, bubbles: true, cancelable: true, ctrlKey });
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    try {
+      const radius = gesture.resize(1600, 500);
+      expect(wheel(stage)).toBe(false);
+      expect(wheel(heart, true)).toBe(false);
+      expect(wheel(heart)).toBe(true);
+      gesture.advance(1);
+      expect(gesture.motion.zoom).toBeGreaterThan(1);
+      expect(radius * gesture.motion.zoom).toBeLessThan(250);
+      fireEvent.pointerLeave(stage);
+      gesture.advance(1);
+      expect(gesture.motion.zoom).toBe(1);
+      stage.dataset.preview = '2';
+      expect(wheel(heart)).toBe(false);
+      stage.dataset.preview = 'off';
+      stage.dataset.expanded = 'false';
+      expect(wheel(heart)).toBe(false);
+    } finally {
+      gesture.destroy();
+    }
+    stage.dataset.expanded = 'true';
+    expect(wheel(heart)).toBe(false);
+  });
+
   it('rotates the Jarvis field and suppresses the trailing click only after a drag', () => {
     const stage = document.createElement('div');
     const heart = document.createElement('button');
@@ -1623,6 +1659,14 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       const chat = await screen.findByRole('dialog', { name: '贾维斯指挥对话舱' });
       const ui = within(chat);
       await ui.findByText('本机就绪');
+      const kb = ui.getByRole('button', { name: '询问贾维斯 · 个人知识库' });
+      fireEvent.pointerOver(kb, { pointerType: 'mouse' });
+      await waitFor(() => expect(chat.querySelector('.j-metric strong')?.textContent).toBe('17'));
+      expect(kb.getAttribute('aria-pressed')).toBe('false');
+      expect(ui.queryByRole('button', { name: '结束简报' })).toBeNull();
+      expect((ui.getByLabelText('输入给贾维斯的指令或问题') as HTMLTextAreaElement).value).toBe('');
+      fireEvent.pointerOut(kb);
+      expect(chat.querySelector('.j-metric')).toBeNull();
       fireEvent.click(ui.getByRole('button', { name: '打开实时简报' }));
       expect(ui.getByText('核对华南区 Q1 报价单')).toBeTruthy();
       expect(chat.querySelector('.j-metric strong')?.textContent).toBe('1');
