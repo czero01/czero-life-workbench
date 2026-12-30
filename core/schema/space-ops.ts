@@ -839,7 +839,7 @@ export async function buildDefaultLayout(
   const availableIds = new Set(available.map((p) => p.manifest.id));
 
   let enabledPacks: string[];
-  if (enabledPacksInput && enabledPacksInput.length > 0) {
+  if (enabledPacksInput !== undefined) {
     enabledPacks = enabledPacksInput;
   } else {
     const presentDefaults = DEFAULT_CORE_PACKS.filter((id) =>
@@ -966,7 +966,7 @@ export type ProfilePatch = z.infer<typeof ProfilePatchSchema>;
 export const LayoutUpdateInputSchema = z.object({
   activeTheme: safeIdSchema.optional(),
   colorMode: ColorModeSchema.optional(),
-  enabledPacks: z.array(safeIdSchema).min(1).optional(),
+  enabledPacks: z.array(safeIdSchema).optional(),
   enablePacks: z.array(safeIdSchema).optional(),
   disablePacks: z.array(safeIdSchema).optional(),
   seedMode: z.enum(['empty', 'defaults']).optional(),
@@ -1019,7 +1019,7 @@ export async function applyLayoutUpdate(
       throw new SpaceOperationError('VALIDATION_ERROR', parsedInput.error.message, {
         issues: parsedInput.error.issues,
         correctionHint:
-          'Check activeTheme, colorMode, enabledPacks (non-empty safeIds), bentoCards, or profilePatch fields.'
+          'Check activeTheme, colorMode, enabledPacks (array of safeIds), bentoCards, or profilePatch fields.'
       });
     }
     const update = parsedInput.data;
@@ -1090,17 +1090,6 @@ export async function applyLayoutUpdate(
     if (update.disablePacks && update.disablePacks.length > 0) {
       const disableSet = new Set(update.disablePacks);
       nextEnabledPacks = nextEnabledPacks.filter((id) => !disableSet.has(id));
-    }
-
-    if (nextEnabledPacks.length === 0) {
-      throw new SpaceOperationError(
-        'VALIDATION_ERROR',
-        'At least 1 pack must remain in enabledPacks.',
-        {
-          statusCode: 400,
-          correctionHint: 'Keep at least one pack enabled (e.g. "core-focus").'
-        }
-      );
     }
 
     // Validate every referenced pack & build lookup map BEFORE writing anything

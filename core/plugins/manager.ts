@@ -7,6 +7,7 @@ import { upsertCardData } from '../mcp-server/store.js';
 import {
   AccentTokenSchema,
   type AnyMoldPayload,
+  type BentoCardPlacement,
   CardSizeSchema,
   CardToneSchema,
   CrossPackLinkSchema,
@@ -410,7 +411,7 @@ export class PluginManager {
     source: PluginLookupResult['source'],
     enabled: boolean,
     autoPlaceOnBento = true,
-    options?: { allowFallbackCoreFocus?: boolean }
+    nextState?: PluginStateOverride
   ): Promise<boolean> {
     if (!hasSpaceLayout(this.spaceDir)) {
       return false;
@@ -419,13 +420,7 @@ export class PluginManager {
     const layoutPath = resolveSafeChild(this.spaceDir, 'layout.json');
     let currentLayoutRaw: {
       enabledPacks?: string[];
-      bentoCards?: Array<{
-        packId: string;
-        cardId: string;
-        size: '1x1' | '2x1' | '2x2';
-        order: number;
-        hidden: boolean;
-      }>;
+      bentoCards?: BentoCardPlacement[];
     };
     try {
       currentLayoutRaw = JSON.parse(await fs.readFile(layoutPath, 'utf-8'));
@@ -452,10 +447,16 @@ export class PluginManager {
         seedMode: isCleanStartSpace(this.spaceDir) ? 'empty' : 'defaults'
       };
       if (autoPlaceOnBento) {
-        const planned = planCustomPackBentoPlacements(bentoCards, projected, {
-          fallbackFirstCard: false
-        });
-        patch.bentoCards = planned.nextBentoCards;
+        // Restore only this plugin's cards that still exist after an upgrade.
+        const saved = nextState?.savedBentoCards?.filter(
+          (card) => card.packId === manifest.id && projected.cards.some((c) => c.id === card.cardId)
+        );
+        patch.bentoCards = saved?.length && !enabledPacks.includes(manifest.id)
+          ? [...bentoCards.filter((c) => c.packId !== manifest.id), ...saved]
+          : planCustomPackBentoPlacements(bentoCards, projected, {
+              fallbackFirstCard: false
+            }).nextBentoCards;
+        if (nextState) delete nextState.savedBentoCards;
       }
       await applyLayoutUpdate(this.repoRoot, this.spaceDir, patch);
       return true;
@@ -468,19 +469,10 @@ export class PluginManager {
       return false;
     }
 
-    const remainingEnabled = enabledPacks.filter((id) => id !== manifest.id);
-    if (remainingEnabled.length === 0) {
-      if (options?.allowFallbackCoreFocus && manifest.id !== 'core-focus') {
-        remainingEnabled.push('core-focus');
-      } else {
-        throw new SpaceOperationError(
-          'VALIDATION_ERROR',
-          '至少需要保留 1 个已开启的卡片板块（不能关闭最后一个开启板块）。',
-          { statusCode: 400 }
-        );
-      }
+    if (nextState && hasCards && isInEnabled) {
+      nextState.savedBentoCards = bentoCards.filter((c) => c.packId === manifest.id);
     }
-
+    const remainingEnabled = enabledPacks.filter((id) => id !== manifest.id);
     await applyLayoutUpdate(this.repoRoot, this.spaceDir, {
       enabledPacks: remainingEnabled,
       bentoCards: bentoCards.filter((c) => c.packId !== manifest.id)
@@ -687,24 +679,6 @@ export class PluginManager {
       };
       const nextEnabled = patch.enabled ?? lookup.enabled;
 
-      // Enforce global invariant: cannot disable the very last enabled board across the workbench
-      if (!nextEnabled && lookup.enabled) {
-        const { plugins: allPlugins } = await listAvailablePluginsWithWarnings(
-          this.repoRoot,
-          this.spaceDir
-        );
-        const remainingEnabledPlugins = allPlugins.filter(
-          (p) => p.enabled && p.manifest.id !== pluginId
-        );
-        if (remainingEnabledPlugins.length === 0) {
-          throw new SpaceOperationError(
-            'VALIDATION_ERROR',
-            '至少需要保留 1 个开启的板块。',
-            { statusCode: 400 }
-          );
-        }
-      }
-
       const mergedSettings =
         patch.settings !== undefined
           ? { ...(prevState.settings ?? {}), ...patch.settings }
@@ -818,12 +792,13 @@ export class PluginManager {
         if (patch.useProxy !== undefined) nextState.useProxyOverride = patch.useProxy;
       }
 
-      // Sync layout FIRST (so if disabling the last card pack fails, state.json isn't written out-of-sync)
+      // Commit the matching state only after the layout update succeeds.
       const layoutSynced = await this.syncPluginLayoutMembership(
         updatedManifest,
         lookup.source,
         nextEnabled,
-        true
+        true,
+        nextState
       );
 
       states[pluginId] = nextState;
@@ -866,8 +841,7 @@ export class PluginManager {
         lookup.manifest,
         lookup.source,
         false,
-        false,
-        { allowFallbackCoreFocus: true }
+        false
       );
 
       await deleteUserPluginFiles(this.spaceDir, pluginId);

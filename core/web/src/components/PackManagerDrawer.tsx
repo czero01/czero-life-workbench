@@ -234,8 +234,6 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   if (!open) return null;
 
   const enabledCount = unifiedEntries.filter((entry) => entry.isEnabled).length;
-  const lastEnabledCardPackId =
-    layout.enabledPacks.length === 1 ? layout.enabledPacks[0] : undefined;
 
   const copyText = async (key: string, text: string) => {
     if (await copyTextToClipboard(text)) {
@@ -250,56 +248,31 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
 
   const handleToggleEntry = async (entry: UnifiedBoardEntry) => {
     const { plugin, pack, isEnabled, backedByPluginApi } = entry;
-    const isLastBoard =
-      isEnabled && (enabledCount <= 1 || plugin.id === lastEnabledCardPackId);
-    if (isLastBoard) {
-      return;
-    }
-
-    setErrorMsg(null);
-    const nextEnabled = !isEnabled;
-
-    // Card-bearing boards without external workspace can update directly via layout when synthesized,
-    // or via unified Plugin API when backed by `/api/plugins`.
-    if (!backedByPluginApi || (pack && plugin.effectiveWorkspace?.kind === 'molds' && !onRefreshWorkbench)) {
-      const nextEnabledPacks = isEnabled
-        ? layout.enabledPacks.filter((id) => id !== plugin.id)
-        : [...layout.enabledPacks, plugin.id];
-      const enablingPetPack = nextEnabled && plugin.id === 'pack-pet';
-
-      await onUpdateLayout({
-        enabledPacks: nextEnabledPacks,
-        ...(nextEnabled && isCleanStart ? { seedMode: 'empty' as const } : {}),
-        ...(enablingPetPack
-          ? {
-              profilePatch: {
-                crossPackConstraints: {
-                  ...(profileConstraints ?? {}),
-                  hasPets: true
-                }
-              }
-            }
-          : {})
-      });
-      return;
-    }
-
+    if (busyPluginId !== null) return;
     setBusyPluginId(plugin.id);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    const nextEnabled = !isEnabled;
+    const profilePatch = nextEnabled && plugin.id === 'pack-pet'
+      ? { crossPackConstraints: { ...profileConstraints, hasPets: true } }
+      : undefined;
+
     try {
-      await updatePluginApi(plugin.id, { enabled: nextEnabled });
-      if (nextEnabled && plugin.id === 'pack-pet') {
+      if (!backedByPluginApi || (pack && plugin.effectiveWorkspace?.kind === 'molds' && !onRefreshWorkbench)) {
         await onUpdateLayout({
-          profilePatch: {
-            crossPackConstraints: {
-              ...(profileConstraints ?? {}),
-              hasPets: true
-            }
-          }
+          enabledPacks: isEnabled
+            ? layout.enabledPacks.filter((id) => id !== plugin.id)
+            : [...layout.enabledPacks, plugin.id],
+          ...(nextEnabled && isCleanStart ? { seedMode: 'empty' as const } : {}),
+          ...(profilePatch ? { profilePatch } : {})
         });
+      } else {
+        await updatePluginApi(plugin.id, { enabled: nextEnabled });
+        if (profilePatch) await onUpdateLayout({ profilePatch });
+        await onRefreshWorkbench?.();
       }
-      await onRefreshWorkbench?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '切换板块状态失败');
+      setErrorMsg(err instanceof Error ? err.message : '切换插件状态失败');
     } finally {
       setBusyPluginId(null);
     }
@@ -550,7 +523,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       className="cz-backdrop rail-popup"
       role="dialog"
       aria-modal="true"
-      aria-label="板块管理"
+      aria-label="插件管理"
       onClick={onClose}
     >
       <aside className="cz-drawer" onClick={(e) => e.stopPropagation()}>
@@ -559,11 +532,11 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
           <div>
             <div className="cz-section-mini-label">
               已开启 <span className="cz-mono-num">{enabledCount}</span> /{' '}
-              <span className="cz-mono-num">{unifiedEntries.length}</span> 个板块
+              <span className="cz-mono-num">{unifiedEntries.length}</span> 个插件
             </div>
-            <h2 className="cz-cabin-title">板块管理</h2>
+            <h2 className="cz-cabin-title">插件管理</h2>
             <p className="bento-card-subtitle">
-              所有板块均基于统一插件规范运行，选择要显示的板块与首页卡片，至少保留一个板块。
+              核心插件也可以关闭。关闭后保留数据，随时可以重新开启。
               {isCleanStart && '新开启的板块默认空白起步。'}
             </p>
             <div className="cz-pack-creation">
@@ -588,7 +561,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
           <button
             type="button"
             className="cz-btn cz-close-btn"
-            aria-label="关闭板块管理"
+            aria-label="关闭插件管理"
             onClick={onClose}
           >
             关闭
@@ -621,9 +594,6 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
             {unifiedEntries.map((entry) => {
               const { plugin, pack, isEnabled, backedByPluginApi } = entry;
               const isBusy = busyPluginId === plugin.id;
-              const isLastEnabled =
-                isEnabled &&
-                (enabledCount <= 1 || plugin.id === lastEnabledCardPackId);
               const accentToken = pack?.accentOverride ?? plugin.manifest.accentToken;
               const boardTitle = pack?.customTitle || plugin.manifest.name;
               const canUploadIcon = plugin.editable;
@@ -756,12 +726,15 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                         )}
                       <button
                         type="button"
-                        className={`cz-btn${isEnabled ? ' is-primary' : ''}`}
-                        disabled={isBusy || isLastEnabled}
-                        title={isLastEnabled ? '至少保留 1 个开启板块' : undefined}
+                        className="cz-plugin-switch"
+                        role="switch"
+                        aria-label={boardTitle}
+                        aria-checked={isEnabled}
+                        disabled={busyPluginId !== null}
                         onClick={() => void handleToggleEntry(entry)}
                       >
-                        {isEnabled ? '已开启' : '未开启'}
+                        {isEnabled ? '已开启' : '已关闭'}
+                        <span aria-hidden="true" />
                       </button>
                     </div>
                   </div>

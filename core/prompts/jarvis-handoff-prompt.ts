@@ -114,7 +114,7 @@ export function buildPackCreationPrompt(draft?: string): string {
     '2. 若是日常记录/管理板块，按需求组合 2–4 张互补卡片，用 `homeFeatured: true` 选出 1–2 张放在首页；若需接入外部 Web 系统或数据推送，同时配置 `slots.workspace`（`kind: "remote-url"`, `url`, `healthUrl`, `useProxy`）与 `slots.kb`。按 `moduleDesignSpec.iconSystem` 选择矢量图标 ID，严禁使用原始 Emoji。按模具填写 `initialData`，未提供的个人记录留空。',
     '3. 用 `workbench_create_custom_pack` 创建统一插件板块，设置 `enableImmediately: true` 和 `autoPlaceOnBento: true`。若校验失败，按反馈修正后重试。',
     '4. 若未接入 MCP，请在本机工作台项目中遵循 AGENTS.md 与 docs/PLUGIN-SPEC.md，通过运行中的本地工作台 `POST /api/plugins`（或兼容接口 `POST /api/custom-packs`）创建。无法定位工作台时先问我。',
-    '不要修改 core/，不要访问密钥或无关文件。完成后核对板块插件和首页卡片是否可用，告诉我从哪里开始使用（若需外部推送数据，提醒我在「板块管理 → 数据推送与 Token」中生成专属 Token）。'
+    '不要修改 core/，不要访问密钥或无关文件。完成后核对板块插件和首页卡片是否可用，告诉我从哪里开始使用（若需外部推送数据，提醒我在「插件管理 → 数据推送与 Token」中生成专属 Token）。'
   ].join('\n');
 }
 

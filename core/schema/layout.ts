@@ -22,7 +22,8 @@ export const LayoutSchema = z.object({
   schemaVersion: z.enum(SUPPORTED_SCHEMA_VERSIONS).default(CURRENT_SCHEMA_VERSION),
   activeTheme: safeIdSchema.default('czero-editorial'),
   colorMode: ColorModeSchema.default('light'),
-  enabledPacks: z.array(safeIdSchema).min(1),
+  // An empty list explicitly disables every card plugin.
+  enabledPacks: z.array(safeIdSchema),
   bentoCards: z.array(BentoCardPlacementSchema).default([]),
   packOverrides: z.record(safeIdSchema, PackOverrideSchema).default({}),
   updatedAt: z.string().optional()

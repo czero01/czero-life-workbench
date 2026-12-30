@@ -54,7 +54,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
   onCreateCustomPack,
   onApplyLayout
 }) => {
-  const [selectedCoreIds, setSelectedCoreIds] = useState<string[]>(['core-focus', 'core-inbox']);
+  const [selectedCoreIds, setSelectedCoreIds] = useState<string[]>([]);
   const [selectedOfficialIds, setSelectedOfficialIds] = useState<string[]>([]);
   const [selectedNicheIds, setSelectedNicheIds] = useState<string[]>([]);
   const [customHobbies, setCustomHobbies] = useState<DraftCustomHobby[]>([]);
@@ -89,7 +89,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
     const activeCore = CORE_RHYTHM_OPTIONS.map((c) => c.packId).filter((id) =>
       enabledSet.has(id)
     );
-    setSelectedCoreIds(activeCore.length > 0 ? activeCore : ['core-focus', 'core-inbox']);
+    setSelectedCoreIds(activeCore);
 
     const activeOfficial = OFFICIAL_HOBBY_OPTIONS.map((h) => h.packId).filter((id) =>
       enabledSet.has(id)

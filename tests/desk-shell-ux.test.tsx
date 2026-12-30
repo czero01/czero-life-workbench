@@ -517,7 +517,7 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     );
 
     expect(screen.getByText(/新开启的板块默认空白起步/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '未开启' }));
+    fireEvent.click(screen.getByRole('switch', { name: '每日私厨与清库存', checked: false }));
     await waitFor(() => {
       expect(onUpdateLayout).toHaveBeenCalledWith({
         enabledPacks: ['core-focus', 'core-inbox', 'pack-chef'],

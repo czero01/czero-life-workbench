@@ -275,7 +275,7 @@ async function readLayoutEnabledSetIfPresent(
       const validIds = raw.enabledPacks.filter(
         (id): id is string => typeof id === 'string' && id.length > 0
       );
-      if (validIds.length > 0) {
+      if (raw.enabledPacks.length === 0 || validIds.length > 0) {
         return new Set(validIds);
       }
     }

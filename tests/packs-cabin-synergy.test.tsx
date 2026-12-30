@@ -1149,7 +1149,7 @@ describe('Wave 2 Pack Cabin Action Strips & Cross-Pack Synergies', () => {
       />
     );
 
-    const toggleButtons = screen.getAllByRole('button', { name: '未开启' });
+    const toggleButtons = screen.getAllByRole('switch', { checked: false });
     // First disabled pack is pack-chef
     fireEvent.click(toggleButtons[0]);
     await waitFor(() => {

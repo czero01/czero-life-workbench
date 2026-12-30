@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, Copy, LayoutGrid, Layers3,
+  BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, Copy, LayoutGrid, Puzzle,
   LockKeyhole, Monitor, Moon, Palette, QrCode, RotateCcw, Settings, ShieldCheck, Smartphone,
   Sparkles, Sun, UserRoundPen, X
 } from 'lucide-react';
@@ -305,7 +305,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <Sparkles />AI 零门槛开箱引导
             </button>
           )}
-          <button type="button" onClick={onOpenPackManager}><Layers3 />板块管理</button>
+          <button type="button" aria-haspopup="dialog" onClick={onOpenPackManager}><Puzzle />插件管理</button>
           <button type="button" onClick={onOpenHobbyStudio}><Palette />定制爱好看板</button>
           <button type="button" onClick={onOpenFirstRunTour}><CircleHelp />新手引导</button>
           {onOpenCleanStart && (

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MoldRenderer } from '../core/molds/index.js';
@@ -482,7 +482,7 @@ describe('LifeOS theme runtime', () => {
 });
 
 describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
-  it('renders TopBar controls, LanQrModal fallback/hints, and PackManagerDrawer minimum pack constraint', async () => {
+  it('renders TopBar controls, LanQrModal fallback/hints, and PackManagerDrawer last core plugin switch', async () => {
     const profile = ProfileSchema.parse({
       nickname: '阿泽',
       greeting: '早安，阿泽',
@@ -517,9 +517,10 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
     fireEvent.click(screen.getByLabelText('手机扫码看'));
     expect(onOpenLanQr).toHaveBeenCalled();
 
+    fireEvent.click(screen.getByRole('button', { name: '插件管理' }));
     fireEvent.click(screen.getByLabelText('个人菜单'));
-    fireEvent.click(screen.getByText('板块管理'));
-    expect(onOpenPackManager).toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: '插件管理' })[1]);
+    expect(onOpenPackManager).toHaveBeenCalledTimes(2);
 
     const fetchLanInfo = vi.fn().mockResolvedValue({
       port: 4310,
@@ -578,18 +579,18 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
       ]
     };
 
-    render(
-      React.createElement(PackManagerDrawer, {
-        open: true,
-        layout,
-        packs: [samplePack],
-        onClose: vi.fn(),
-        onUpdateLayout: vi.fn().mockResolvedValue(undefined)
-      })
-    );
-
-    const enabledBtn = screen.getByText('已开启') as HTMLButtonElement;
-    expect(enabledBtn.disabled).toBe(true);
+    const onUpdateLayout = vi.fn().mockResolvedValue(undefined);
+    const props = { open: true, packs: [samplePack], onClose: vi.fn(), onUpdateLayout };
+    const view = render(React.createElement(PackManagerDrawer, { ...props, layout }));
+    fireEvent.click(screen.getByRole('switch', { name: '今日主焦', checked: true }));
+    expect(onUpdateLayout).toHaveBeenCalledWith({ enabledPacks: [] });
+    view.rerender(React.createElement(PackManagerDrawer, {
+      ...props, layout: { ...layout, enabledPacks: [] }
+    }));
+    const off = screen.getByRole('switch', { name: '今日主焦', checked: false });
+    await waitFor(() => expect((off as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(off);
+    expect(onUpdateLayout).toHaveBeenLastCalledWith({ enabledPacks: ['core-focus'] });
   });
 
   it('HobbyOnboardingModal selects official/niche/custom hobbies and generates personalized board layout', async () => {

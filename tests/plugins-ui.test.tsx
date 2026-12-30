@@ -390,13 +390,13 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     );
     delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
     expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByText(remote.manifest.name).closest('section'));
-    expect(container.querySelector('.cz-section-mini-label')).toHaveTextContent('已开启 3 / 4 个板块');
+    expect(container.querySelector('.cz-section-mini-label')).toHaveTextContent('已开启 3 / 4 个插件');
     expect(container.querySelectorAll('.cz-pack-manager-item')).toHaveLength(4);
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(screen.getByText('本地剪藏')).toBeVisible();
-    expect(screen.getByRole('button', { name: '未开启' })).toBeEnabled();
+    expect(screen.getByRole('switch', { name: '暂停的板块', checked: false })).toBeEnabled();
     const row = within(screen.getByText(remote.manifest.name).closest('section')!);
-    expect(row.getByRole('button', { name: '已开启' })).toBeEnabled();
+    expect(row.getByRole('switch', { name: remote.manifest.name, checked: true })).toBeEnabled();
     expect(row.getByRole('button', { name: '数据推送与 Token' })).toBeInTheDocument();
     fireEvent.change(row.getByLabelText('本周发布排期卡片尺寸'), { target: { value: '2x2' } });
     expect(update).toHaveBeenCalledWith({

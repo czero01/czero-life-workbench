@@ -606,17 +606,6 @@ export function createWorkbenchServer(
             const disableSet = new Set(update.disablePacks);
             nextEnabledPacks = nextEnabledPacks.filter((id) => !disableSet.has(id));
           }
-          if (nextEnabledPacks.length === 0) {
-            throw new SpaceOperationError(
-              'VALIDATION_ERROR',
-              'At least 1 pack must remain in enabledPacks.',
-              {
-                statusCode: 400,
-                correctionHint: 'Keep at least one pack enabled (e.g. "core-focus").'
-              }
-            );
-          }
-
           const referencedPacks = deduplicate([
             ...nextEnabledPacks,
             ...(update.enablePacks ?? []),

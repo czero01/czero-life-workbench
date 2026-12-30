@@ -1051,6 +1051,10 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(sidebar.getByRole('meter').getAttribute('aria-valuenow')).toBe('33');
     fireEvent.click(sidebar.getByRole('button', { name: '收起侧边栏' }));
     expect(sidebar.getByRole('button', { name: '我的板块' }).getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(sidebar.getByRole('button', { name: '插件管理' }));
+    const manager = screen.getByRole('dialog', { name: '插件管理' });
+    expect(within(manager).getByRole('switch', { name: '今日主焦', checked: true })).toBeTruthy();
+    fireEvent.click(within(manager).getByRole('button', { name: '关闭插件管理' }));
     const desk = sidebar.getByRole('tab', { name: '工作台' });
     fireEvent.keyDown(desk, { key: 'ArrowDown' });
     const knowledge = sidebar.getByRole('tab', { name: '知识库', selected: true });
@@ -1225,7 +1229,8 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     next();
     expect(highlighted()).toBe(screen.getByRole('button', { name: '网格编排' }));
     fireEvent.keyDown(window, { key: 'ArrowRight' });
-    expect(highlighted()).toBe(screen.getByRole('button', { name: '板块管理' }));
+    expect(highlighted()?.getAttribute('data-tour')).toBe('packs');
+    expect(highlighted()?.textContent).toContain('插件管理');
     fireEvent.click(ui.getByRole('button', { name: '上一步' }));
     expect(highlighted()?.getAttribute('data-tour')).toBe('layout');
     next();
@@ -1319,7 +1324,11 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
   it('changes packs only for deliberate horizontal swipes outside mobile sheet controls', async () => {
     const snapshot = await buildMockSnapshot();
     const focus = snapshot.packs[0];
+    snapshot.layout.enabledPacks.push('core-inbox');
     snapshot.packs.push({
+      ...focus,
+      manifest: { ...focus.manifest, id: 'disabled-pack', name: '已关闭板块' }
+    }, {
       ...focus,
       manifest: { ...focus.manifest, id: 'core-inbox', name: '灵感速记' }
     });

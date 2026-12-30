@@ -531,7 +531,7 @@ export const App: React.FC = () => {
       showShellToast(
         focusEnabled
           ? `已将「25 分钟专注：${cleanTitle}」加入今日三件要事`
-          : `已写入「今日主焦」（可在板块管理中开启该板块查看）`
+          : `已写入「今日主焦」（可在插件管理中开启该板块查看）`
       );
     },
     [snapshot?.packs, upsertCardData, showShellToast]
@@ -671,12 +671,14 @@ export const App: React.FC = () => {
     setAttachedSnippets([]);
   }, []);
 
-  const selectedPack = useMemo(() => {
-    if (!snapshot || !selectedCabin) return null;
-    return (
-      snapshot.packs.find((p) => p.manifest.id === selectedCabin.packId) ?? null
-    );
-  }, [snapshot, selectedCabin]);
+  const enabledPacks = useMemo(() => {
+    const ids = new Set(snapshot?.layout.enabledPacks);
+    return snapshot?.packs.filter((pack) => ids.has(pack.manifest.id)) ?? [];
+  }, [snapshot]);
+  const selectedPack = enabledPacks.find((p) => p.manifest.id === selectedCabin?.packId) ?? null;
+  useEffect(() => {
+    if (snapshot && selectedCabin && !selectedPack) setSelectedCabin(null);
+  }, [snapshot, selectedCabin, selectedPack]);
 
   const plugins = snapshot?.plugins ?? [];
   const selectedPackPlugin = useMemo(() => {
@@ -905,7 +907,7 @@ export const App: React.FC = () => {
               <div className="cz-plugin-offline-card" role="status">
                 <h3>板块「{activePluginId}」未开启或不存在</h3>
                 <p className="cz-plugin-offline-msg">
-                  可在「板块管理」中重新开启或接入该板块。
+                  可在「插件管理」中重新开启或接入该板块。
                 </p>
                 <div className="cz-plugin-offline-actions">
                   <button
@@ -920,7 +922,7 @@ export const App: React.FC = () => {
                     className="cz-btn"
                     onClick={() => setPackManager({ targetId: activePluginId })}
                   >
-                    板块管理
+                    插件管理
                   </button>
                 </div>
               </div>
@@ -971,7 +973,7 @@ export const App: React.FC = () => {
           nickname={snapshot.profile.nickname}
           readerOpen={!!activeKbDocId}
           kbDocCount={kbDocCount}
-          packs={snapshot.packs.filter(pack=>snapshot.layout.enabledPacks.includes(pack.manifest.id))}
+          packs={enabledPacks}
           onOpenKnowledge={() => { setChatOpen(false); navigate('knowledge'); }}
           onOpenConnectors={handleOpenConnectors}
           onClose={() => setChatOpen(false)}
@@ -1014,7 +1016,7 @@ export const App: React.FC = () => {
         <DeepCabinDrawer
           pack={selectedPack}
           plugin={selectedPackPlugin}
-          allPacks={snapshot.packs}
+          allPacks={enabledPacks}
           initialCardId={selectedCabin?.cardId}
           origin={selectedCabin?.origin}
           onClose={() => setSelectedCabin(null)}

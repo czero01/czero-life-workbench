@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BentoCardPlacementSchema } from './layout.js';
 import {
   AccentTokenSchema,
   safeIdSchema,
@@ -333,6 +334,7 @@ export type PluginIngestStats = z.infer<typeof PluginIngestStatsSchema>;
 
 export const PluginStateOverrideSchema = z.object({
   enabled: z.boolean().default(true),
+  savedBentoCards: z.array(BentoCardPlacementSchema).optional(),
   navOverride: PluginNavSlotSchema.optional(),
   navLabelOverride: z.string().trim().min(1).max(24).optional(),
   urlOverride: z

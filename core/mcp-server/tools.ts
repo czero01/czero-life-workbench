@@ -205,7 +205,7 @@ export function registerWorkbenchTools(
       inputSchema: {
         activeTheme: z.unknown().optional().describe('string (safeId) - Theme ID from themes/ or themes/installed/.'),
         colorMode: z.unknown().optional().describe('"light" | "dark" | "system".'),
-        enabledPacks: z.unknown().optional().describe('string[] (non-empty safeIds) - Full replacement list of enabled pack IDs.'),
+        enabledPacks: z.unknown().optional().describe('string[] - Full replacement list of enabled pack IDs. Use [] to disable all card plugins.'),
         enablePacks: z.unknown().optional().describe('string[] (safeIds) - Pack IDs to enable.'),
         disablePacks: z.unknown().optional().describe('string[] (safeIds) - Pack IDs to disable.'),
         bentoCards: z

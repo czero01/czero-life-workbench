@@ -341,6 +341,10 @@ export async function handlePluginApiRequest(
       sendError(res, 404, 'UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`);
       return true;
     }
+    if (!plugin.enabled) {
+      sendError(res, 403, 'PLUGIN_DISABLED', `Plugin "${pluginId}" is currently disabled.`);
+      return true;
+    }
     const effectiveRel =
       relPath.trim() ||
       (plugin.effectiveWorkspace?.bundleEntry ?? 'web/index.html');

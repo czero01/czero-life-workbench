@@ -424,11 +424,11 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     const afterDel = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
       plugins: Array<{ id: string; source: string; category: string; editable: boolean }>;
     };
-    expect(afterDel.plugins.map((p) => p.id)).toEqual([
+    expect(afterDel.plugins.filter((p) => p.source !== 'installed').map((p) => p.id)).toEqual([
       'core-focus',
       'core-inbox'
     ]);
-    expect(afterDel.plugins.every((p) => p.source === 'official' && !p.editable)).toBe(true);
+    expect(afterDel.plugins.every((p) => p.source !== 'registered' && !p.editable)).toBe(true);
     await expect(
       fs.access(path.join(spaceDir, 'plugins', 'creator-studio', 'plugin.json'))
     ).rejects.toThrow();
@@ -455,7 +455,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     const initialPlugins = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
       plugins: Array<{ id: string; source: string; category: string; enabled: boolean; editable: boolean }>;
     };
-    expect(initialPlugins.plugins.map((p) => p.id)).toEqual([
+    expect(initialPlugins.plugins.filter((p) => p.source !== 'installed').map((p) => p.id)).toEqual([
       'core-focus',
       'core-inbox'
     ]);
@@ -534,7 +534,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     ) as { states: Record<string, { settings?: Record<string, unknown> }> };
     expect(stateOnDisk.states['hobby-tea']?.settings?.waterTempC).toBe(95);
 
-    // 4. Built-in core plugins can be toggled off cleanly while keeping >=1 enabled board
+    // 4. Built-in core plugins can be toggled off cleanly without removing their manifests
     for (const coreId of ['core-inbox', 'core-focus']) {
       const offRes = await fetch(`${baseUrl}/api/plugins/${coreId}`, {
         method: 'PATCH',
@@ -544,24 +544,74 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
       expect(offRes.status).toBe(200);
     }
 
-    // Hobby-tea is now the last enabled board -> disabling it must be rejected (400)
+    // The last card plugin can be disabled too, independently of standalone workspaces.
     const lastDisableRes = await fetch(`${baseUrl}/api/plugins/hobby-tea`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: false })
     });
-    expect(lastDisableRes.status).toBe(400);
+    expect(lastDisableRes.status).toBe(200);
+    const readSnapshot = async () =>
+      (await (await fetch(`${baseUrl}/api/workbench`)).json()) as WorkbenchSnapshot;
+    const empty = await readSnapshot();
+    expect(empty.layout.enabledPacks).toEqual([]);
+    expect(empty.layout.bentoCards).toEqual([]);
+    expect(empty.plugins?.filter(p => p.cardCount > 0 && p.enabled)).toEqual([]);
+
+    const enableTea = await fetch(`${baseUrl}/api/plugins/hobby-tea`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true })
+    });
+    expect(enableTea.status).toBe(200);
+    expect((await readSnapshot()).layout.enabledPacks).toEqual(['hobby-tea']);
 
     // 5. Removing user plugin keeps user card data intact in my-space/data/hobby-tea/ (zero data loss)
     const delUserPlugin = await fetch(`${baseUrl}/api/plugins/hobby-tea`, {
       method: 'DELETE'
     });
     expect(delUserPlugin.status).toBe(200);
+    expect((await readSnapshot()).layout.enabledPacks).toEqual([]);
     const preservedNote = await fs.readFile(
       path.join(spaceDir, 'data', 'hobby-tea', 'tea-notes.md'),
       'utf-8'
     );
     expect(preservedNote).toContain('兰花香显，汤感醇厚。');
+  });
+
+  it('persists an empty layout and restores the last core plugin with its card preferences', async () => {
+    const spaceDir = await makeTempDir();
+    const server = createWorkbenchServer({
+      port: 0, host: '127.0.0.1', repoRoot: REPO_ROOT, spaceDir, disableScheduler: true
+    });
+    activeServers.push(server);
+    const baseUrl = `http://127.0.0.1:${await server.start()}`;
+    const patch = async (endpoint: string, body: unknown) => {
+      const response = await fetch(`${baseUrl}/api/${endpoint}`, {
+        method: endpoint === 'layout' ? 'POST' : 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      expect(response.status).toBe(200);
+    };
+    const readSnapshot = async () =>
+      (await (await fetch(`${baseUrl}/api/workbench`)).json()) as WorkbenchSnapshot;
+
+    // Disabling all cards from the demo preview must not fall back to default-enabled plugins.
+    await patch('layout', { disablePacks: ['core-focus', 'core-inbox'] });
+    const empty = await readSnapshot();
+    expect(empty.layout.enabledPacks).toEqual([]);
+    expect(empty.plugins?.filter(p => p.cardCount && p.enabled)).toEqual([]);
+
+    const placement = { packId: 'core-focus', cardId: 'today-top3', size: '2x2', order: 3, hidden: true };
+    await patch('layout', { enabledPacks: ['core-focus'], bentoCards: [placement] });
+    await patch('plugins/core-focus', { enabled: false });
+    expect((await readSnapshot()).layout.enabledPacks).toEqual([]);
+    await patch('plugins/core-focus', { enabled: true });
+    const restored = await readSnapshot();
+    expect(restored.layout.enabledPacks).toEqual(['core-focus']);
+    expect(restored.layout.bentoCards).toEqual([placement]);
+    expect(restored.plugins?.find(p => p.id === 'core-inbox')?.enabled).toBe(false);
   });
 
   it('loads local-bundle directory plugin from plugins/installed/, serves assets safely, and blocks traversal/manifest leaks', async () => {
@@ -671,6 +721,21 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
       `${baseUrl}/api/plugins/local-clipper/assets/..%2F..%2Fpackage.json`
     );
     expect([400, 403, 404]).toContain(escapeRes.status);
+
+    // Standalone plugins can be the only remaining plugin and can also be turned off.
+    for (const [id, enabled] of [['core-focus', false], ['local-clipper', false], ['local-clipper', true]] as const) {
+      const response = await fetch(`${baseUrl}/api/plugins/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled })
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ plugin: { id, enabled } });
+      if (id === 'local-clipper') {
+        const asset = await fetch(`${baseUrl}/api/plugins/local-clipper/assets/web/index.html`);
+        expect(asset.status).toBe(enabled ? 200 : 403);
+      }
+    }
 
     // Directory plugin cannot be deleted via DELETE API
     const delRes = await fetch(`${baseUrl}/api/plugins/local-clipper`, {

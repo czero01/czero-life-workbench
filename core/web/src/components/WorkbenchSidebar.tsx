@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check, ChevronDown, Layers3, PanelLeftClose, PanelLeftOpen, Plus, SlidersHorizontal, Waves
+  Check, ChevronDown, Layers3, PanelLeftClose, PanelLeftOpen, Puzzle, SlidersHorizontal, Waves
 } from 'lucide-react';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { ResolvedPlugin } from '../../../schema/plugin.js';
@@ -261,8 +261,12 @@ export function WorkbenchSidebar({
         )}
 
         {children}
+        <button type="button" className="rail-group" aria-label="插件管理" data-hint="插件管理"
+          aria-haspopup="dialog" onClick={onOpenPackManager}>
+          <Puzzle size={18} strokeWidth={1.8} /><span>插件管理</span>
+        </button>
 
-        <div className="rail-packs">
+        {(packs.length > 0 || extraPackPlugins.length > 0) && <div className="rail-packs">
           <button type="button" className="rail-group" aria-label="我的板块" aria-expanded={!collapsed && packsOpen}
             aria-controls="rail-pack-list" data-hint="我的板块" data-detail={(packs.length + extraPackPlugins.length) + ' 个'}
             onClick={event => {
@@ -297,12 +301,9 @@ export function WorkbenchSidebar({
                   <small>外部</small>
                 </button>
               ))}
-              <button type="button" className="rail-pack" onClick={onOpenPackManager}>
-                <Plus size={15} />添加板块
-              </button>
             </div>
           </div>
-        </div>
+        </div>}
       </div>
       {tools}
       {total > 0 && <CompletionTide done={done} total={total} />}

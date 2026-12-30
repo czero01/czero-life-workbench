@@ -4,7 +4,7 @@ import {
   Cable,
   Check,
   CircleUserRound,
-  Layers3,
+  Puzzle,
   LayoutDashboard,
   LayoutGrid,
   Search,
@@ -38,9 +38,9 @@ const steps = {
     text: '开启网格编排，拖动卡片或调整占格尺寸，把最常用的待办与灵感放到顺手位置，改动会自动保存。'
   },
   packs: {
-    icon: Layers3,
-    title: '按需开启板块',
-    text: '在这里添加或隐藏板块，新板块默认空白起步，也能单独决定哪些卡片显示在首页看板上。'
+    icon: Puzzle,
+    title: '按需开启插件',
+    text: '在「插件管理」里随时开关插件，包括待办和灵感记录。关闭后保留数据，也可以单独调整首页展示的卡片。'
   },
   desk: {
     icon: LayoutGrid,

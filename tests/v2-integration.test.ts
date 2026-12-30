@@ -175,10 +175,11 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     const wbRes = await fetch(`${baseUrl}/api/workbench`);
     expect(wbRes.status).toBe(200);
     const wb = (await wbRes.json()) as {
-      packs: Array<{ manifest: { id: string } }>;
+      packs: Array<{ manifest: { id: string; category: string } }>;
       themes: Array<{ manifest: { id: string } }>;
     };
-    expect(wb.packs.map((p) => p.manifest.id)).toEqual(['core-focus', 'core-inbox']);
+    expect(wb.packs.filter(p => p.manifest.category === 'core').map(p => p.manifest.id))
+      .toEqual(['core-focus', 'core-inbox']);
     expect(wb.themes.some((t) => t.manifest.id === 'czero-editorial')).toBe(true);
 
     // 2. Empty KB reads preserve zero-pollution

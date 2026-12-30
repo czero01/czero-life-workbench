@@ -19,7 +19,7 @@ import {
   resolveCardAesthetic,
   resolvePackAesthetic
 } from '../../../schema/pack.js';
-import { ArrowUpRight, Check, GripVertical, LayoutDashboard, Layers, Lightbulb, Plus, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Check, GripVertical, LayoutDashboard, Layers, Lightbulb, Puzzle, Sparkles } from 'lucide-react';
 import { PackMark } from './PackMark.js';
 import type {
   CrossPackSynergyHint,
@@ -775,8 +775,8 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                 </button>
               )}
               {onOpenPackManager && (
-                <button type="button" className="board-action add-pack" data-tour="packs" onClick={onOpenPackManager}>
-                  <Plus size={17} />板块管理
+                <button type="button" className="board-action add-pack" data-tour="packs" aria-haspopup="dialog" onClick={onOpenPackManager}>
+                  <Puzzle size={17} />插件管理
                 </button>
               )}
             </div>
@@ -803,7 +803,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
 
       {visibleItems.length === 0 ? (
         <div className="cz-empty-state">
-          这里还没有卡片。打开「板块管理」选择要显示的内容。
+          打开「插件管理」启用插件，或选择要在首页展示的卡片。
         </div>
       ) : (
         <div

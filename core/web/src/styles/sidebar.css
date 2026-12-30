@@ -236,7 +236,6 @@
 .rail-fold > div { overflow: hidden; }
 .rail-pack { height: 35px; font-size: 13px; font-weight: 450; color: #434950; gap: 11px; padding-left: 21px; }
 .rail-pack i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.rail-pack:last-child { padding-left: 17px; gap: 7px; color: #59616a; }
 
 .work-rail .bar-tools {
   display: grid;

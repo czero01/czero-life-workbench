@@ -562,14 +562,14 @@ describe('core/server LAN detection, REST API, SSE live push & mobile toggle', (
       expect(badLayoutCard.status).toBe(404);
       expect(await fs.readdir(spaceDir)).toEqual([]);
 
-      const badLayoutEmptyPacks = await fetch(`${baseUrl}/api/layout`, {
+      const badLayoutPackId = await fetch(`${baseUrl}/api/layout`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          disablePacks: ['core-focus']
+          disablePacks: ['invalid/id']
         })
       });
-      expect(badLayoutEmptyPacks.status).toBe(400);
+      expect(badLayoutPackId.status).toBe(400);
       expect(await fs.readdir(spaceDir)).toEqual([]);
 
       const badLayoutProfile = await fetch(`${baseUrl}/api/layout`, {
