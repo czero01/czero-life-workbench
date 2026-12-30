@@ -50,7 +50,8 @@ export function isIgnoredWatchPath(filePath: string): boolean {
   if (
     (baseName === 'index.sqlite' ||
       baseName.startsWith('index.sqlite-') ||
-      baseName.startsWith('index.sqlite.')) &&
+      baseName.startsWith('index.sqlite.') ||
+      baseName === 'semantic-config.json') &&
     segments.includes('kb')
   ) {
     return true;

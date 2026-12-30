@@ -39,6 +39,7 @@ import {
 import {
   type DeleteByConnectorResult,
   KbSearchQuerySchema,
+  KbSemanticConfigPatchSchema,
   type KbStats,
   type KnowledgeBase,
   ListRecentDocumentsOptionsSchema,
@@ -1085,6 +1086,7 @@ export async function handleV2ApiRequest(
     let rawQuery: Record<string, unknown>;
     if (method === 'GET') {
       const qVal = searchParams.get('query') ?? searchParams.get('q') ?? '';
+      const modeVal = searchParams.get('mode') ?? undefined;
       const connectorIds = parseListQueryParam(searchParams, 'connectorIds', 'connectorId');
       const sourceTypes = parseListQueryParam(searchParams, 'sourceTypes', 'sourceType');
       const tags = parseListQueryParam(searchParams, 'tags', 'tag');
@@ -1098,6 +1100,7 @@ export async function handleV2ApiRequest(
 
       rawQuery = {
         query: qVal,
+        ...(modeVal ? { mode: modeVal } : {}),
         ...(connectorIds ? { connectorIds } : {}),
         ...(sourceTypes ? { sourceTypes } : {}),
         ...(author ? { author } : {}),
@@ -1233,6 +1236,90 @@ export async function handleV2ApiRequest(
       ok: true,
       documents,
       total: documents.length
+    });
+    return true;
+  }
+
+  if (method === 'GET' && pathname === '/api/kb/semantic/status') {
+    const status = await ctx.kb.getSemanticStatus();
+    sendJson(res, 200, {
+      ok: true,
+      ...status,
+      status
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/kb/semantic/config') {
+    const body = await readJsonBody(req);
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      sendError(res, 400, 'VALIDATION_ERROR', 'Semantic config body must be a JSON object.');
+      return true;
+    }
+    const obj = body as Record<string, unknown>;
+    const parsed = KbSemanticConfigPatchSchema.safeParse(obj);
+    if (!parsed.success) {
+      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
+        issues: parsed.error.issues
+      });
+      return true;
+    }
+    const autoIndex = obj.autoIndex !== false;
+    const waitForIndex = obj.waitForIndex === true;
+    const status = await ctx.kb.configureSemantic(parsed.data, {
+      autoIndex,
+      waitForIndex
+    });
+    ctx.broadcastEvent('kb-semantic-updated', {
+      enabled: status.enabled,
+      presetId: status.presetId,
+      state: status.state,
+      embeddedChunks: status.embeddedChunks,
+      totalChunks: status.totalChunks,
+      pendingChunks: status.pendingChunks,
+      coveragePercent: status.coveragePercent,
+      lastError: status.lastError,
+      timestamp: new Date().toISOString()
+    });
+    sendJson(res, 200, {
+      ok: true,
+      ...status,
+      status
+    });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/kb/semantic/index') {
+    const body = (await readJsonBody(req)) as Record<string, unknown> | null;
+    const forceRebuild = body?.forceRebuild === true;
+    const wait = body?.wait === true;
+    const current = await ctx.kb.getSemanticStatus();
+    if (!current.enabled) {
+      sendError(
+        res,
+        400,
+        'SEMANTIC_DISABLED',
+        '本地语义检索尚未开启，请先启用本地语义模型后再建立向量索引。'
+      );
+      return true;
+    }
+    if (wait) {
+      const result = await ctx.kb.indexSemanticPending({ forceRebuild });
+      const status = await ctx.kb.getSemanticStatus();
+      sendJson(res, 200, {
+        ok: true,
+        result,
+        status
+      });
+      return true;
+    }
+    // Start non-blocking indexing in background; SSE broadcasts progress live
+    void ctx.kb.indexSemanticPending({ forceRebuild }).catch(() => undefined);
+    const status = await ctx.kb.getSemanticStatus();
+    sendJson(res, 202, {
+      ok: true,
+      started: true,
+      status
     });
     return true;
   }

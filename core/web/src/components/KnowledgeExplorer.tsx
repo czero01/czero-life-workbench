@@ -1,21 +1,34 @@
+import { useMobileLayout } from '../hooks/useMobileLayout.js';
 import {
   MoreHorizontal,
   RefreshCw,
   SlidersHorizontal,
-  Plug
+  Plug,
+  Sparkles,
+  Check,
+  Loader2,
+  Database
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  fetchKbSemanticStatus,
   fetchKbStats,
   fetchRecentKbDocs,
   reindexKb,
   searchKb,
-  seedDemoSandbox
+  seedDemoSandbox,
+  triggerKbSemanticIndex,
+  updateKbSemanticConfig
 } from '../hooks/useV2Api.js';
 import type {
   AttachedKbSnippet,
+  KbHitMatchType,
   KbSearchHit,
+  KbSearchMode,
+  KbSemanticStatus,
   KbStats,
+  SemanticMirrorMode,
+  SemanticPresetId,
   StoredDocument
 } from '../types/v2.js';
 import {
@@ -53,6 +66,19 @@ const DATE_PRESET_LABELS: Record<DatePreset, string> = {
   '90d': '最近 90 天'
 };
 
+const MATCH_TYPE_LABELS: Partial<Record<KbHitMatchType, string>> = {
+  hybrid: '语义+词法',
+  semantic: '语义相关',
+  synonym: '近义扩展'
+};
+
+const MIRROR_OPTIONS: Array<{ value: SemanticMirrorMode; label: string }> = [
+  { value: 'auto', label: '自动优选（国内优先 ModelScope）' },
+  { value: 'modelscope', label: 'ModelScope 魔搭镜像（国内推荐）' },
+  { value: 'huggingface', label: 'HuggingFace 官方源' },
+  { value: 'hf-mirror', label: 'HF-Mirror 镜像' }
+];
+
 function computeDateFrom(preset: DatePreset): string | undefined {
   if (preset === 'all') return undefined;
   const days = preset === '7d' ? 7 : preset === '30d' ? 30 : 90;
@@ -72,6 +98,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
   onOpenConnectors,
   onDataMutated
 }) => {
+  const mobile = useMobileLayout();
   const [stats, setStats] = useState<KbStats | null>(null);
   const [queryInput, setQueryInput] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
@@ -83,6 +110,11 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
   const [authorFilter, setAuthorFilter] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [semanticPanelOpen, setSemanticPanelOpen] = useState(false);
+  const [semanticStatus, setSemanticStatus] = useState<KbSemanticStatus | null>(null);
+  const [semanticBusy, setSemanticBusy] = useState(false);
+  const [searchMode, setSearchMode] = useState<KbSearchMode>('auto');
+  const [lastResultMode, setLastResultMode] = useState<'lexical' | 'semantic' | 'hybrid' | null>(null);
 
   const [hits, setHits] = useState<KbSearchHit[]>([]);
   const [recentDocs, setRecentDocs] = useState<StoredDocument[]>([]);
@@ -234,6 +266,13 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
     }
   }, []);
 
+  const loadSemanticStatus = useCallback(async () => {
+    const next = await fetchKbSemanticStatus();
+    if (next) {
+      setSemanticStatus(next);
+    }
+  }, []);
+
   const executeQuery = useCallback(
     async (
       q: string,
@@ -242,7 +281,8 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
       hasAgentLogs: boolean,
       coreConnectors: string[],
       preset: DatePreset,
-      author: string
+      author: string,
+      mode: KbSearchMode
     ) => {
       setSearching(true);
       setError(null);
@@ -261,10 +301,12 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
         if (trimmed || author.trim() || preset !== 'all') {
           const res = await searchKb({
             query: trimmed,
+            mode,
             connectorIds,
             author: author.trim() || undefined,
             dateFrom: computeDateFrom(preset),
-            limit: 30
+            limit: 30,
+            maxChunksPerDoc: 2
           });
           const filteredHits =
             scope === 'core' && connector === 'all'
@@ -273,6 +315,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
                 ? res.hits.filter((h) => h.connectorId === 'agent-logs')
                 : res.hits;
           setHits(filteredHits);
+          setLastResultMode(res.mode ?? null);
           setTotalMatches(filteredHits.length < res.hits.length ? filteredHits.length : res.total);
         } else {
           const recent = await fetchRecentKbDocs({ connectorIds, limit: 24 });
@@ -284,6 +327,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
                 : recent.documents;
           setRecentDocs(filteredDocs);
           setHits([]);
+          setLastResultMode(null);
           setTotalMatches(
             filteredDocs.length < recent.documents.length ? filteredDocs.length : recent.total
           );
@@ -307,7 +351,55 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
 
   useEffect(() => {
     void loadStats();
-  }, [loadStats, sseTick]);
+    void loadSemanticStatus();
+  }, [loadStats, loadSemanticStatus, sseTick]);
+
+  // Listen to live SSE semantic progress updates without forcing full list reloads
+  useEffect(() => {
+    const onSemanticEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<Partial<KbSemanticStatus>>).detail;
+      if (detail && typeof detail.state === 'string') {
+        setSemanticStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                enabled: detail.enabled ?? prev.enabled,
+                presetId: detail.presetId ?? prev.presetId,
+                state: detail.state!,
+                downloadProgress: detail.downloadProgress,
+                downloadFile: detail.downloadFile,
+                indexingProgress: detail.indexingProgress,
+                embeddedChunks: detail.embeddedChunks ?? prev.embeddedChunks,
+                totalChunks: detail.totalChunks ?? prev.totalChunks,
+                pendingChunks: detail.pendingChunks ?? prev.pendingChunks,
+                coveragePercent: detail.coveragePercent ?? prev.coveragePercent,
+                lastError: detail.lastError !== undefined ? detail.lastError : prev.lastError
+              }
+            : prev
+        );
+      } else {
+        void loadSemanticStatus();
+      }
+    };
+    window.addEventListener('czero:kb-semantic-updated', onSemanticEvent);
+    return () => {
+      window.removeEventListener('czero:kb-semantic-updated', onSemanticEvent);
+    };
+  }, [loadSemanticStatus]);
+
+  // Lightweight polling fallback ONLY while actively downloading/loading/indexing
+  const isSemanticActiveJob =
+    semanticStatus?.state === 'downloading' ||
+    semanticStatus?.state === 'loading' ||
+    semanticStatus?.state === 'indexing';
+
+  useEffect(() => {
+    if (!isSemanticActiveJob) return;
+    const timer = window.setInterval(() => {
+      void loadSemanticStatus();
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [isSemanticActiveJob, loadSemanticStatus]);
 
   useEffect(() => {
     void executeQuery(
@@ -317,7 +409,8 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
       agentLogsDocCount > 0,
       nonAgentConnectorIds,
       datePreset,
-      authorFilter
+      authorFilter,
+      searchMode
     );
   }, [
     activeQuery,
@@ -327,9 +420,85 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
     nonAgentConnectorIds,
     datePreset,
     authorFilter,
+    searchMode,
     sseTick,
     executeQuery
   ]);
+
+  const handleToggleSemantic = async () => {
+    if (!semanticStatus || semanticBusy) return;
+    setSemanticBusy(true);
+    setError(null);
+    try {
+      const nextEnabled = !semanticStatus.enabled;
+      const updated = await updateKbSemanticConfig({
+        enabled: nextEnabled,
+        autoIndex: nextEnabled
+      });
+      setSemanticStatus(updated);
+      setStatusBanner(
+        nextEnabled
+          ? '已开启本地语义混合检索（L0 + L1），正在后台准备模型并构建语义向量。'
+          : '已切回纯零成本词法增强模式（L0）。'
+      );
+      if (!nextEnabled) {
+        setSearchMode('auto');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSemanticBusy(false);
+    }
+  };
+
+  const handleSelectPreset = async (presetId: SemanticPresetId) => {
+    if (!semanticStatus || semanticBusy || semanticStatus.presetId === presetId) return;
+    setSemanticBusy(true);
+    setError(null);
+    try {
+      const updated = await updateKbSemanticConfig({
+        presetId,
+        autoIndex: semanticStatus.enabled
+      });
+      setSemanticStatus(updated);
+      if (semanticStatus.enabled) {
+        setStatusBanner('已切换本地语义模型，正在后台加载并重建语义向量。');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSemanticBusy(false);
+    }
+  };
+
+  const handleSelectMirror = async (mirror: SemanticMirrorMode) => {
+    if (!semanticStatus || semanticBusy || semanticStatus.mirror === mirror) return;
+    setSemanticBusy(true);
+    setError(null);
+    try {
+      const updated = await updateKbSemanticConfig({ mirror, autoIndex: false });
+      setSemanticStatus(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSemanticBusy(false);
+    }
+  };
+
+  const handleTriggerSemanticIndex = async (forceRebuild = false) => {
+    if (!semanticStatus?.enabled || semanticBusy) return;
+    setSemanticBusy(true);
+    setError(null);
+    try {
+      const res = await triggerKbSemanticIndex({ forceRebuild, wait: false });
+      setSemanticStatus(res.status);
+      setStatusBanner(forceRebuild ? '已启动全量语义向量重建。' : '已启动增量语义向量补全。');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSemanticBusy(false);
+    }
+  };
 
   const handleSubmitSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -352,8 +521,10 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
         agentLogsDocCount > 0,
         nonAgentConnectorIds,
         datePreset,
-        authorFilter
+        authorFilter,
+        searchMode
       );
+      void loadSemanticStatus();
       onDataMutated?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -376,8 +547,10 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
         agentLogsDocCount > 0,
         nonAgentConnectorIds,
         datePreset,
-        authorFilter
+        authorFilter,
+        searchMode
       );
+      void loadSemanticStatus();
       onDataMutated?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -425,8 +598,26 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
     (authorFilter.trim() ? 1 : 0) +
     (showConnectorFilterPill ? 1 : 0);
 
+  const semanticPillLabel = useMemo(() => {
+    if (!semanticStatus) return '语义增强';
+    if (!semanticStatus.enabled) return '语义增强';
+    if (semanticStatus.state === 'downloading') {
+      return `下载模型 ${semanticStatus.downloadProgress ?? 0}%`;
+    }
+    if (semanticStatus.state === 'loading') return '加载模型...';
+    if (semanticStatus.state === 'indexing') {
+      const p = semanticStatus.indexingProgress;
+      return p ? `建索引 ${p.done}/${p.total}` : '构建向量...';
+    }
+    if (semanticStatus.state === 'error') return '语义异常';
+    if (semanticStatus.pendingChunks > 0) {
+      return `语义混合 ${semanticStatus.coveragePercent}%`;
+    }
+    return '语义混合 · 就绪';
+  }, [semanticStatus]);
+
   return (
-    <main className="cz-main cz-v2-cabin" aria-label="本地知识库检索中心">
+    <main className="cz-main cz-v2-cabin cz-knowledge" aria-label="本地知识库检索中心">
       <div className="cz-cabin-page-head">
         <div>
           <h2 className="cz-cabin-page-title">本地知识库</h2>
@@ -438,6 +629,23 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
         </div>
 
         <div className="cz-cabin-head-actions">
+          {semanticStatus && (
+            <button
+              type="button"
+              className={`cz-kb-semantic-trigger${semanticStatus.enabled ? ' is-enabled' : ''}${semanticPanelOpen ? ' is-open' : ''}${semanticStatus.state === 'error' ? ' is-error' : ''}`}
+              aria-label="本地语义检索设置"
+              aria-expanded={semanticPanelOpen}
+              onClick={() => setSemanticPanelOpen((prev) => !prev)}
+            >
+              {isSemanticActiveJob ? (
+                <Loader2 size={13} className="cz-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles size={13} aria-hidden="true" />
+              )}
+              <span>{semanticPillLabel}</span>
+            </button>
+          )}
+
           <div ref={toolsWrapRef} className="cz-kb-popover-wrap">
             <button
               type="button"
@@ -526,6 +734,181 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
         </div>
       )}
 
+      {/* Optional Dual-Track Local Semantic Search Panel (collapsed by default) */}
+      {semanticPanelOpen && semanticStatus && (
+        <section
+          className="cz-kb-semantic-panel"
+          role="region"
+          aria-label="本地语义检索设置"
+        >
+          <div className="cz-kb-semantic-head">
+            <div className="cz-kb-semantic-head-copy">
+              <div className="cz-kb-semantic-title-row">
+                <Sparkles size={15} aria-hidden="true" />
+                <h3>本地语义检索（L0 + L1 双轨混合引擎）</h3>
+              </div>
+              <p className="cz-kb-semantic-desc">
+                默认零成本词法增强（L0）支持中文分词与近义词桥接；开启本地开源模型（L1）后，可在普通电脑 CPU 上离线理解近义表达、口语问句与中英跨语言内容，0 API 费用。
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={semanticStatus.enabled}
+              aria-label="开启本地语义混合检索"
+              className={`cz-kb-switch${semanticStatus.enabled ? ' is-on' : ''}`}
+              disabled={semanticBusy}
+              onClick={() => void handleToggleSemantic()}
+            >
+              <span className="cz-kb-switch-thumb" />
+            </button>
+          </div>
+
+          {/* Model Preset Cards */}
+          <div className="cz-kb-semantic-presets" role="radiogroup" aria-label="选择本地语义模型">
+            {semanticStatus.presets.map((preset) => {
+              const selected = semanticStatus.presetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={semanticBusy}
+                  className={`cz-kb-preset-card${selected ? ' is-selected' : ''}`}
+                  onClick={() => void handleSelectPreset(preset.id)}
+                >
+                  <div className="cz-kb-preset-top">
+                    <span className="cz-kb-preset-name">{preset.name}</span>
+                    <span className={`cz-kb-preset-badge${preset.recommended ? ' is-rec' : ''}`}>
+                      {preset.badge}
+                    </span>
+                  </div>
+                  <p className="cz-kb-preset-desc">{preset.description}</p>
+                  <div className="cz-kb-preset-meta">
+                    <span className="cz-mono-num">{preset.downloadSizeMb} MB</span>
+                    <span>·</span>
+                    <span className="cz-mono-num">~{preset.avgQueryMs}ms/次</span>
+                    <span>·</span>
+                    <span>{preset.hardwareHint}</span>
+                    {selected && semanticStatus.modelCached && (
+                      <>
+                        <span>·</span>
+                        <span className="cz-kb-preset-cached">
+                          <Check size={11} aria-hidden="true" /> 已缓存
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Live Progress / Coverage / Mirror Footer */}
+          <div className="cz-kb-semantic-foot">
+            <div className="cz-kb-semantic-status-line">
+              <Database size={13} aria-hidden="true" />
+              {semanticStatus.state === 'downloading' ? (
+                <span>
+                  正在下载模型{semanticStatus.downloadFile ? `（${semanticStatus.downloadFile}）` : ''}：
+                  <strong className="cz-mono-num"> {semanticStatus.downloadProgress ?? 0}%</strong>
+                </span>
+              ) : semanticStatus.state === 'loading' ? (
+                <span>正在加载本地 ONNX 语义模型...</span>
+              ) : semanticStatus.state === 'indexing' ? (
+                <span>
+                  正在为知识片段构建本地语义向量：
+                  <strong className="cz-mono-num">
+                    {' '}
+                    {semanticStatus.indexingProgress?.done ?? semanticStatus.embeddedChunks} /{' '}
+                    {semanticStatus.indexingProgress?.total ?? semanticStatus.totalChunks}
+                  </strong>
+                </span>
+              ) : semanticStatus.enabled ? (
+                <span>
+                  语义向量覆盖：<strong className="cz-mono-num">{semanticStatus.embeddedChunks} / {semanticStatus.totalChunks}</strong> 段
+                  （<span className="cz-mono-num">{semanticStatus.coveragePercent}%</span>）
+                </span>
+              ) : (
+                <span>当前处于纯 L0 零成本词法增强模式（0 模型内存占用）</span>
+              )}
+            </div>
+
+            {isSemanticActiveJob && (
+              <div className="cz-kb-semantic-progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={
+                semanticStatus.state === 'downloading'
+                  ? semanticStatus.downloadProgress ?? 0
+                  : semanticStatus.indexingProgress && semanticStatus.indexingProgress.total > 0
+                    ? Math.round((semanticStatus.indexingProgress.done / semanticStatus.indexingProgress.total) * 100)
+                    : semanticStatus.coveragePercent
+              }>
+                <div
+                  className="cz-kb-semantic-progress-fill"
+                  style={{
+                    width: `${
+                      semanticStatus.state === 'downloading'
+                        ? Math.max(5, semanticStatus.downloadProgress ?? 5)
+                        : semanticStatus.indexingProgress && semanticStatus.indexingProgress.total > 0
+                          ? Math.max(5, Math.round((semanticStatus.indexingProgress.done / semanticStatus.indexingProgress.total) * 100))
+                          : 50
+                    }%`
+                  }}
+                />
+              </div>
+            )}
+
+            {semanticStatus.lastError && (
+              <div className="cz-kb-semantic-err" role="alert">
+                <span>模型异常：{semanticStatus.lastError}</span>
+              </div>
+            )}
+
+            <div className="cz-kb-semantic-controls">
+              <label className="cz-kb-mirror-label">
+                <span>下载源</span>
+                <select
+                  aria-label="语义模型下载镜像源"
+                  className="cz-select cz-select-compact"
+                  value={semanticStatus.mirror}
+                  disabled={semanticBusy}
+                  onChange={(e) => void handleSelectMirror(e.target.value as SemanticMirrorMode)}
+                >
+                  {MIRROR_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {semanticStatus.enabled && (
+                <div className="cz-kb-semantic-btn-group">
+                  {semanticStatus.pendingChunks > 0 && (
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact is-primary"
+                      disabled={semanticBusy || isSemanticActiveJob}
+                      onClick={() => void handleTriggerSemanticIndex(false)}
+                    >
+                      补全 {semanticStatus.pendingChunks} 段向量
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact"
+                    disabled={semanticBusy || isSemanticActiveJob}
+                    onClick={() => void handleTriggerSemanticIndex(true)}
+                  >
+                    重建语义向量
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Minimal Search Bar + On-Demand Filters */}
       <form className="cz-kb-search-panel is-minimal" onSubmit={handleSubmitSearch}>
         <div className="cz-kb-search-row">
@@ -550,7 +933,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
               type="search"
               className="cz-search-input"
               aria-label="搜索本地知识库"
-              placeholder="搜索关键词、笔记或对话…"
+              placeholder={mobile ? '搜索知识库' : '搜索关键词、笔记或对话…'}
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
             />
@@ -572,6 +955,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
           <button
             type="button"
             className={`cz-btn cz-kb-filter-toggle${filtersOpen || activeFilterCount > 0 ? ' is-filtered' : ''}`}
+            aria-label={activeFilterCount ? `筛选，已选 ${activeFilterCount} 项` : '筛选'}
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((prev) => !prev)}
           >
@@ -762,8 +1146,34 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
               {searching ? (
                 <span className="cz-muted-text">搜索中...</span>
               ) : isSearchMode ? (
-                <span className="cz-muted-text">
-                  命中 <strong className="cz-mono-num">{totalMatches}</strong> 条
+                <span className="cz-muted-text cz-kb-results-summary">
+                  <span>
+                    命中 <strong className="cz-mono-num">{totalMatches}</strong> 条
+                  </span>
+                  {lastResultMode === 'hybrid' && (
+                    <span className="cz-kb-mode-tag is-hybrid">语义混合</span>
+                  )}
+                  {lastResultMode === 'semantic' && (
+                    <span className="cz-kb-mode-tag is-semantic">纯语义</span>
+                  )}
+                  {semanticStatus?.enabled && semanticStatus.embeddedChunks > 0 && (
+                    <span className="cz-kb-mode-switch" role="group" aria-label="检索模式切换">
+                      <button
+                        type="button"
+                        className={`cz-kb-mode-btn${searchMode === 'auto' || searchMode === 'hybrid' ? ' is-active' : ''}`}
+                        onClick={() => setSearchMode('auto')}
+                      >
+                        混合
+                      </button>
+                      <button
+                        type="button"
+                        className={`cz-kb-mode-btn${searchMode === 'lexical' ? ' is-active' : ''}`}
+                        onClick={() => setSearchMode('lexical')}
+                      >
+                        精确词法
+                      </button>
+                    </span>
+                  )}
                 </span>
               ) : (
                 <span className="cz-muted-text">
@@ -840,6 +1250,14 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
                           )}
                           <span className="cz-kb-meta-dot" aria-hidden="true">·</span>
                           <span>{formatRelativeTime(hit.occurredAt)}</span>
+                          {hit.matchType && MATCH_TYPE_LABELS[hit.matchType] && (
+                            <>
+                              <span className="cz-kb-meta-dot" aria-hidden="true">·</span>
+                              <span className={`cz-kb-match-badge is-${hit.matchType}`}>
+                                {MATCH_TYPE_LABELS[hit.matchType]}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
 

@@ -1337,6 +1337,9 @@ export async function searchKnowledgeBase(
       query: result.query,
       total: result.total,
       tookMs: result.tookMs,
+      ...(result.mode ? { mode: result.mode } : {}),
+      ...(result.semanticActive !== undefined ? { semanticActive: result.semanticActive } : {}),
+      ...(result.semanticModelId ? { semanticModelId: result.semanticModelId } : {}),
       hits
     };
   });

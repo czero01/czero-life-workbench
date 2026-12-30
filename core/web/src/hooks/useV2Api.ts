@@ -21,7 +21,9 @@ import type {
   GeneratedMcpConfig,
   KbDocumentDetail,
   KbReindexResponse,
+  KbSearchMode,
   KbSearchResult,
+  KbSemanticStatus,
   KbStats,
   LinkAgentRequest,
   LinkAgentResponse,
@@ -29,6 +31,8 @@ import type {
   OnboardingDiscoveryResponse,
   OnboardingPromptsResponse,
   SchedulerStateResponse,
+  SemanticMirrorMode,
+  SemanticPresetId,
   SpaceResetOptions,
   SpaceResetResponse,
   StoredDocument,
@@ -326,6 +330,7 @@ export async function fetchKbStats(): Promise<KbStats> {
 
 export interface KbSearchParams {
   query: string;
+  mode?: KbSearchMode;
   connectorIds?: string[];
   author?: string;
   dateFrom?: string;
@@ -333,11 +338,15 @@ export interface KbSearchParams {
   tags?: string[];
   limit?: number;
   offset?: number;
+  maxChunksPerDoc?: number;
 }
 
 export async function searchKb(params: KbSearchParams): Promise<KbSearchResult> {
   const qs = new URLSearchParams();
   qs.set('q', params.query);
+  if (params.mode && params.mode !== 'auto') {
+    qs.set('mode', params.mode);
+  }
   if (params.connectorIds && params.connectorIds.length > 0) {
     qs.set('connectorIds', params.connectorIds.join(','));
   }
@@ -349,7 +358,57 @@ export async function searchKb(params: KbSearchParams): Promise<KbSearchResult> 
   }
   if (params.limit !== undefined) qs.set('limit', String(params.limit));
   if (params.offset !== undefined) qs.set('offset', String(params.offset));
+  if (params.maxChunksPerDoc !== undefined) {
+    qs.set('maxChunksPerDoc', String(params.maxChunksPerDoc));
+  }
   return fetchJson<KbSearchResult>(`/api/kb/search?${qs.toString()}`, undefined, '检索知识库失败');
+}
+
+export async function fetchKbSemanticStatus(): Promise<KbSemanticStatus | null> {
+  try {
+    const data = await fetchJson<
+      Partial<KbSemanticStatus> & { ok?: boolean; status?: KbSemanticStatus }
+    >('/api/kb/semantic/status', undefined, '获取本地语义检索状态失败');
+    const resolved = data.status ?? (Array.isArray(data.presets) ? (data as KbSemanticStatus) : null);
+    return resolved && typeof resolved.state === 'string' && Array.isArray(resolved.presets)
+      ? resolved
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateKbSemanticConfig(payload: {
+  enabled?: boolean;
+  presetId?: SemanticPresetId;
+  mirror?: SemanticMirrorMode;
+  autoIndexOnSync?: boolean;
+  autoIndex?: boolean;
+  waitForIndex?: boolean;
+}): Promise<KbSemanticStatus> {
+  const data = await fetchJson<KbSemanticStatus & { ok?: boolean; status?: KbSemanticStatus }>(
+    '/api/kb/semantic/config',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    },
+    '更新本地语义检索配置失败'
+  );
+  return data.status ?? data;
+}
+
+export async function triggerKbSemanticIndex(options?: {
+  forceRebuild?: boolean;
+  wait?: boolean;
+}): Promise<{ status: KbSemanticStatus }> {
+  return fetchJson<{ status: KbSemanticStatus }>(
+    '/api/kb/semantic/index',
+    {
+      method: 'POST',
+      body: JSON.stringify(options ?? {})
+    },
+    '触发语义向量索引失败'
+  );
 }
 
 export async function fetchRecentKbDocs(options?: {

@@ -567,14 +567,18 @@ export function registerWorkbenchTools(
     {
       title: 'Search Local Knowledge Base',
       description:
-        'Search the local SQLite FTS5 knowledge base across synced emails, local docs, industry radar, creator stats, collab notes, chat streams, and bills. Supports CJK bigram matching and metadata filters.',
+        'Search the local SQLite FTS5 + optional local ONNX semantic hybrid knowledge base across synced emails, local docs, agent logs, industry radar, creator stats, collab notes, chat streams, and bills. Uses Intl.Segmenter Chinese word segmentation, Porter stemming, document+chunk two-stage recall, L0 bilingual synonyms, and RRF hybrid semantic fusion when enabled.',
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: z
         .object({
           query: z
             .string()
             .optional()
-            .describe('string - Search keywords or natural-language query (supports Chinese & English; omit or pass "" to list newest entries).'),
+            .describe('string - Search keywords or natural-language query (supports Chinese, English, synonyms & cross-lingual; omit or pass "" to list newest entries).'),
+          mode: z
+            .enum(['auto', 'lexical', 'semantic', 'hybrid'])
+            .optional()
+            .describe('"auto" | "lexical" | "semantic" | "hybrid" (default "auto": uses L0+L1 hybrid when local semantic model is enabled, else upgraded L0 lexical).'),
           connectorIds: z
             .array(z.string())
             .optional()

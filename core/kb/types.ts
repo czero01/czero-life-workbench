@@ -170,6 +170,7 @@ export const StoredChunkSchema = z.object({
   docId: safeIdSchema,
   chunkIndex: z.number().int().nonnegative(),
   heading: z.string().optional(),
+  headingPath: z.string().optional(),
   rawText: z.string(),
   charCount: z.number().int().nonnegative(),
   tokenEstimate: z.number().int().nonnegative()
@@ -177,8 +178,15 @@ export const StoredChunkSchema = z.object({
 
 export type StoredChunk = z.infer<typeof StoredChunkSchema>;
 
+export const KbSearchModeSchema = z.enum(['auto', 'lexical', 'semantic', 'hybrid']).default('auto');
+export type KbSearchMode = z.infer<typeof KbSearchModeSchema>;
+
+export const KbHitMatchTypeSchema = z.enum(['lexical', 'synonym', 'semantic', 'hybrid']);
+export type KbHitMatchType = z.infer<typeof KbHitMatchTypeSchema>;
+
 export const KbSearchQuerySchema = z.object({
   query: z.string().trim().default(''),
+  mode: KbSearchModeSchema.optional(),
   connectorIds: z.array(safeIdSchema).optional(),
   sourceTypes: z.array(z.string().trim().min(1).max(64)).optional(),
   author: optionalTrimmedStringSchema,
@@ -236,6 +244,7 @@ export const KbSearchHitSchema = z.object({
   docId: safeIdSchema,
   chunkIndex: z.number().int().nonnegative(),
   heading: z.string().optional(),
+  headingPath: z.string().optional(),
   title: z.string().min(1),
   connectorId: safeIdSchema,
   sourceType: z.string().min(1),
@@ -248,7 +257,10 @@ export const KbSearchHitSchema = z.object({
   score: z.number(),
   snippet: z.string(),
   rawText: z.string().optional(),
-  matchedTerms: z.array(z.string())
+  matchedTerms: z.array(z.string()),
+  matchType: KbHitMatchTypeSchema.optional(),
+  lexicalScore: z.number().optional(),
+  semanticScore: z.number().optional()
 });
 
 export type KbSearchHit = z.infer<typeof KbSearchHitSchema>;
@@ -257,7 +269,10 @@ export const KbSearchResultSchema = z.object({
   query: z.string(),
   total: z.number().int().nonnegative(),
   tookMs: z.number().nonnegative(),
-  hits: z.array(KbSearchHitSchema)
+  hits: z.array(KbSearchHitSchema),
+  mode: z.enum(['lexical', 'semantic', 'hybrid']).optional(),
+  semanticActive: z.boolean().optional(),
+  semanticModelId: z.string().optional()
 });
 
 export type KbSearchResult = z.infer<typeof KbSearchResultSchema>;
@@ -278,6 +293,122 @@ export const KbSourceTypeStatsSchema = z.object({
 
 export type KbSourceTypeStats = z.infer<typeof KbSourceTypeStatsSchema>;
 
+export const SemanticPresetIdSchema = z.enum([
+  'embeddinggemma-300m',
+  'bge-base-zh',
+  'bge-small-zh'
+]);
+export type SemanticPresetId = z.infer<typeof SemanticPresetIdSchema>;
+
+export const SemanticMirrorModeSchema = z.enum([
+  'auto',
+  'modelscope',
+  'huggingface',
+  'hf-mirror'
+]);
+export type SemanticMirrorMode = z.infer<typeof SemanticMirrorModeSchema>;
+
+export const SemanticEngineStateSchema = z.enum([
+  'disabled',
+  'idle',
+  'downloading',
+  'loading',
+  'indexing',
+  'ready',
+  'error'
+]);
+export type SemanticEngineState = z.infer<typeof SemanticEngineStateSchema>;
+
+export const KbSemanticConfigSchema = z
+  .object({
+    schemaVersion: z.string().default('1.0.0'),
+    enabled: z.boolean().default(false),
+    presetId: SemanticPresetIdSchema.default('embeddinggemma-300m'),
+    mirror: SemanticMirrorModeSchema.default('auto'),
+    autoIndexOnSync: z.boolean().default(true),
+    excludedConnectors: z.array(safeIdSchema).default([]),
+    customSynonymGroups: z.array(z.array(z.string().trim().min(1).max(40)).min(2).max(20)).max(100).default([]),
+    updatedAt: z.string().optional()
+  })
+  .passthrough();
+
+export type KbSemanticConfig = z.infer<typeof KbSemanticConfigSchema>;
+
+export const KbSemanticConfigPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  presetId: SemanticPresetIdSchema.optional(),
+  mirror: SemanticMirrorModeSchema.optional(),
+  autoIndexOnSync: z.boolean().optional(),
+  excludedConnectors: z.array(safeIdSchema).optional(),
+  customSynonymGroups: z
+    .array(z.array(z.string().trim().min(1).max(40)).min(2).max(20))
+    .max(100)
+    .optional()
+});
+
+export type KbSemanticConfigPatch = z.infer<typeof KbSemanticConfigPatchSchema>;
+
+export interface KbSemanticModelPreset {
+  id: SemanticPresetId;
+  name: string;
+  badge: string;
+  recommended?: boolean;
+  repoId: string;
+  dtype: 'q4' | 'q8';
+  dims: number;
+  maxLength: number;
+  downloadSizeMb: number;
+  ramDeltaMb: number;
+  avgQueryMs: number;
+  languages: string;
+  description: string;
+  hardwareHint: string;
+}
+
+export interface KbSemanticStatus {
+  enabled: boolean;
+  presetId: SemanticPresetId;
+  mirror: SemanticMirrorMode;
+  autoIndexOnSync: boolean;
+  excludedConnectors: string[];
+  state: SemanticEngineState;
+  modelCached: boolean;
+  modelLoaded: boolean;
+  downloadProgress?: number;
+  downloadFile?: string;
+  indexingProgress?: { done: number; total: number };
+  embeddedChunks: number;
+  totalChunks: number;
+  pendingChunks: number;
+  coveragePercent: number;
+  activeModelId: string;
+  activeDims: number;
+  cacheDir: string;
+  lastIndexedAt: string | null;
+  lastError: string | null;
+  presets: KbSemanticModelPreset[];
+}
+
+export interface KbSemanticIndexResult {
+  modelId: string;
+  embedded: number;
+  skipped: number;
+  totalChunks: number;
+  pendingChunks: number;
+  tookMs: number;
+}
+
+export const KbStatsSemanticSummarySchema = z.object({
+  enabled: z.boolean(),
+  state: SemanticEngineStateSchema,
+  presetId: SemanticPresetIdSchema,
+  embeddedChunks: z.number().int().nonnegative(),
+  totalChunks: z.number().int().nonnegative(),
+  coveragePercent: z.number().min(0).max(100)
+});
+
+export type KbStatsSemanticSummary = z.infer<typeof KbStatsSemanticSummarySchema>;
+
 export const KbStatsSchema = z.object({
   totalDocuments: z.number().int().nonnegative(),
   totalChunks: z.number().int().nonnegative(),
@@ -285,7 +416,8 @@ export const KbStatsSchema = z.object({
   lastSyncedAt: z.string().nullable(),
   lastOccurredAt: z.string().nullable(),
   byConnector: z.array(KbConnectorStatsSchema),
-  bySourceType: z.array(KbSourceTypeStatsSchema)
+  bySourceType: z.array(KbSourceTypeStatsSchema),
+  semantic: KbStatsSemanticSummarySchema.optional()
 });
 
 export type KbStats = z.infer<typeof KbStatsSchema>;
@@ -338,6 +470,12 @@ export interface UpsertDocumentsResult {
   docIds: string[];
 }
 
+export interface DeleteDocumentsResult {
+  deletedDocuments: number;
+  deletedChunks: number;
+  deletedFiles: number;
+}
+
 export interface DeleteByConnectorResult {
   connectorId: string;
   deletedDocuments: number;
@@ -352,6 +490,33 @@ export interface ReindexResult {
   skippedFiles: number;
   errors: Array<{ path: string; error: string }>;
   tookMs: number;
+}
+
+export interface KbEmbeddingDocumentItem {
+  chunkId: string;
+  docId: string;
+  title: string;
+  headingPath?: string;
+  text: string;
+  contentHash: string;
+}
+
+export interface KbEmbeddingProgressEvent {
+  progress: number;
+  file?: string;
+  status?: string;
+}
+
+export interface KbEmbeddingProvider {
+  readonly id: string;
+  readonly repoId: string;
+  readonly dims: number;
+  readonly maxLength: number;
+  ensureReady(onProgress?: (event: KbEmbeddingProgressEvent) => void): Promise<void>;
+  embedQuery(query: string): Promise<Float32Array>;
+  embedDocuments(items: Array<{ title: string; headingPath?: string; text: string }>): Promise<Float32Array[]>;
+  isLoaded(): boolean;
+  dispose?(): Promise<void> | void;
 }
 
 export interface KbRetriever {
@@ -371,6 +536,15 @@ export interface KnowledgeBaseOptions {
   chunkOptions?: ChunkOptions;
   retriever?: KbRetriever;
   reranker?: KbReranker;
+  /** Optional override for model cache directory (defaults to ~/.czero/models or CZERO_MODEL_CACHE_DIR). */
+  modelCacheDir?: string;
+  /** Optional injected embedding provider factory (used in tests or custom runtimes). */
+  embeddingProviderFactory?: (preset: KbSemanticModelPreset, options: {
+    cacheDir: string;
+    mirror: SemanticMirrorMode;
+  }) => KbEmbeddingProvider;
+  /** Optional status listener fired when semantic download/indexing progress changes. */
+  onSemanticStatusChange?: (status: KbSemanticStatus) => void;
 }
 
 export interface KnowledgeBase {
@@ -379,11 +553,22 @@ export interface KnowledgeBase {
   readonly sourcesDir: string;
   readonly retriever: KbRetriever;
   upsertDocuments(docs: CanonicalDocumentInput[]): Promise<UpsertDocumentsResult>;
+  deleteDocuments(docIds: string[]): Promise<DeleteDocumentsResult>;
   deleteByConnector(connectorId: string): Promise<DeleteByConnectorResult>;
   search(query: KbSearchQuery): Promise<KbSearchResult>;
   getDocument(docId: string, options?: GetDocumentOptions): Promise<KbDocumentDetail | null>;
   listRecentDocuments(options?: ListRecentDocumentsOptions): Promise<StoredDocument[]>;
   getStats(): Promise<KbStats>;
   reindexFromSources(): Promise<ReindexResult>;
+  getSemanticStatus(): Promise<KbSemanticStatus>;
+  configureSemantic(
+    patch: KbSemanticConfigPatch,
+    options?: { autoIndex?: boolean; waitForIndex?: boolean }
+  ): Promise<KbSemanticStatus>;
+  indexSemanticPending(options?: {
+    batchSize?: number;
+    forceRebuild?: boolean;
+    maxChunks?: number;
+  }): Promise<KbSemanticIndexResult>;
   close(): void;
 }

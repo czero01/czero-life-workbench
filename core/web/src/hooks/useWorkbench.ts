@@ -236,6 +236,21 @@ export function useWorkbench(): UseWorkbenchResult {
       markActivity();
       setV2Events((prev) => ({ ...prev, kb: prev.kb + 1 }));
     };
+    const handleKbSemanticUpdated = (ev: Event) => {
+      markActivity();
+      if (typeof window !== 'undefined') {
+        let detail: unknown = undefined;
+        try {
+          const msg = ev as MessageEvent<string>;
+          if (typeof msg.data === 'string' && msg.data) {
+            detail = JSON.parse(msg.data);
+          }
+        } catch {
+          // ignore malformed event payload
+        }
+        window.dispatchEvent(new CustomEvent('czero:kb-semantic-updated', { detail }));
+      }
+    };
     const handleSchedulerEvent = () => {
       markActivity();
       setV2Events((prev) => ({
@@ -322,6 +337,7 @@ export function useWorkbench(): UseWorkbenchResult {
       eventSource.removeEventListener('connector-updated', handleConnectorUpdated);
       eventSource.removeEventListener('connector-synced', handleConnectorSynced);
       eventSource.removeEventListener('kb-updated', handleKbUpdated);
+      eventSource.removeEventListener('kb-semantic-updated', handleKbSemanticUpdated);
       eventSource.removeEventListener('scheduler-event', handleSchedulerEvent);
       eventSource.removeEventListener('plugin-updated', handlePluginUpdated);
       eventSource.removeEventListener('feishu-sync-updated', handleFeishuSyncUpdated);
@@ -360,6 +376,7 @@ export function useWorkbench(): UseWorkbenchResult {
       next.addEventListener('connector-updated', handleConnectorUpdated);
       next.addEventListener('connector-synced', handleConnectorSynced);
       next.addEventListener('kb-updated', handleKbUpdated);
+      next.addEventListener('kb-semantic-updated', handleKbSemanticUpdated);
       next.addEventListener('scheduler-event', handleSchedulerEvent);
       next.addEventListener('plugin-updated', handlePluginUpdated);
       next.addEventListener('feishu-sync-updated', handleFeishuSyncUpdated);

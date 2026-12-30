@@ -226,6 +226,69 @@ export interface KbSourceTypeStats {
   documentCount: number;
 }
 
+export type KbSearchMode = 'auto' | 'lexical' | 'semantic' | 'hybrid';
+export type KbHitMatchType = 'lexical' | 'synonym' | 'semantic' | 'hybrid';
+export type SemanticPresetId = 'embeddinggemma-300m' | 'bge-base-zh' | 'bge-small-zh';
+export type SemanticMirrorMode = 'auto' | 'modelscope' | 'huggingface' | 'hf-mirror';
+export type SemanticEngineState =
+  | 'disabled'
+  | 'idle'
+  | 'downloading'
+  | 'loading'
+  | 'indexing'
+  | 'ready'
+  | 'error';
+
+export interface KbSemanticModelPreset {
+  id: SemanticPresetId;
+  name: string;
+  badge: string;
+  recommended?: boolean;
+  repoId: string;
+  dtype: 'q4' | 'q8';
+  dims: number;
+  maxLength: number;
+  downloadSizeMb: number;
+  ramDeltaMb: number;
+  avgQueryMs: number;
+  languages: string;
+  description: string;
+  hardwareHint: string;
+}
+
+export interface KbSemanticStatus {
+  enabled: boolean;
+  presetId: SemanticPresetId;
+  mirror: SemanticMirrorMode;
+  autoIndexOnSync: boolean;
+  excludedConnectors: string[];
+  state: SemanticEngineState;
+  modelCached: boolean;
+  modelLoaded: boolean;
+  downloadProgress?: number;
+  downloadFile?: string;
+  indexingProgress?: { done: number; total: number };
+  embeddedChunks: number;
+  totalChunks: number;
+  pendingChunks: number;
+  coveragePercent: number;
+  activeModelId: string;
+  activeDims: number;
+  cacheDir: string;
+  lastIndexedAt: string | null;
+  lastError: string | null;
+  presets: KbSemanticModelPreset[];
+}
+
+export interface KbStatsSemanticSummary {
+  enabled: boolean;
+  state: SemanticEngineState;
+  presetId: SemanticPresetId;
+  embeddedChunks: number;
+  totalChunks: number;
+  coveragePercent: number;
+}
+
 export interface KbStats {
   totalDocuments: number;
   totalChunks: number;
@@ -234,6 +297,7 @@ export interface KbStats {
   lastOccurredAt: string | null;
   byConnector: KbConnectorStats[];
   bySourceType: KbSourceTypeStats[];
+  semantic?: KbStatsSemanticSummary;
 }
 
 export interface StoredDocument {
@@ -269,6 +333,7 @@ export interface KbSearchHit {
   docId: string;
   chunkIndex: number;
   heading?: string;
+  headingPath?: string;
   title: string;
   connectorId: string;
   sourceType: string;
@@ -282,6 +347,9 @@ export interface KbSearchHit {
   snippet: string;
   rawText: string;
   matchedTerms: string[];
+  matchType?: KbHitMatchType;
+  lexicalScore?: number;
+  semanticScore?: number;
 }
 
 export interface KbSearchResult {
@@ -290,6 +358,9 @@ export interface KbSearchResult {
   total: number;
   tookMs: number;
   hits: KbSearchHit[];
+  mode?: 'lexical' | 'semantic' | 'hybrid';
+  semanticActive?: boolean;
+  semanticModelId?: string;
 }
 
 export interface KbDocumentDetail {

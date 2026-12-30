@@ -15,6 +15,7 @@ import {
 import {
   KbValidationError,
   type KnowledgeBase,
+  type KnowledgeBaseOptions,
   createKnowledgeBase
 } from '../kb/index.js';
 import { createCustomPack, upsertCardData } from '../mcp-server/store.js';
@@ -123,6 +124,8 @@ export interface CreateWorkbenchServerOptions {
   updaterRunDependencyInstall?: (repoRoot: string) => Promise<void>;
   disableUpdaterBackground?: boolean;
   onRestartRequested?: (info: { fromVersion: string; toVersion: string }) => void;
+  kbModelCacheDir?: string;
+  kbEmbeddingProviderFactory?: KnowledgeBaseOptions['embeddingProviderFactory'];
 }
 
 export interface WorkbenchServerHandle {
@@ -188,7 +191,39 @@ export function createWorkbenchServer(
   const sseClients = new Set<ServerResponse>();
   const activeChatAborts = new Set<AbortController>();
 
-  const kb = createKnowledgeBase(spaceDir);
+  const broadcastEvent = (eventName: string, data: unknown): void => {
+    const frame = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const client of sseClients) {
+      if (!client.writableEnded) {
+        client.write(frame);
+      }
+    }
+  };
+
+  const broadcast = (event: WorkbenchBroadcastEvent): void => {
+    broadcastEvent('workbench-update', event);
+  };
+
+  const kb = createKnowledgeBase(spaceDir, {
+    modelCacheDir: options.kbModelCacheDir,
+    embeddingProviderFactory: options.kbEmbeddingProviderFactory,
+    onSemanticStatusChange: (status) => {
+      broadcastEvent('kb-semantic-updated', {
+        enabled: status.enabled,
+        presetId: status.presetId,
+        state: status.state,
+        downloadProgress: status.downloadProgress,
+        downloadFile: status.downloadFile,
+        indexingProgress: status.indexingProgress,
+        embeddedChunks: status.embeddedChunks,
+        totalChunks: status.totalChunks,
+        pendingChunks: status.pendingChunks,
+        coveragePercent: status.coveragePercent,
+        lastError: status.lastError,
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
   const connectorManager = createConnectorManager(spaceDir, repoRoot);
   const vaultManager = createVaultSessionManager(spaceDir);
 
@@ -214,19 +249,6 @@ export function createWorkbenchServer(
     ingestDocuments,
     fetchFn: options.pluginFetch
   });
-
-  const broadcastEvent = (eventName: string, data: unknown): void => {
-    const frame = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const client of sseClients) {
-      if (!client.writableEnded) {
-        client.write(frame);
-      }
-    }
-  };
-
-  const broadcast = (event: WorkbenchBroadcastEvent): void => {
-    broadcastEvent('workbench-update', event);
-  };
 
   const updaterManager = createUpdaterManager({
     repoRoot,

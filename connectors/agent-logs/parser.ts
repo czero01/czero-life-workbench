@@ -672,29 +672,93 @@ function formatTurnsAsMarkdown(
   turns: ParsedAgentTurn[],
   agentName: string
 ): string {
-  const limited = turns.slice(0, MAX_TURNS_PER_SESSION);
+  // For long sessions exceeding MAX_TURNS_PER_SESSION, preserve both the opening request
+  // (~35% head) AND the final conclusions/decisions (~65% tail) instead of truncating the end.
+  let selectedTurns: ParsedAgentTurn[];
+  let omittedMiddleCount = 0;
+
+  if (turns.length <= MAX_TURNS_PER_SESSION) {
+    selectedTurns = turns;
+  } else {
+    const headCount = Math.max(4, Math.floor(MAX_TURNS_PER_SESSION * 0.35));
+    const tailCount = MAX_TURNS_PER_SESSION - headCount;
+    selectedTurns = [...turns.slice(0, headCount), ...turns.slice(turns.length - tailCount)];
+    omittedMiddleCount = turns.length - selectedTurns.length;
+  }
+
   const roundCount = Math.max(
     1,
-    limited.filter((t) => t.role === 'user').length
+    turns.filter((t) => t.role === 'user').length
   );
   const header = `> 来源：${agentName} · 有效对话 ${roundCount} 轮`;
-  const blocks: string[] = [header];
-  let totalChars = header.length;
-  let includedTurns = 0;
 
-  for (const turn of limited) {
+  const formatTurnBlock = (turn: ParsedAgentTurn): string => {
     const heading = turn.role === 'user' ? '### 🙋 用户提问' : '### 🤖 助手结论';
-    const block = `${heading}\n${turn.text}`;
-    if (totalChars + block.length > MAX_SESSION_CHARS && includedTurns > 0) {
+    return `${heading}\n${turn.text}`;
+  };
+
+  // First check if all selected turns fit cleanly within MAX_SESSION_CHARS
+  const rawBlocks = selectedTurns.map(formatTurnBlock);
+  const totalEstimated =
+    header.length +
+    rawBlocks.reduce((acc, b) => acc + b.length + 2, 0) +
+    (omittedMiddleCount > 0 ? 64 : 0);
+
+  if (totalEstimated <= MAX_SESSION_CHARS) {
+    const blocks: string[] = [header];
+    if (omittedMiddleCount > 0) {
+      const headCount = Math.max(4, Math.floor(MAX_TURNS_PER_SESSION * 0.35));
+      blocks.push(...rawBlocks.slice(0, headCount));
       blocks.push(
-        `> （后续 ${turns.length - includedTurns} 条对话已省略以保持知识库紧凑）`
+        `> （中间省略 ${omittedMiddleCount} 条过程对话，保留开头诉求与最终结论）`
       );
+      blocks.push(...rawBlocks.slice(headCount));
+    } else {
+      blocks.push(...rawBlocks);
+    }
+    return blocks.join('\n\n').trim();
+  }
+
+  // Budget-aware head + tail packing so the concluding turns are always retained
+  const budget = Math.max(1200, MAX_SESSION_CHARS - header.length - 80);
+  const headBudget = Math.floor(budget * 0.35);
+  const headBlocks: string[] = [];
+  let headChars = 0;
+  let headIdx = 0;
+
+  while (headIdx < selectedTurns.length) {
+    const block = rawBlocks[headIdx];
+    if (headBlocks.length > 0 && headChars + block.length + 2 > headBudget) {
       break;
     }
-    blocks.push(block);
-    totalChars += block.length + 2;
-    includedTurns += 1;
+    headBlocks.push(block);
+    headChars += block.length + 2;
+    headIdx += 1;
   }
+
+  const tailBudget = Math.max(400, budget - headChars);
+  const tailBlocks: string[] = [];
+  let tailChars = 0;
+  let tailIdx = selectedTurns.length - 1;
+
+  while (tailIdx >= headIdx) {
+    const block = rawBlocks[tailIdx];
+    if (tailBlocks.length > 0 && tailChars + block.length + 2 > tailBudget) {
+      break;
+    }
+    tailBlocks.unshift(block);
+    tailChars += block.length + 2;
+    tailIdx -= 1;
+  }
+
+  const skippedCount = omittedMiddleCount + Math.max(0, tailIdx - headIdx + 1);
+  const blocks: string[] = [header, ...headBlocks];
+  if (skippedCount > 0) {
+    blocks.push(
+      `> （中间省略 ${skippedCount} 条过程对话，保留开头诉求与最终结论以保持知识库紧凑）`
+    );
+  }
+  blocks.push(...tailBlocks);
 
   return blocks.join('\n\n').trim();
 }

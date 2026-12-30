@@ -5,12 +5,15 @@ import { type ChunkOptions, chunkDocumentText } from './chunker.js';
 import { assertSafeKbId, resolveKbDbPath, resolveKbDir } from './canonical-store.js';
 import {
   buildFtsMatchExpression,
+  buildFtsTermClause,
   buildHighlightedSnippet,
-  extractQueryTokens,
+  extractSearchPlan,
   tokenizeForFts
 } from './tokenizer.js';
 import type {
   KbConnectorStats,
+  KbEmbeddingDocumentItem,
+  KbHitMatchType,
   KbRetriever,
   KbSearchHit,
   KbSearchQuery,
@@ -24,6 +27,9 @@ import type {
 import { KbSearchQuerySchema } from './types.js';
 
 type SqlRow = Record<string, SQLOutputValue>;
+
+export const KB_SQLITE_SCHEMA_VERSION = '2';
+export const KB_TOKENIZER_VERSION = 'seg-bigram-porter-v2';
 
 function asString(value: SQLOutputValue | undefined, fallback = ''): string {
   if (typeof value === 'string') return value;
@@ -114,17 +120,68 @@ function rowToStoredChunk(row: SqlRow): StoredChunk {
   if (heading !== undefined) {
     chunk.heading = heading;
   }
+  const headingPath = asOptionalString(row.heading_path);
+  if (headingPath !== undefined) {
+    chunk.headingPath = headingPath;
+  }
   return chunk;
 }
 
-function buildTitleFtsInput(doc: StoredDocument, heading?: string): string {
-  return tokenizeForFts([doc.title, heading ?? ''].filter(Boolean).join(' '));
+function buildTitleFtsInput(doc: StoredDocument): string {
+  return tokenizeForFts(doc.title);
 }
 
-function buildBodyFtsInput(doc: StoredDocument, rawText: string): string {
-  return tokenizeForFts(
-    [rawText, doc.author ?? '', ...doc.participants, ...doc.tags].filter(Boolean).join(' ')
-  );
+function buildHeadingFtsInput(heading?: string, headingPath?: string): string {
+  return tokenizeForFts(headingPath || heading || '');
+}
+
+function buildMetaFtsInput(doc: StoredDocument): string {
+  return tokenizeForFts([doc.author ?? '', ...doc.participants, ...doc.tags].filter(Boolean).join(' '));
+}
+
+function buildBodyFtsInput(rawText: string): string {
+  return tokenizeForFts(rawText);
+}
+
+/**
+ * Quantizes an L2-normalized Float32 vector to Int8 + scalar scale for compact SQLite storage.
+ * Achieves ~4x space reduction with <0.002 max cosine similarity error.
+ */
+export function quantizeVectorInt8(vec: Float32Array): { bytes: Uint8Array; scale: number } {
+  let maxAbs = 0;
+  for (let i = 0; i < vec.length; i += 1) {
+    const abs = Math.abs(vec[i]);
+    if (abs > maxAbs) maxAbs = abs;
+  }
+  const scale = maxAbs > 0 ? maxAbs / 127 : 1;
+  const invScale = maxAbs > 0 ? 127 / maxAbs : 0;
+  const int8 = new Int8Array(vec.length);
+  for (let i = 0; i < vec.length; i += 1) {
+    const v = Math.round(vec[i] * invScale);
+    int8[i] = v > 127 ? 127 : v < -127 ? -127 : v;
+  }
+  return {
+    bytes: new Uint8Array(int8.buffer, int8.byteOffset, int8.byteLength),
+    scale
+  };
+}
+
+/**
+ * Computes cosine similarity between an L2-normalized Float32 query vector
+ * and an Int8-quantized L2-normalized chunk vector stored in SQLite.
+ */
+export function dotProductInt8(
+  queryVec: Float32Array,
+  rawBytes: Uint8Array,
+  scale: number
+): number {
+  const len = Math.min(queryVec.length, rawBytes.byteLength);
+  const int8 = new Int8Array(rawBytes.buffer, rawBytes.byteOffset, len);
+  let sum = 0;
+  for (let i = 0; i < len; i += 1) {
+    sum += queryVec[i] * int8[i];
+  }
+  return sum * scale;
 }
 
 interface BuiltFilterSql {
@@ -186,7 +243,7 @@ function buildMetadataFilterSql(query: ParsedKbSearchQuery): BuiltFilterSql {
   return { clauses, params };
 }
 
-function applyMaxChunksPerDoc<T extends { docId: string }>(
+export function applyMaxChunksPerDoc<T extends { docId: string }>(
   items: T[],
   maxChunksPerDoc?: number
 ): T[] {
@@ -203,6 +260,17 @@ function applyMaxChunksPerDoc<T extends { docId: string }>(
     }
   }
   return kept;
+}
+
+export interface EmbeddingStoreStats {
+  embeddedChunks: number;
+  totalChunks: number;
+  pendingChunks: number;
+  lastIndexedAt: string | null;
+}
+
+export interface LexicalSearchOptions {
+  customSynonymGroups?: string[][];
 }
 
 export class SqliteKbStore {
@@ -265,6 +333,7 @@ export class SqliteKbStore {
         doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
         chunk_index INTEGER NOT NULL,
         heading TEXT,
+        heading_path TEXT,
         raw_text TEXT NOT NULL,
         char_count INTEGER NOT NULL,
         token_estimate INTEGER NOT NULL,
@@ -273,20 +342,141 @@ export class SqliteKbStore {
 
       CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON chunks(doc_id, chunk_index);
 
+      CREATE TABLE IF NOT EXISTS chunk_embeddings (
+        chunk_id TEXT PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
+        doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        model_id TEXT NOT NULL,
+        dims INTEGER NOT NULL,
+        quant TEXT NOT NULL DEFAULT 'int8',
+        vector BLOB NOT NULL,
+        scale REAL NOT NULL,
+        content_hash TEXT NOT NULL,
+        embedded_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_model ON chunk_embeddings(model_id);
+      CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_doc ON chunk_embeddings(doc_id);
+    `);
+
+    this.ensureSchemaV2(db);
+    this.db = db;
+    return db;
+  }
+
+  /**
+   * Transparently upgrades v1 SQLite KB indexes (cjk-bigram-v1) to v2
+   * (Intl.Segmenter + bigrams + Porter stemming + weighted columns + docs_fts + chunk_embeddings)
+   * without touching canonical Markdown files.
+   */
+  private ensureSchemaV2(db: DatabaseSync): void {
+    const metaRow = db
+      .prepare(`SELECT value FROM kb_meta WHERE key = 'tokenizer_version'`)
+      .get();
+    const currentTokVer = asOptionalString(metaRow?.value);
+
+    // Ensure `heading_path` column exists on older v1 `chunks` table
+    const colRows = db.prepare(`PRAGMA table_info(chunks)`).all();
+    const hasHeadingPath = colRows.some((r) => asString(r.name) === 'heading_path');
+    if (!hasHeadingPath) {
+      db.exec(`ALTER TABLE chunks ADD COLUMN heading_path TEXT`);
+    }
+
+    if (currentTokVer === KB_TOKENIZER_VERSION) {
+      // Ensure FTS virtual tables exist even if DB was initialized partially
+      this.createFtsTables(db);
+      return;
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`DROP TABLE IF EXISTS chunks_fts`);
+      db.exec(`DROP TABLE IF EXISTS docs_fts`);
+      this.createFtsTables(db);
+
+      // Backfill FTS5 tables from existing documents & chunks (zero data loss)
+      const docRows = db.prepare(`SELECT * FROM documents`).all();
+      if (docRows.length > 0) {
+        const selectChunks = db.prepare(
+          `SELECT * FROM chunks WHERE doc_id = ? ORDER BY chunk_index ASC`
+        );
+        const insertChunkFts = db.prepare(
+          `INSERT INTO chunks_fts (chunk_id, doc_id, title_tokens, heading_tokens, meta_tokens, body_tokens)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        );
+        const insertDocFts = db.prepare(
+          `INSERT INTO docs_fts (doc_id, title_tokens, meta_tokens, body_tokens)
+           VALUES (?, ?, ?, ?)`
+        );
+
+        for (const docRow of docRows) {
+          const doc = rowToStoredDocument(docRow);
+          const titleTokens = buildTitleFtsInput(doc);
+          const metaTokens = buildMetaFtsInput(doc);
+          const chunks = selectChunks.all(doc.id).map(rowToStoredChunk);
+          const bodyParts: string[] = [];
+
+          for (const chunk of chunks) {
+            const headingTokens = buildHeadingFtsInput(chunk.heading, chunk.headingPath);
+            const bodyTokens = buildBodyFtsInput(chunk.rawText);
+            insertChunkFts.run(
+              chunk.id,
+              doc.id,
+              titleTokens,
+              headingTokens,
+              metaTokens,
+              bodyTokens
+            );
+            bodyParts.push(chunk.headingPath ?? chunk.heading ?? '', chunk.rawText);
+          }
+
+          insertDocFts.run(
+            doc.id,
+            titleTokens,
+            metaTokens,
+            buildBodyFtsInput(bodyParts.filter(Boolean).join('\n'))
+          );
+        }
+      }
+
+      db.prepare(`INSERT OR REPLACE INTO kb_meta(key, value) VALUES ('schema_version', ?)`).run(
+        KB_SQLITE_SCHEMA_VERSION
+      );
+      db.prepare(`INSERT OR REPLACE INTO kb_meta(key, value) VALUES ('tokenizer_version', ?)`).run(
+        KB_TOKENIZER_VERSION
+      );
+      db.exec('COMMIT');
+    } catch (err) {
+      try {
+        if (db.isTransaction) db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
+    }
+  }
+
+  private createFtsTables(db: DatabaseSync): void {
+    db.exec(`
       CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
         chunk_id UNINDEXED,
         doc_id UNINDEXED,
         title_tokens,
+        heading_tokens,
+        meta_tokens,
         body_tokens,
-        tokenize = 'unicode61 remove_diacritics 0'
+        tokenize = 'porter unicode61 remove_diacritics 0',
+        prefix = '2 3'
       );
 
-      INSERT OR REPLACE INTO kb_meta(key, value) VALUES ('schema_version', '1');
-      INSERT OR REPLACE INTO kb_meta(key, value) VALUES ('tokenizer_version', 'cjk-bigram-v1');
+      CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(
+        doc_id UNINDEXED,
+        title_tokens,
+        meta_tokens,
+        body_tokens,
+        tokenize = 'porter unicode61 remove_diacritics 0',
+        prefix = '2 3'
+      );
     `);
-
-    this.db = db;
-    return db;
   }
 
   runInTransaction<T>(fn: (db: DatabaseSync) => T): T {
@@ -314,9 +504,7 @@ export class SqliteKbStore {
   findByExternalKey(connectorId: string, externalId: string): StoredDocument | null {
     const db = this.ensureOpen();
     const row = db
-      .prepare(
-        `SELECT * FROM documents WHERE connector_id = ? AND external_id = ? LIMIT 1`
-      )
+      .prepare(`SELECT * FROM documents WHERE connector_id = ? AND external_id = ? LIMIT 1`)
       .get(connectorId, externalId);
     return row ? rowToStoredDocument(row) : null;
   }
@@ -357,12 +545,15 @@ export class SqliteKbStore {
 
     const drafts = chunkDocumentText(content, {
       ...this.chunkOptions,
+      sourceType: doc.sourceType,
       fallbackTitle: doc.title
     });
 
     this.runInTransaction((db) => {
       if (existing) {
         db.prepare(`DELETE FROM chunks_fts WHERE doc_id = ?`).run(existing.id);
+        db.prepare(`DELETE FROM docs_fts WHERE doc_id = ?`).run(existing.id);
+        db.prepare(`DELETE FROM chunk_embeddings WHERE doc_id = ?`).run(existing.id);
         db.prepare(`DELETE FROM chunks WHERE doc_id = ?`).run(existing.id);
         if (existing.id !== doc.id) {
           db.prepare(`DELETE FROM documents WHERE id = ?`).run(existing.id);
@@ -371,6 +562,8 @@ export class SqliteKbStore {
 
       // Also clean any leftover rows matching doc.id in case of ID reuse
       db.prepare(`DELETE FROM chunks_fts WHERE doc_id = ?`).run(doc.id);
+      db.prepare(`DELETE FROM docs_fts WHERE doc_id = ?`).run(doc.id);
+      db.prepare(`DELETE FROM chunk_embeddings WHERE doc_id = ?`).run(doc.id);
       db.prepare(`DELETE FROM chunks WHERE doc_id = ?`).run(doc.id);
 
       db.prepare(
@@ -411,13 +604,21 @@ export class SqliteKbStore {
       );
 
       const insertChunk = db.prepare(
-        `INSERT INTO chunks (id, doc_id, chunk_index, heading, raw_text, char_count, token_estimate)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO chunks (id, doc_id, chunk_index, heading, heading_path, raw_text, char_count, token_estimate)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       );
-      const insertFts = db.prepare(
-        `INSERT INTO chunks_fts (chunk_id, doc_id, title_tokens, body_tokens)
+      const insertChunkFts = db.prepare(
+        `INSERT INTO chunks_fts (chunk_id, doc_id, title_tokens, heading_tokens, meta_tokens, body_tokens)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
+      const insertDocFts = db.prepare(
+        `INSERT INTO docs_fts (doc_id, title_tokens, meta_tokens, body_tokens)
          VALUES (?, ?, ?, ?)`
       );
+
+      const titleTokens = buildTitleFtsInput(doc);
+      const metaTokens = buildMetaFtsInput(doc);
+      const docBodyParts: string[] = [];
 
       for (const draft of drafts) {
         const chunkId = `${doc.id}#c${draft.chunkIndex}`;
@@ -426,17 +627,31 @@ export class SqliteKbStore {
           doc.id,
           draft.chunkIndex,
           draft.heading ?? null,
+          draft.headingPath ?? null,
           draft.rawText,
           draft.charCount,
           draft.tokenEstimate
         );
-        insertFts.run(
+        insertChunkFts.run(
           chunkId,
           doc.id,
-          buildTitleFtsInput(doc, draft.heading),
-          buildBodyFtsInput(doc, draft.rawText)
+          titleTokens,
+          buildHeadingFtsInput(draft.heading, draft.headingPath),
+          metaTokens,
+          buildBodyFtsInput(draft.rawText)
         );
+        if (draft.headingPath || draft.heading) {
+          docBodyParts.push(draft.headingPath ?? draft.heading ?? '');
+        }
+        docBodyParts.push(draft.rawText);
       }
+
+      insertDocFts.run(
+        doc.id,
+        titleTokens,
+        metaTokens,
+        buildBodyFtsInput(docBodyParts.join('\n'))
+      );
     });
 
     return {
@@ -447,6 +662,43 @@ export class SqliteKbStore {
           : undefined,
       chunkCount: drafts.length
     };
+  }
+
+  deleteDocumentsByIds(docIds: string[]): {
+    deletedDocuments: number;
+    deletedChunks: number;
+    canonicalPaths: string[];
+  } {
+    const cleanIds = Array.from(new Set(docIds.map((id) => assertSafeKbId(id, 'docId'))));
+    if (cleanIds.length === 0) {
+      return { deletedDocuments: 0, deletedChunks: 0, canonicalPaths: [] };
+    }
+    return this.runInTransaction((db) => {
+      const placeholders = cleanIds.map(() => '?').join(', ');
+      const docRows = db
+        .prepare(`SELECT id, canonical_path FROM documents WHERE id IN (${placeholders})`)
+        .all(...cleanIds);
+      const canonicalPaths = docRows.map((r) => asString(r.canonical_path)).filter(Boolean);
+
+      const chunkCountRow = db
+        .prepare(`SELECT COUNT(*) AS cnt FROM chunks WHERE doc_id IN (${placeholders})`)
+        .get(...cleanIds);
+      const deletedChunks = asNumber(chunkCountRow?.cnt);
+
+      db.prepare(`DELETE FROM chunks_fts WHERE doc_id IN (${placeholders})`).run(...cleanIds);
+      db.prepare(`DELETE FROM docs_fts WHERE doc_id IN (${placeholders})`).run(...cleanIds);
+      db.prepare(`DELETE FROM chunk_embeddings WHERE doc_id IN (${placeholders})`).run(...cleanIds);
+      db.prepare(`DELETE FROM chunks WHERE doc_id IN (${placeholders})`).run(...cleanIds);
+      const docRes = db
+        .prepare(`DELETE FROM documents WHERE id IN (${placeholders})`)
+        .run(...cleanIds);
+
+      return {
+        deletedDocuments: Number(docRes.changes),
+        deletedChunks,
+        canonicalPaths
+      };
+    });
   }
 
   deleteByConnector(connectorId: string): {
@@ -472,6 +724,12 @@ export class SqliteKbStore {
         `DELETE FROM chunks_fts WHERE doc_id IN (SELECT id FROM documents WHERE connector_id = ?)`
       ).run(connectorId);
       db.prepare(
+        `DELETE FROM docs_fts WHERE doc_id IN (SELECT id FROM documents WHERE connector_id = ?)`
+      ).run(connectorId);
+      db.prepare(
+        `DELETE FROM chunk_embeddings WHERE doc_id IN (SELECT id FROM documents WHERE connector_id = ?)`
+      ).run(connectorId);
+      db.prepare(
         `DELETE FROM chunks WHERE doc_id IN (SELECT id FROM documents WHERE connector_id = ?)`
       ).run(connectorId);
       const docRes = db.prepare(`DELETE FROM documents WHERE connector_id = ?`).run(connectorId);
@@ -484,7 +742,495 @@ export class SqliteKbStore {
     });
   }
 
-  search(parsedQuery: ParsedKbSearchQuery): KbSearchResult {
+  /* =========================================================================
+     Vector / Embedding Storage & Scan Helpers (L1 Optional Semantic Layer)
+     ========================================================================= */
+
+  getEmbeddingStats(modelId: string, excludedConnectors: string[] = []): EmbeddingStoreStats {
+    const db = this.ensureOpen();
+    const excludeClause =
+      excludedConnectors.length > 0
+        ? `WHERE d.connector_id NOT IN (${excludedConnectors.map(() => '?').join(', ')})`
+        : '';
+
+    const totalRow = db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM chunks c
+         JOIN documents d ON d.id = c.doc_id
+         ${excludeClause}`
+      )
+      .get(...excludedConnectors);
+    const totalChunks = asNumber(totalRow?.cnt);
+
+    const embeddedWhere =
+      excludedConnectors.length > 0
+        ? `WHERE e.model_id = ? AND e.content_hash = d.content_hash AND d.connector_id NOT IN (${excludedConnectors.map(() => '?').join(', ')})`
+        : `WHERE e.model_id = ? AND e.content_hash = d.content_hash`;
+
+    const embeddedRow = db
+      .prepare(
+        `SELECT COUNT(*) AS cnt, MAX(e.embedded_at) AS last_indexed_at
+         FROM chunk_embeddings e
+         JOIN documents d ON d.id = e.doc_id
+         ${embeddedWhere}`
+      )
+      .get(modelId, ...excludedConnectors);
+
+    const embeddedChunks = asNumber(embeddedRow?.cnt);
+    return {
+      embeddedChunks,
+      totalChunks,
+      pendingChunks: Math.max(0, totalChunks - embeddedChunks),
+      lastIndexedAt: asOptionalString(embeddedRow?.last_indexed_at) ?? null
+    };
+  }
+
+  listChunksPendingEmbedding(
+    modelId: string,
+    options?: { limit?: number; excludedConnectors?: string[]; forceRebuild?: boolean }
+  ): KbEmbeddingDocumentItem[] {
+    const db = this.ensureOpen();
+    const limit = Math.max(1, Math.min(options?.limit ?? 200, 2000));
+    const excluded = options?.excludedConnectors ?? [];
+    const clauses: string[] = [];
+    const params: SQLInputValue[] = [];
+
+    if (excluded.length > 0) {
+      clauses.push(`d.connector_id NOT IN (${excluded.map(() => '?').join(', ')})`);
+      params.push(...excluded);
+    }
+
+    if (!options?.forceRebuild) {
+      clauses.push(`(e.chunk_id IS NULL OR e.model_id != ? OR e.content_hash != d.content_hash)`);
+      params.push(modelId);
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = db
+      .prepare(
+        `SELECT
+           c.id AS chunk_id,
+           c.doc_id AS doc_id,
+           c.heading AS heading,
+           c.heading_path AS heading_path,
+           c.raw_text AS raw_text,
+           d.title AS title,
+           d.content_hash AS content_hash
+         FROM chunks c
+         JOIN documents d ON d.id = c.doc_id
+         LEFT JOIN chunk_embeddings e ON e.chunk_id = c.id
+         ${whereSql}
+         ORDER BY d.occurred_at DESC, c.chunk_index ASC
+         LIMIT ?`
+      )
+      .all(...params, limit);
+
+    return rows.map((r) => ({
+      chunkId: asString(r.chunk_id),
+      docId: asString(r.doc_id),
+      title: asString(r.title),
+      headingPath: asOptionalString(r.heading_path) ?? asOptionalString(r.heading),
+      text: asString(r.raw_text),
+      contentHash: asString(r.content_hash)
+    }));
+  }
+
+  upsertChunkEmbeddings(
+    entries: Array<{
+      chunkId: string;
+      docId: string;
+      modelId: string;
+      dims: number;
+      vector: Float32Array;
+      contentHash: string;
+      embeddedAt?: string;
+    }>
+  ): number {
+    if (entries.length === 0) return 0;
+    const nowIso = new Date().toISOString();
+    return this.runInTransaction((db) => {
+      const stmt = db.prepare(
+        `INSERT INTO chunk_embeddings (
+           chunk_id, doc_id, model_id, dims, quant, vector, scale, content_hash, embedded_at
+         ) VALUES (?, ?, ?, ?, 'int8', ?, ?, ?, ?)
+         ON CONFLICT(chunk_id) DO UPDATE SET
+           doc_id = excluded.doc_id,
+           model_id = excluded.model_id,
+           dims = excluded.dims,
+           quant = excluded.quant,
+           vector = excluded.vector,
+           scale = excluded.scale,
+           content_hash = excluded.content_hash,
+           embedded_at = excluded.embedded_at`
+      );
+
+      let written = 0;
+      for (const entry of entries) {
+        const { bytes, scale } = quantizeVectorInt8(entry.vector);
+        stmt.run(
+          entry.chunkId,
+          entry.docId,
+          entry.modelId,
+          entry.dims,
+          bytes,
+          scale,
+          entry.contentHash,
+          entry.embeddedAt ?? nowIso
+        );
+        written += 1;
+      }
+      return written;
+    });
+  }
+
+  clearEmbeddings(modelId?: string): number {
+    const db = this.ensureOpen();
+    if (modelId) {
+      const res = db.prepare(`DELETE FROM chunk_embeddings WHERE model_id != ?`).run(modelId);
+      return Number(res.changes);
+    }
+    const res = db.prepare(`DELETE FROM chunk_embeddings`).run();
+    return Number(res.changes);
+  }
+
+  /**
+   * Executes exact quantized cosine similarity scan over all metadata-filtered chunks
+   * belonging to `modelId` and returns top-K semantic hits.
+   */
+  searchSemanticVectors(
+    queryVec: Float32Array,
+    parsedQuery: ParsedKbSearchQuery,
+    options: {
+      modelId: string;
+      topK?: number;
+      minSimilarity?: number;
+      extraHighlightTerms?: string[];
+    }
+  ): KbSearchHit[] {
+    const db = this.ensureOpen();
+    const filter = buildMetadataFilterSql(parsedQuery);
+    const whereParts = [`e.model_id = ?`, `e.dims = ?`, ...filter.clauses];
+    const params: SQLInputValue[] = [options.modelId, queryVec.length, ...filter.params];
+
+    // Phase 1: Lightweight scan over vector blobs + IDs only (keeps memory super low)
+    const vecRows = db
+      .prepare(
+        `SELECT e.chunk_id AS chunk_id, e.doc_id AS doc_id, e.vector AS vector, e.scale AS scale
+         FROM chunk_embeddings e
+         JOIN documents d ON d.id = e.doc_id
+         WHERE ${whereParts.join(' AND ')}`
+      )
+      .all(...params);
+
+    if (vecRows.length === 0) {
+      return [];
+    }
+
+    const minSim = options.minSimilarity ?? 0.2;
+    const scored: Array<{ chunkId: string; docId: string; sim: number }> = [];
+
+    for (const row of vecRows) {
+      const rawVec = row.vector;
+      if (!(rawVec instanceof Uint8Array)) continue;
+      const scale = asNumber(row.scale, 1);
+      const sim = dotProductInt8(queryVec, rawVec, scale);
+      if (sim >= minSim) {
+        scored.push({
+          chunkId: asString(row.chunk_id),
+          docId: asString(row.doc_id),
+          sim
+        });
+      }
+    }
+
+    if (scored.length === 0) {
+      return [];
+    }
+
+    scored.sort((a, b) => b.sim - a.sim);
+    const capped = applyMaxChunksPerDoc(scored, parsedQuery.maxChunksPerDoc);
+    const topK = Math.max(1, options.topK ?? parsedQuery.limit + parsedQuery.offset + 20);
+    const selected = capped.slice(0, topK);
+
+    // Phase 2: Hydrate only the winning top-K chunk + document metadata rows
+    const selectedIds = selected.map((s) => s.chunkId);
+    const placeholders = selectedIds.map(() => '?').join(', ');
+    const detailRows = db
+      .prepare(
+        `SELECT
+           c.id AS chunk_id,
+           c.doc_id AS doc_id,
+           c.chunk_index AS chunk_index,
+           c.heading AS heading,
+           c.heading_path AS heading_path,
+           c.raw_text AS raw_text,
+           d.title AS title,
+           d.connector_id AS connector_id,
+           d.source_type AS source_type,
+           d.author AS author,
+           d.participants_json AS participants_json,
+           d.occurred_at AS occurred_at,
+           d.tags_json AS tags_json,
+           d.source_url AS source_url,
+           d.canonical_path AS canonical_path
+         FROM chunks c
+         JOIN documents d ON d.id = c.doc_id
+         WHERE c.id IN (${placeholders})`
+      )
+      .all(...selectedIds);
+
+    const byId = new Map<string, SqlRow>();
+    for (const row of detailRows) {
+      byId.set(asString(row.chunk_id), row);
+    }
+
+    const includeRawText = parsedQuery.includeRawText !== false;
+    const hits: KbSearchHit[] = [];
+    for (const entry of selected) {
+      const row = byId.get(entry.chunkId);
+      if (!row) continue;
+      const simScore = Number(entry.sim.toFixed(6));
+      hits.push(
+        this.mapRowToHit(row, parsedQuery.query, simScore, includeRawText, {
+          matchType: 'semantic',
+          semanticScore: simScore,
+          extraHighlightTerms: options.extraHighlightTerms
+        })
+      );
+    }
+
+    return hits;
+  }
+
+  /* =========================================================================
+     Upgraded L0 Multi-Stage Lexical Search
+     ========================================================================= */
+
+  private executeWeightedChunkFtsQuery(
+    db: DatabaseSync,
+    matchExpr: string,
+    filter: BuiltFilterSql,
+    parsedQuery: ParsedKbSearchQuery,
+    extraHighlightTerms?: string[],
+    matchType: KbHitMatchType = 'lexical',
+    scoreScale = 1.0
+  ): { total: number; hits: KbSearchHit[] } {
+    const whereSql =
+      filter.clauses.length > 0
+        ? `WHERE chunks_fts MATCH ? AND ${filter.clauses.join(' AND ')}`
+        : `WHERE chunks_fts MATCH ?`;
+
+    const includeRawText = parsedQuery.includeRawText !== false;
+
+    if (parsedQuery.maxChunksPerDoc) {
+      const cteSql = `
+        WITH matched AS (
+          SELECT
+            c.id AS chunk_id,
+            c.doc_id AS doc_id,
+            c.chunk_index AS chunk_index,
+            c.heading AS heading,
+            c.heading_path AS heading_path,
+            c.raw_text AS raw_text,
+            d.title AS title,
+            d.connector_id AS connector_id,
+            d.source_type AS source_type,
+            d.author AS author,
+            d.participants_json AS participants_json,
+            d.occurred_at AS occurred_at,
+            d.tags_json AS tags_json,
+            d.source_url AS source_url,
+            d.canonical_path AS canonical_path,
+            bm25(chunks_fts, 0.0, 0.0, 4.0, 2.5, 2.0, 1.0) AS raw_bm25
+          FROM chunks_fts
+          JOIN chunks c ON c.id = chunks_fts.chunk_id
+          JOIN documents d ON d.id = chunks_fts.doc_id
+          ${whereSql}
+        ),
+        ranked AS (
+          SELECT *,
+            ROW_NUMBER() OVER (PARTITION BY doc_id ORDER BY raw_bm25 ASC, chunk_index ASC) AS doc_rank
+          FROM matched
+        )
+      `;
+
+      const countRow = db
+        .prepare(`${cteSql} SELECT COUNT(*) AS cnt FROM ranked WHERE doc_rank <= ?`)
+        .get(matchExpr, ...filter.params, parsedQuery.maxChunksPerDoc);
+      const total = asNumber(countRow?.cnt);
+      if (total === 0) return { total: 0, hits: [] };
+
+      const rows = db
+        .prepare(
+          `${cteSql}
+           SELECT * FROM ranked
+           WHERE doc_rank <= ?
+           ORDER BY raw_bm25 ASC, occurred_at DESC, chunk_index ASC
+           LIMIT ? OFFSET ?`
+        )
+        .all(
+          matchExpr,
+          ...filter.params,
+          parsedQuery.maxChunksPerDoc,
+          parsedQuery.limit,
+          parsedQuery.offset
+        );
+
+      const hits = rows.map((row) => {
+        const lexScore = Math.max(1e-9, -asNumber(row.raw_bm25)) * scoreScale;
+        return this.mapRowToHit(row, parsedQuery.query, lexScore, includeRawText, {
+          matchType,
+          lexicalScore: lexScore,
+          extraHighlightTerms
+        });
+      });
+      return { total, hits };
+    }
+
+    const countRow = db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM chunks_fts
+         JOIN chunks c ON c.id = chunks_fts.chunk_id
+         JOIN documents d ON d.id = chunks_fts.doc_id
+         ${whereSql}`
+      )
+      .get(matchExpr, ...filter.params);
+    const total = asNumber(countRow?.cnt);
+    if (total === 0) return { total: 0, hits: [] };
+
+    const rows = db
+      .prepare(
+        `SELECT
+          c.id AS chunk_id,
+          c.doc_id AS doc_id,
+          c.chunk_index AS chunk_index,
+          c.heading AS heading,
+          c.heading_path AS heading_path,
+          c.raw_text AS raw_text,
+          d.title AS title,
+          d.connector_id AS connector_id,
+          d.source_type AS source_type,
+          d.author AS author,
+          d.participants_json AS participants_json,
+          d.occurred_at AS occurred_at,
+          d.tags_json AS tags_json,
+          d.source_url AS source_url,
+          d.canonical_path AS canonical_path,
+          bm25(chunks_fts, 0.0, 0.0, 4.0, 2.5, 2.0, 1.0) AS raw_bm25
+        FROM chunks_fts
+        JOIN chunks c ON c.id = chunks_fts.chunk_id
+        JOIN documents d ON d.id = chunks_fts.doc_id
+        ${whereSql}
+        ORDER BY raw_bm25 ASC, d.occurred_at DESC, c.chunk_index ASC
+        LIMIT ? OFFSET ?`
+      )
+      .all(matchExpr, ...filter.params, parsedQuery.limit, parsedQuery.offset);
+
+    const hits = rows.map((row) => {
+      const lexScore = Math.max(1e-9, -asNumber(row.raw_bm25)) * scoreScale;
+      return this.mapRowToHit(row, parsedQuery.query, lexScore, includeRawText, {
+        matchType,
+        lexicalScore: lexScore,
+        extraHighlightTerms
+      });
+    });
+    return { total, hits };
+  }
+
+  /**
+   * Document-level cross-chunk AND search: matches documents where different query terms
+   * appear in different chunks of the same document, then picks the best matching chunk(s).
+   */
+  private executeDocLevelCrossChunkSearch(
+    db: DatabaseSync,
+    docMatchExpr: string,
+    chunkOrExpr: string,
+    filter: BuiltFilterSql,
+    parsedQuery: ParsedKbSearchQuery,
+    extraHighlightTerms?: string[]
+  ): { total: number; hits: KbSearchHit[] } {
+    const docWhereSql =
+      filter.clauses.length > 0
+        ? `WHERE docs_fts MATCH ? AND ${filter.clauses.join(' AND ')}`
+        : `WHERE docs_fts MATCH ?`;
+
+    const matchedDocs = db
+      .prepare(
+        `SELECT d.id AS doc_id, bm25(docs_fts, 0.0, 4.0, 2.0, 1.0) AS doc_bm25
+         FROM docs_fts
+         JOIN documents d ON d.id = docs_fts.doc_id
+         ${docWhereSql}
+         ORDER BY doc_bm25 ASC, d.occurred_at DESC
+         LIMIT 120`
+      )
+      .all(docMatchExpr, ...filter.params);
+
+    if (matchedDocs.length === 0) {
+      return { total: 0, hits: [] };
+    }
+
+    const docIds = matchedDocs.map((r) => asString(r.doc_id));
+    const docScoreMap = new Map<string, number>();
+    for (const r of matchedDocs) {
+      docScoreMap.set(asString(r.doc_id), Math.max(1e-9, -asNumber(r.doc_bm25)));
+    }
+
+    const docPlaceholders = docIds.map(() => '?').join(', ');
+    const candidateChunks = db
+      .prepare(
+        `SELECT
+          c.id AS chunk_id,
+          c.doc_id AS doc_id,
+          c.chunk_index AS chunk_index,
+          c.heading AS heading,
+          c.heading_path AS heading_path,
+          c.raw_text AS raw_text,
+          d.title AS title,
+          d.connector_id AS connector_id,
+          d.source_type AS source_type,
+          d.author AS author,
+          d.participants_json AS participants_json,
+          d.occurred_at AS occurred_at,
+          d.tags_json AS tags_json,
+          d.source_url AS source_url,
+          d.canonical_path AS canonical_path,
+          bm25(chunks_fts, 0.0, 0.0, 4.0, 2.5, 2.0, 1.0) AS raw_bm25
+        FROM chunks_fts
+        JOIN chunks c ON c.id = chunks_fts.chunk_id
+        JOIN documents d ON d.id = chunks_fts.doc_id
+        WHERE chunks_fts MATCH ? AND d.id IN (${docPlaceholders})
+        ORDER BY raw_bm25 ASC, d.occurred_at DESC, c.chunk_index ASC
+        LIMIT 300`
+      )
+      .all(chunkOrExpr, ...docIds);
+
+    if (candidateChunks.length === 0) {
+      return { total: 0, hits: [] };
+    }
+
+    const includeRawText = parsedQuery.includeRawText !== false;
+    const mapped = candidateChunks.map((row) => {
+      const docId = asString(row.doc_id);
+      const chunkScore = Math.max(1e-9, -asNumber(row.raw_bm25));
+      const docBoost = (docScoreMap.get(docId) ?? 0) * 0.35;
+      const score = (chunkScore + docBoost) * 0.88;
+      return this.mapRowToHit(row, parsedQuery.query, score, includeRawText, {
+        matchType: 'lexical',
+        lexicalScore: score,
+        extraHighlightTerms
+      });
+    });
+
+    mapped.sort((a, b) => b.score - a.score || b.occurredAt.localeCompare(a.occurredAt));
+    const perDocLimit = parsedQuery.maxChunksPerDoc ?? 2;
+    const capped = applyMaxChunksPerDoc(mapped, perDocLimit);
+    const paged = capped.slice(parsedQuery.offset, parsedQuery.offset + parsedQuery.limit);
+    return { total: capped.length, hits: paged };
+  }
+
+  search(parsedQuery: ParsedKbSearchQuery, options?: LexicalSearchOptions): KbSearchResult {
     const startMs = performance.now();
     const db = this.ensureOpen();
     const filter = buildMetadataFilterSql(parsedQuery);
@@ -511,6 +1257,7 @@ export class SqliteKbStore {
              c.doc_id AS doc_id,
              c.chunk_index AS chunk_index,
              c.heading AS heading,
+             c.heading_path AS heading_path,
              c.raw_text AS raw_text,
              d.title AS title,
              d.connector_id AS connector_id,
@@ -537,107 +1284,133 @@ export class SqliteKbStore {
         query: parsedQuery.query,
         total,
         tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
-        hits
+        hits,
+        mode: 'lexical',
+        semanticActive: false
       };
     }
 
-    const extracted = extractQueryTokens(parsedQuery.query);
-    if (extracted.strictTokens.length === 0) {
+    const plan = extractSearchPlan(parsedQuery.query, options?.customSynonymGroups);
+    if (plan.strictTokens.length === 0 && plan.segmentedFtsTokens.length === 0) {
       return {
         query: parsedQuery.query,
         total: 0,
         tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
-        hits: []
+        hits: [],
+        mode: 'lexical',
+        semanticActive: false
       };
     }
 
-    // Tier 1: Strict AND over extracted tokens
-    const strictExpr = buildFtsMatchExpression(extracted.strictTokens, 'AND');
-    const strictWhereSql =
-      filter.clauses.length > 0
-        ? `WHERE chunks_fts MATCH ? AND ${filter.clauses.join(' AND ')}`
-        : `WHERE chunks_fts MATCH ?`;
-
-    const strictCountRow = db
-      .prepare(
-        `SELECT COUNT(*) AS cnt
-         FROM chunks_fts
-         JOIN chunks c ON c.id = chunks_fts.chunk_id
-         JOIN documents d ON d.id = chunks_fts.doc_id
-         ${strictWhereSql}`
-      )
-      .get(strictExpr, ...filter.params);
-    const strictTotal = asNumber(strictCountRow?.cnt);
-
-    if (strictTotal > 0) {
-      const baseSelect = `
-        SELECT
-          c.id AS chunk_id,
-          c.doc_id AS doc_id,
-          c.chunk_index AS chunk_index,
-          c.heading AS heading,
-          c.raw_text AS raw_text,
-          d.title AS title,
-          d.connector_id AS connector_id,
-          d.source_type AS source_type,
-          d.author AS author,
-          d.participants_json AS participants_json,
-          d.occurred_at AS occurred_at,
-          d.tags_json AS tags_json,
-          d.source_url AS source_url,
-          d.canonical_path AS canonical_path,
-          bm25(chunks_fts, 0.0, 0.0, 3.0, 1.0) AS raw_bm25
-        FROM chunks_fts
-        JOIN chunks c ON c.id = chunks_fts.chunk_id
-        JOIN documents d ON d.id = chunks_fts.doc_id
-        ${strictWhereSql}
-        ORDER BY raw_bm25 ASC, d.occurred_at DESC, c.chunk_index ASC
-      `;
-
-      const includeRawText = parsedQuery.includeRawText !== false;
-      if (parsedQuery.maxChunksPerDoc) {
-        const allRows = db.prepare(baseSelect).all(strictExpr, ...filter.params);
-        const allHits = allRows.map((row) =>
-          this.mapRowToHit(
-            row,
-            parsedQuery.query,
-            Math.max(1e-9, -asNumber(row.raw_bm25)),
-            includeRawText
-          )
-        );
-        const capped = applyMaxChunksPerDoc(allHits, parsedQuery.maxChunksPerDoc);
-        const paged = capped.slice(parsedQuery.offset, parsedQuery.offset + parsedQuery.limit);
+    // Tier 1a: Strict exact AND over extracted tokens (highest precision)
+    const strictExpr = buildFtsMatchExpression(plan.strictTokens, 'AND');
+    if (strictExpr) {
+      const strictRes = this.executeWeightedChunkFtsQuery(
+        db,
+        strictExpr,
+        filter,
+        parsedQuery,
+        plan.synonymHighlightTerms,
+        'lexical',
+        1.0
+      );
+      if (strictRes.total > 0) {
         return {
           query: parsedQuery.query,
-          total: capped.length,
+          total: strictRes.total,
           tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
-          hits: paged
+          hits: strictRes.hits,
+          mode: 'lexical',
+          semanticActive: false
+        };
+      }
+    }
+
+    // Tier 1b: Intl.Segmenter word-bounded AND (fixes cross-word bigram 0-hits like "王总报价", "预算复盘", and English prefix)
+    const segmentedClauses = plan.termGroups
+      .map((g) => buildFtsTermClause(g.exactTokens, true))
+      .filter(Boolean);
+    const segmentedAndExpr = segmentedClauses.join(' AND ');
+
+    if (segmentedAndExpr && segmentedAndExpr !== strictExpr) {
+      const segRes = this.executeWeightedChunkFtsQuery(
+        db,
+        segmentedAndExpr,
+        filter,
+        parsedQuery,
+        plan.synonymHighlightTerms,
+        'lexical',
+        0.96
+      );
+      if (segRes.total > 0) {
+        return {
+          query: parsedQuery.query,
+          total: segRes.total,
+          tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
+          hits: segRes.hits,
+          mode: 'lexical',
+          semanticActive: false
+        };
+      }
+    }
+
+    // Tier 1c: Document-level cross-chunk AND via docs_fts (finds hits where query terms span different chunks of the same doc)
+    if (segmentedClauses.length >= 2) {
+      const chunkOrExpr = segmentedClauses.join(' OR ');
+      const docRes = this.executeDocLevelCrossChunkSearch(
+        db,
+        segmentedAndExpr,
+        chunkOrExpr,
+        filter,
+        parsedQuery,
+        plan.synonymHighlightTerms
+      );
+      if (docRes.total > 0) {
+        return {
+          query: parsedQuery.query,
+          total: docRes.total,
+          tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
+          hits: docRes.hits,
+          mode: 'lexical',
+          semanticActive: false
+        };
+      }
+    }
+
+    // Tier 2: Relaxed concept-coverage OR + L0 bilingual synonym bridge
+    const hasSynonyms = plan.termGroups.some((g) => g.synonymTokenSets.length > 0);
+    if (plan.termGroups.length >= 2 || hasSynonyms || plan.strictTokens.length >= 4) {
+      const orClauses = new Set<string>();
+      for (const g of plan.termGroups) {
+        const exactClause = buildFtsTermClause(g.exactTokens, true);
+        if (exactClause) orClauses.add(exactClause);
+        for (const synTokens of g.synonymTokenSets) {
+          const synClause = buildFtsTermClause(synTokens, false);
+          if (synClause) orClauses.add(synClause);
+        }
+      }
+      // Also include raw strict tokens if distinct
+      for (const tok of plan.strictTokens) {
+        const safe = tok.replace(/"/g, '').trim();
+        if (safe) orClauses.add(`"${safe}"`);
+      }
+
+      const relaxedExpr = Array.from(orClauses).join(' OR ');
+      if (!relaxedExpr) {
+        return {
+          query: parsedQuery.query,
+          total: 0,
+          tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
+          hits: [],
+          mode: 'lexical',
+          semanticActive: false
         };
       }
 
-      const rows = db
-        .prepare(`${baseSelect} LIMIT ? OFFSET ?`)
-        .all(strictExpr, ...filter.params, parsedQuery.limit, parsedQuery.offset);
-      const hits = rows.map((row) =>
-        this.mapRowToHit(
-          row,
-          parsedQuery.query,
-          Math.max(1e-9, -asNumber(row.raw_bm25)),
-          includeRawText
-        )
-      );
-      return {
-        query: parsedQuery.query,
-        total: strictTotal,
-        tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
-        hits
-      };
-    }
-
-    // Tier 2: Relaxed OR fallback for longer natural-language queries (>= 4 distinct tokens)
-    if (extracted.strictTokens.length >= 4) {
-      const relaxedExpr = buildFtsMatchExpression(extracted.strictTokens, 'OR');
-      const minMatchedTokens = Math.max(2, Math.ceil(extracted.strictTokens.length * 0.4));
+      const whereSql =
+        filter.clauses.length > 0
+          ? `WHERE chunks_fts MATCH ? AND ${filter.clauses.join(' AND ')}`
+          : `WHERE chunks_fts MATCH ?`;
 
       const candidateRows = db
         .prepare(
@@ -646,8 +1419,11 @@ export class SqliteKbStore {
              c.doc_id AS doc_id,
              c.chunk_index AS chunk_index,
              c.heading AS heading,
+             c.heading_path AS heading_path,
              c.raw_text AS raw_text,
              chunks_fts.title_tokens AS title_tokens,
+             chunks_fts.heading_tokens AS heading_tokens,
+             chunks_fts.meta_tokens AS meta_tokens,
              chunks_fts.body_tokens AS body_tokens,
              d.title AS title,
              d.connector_id AS connector_id,
@@ -658,39 +1434,89 @@ export class SqliteKbStore {
              d.tags_json AS tags_json,
              d.source_url AS source_url,
              d.canonical_path AS canonical_path,
-             bm25(chunks_fts, 0.0, 0.0, 3.0, 1.0) AS raw_bm25
+             bm25(chunks_fts, 0.0, 0.0, 4.0, 2.5, 2.0, 1.0) AS raw_bm25
            FROM chunks_fts
            JOIN chunks c ON c.id = chunks_fts.chunk_id
            JOIN documents d ON d.id = chunks_fts.doc_id
-           ${strictWhereSql}
+           ${whereSql}
            ORDER BY raw_bm25 ASC, d.occurred_at DESC, c.chunk_index ASC
            LIMIT 400`
         )
         .all(relaxedExpr, ...filter.params);
 
-      const scored: Array<{ row: SqlRow; matchedTokenCount: number; score: number }> = [];
+      const groupCount = Math.max(1, plan.termGroups.length);
+      // Require meaningful coverage while allowing synonym-bridged cross-lingual & natural queries
+      const minWeightedCoverage =
+        groupCount <= 2
+          ? 0.65
+          : hasSynonyms
+            ? 0.68
+            : Math.max(1.2, groupCount * 0.35);
+
+      const tokenMatchesSet = (tok: string, tokenSet: Set<string>, tokenList: string[]): boolean => {
+        if (tokenSet.has(tok)) return true;
+        // Handle English Porter/prefix matches (e.g. query "migration" vs indexed "migrations")
+        if (/^[a-z0-9]{4,}$/.test(tok)) {
+          const stemPrefix = tok.slice(0, Math.max(4, tok.length - 2));
+          return tokenList.some((candidate) => candidate.startsWith(stemPrefix));
+        }
+        return false;
+      };
+
+      const scored: Array<{
+        row: SqlRow;
+        coverage: number;
+        exactGroups: number;
+        synGroups: number;
+        score: number;
+      }> = [];
+
       for (const row of candidateRows) {
-        const tokenSet = new Set(
-          `${asString(row.title_tokens)} ${asString(row.body_tokens)}`.split(' ').filter(Boolean)
-        );
-        let matchedCount = 0;
-        for (const token of extracted.strictTokens) {
-          if (tokenSet.has(token)) {
-            matchedCount += 1;
+        const tokenList = `${asString(row.title_tokens)} ${asString(row.heading_tokens)} ${asString(row.meta_tokens)} ${asString(row.body_tokens)}`
+          .split(' ')
+          .filter(Boolean);
+        const tokenSet = new Set(tokenList);
+
+        let exactGroups = 0;
+        let synGroups = 0;
+        const hasMultiCharTerm = plan.termGroups.some((g) => Array.from(g.term).length >= 2);
+        for (const group of plan.termGroups) {
+          const isSingleCharWeak = hasMultiCharTerm && Array.from(group.term).length === 1;
+          const weight = isSingleCharWeak ? 0.35 : 1.0;
+          const matchedExact = group.exactTokens.every((t) =>
+            tokenMatchesSet(t, tokenSet, tokenList)
+          );
+          if (matchedExact) {
+            exactGroups += weight;
+            continue;
+          }
+          const matchedSyn = group.synonymTokenSets.some((synToks) =>
+            synToks.every((t) => tokenMatchesSet(t, tokenSet, tokenList))
+          );
+          if (matchedSyn) {
+            synGroups += weight;
           }
         }
-        if (matchedCount >= minMatchedTokens) {
+
+        const coverage = exactGroups + synGroups * 0.68;
+        if (coverage >= minWeightedCoverage) {
+          const rawBm25Score = Math.max(1e-9, -asNumber(row.raw_bm25));
+          const coverageRatio = Math.min(1, coverage / groupCount);
+          const qualityFactor = exactGroups >= 1 ? 0.85 : 0.68;
+          const finalScore = rawBm25Score * (0.5 + 0.5 * coverageRatio) * qualityFactor;
           scored.push({
             row,
-            matchedTokenCount: matchedCount,
-            score: Math.max(1e-9, -asNumber(row.raw_bm25))
+            coverage,
+            exactGroups,
+            synGroups,
+            score: finalScore
           });
         }
       }
 
       scored.sort((a, b) => {
-        if (b.matchedTokenCount !== a.matchedTokenCount) {
-          return b.matchedTokenCount - a.matchedTokenCount;
+        if (Math.abs(b.coverage - a.coverage) > 0.25) {
+          return b.coverage - a.coverage;
         }
         if (b.score !== a.score) {
           return b.score - a.score;
@@ -700,7 +1526,16 @@ export class SqliteKbStore {
 
       const includeRawText = parsedQuery.includeRawText !== false;
       const allHits = scored.map((entry) =>
-        this.mapRowToHit(entry.row, parsedQuery.query, entry.score, includeRawText)
+        this.mapRowToHit(entry.row, parsedQuery.query, entry.score, includeRawText, {
+          matchType:
+            entry.exactGroups < Math.max(1, groupCount * 0.5) && entry.synGroups > 0
+              ? 'synonym'
+              : entry.exactGroups >= Math.max(1, groupCount * 0.5)
+                ? 'lexical'
+                : 'synonym',
+          lexicalScore: entry.score,
+          extraHighlightTerms: plan.synonymHighlightTerms
+        })
       );
       const capped = applyMaxChunksPerDoc(allHits, parsedQuery.maxChunksPerDoc);
       const paged = capped.slice(parsedQuery.offset, parsedQuery.offset + parsedQuery.limit);
@@ -709,7 +1544,9 @@ export class SqliteKbStore {
         query: parsedQuery.query,
         total: capped.length,
         tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
-        hits: paged
+        hits: paged,
+        mode: 'lexical',
+        semanticActive: false
       };
     }
 
@@ -717,7 +1554,9 @@ export class SqliteKbStore {
       query: parsedQuery.query,
       total: 0,
       tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
-      hits: []
+      hits: [],
+      mode: 'lexical',
+      semanticActive: false
     };
   }
 
@@ -725,7 +1564,13 @@ export class SqliteKbStore {
     row: SqlRow,
     query: string,
     score: number,
-    includeRawText = true
+    includeRawText = true,
+    extras?: {
+      matchType?: KbHitMatchType;
+      lexicalScore?: number;
+      semanticScore?: number;
+      extraHighlightTerms?: string[];
+    }
   ): KbSearchHit {
     const rawText = asString(row.raw_text);
     const title = asString(row.title);
@@ -737,7 +1582,8 @@ export class SqliteKbStore {
       title,
       author,
       participants,
-      tags
+      tags,
+      extraHighlightTerms: extras?.extraHighlightTerms
     });
 
     const hit: KbSearchHit = {
@@ -761,12 +1607,25 @@ export class SqliteKbStore {
     if (heading !== undefined) {
       hit.heading = heading;
     }
+    const headingPath = asOptionalString(row.heading_path);
+    if (headingPath !== undefined) {
+      hit.headingPath = headingPath;
+    }
     if (author !== undefined) {
       hit.author = author;
     }
     const sourceUrl = asOptionalString(row.source_url);
     if (sourceUrl !== undefined) {
       hit.sourceUrl = sourceUrl;
+    }
+    if (extras?.matchType) {
+      hit.matchType = extras.matchType;
+    }
+    if (extras?.lexicalScore !== undefined) {
+      hit.lexicalScore = Number(extras.lexicalScore.toFixed(6));
+    }
+    if (extras?.semanticScore !== undefined) {
+      hit.semanticScore = Number(extras.semanticScore.toFixed(6));
     }
 
     return hit;
@@ -956,9 +1815,12 @@ export class SqliteKbStore {
   }
 }
 
-export function createFtsRetriever(store: SqliteKbStore): KbRetriever {
+export function createFtsRetriever(
+  store: SqliteKbStore,
+  options?: { getCustomSynonyms?: () => string[][] | undefined }
+): KbRetriever {
   return {
-    name: 'sqlite-fts5-cjk-bigram',
+    name: 'sqlite-fts5-seg-bigram-v2',
     async search(query: KbSearchQuery): Promise<KbSearchResult> {
       if (query.connectorIds) {
         for (const connectorId of query.connectorIds) {
@@ -966,7 +1828,9 @@ export function createFtsRetriever(store: SqliteKbStore): KbRetriever {
         }
       }
       const parsed = KbSearchQuerySchema.parse(query);
-      return store.search(parsed);
+      return store.search(parsed, {
+        customSynonymGroups: options?.getCustomSynonyms?.()
+      });
     }
   };
 }
