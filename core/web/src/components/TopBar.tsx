@@ -391,7 +391,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         )}
       </div>
-      <DeskScene enabled={enabledPackIds} packs={packs} onSelect={(id, source) => onSelectPack?.(id, undefined, source)} completed={done} />
+      <DeskScene enabled={enabledPackIds} packs={packs} onSelect={(id, source) => onSelectPack?.(id, undefined, source)} onOpenJarvisChat={onOpenJarvisChat} completed={done} />
     </section>}
   </>;
 };
@@ -747,7 +747,7 @@ export const CleanStartModal: React.FC<CleanStartModalProps> = ({
             <div>
               <strong>操作前自动安全备份</strong>
               <p>
-                将自动备份当前空间到 <code>my-space/.backups/</code>，保留已配置的密钥与数据源凭证，清空示例数据与演示文档，让你从干净的 3 个核心空白板块重新开始。
+                将自动备份当前空间到 <code>my-space/.backups/</code>，保留已配置的密钥与数据源凭证，清空示例数据与演示文档，让你从干净的 2 个核心空白板块重新开始。
               </p>
             </div>
           </div>

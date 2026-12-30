@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createMcpStoreContext, getWorkbenchContext, manageLayout, upsertCardData } from '../core/mcp-server/store.js';
+import { createCustomPack, createMcpStoreContext, getWorkbenchContext, manageLayout, upsertCardData } from '../core/mcp-server/store.js';
 import { applyLayoutUpdate, resolveRepoRoot } from '../core/schema/index.js';
 import { createWorkbenchServer } from '../core/server/index.js';
 
@@ -130,20 +130,33 @@ describe('concurrency lost-update regression checks', () => {
   it('preserves all concurrent applyLayoutUpdate enablePacks mutations', async () => {
     const spaceDir = await makeTempDir('czero-reg-layout-race-');
     const repoRoot = resolveRepoRoot();
+    const ctx = createMcpStoreContext({ spaceDir, repoRoot });
+    await createCustomPack(ctx, {
+      id: 'hobby-race-a',
+      name: '并发测试板块',
+      description: '用于验证并发开启板块时不丢更新',
+      enableImmediately: false,
+      cards: [
+        {
+          id: 'notes',
+          title: '笔记',
+          mold: 'markdown-note'
+        }
+      ]
+    });
     await applyLayoutUpdate(repoRoot, spaceDir, { enabledPacks: ['core-focus'] });
 
     const [, finalCandidate] = await Promise.all([
       applyLayoutUpdate(repoRoot, spaceDir, { enablePacks: ['core-inbox'] }),
-      applyLayoutUpdate(repoRoot, spaceDir, { enablePacks: ['core-jarvis'] })
+      applyLayoutUpdate(repoRoot, spaceDir, { enablePacks: ['hobby-race-a'] })
     ]);
     expect(finalCandidate.layout.enabledPacks.length).toBeGreaterThanOrEqual(3);
 
-    const ctx = createMcpStoreContext({ spaceDir, repoRoot });
     const context = (await getWorkbenchContext(ctx, {})) as {
       layout: { enabledPacks: string[] };
     };
     expect(context.layout.enabledPacks).toContain('core-focus');
     expect(context.layout.enabledPacks).toContain('core-inbox');
-    expect(context.layout.enabledPacks).toContain('core-jarvis');
+    expect(context.layout.enabledPacks).toContain('hobby-race-a');
   });
 });

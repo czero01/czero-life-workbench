@@ -300,9 +300,6 @@
   .cz-empty-kb-card h3 { font-size: 17px; }
   .cz-empty-kb-actions { justify-content: center; }
   .cz-main .cz-cabin-head-actions .cz-btn { font-size: 12px; min-height: 38px; }
-  .cz-briefing-trigger-btn { width: 100%; }
-  .cz-autopilot-form-grid { gap: 8px; }
-  .cz-autopilot-controls-row, .cz-autopilot-controls-row .cz-wiz-field { min-width: 0; }
   .cz-wizard-head, .cz-wizard-body, .cz-wizard-foot { padding-inline: 15px; }
   .cz-wizard-head-right .cz-wizard-close-btn span { display: none; }
   .cz-wizard-head-right .cz-wizard-close-btn { min-width: 36px; height: 36px; }

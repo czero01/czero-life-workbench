@@ -21,7 +21,7 @@ export const SUPPORTED_PLUGIN_SCHEMA_VERSIONS = ['1.0.0', '2.0.0'] as const;
 
 /**
  * Reserved workbench shell cabin & internal state filenames that cannot be used as a plugin ID.
- * Built-in functional boards (`core-focus`, `core-inbox`, `core-jarvis`) are now official plugins
+ * Built-in functional boards (`core-focus`, `core-inbox`) are now official plugins
  * under `plugins/<id>/plugin.json`, so their IDs are naturally protected by official plugin precedence.
  */
 export const RESERVED_PLUGIN_IDS = new Set<string>([
@@ -603,13 +603,11 @@ export function packManifestToPluginManifest(
       ? 1
       : pack.id === 'core-inbox'
         ? 2
-        : pack.id === 'core-jarvis'
-          ? 3
-          : pack.category === 'core'
-            ? 10
-            : pack.category === 'official'
-              ? 40
-              : 100;
+        : pack.category === 'core'
+          ? 10
+          : pack.category === 'official'
+            ? 40
+            : 100;
 
   return PluginManifestSchema.parse({
     schemaVersion: PLUGIN_SCHEMA_VERSION,

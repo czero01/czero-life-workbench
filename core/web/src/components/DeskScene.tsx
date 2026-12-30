@@ -8,13 +8,14 @@ import type { AgentsStatusResponse } from '../types/v2.js';
 import type { Studio } from './studio.js';
 
 const characters = [
-  { id: 'core-jarvis', label: '贾维斯情报舱', x: 21, y: 63 },
-  { id: 'core-focus', label: '待办', x: 49, y: 52 },
-  { id: 'core-inbox', label: '灵感记录', x: 76, y: 64 }
+  { id: 'jarvis-chat', label: '问问贾维斯', x: 21, y: 63, kind: 'jarvis-chat' as const },
+  { id: 'core-focus', label: '待办', x: 49, y: 52, kind: 'pack' as const },
+  { id: 'core-inbox', label: '灵感记录', x: 76, y: 64, kind: 'pack' as const }
 ];
 
-export function DeskScene({ onSelect, enabled, completed, packs }: {
+export function DeskScene({ onSelect, onOpenJarvisChat, enabled, completed, packs }: {
   onSelect?: (id: string, source: HTMLElement) => void;
+  onOpenJarvisChat?: () => void;
   enabled: string[];
   completed: number;
   packs?: ResolvedPack[];
@@ -64,7 +65,19 @@ export function DeskScene({ onSelect, enabled, completed, packs }: {
   return <div className="desk-scene" role="group" aria-label="板块快捷入口">
     {!ready && <img src="/studio.webp" alt="" />}
     <canvas ref={canvas} aria-hidden="true" />
-    {characters.map(({ id, label, x, y }, i) => {
+    {characters.map(({ id, label, x, y, kind }, i) => {
+      if (kind === 'jarvis-chat') {
+        return (
+          <button key={id} type="button" className="scene-hit"
+            style={{ left: x + '%', top: y + '%' }}
+            aria-label={onOpenJarvisChat ? '打开' + label : '和小伙伴打招呼'}
+            onPointerEnter={() => scene.current?.focus(i)} onPointerLeave={() => scene.current?.focus(-1)}
+            onFocus={() => scene.current?.focus(i)} onBlur={() => scene.current?.focus(-1)}
+            onClick={() => onOpenJarvisChat ? onOpenJarvisChat() : scene.current?.celebrate()}>
+            <span>{onOpenJarvisChat ? label : '打个招呼'}</span>
+          </button>
+        );
+      }
       const displayLabel = packNameById.get(id) ?? label;
       return (
         <button key={id} type="button" className="scene-hit"

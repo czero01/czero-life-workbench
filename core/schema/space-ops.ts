@@ -412,11 +412,9 @@ export function buildEmptyMoldPayload(
         };
       }
 
-      const defaultGroupLabel = matches('core-jarvis', 'cross-source-actions')
-        ? '跟进事项'
-        : matches('core-inbox', 'pending-triage')
-          ? '待整理'
-          : '待办事项';
+      const defaultGroupLabel = matches('core-inbox', 'pending-triage')
+        ? '待整理'
+        : '待办事项';
       return {
         title: card.title,
         subtitle: card.subtitle,
@@ -532,15 +530,6 @@ export function buildEmptyMoldPayload(
       };
     }
     case 'metric-trend': {
-      if (matches('core-jarvis', 'kb-pulse')) {
-        return {
-          title: card.title,
-          metricName: '每日新增文档',
-          unit: '篇',
-          chartType: 'bar',
-          points: []
-        };
-      }
       if (matches('pack-finance', 'monthly-budget')) {
         return {
           title: card.title,
@@ -820,7 +809,7 @@ export async function seedPackDefaultsIfMissing(
   return seededFiles;
 }
 
-const DEFAULT_CORE_PACKS = ['core-focus', 'core-inbox', 'core-jarvis'] as const;
+const DEFAULT_CORE_PACKS = ['core-focus', 'core-inbox'] as const;
 
 export function createMinimalProfile(overrides?: Partial<Profile>): Profile {
   const nickname = overrides?.nickname?.trim() || '工作台主人';

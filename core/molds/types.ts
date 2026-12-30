@@ -57,12 +57,9 @@ export interface MoldActionContext {
     tab: 'desk' | 'knowledge' | 'connectors' | 'autopilot',
     opts?: { connectorId?: string }
   ) => void;
-  onTriggerBriefing?: (mode?: 'auto' | 'local') => Promise<void>;
-  suppressBriefingBar?: boolean;
   connectorSummary?: {
     configuredCount: number;
     totalDocs: number;
-    briefingBusy?: boolean;
   };
   // Cross-pack domain synergy hooks:
   onTriggerWeeklyReview?: (opts?: {

@@ -11,7 +11,7 @@ For beginner 3-minute setup and double-click OS launchers, see [GETTING-STARTED.
 | Layer | Directory | Ownership & Mutability Rule |
 |---|---|---|
 | **Layer 1 · Stable Kernel** | `core/` (`schema`, `migrator`, `kb`, `connectors`, `prompts`, `agent-bridge`, `scheduler`, `mcp-server`, `server`, `molds`, `theme-runtime`, `web`) | **READ-ONLY for daily user operations.** NEVER edit `core/` when storing user data, configuring connectors/layout, changing themes, or creating a hobby pack. |
-| **Layer 2 · Hot-Pluggable Assets** | `plugins/`, `themes/`, `connectors/` (plus gitignored `plugins/installed/`, `themes/installed/`, `connectors/installed/`) | **Unified Plugin Spec v2 (`docs/PLUGIN-SPEC.md`)**: ALL functional boards — including the 3 built-in core plugins (`core-focus`, `core-inbox`, `core-jarvis`) — live in `plugins/<id>/plugin.json`, official themes live in `themes/`, and **8 official read-only KB harvesters** live in `connectors/`. External/community assets go ONLY in `plugins/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
+| **Layer 2 · Hot-Pluggable Assets** | `plugins/`, `themes/`, `connectors/` (plus gitignored `plugins/installed/`, `themes/installed/`, `connectors/installed/`) | **Unified Plugin Spec v2 (`docs/PLUGIN-SPEC.md`)**: ALL functional boards — including the 2 built-in core plugins (`core-focus`, `core-inbox`) — live in `plugins/<id>/plugin.json`, official themes live in `themes/`, and **8 official read-only KB harvesters** live in `connectors/`. External/community assets go ONLY in `plugins/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
 | **Layer 3 · Private User Space** | `my-space/` (gitignored; seeded from `my-space.example/`) | All user profile, layout, Agent/user-created board plugins (`my-space/plugins/<id>/plugin.json` + `my-space/plugins/state.json`), personal card data (`my-space/data/<id>/`), KB sources/index, connector configs/cursors, chat sessions, scheduler state, `.secrets/`, `.vault/`, and `.backups/` live here. |
 
 **Hard Rules:**
@@ -94,8 +94,8 @@ If the user's client does not have the MCP server mounted, the live web server (
 
 Always inspect `crossPackConstraints`, enabled packs, and KB freshness (via `workbench_get_context`) and apply these synergies automatically:
 
-1. **Jarvis × Focus (`core-jarvis` × `core-focus`)**:
-   - Promote urgent follow-ups discovered across email, chat streams, and collab notes into `core-jarvis/cross-source-actions` and `core-focus/today-top3` with source citations (`docId`).
+1. **KB × Focus (`kb_search` × `core-focus`)**:
+   - Promote urgent follow-ups discovered across email, chat streams, and collab notes into `core-focus/today-top3` (and notes into `core-inbox/quick-inbox`) with source citations (`docId`).
 2. **Fitness × Chef (`pack-fitness` × `pack-chef`)**:
    - Respect `dailyCaloriesTarget`, `dailyProteinGramsTarget`, `dietaryRestrictions`, workout status, and `inStock` ingredients.
 3. **Chef × Finance (`pack-chef` × `pack-finance`)**:
@@ -113,7 +113,6 @@ Always inspect `crossPackConstraints`, enabled packs, and KB freshness (via `wor
 - **New niche hobby pack**: `.codex/skills/create-hobby-pack/SKILL.md`
 - **Install external theme or pack**: `.codex/skills/install-theme-or-pack/SKILL.md`
 - **Upgrade workbench safely**: `.codex/skills/upgrade-workbench/SKILL.md`
-- **Cross-source Jarvis briefing**: `.codex/skills/jarvis-briefing/SKILL.md`
 - **Connect & sync data sources**: `.codex/skills/connect-data-source/SKILL.md`
 - **Cross-source KB deep research**: `.codex/skills/kb-research/SKILL.md`
 

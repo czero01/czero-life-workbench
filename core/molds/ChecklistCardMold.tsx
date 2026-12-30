@@ -1084,20 +1084,6 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
             </div>
           )}
           <p className="cz-mold-empty-text">{profile.emptyText}</p>
-          {cardId === 'cross-source-actions' && actionContext?.onNavigateTab && (
-            <div className="cz-mold-empty-actions">
-              <button
-                type="button"
-                className="cz-mold-pill-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  actionContext.onNavigateTab?.('connectors');
-                }}
-              >
-                去配置数据源
-              </button>
-            </div>
-          )}
         </div>
       ) : (
         <div className="cz-checklist-groups">
@@ -1534,18 +1520,6 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
                     <span>{isKanbanView ? '添加分栏' : '添加分组'}</span>
                   </button>
                 )}
-
-                {cardId === 'cross-source-actions' &&
-                  totalCount > 0 &&
-                  actionContext?.onNavigateTab && (
-                    <button
-                      type="button"
-                      className="cz-mold-pill-btn is-ghost"
-                      onClick={() => actionContext.onNavigateTab?.('connectors')}
-                    >
-                      去配置数据源
-                    </button>
-                  )}
               </div>
 
               {completedCount > 0 && (

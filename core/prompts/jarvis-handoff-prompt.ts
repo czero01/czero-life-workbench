@@ -204,7 +204,7 @@ export function buildExternalAgentHandoffPrompt(
         '执行要求：',
         '1. 先调用 `workbench_get_context({ includeCards: false })` 了解关注重点与知识库统计。',
         '2. **按需**调用 `kb_search` 检索相关线索，需要核对原文时再调用 `kb_get_doc({ docId, chunkRange })` 局部读取，并在结论句末标注 `[doc:<docId>]`。',
-        '3. 如我确认落盘，可调用 `workbench_upsert_data` 将简报写入 `core-jarvis` 对应卡片或将跟进项追加到 `core-focus/today-top3`。'
+        '3. 如我确认落盘，可调用 `workbench_upsert_data` 将摘要写入 `core-inbox/quick-inbox`、将跟进项追加到 `core-focus/today-top3`，或写入其他已启用的板块卡片。'
       ].join('\n');
       break;
 

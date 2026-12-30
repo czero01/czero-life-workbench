@@ -185,7 +185,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     const seenIds = new Set<string>();
     const entries: UnifiedBoardEntry[] = [];
 
-    // 1. Canonical plugins list (in live runtime includes core-focus, core-inbox, core-jarvis, Agent plugins, and external plugins)
+    // 1. Canonical plugins list (in live runtime includes core-focus, core-inbox, Agent plugins, and external plugins)
     for (const plugin of plugins) {
       seenIds.add(plugin.id);
       const pack = packsById.get(plugin.id) ?? null;

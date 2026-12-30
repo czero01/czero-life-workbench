@@ -108,25 +108,6 @@ async function buildCleanStartSnapshot(overrides?: {
     ]
   });
 
-  const jarvisManifest = PackManifestSchema.parse({
-    id: 'core-jarvis',
-    name: '贾维斯情报舱',
-    category: 'core',
-    icon: '✦',
-    accentToken: 'slate',
-    description: '跨源每日晨报与待办',
-    cards: [
-      {
-        id: 'daily-briefing',
-        title: '今日跨源晨报',
-        mold: 'markdown-note',
-        dataFile: 'daily-briefing.md',
-        defaultSize: '2x1',
-        homeFeatured: true
-      }
-    ]
-  });
-
   return {
     schemaVersion: '2.0.0',
     generatedAt: new Date().toISOString(),
@@ -149,11 +130,10 @@ async function buildCleanStartSnapshot(overrides?: {
       schemaVersion: '2.0.0',
       activeTheme: 'czero-editorial',
       colorMode: 'light',
-      enabledPacks: ['core-focus', 'core-inbox', 'core-jarvis'],
+      enabledPacks: ['core-focus', 'core-inbox'],
       bentoCards: [
         { packId: 'core-focus', cardId: 'today-top3', size: '2x1', order: 0, hidden: false },
-        { packId: 'core-inbox', cardId: 'quick-inbox', size: '1x1', order: 1, hidden: false },
-        { packId: 'core-jarvis', cardId: 'daily-briefing', size: '2x1', order: 2, hidden: false }
+        { packId: 'core-inbox', cardId: 'quick-inbox', size: '1x1', order: 1, hidden: false }
       ]
     }),
     activeTheme: theme,
@@ -198,25 +178,6 @@ async function buildCleanStartSnapshot(overrides?: {
               title: '灵感速记收件箱',
               tags: [],
               content: overrides?.inboxContent ?? ''
-            }
-          }
-        ]
-      },
-      {
-        manifest: jarvisManifest,
-        source: 'core',
-        cards: [
-          {
-            id: 'daily-briefing',
-            title: '今日跨源晨报',
-            mold: 'markdown-note',
-            dataFile: 'daily-briefing.md',
-            defaultSize: '2x1',
-            homeFeatured: true,
-            data: {
-              title: '今日跨源晨报',
-              tags: [],
-              content: ''
             }
           }
         ]
@@ -328,21 +289,9 @@ function installShellMockNetwork(initialSnapshot: WorkbenchSnapshot) {
         ok: true,
         mode: 'clean-start',
         backupDir: '/tmp/clean-space/.backups/20261229-230000',
-        enabledPacks: ['core-focus', 'core-inbox', 'core-jarvis'],
+        enabledPacks: ['core-focus', 'core-inbox'],
         clearedKb: true,
         clearedChatSessions: true
-      });
-    }
-    if (url === '/api/scheduler/briefing' && method === 'POST') {
-      return json({
-        ok: true,
-        status: 'generated',
-        engine: 'local',
-        summary: '已基于当前待办与灵感生成本地晨报（0 额度）',
-        docCount: 0,
-        todoCount: 1,
-        noteCount: 0,
-        connectorCount: 0
       });
     }
     return json({ ok: true });
@@ -479,51 +428,12 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     expect(screen.queryByRole('dialog', { name: '清空示例数据并从零开始' })).toBeNull();
   });
 
-  it('renders Jarvis contextual action strip in DeepCabinDrawer and blurs inline input on first Escape', async () => {
+  it('blurs inline input on first Escape in DeepCabinDrawer and opens Jarvis chat from left DeskScene character', async () => {
     const snap = await buildCleanStartSnapshot();
-    const jarvisPack = snap.packs.find((p) => p.manifest.id === 'core-jarvis')!;
     const focusPack = snap.packs.find((p) => p.manifest.id === 'core-focus')!;
     const onClose = vi.fn();
-    const onNavigateTab = vi.fn();
-    const onTriggerBriefing = vi.fn().mockResolvedValue('已生成本地晨报（0 额度）');
 
-    const { rerender } = render(
-      <DeepCabinDrawer
-        pack={jarvisPack}
-        allPacks={snap.packs}
-        onClose={onClose}
-        onSwitchPack={vi.fn()}
-        onToggleItem={vi.fn()}
-        onMutateCard={vi.fn().mockResolvedValue(undefined)}
-        onTriggerBriefing={onTriggerBriefing}
-        actionContext={{
-          onNavigateTab,
-          onTriggerBriefing,
-          connectorSummary: { configuredCount: 2, totalDocs: 14, briefingBusy: false }
-        }}
-      />
-    );
-
-    const strip = screen.getByRole('region', { name: '贾维斯情报舱快捷操作' });
-    expect(within(strip).getByText(/已接入/)).toBeTruthy();
-    expect(within(strip).getByText('2')).toBeTruthy();
-    expect(within(strip).getByText('14')).toBeTruthy();
-    // Should render only one 立即生成晨报 button across the entire drawer (no duplicate bar on daily-briefing card)
-    expect(screen.getAllByRole('button', { name: /立即生成晨报/ })).toHaveLength(1);
-
-    // Trigger briefing from drawer header strip
-    fireEvent.click(within(strip).getByRole('button', { name: /立即生成晨报/ }));
-    expect(await within(strip).findByText('已生成本地晨报（0 额度）')).toBeTruthy();
-    expect(onTriggerBriefing).toHaveBeenCalledWith('auto');
-
-    // Click 配置数据源 closes drawer and navigates to connectors
-    fireEvent.click(within(strip).getByRole('button', { name: /配置数据源/ }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onNavigateTab).toHaveBeenCalledWith('connectors');
-
-    // Switch to focus pack to verify Escape blurs inline quick-add input first before closing
-    onClose.mockClear();
-    rerender(
+    render(
       <DeepCabinDrawer
         pack={focusPack}
         allPacks={snap.packs}
@@ -546,6 +456,27 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     // Second Escape closes drawer
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    cleanup();
+
+    // Verify TopBar DeskScene left character opens Jarvis Chat Drawer directly
+    const onOpenJarvisChat = vi.fn();
+    render(
+      <TopBar
+        profile={snap.profile}
+        isDemoFallback={false}
+        liveConnected
+        packs={snap.packs}
+        enabledPackIds={snap.layout.enabledPacks}
+        activeCabin="desk"
+        onOpenJarvisChat={onOpenJarvisChat}
+        onOpenLanQr={vi.fn()}
+        onOpenPackManager={vi.fn()}
+      />
+    );
+    const jarvisCharBtn = screen.getByRole('button', { name: '打开问问贾维斯' });
+    fireEvent.click(jarvisCharBtn);
+    expect(onOpenJarvisChat).toHaveBeenCalledTimes(1);
   });
 
   it('passes seedMode=empty in clean-start PackManagerDrawer and keeps HobbyOnboardingModal names unified with clean empty defaults', async () => {
@@ -589,7 +520,7 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     fireEvent.click(screen.getByRole('button', { name: '未开启' }));
     await waitFor(() => {
       expect(onUpdateLayout).toHaveBeenCalledWith({
-        enabledPacks: ['core-focus', 'core-inbox', 'core-jarvis', 'pack-chef'],
+        enabledPacks: ['core-focus', 'core-inbox', 'pack-chef'],
         seedMode: 'empty'
       });
     });
@@ -612,7 +543,7 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
       (emptyCustom.cards[0].initialData as { groups: Array<{ items: unknown[] }> }).groups[0].items
     ).toEqual([]);
 
-    // HobbyOnboardingModal preserves core-jarvis, does not pre-check 3 fake packs, and does not touch nickname
+    // HobbyOnboardingModal preserves core packs, does not pre-check fake packs, and does not touch nickname
     const onCreateCustomPack = vi.fn().mockResolvedValue(undefined);
     const onApplyLayout = vi.fn().mockResolvedValue(undefined);
     render(
@@ -620,7 +551,7 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
         open
         isCleanStart
         profile={snap.profile}
-        enabledPacks={['core-focus', 'core-inbox', 'core-jarvis']}
+        enabledPacks={['core-focus', 'core-inbox']}
         allPacks={[...snap.packs, extraPack]}
         onClose={vi.fn()}
         onCreateCustomPack={onCreateCustomPack}
@@ -641,26 +572,15 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     });
     expect(onCreateCustomPack).toHaveBeenCalledTimes(1);
     const appliedPatch = onApplyLayout.mock.calls[0][0];
-    expect(appliedPatch.enabledPacks).toContain('core-jarvis');
+    expect(appliedPatch.enabledPacks).toContain('core-focus');
+    expect(appliedPatch.enabledPacks).toContain('core-inbox');
     expect(appliedPatch.enabledPacks).toContain('hobby-pourover');
     expect(appliedPatch.seedMode).toBe('empty');
     expect(appliedPatch.profilePatch).not.toHaveProperty('nickname');
   });
 
-  it('replaces stale top-bar connector copy in core-jarvis default templates and shows unambiguous sidebar filter button', async () => {
-    const briefingMd = await fs.readFile(
-      path.join(REPO_ROOT, 'plugins', 'core-jarvis', 'defaults', 'daily-briefing.md'),
-      'utf-8'
-    );
-    const actionsJson = await fs.readFile(
-      path.join(REPO_ROOT, 'plugins', 'core-jarvis', 'defaults', 'cross-source-actions.json'),
-      'utf-8'
-    );
-
-    expect(briefingMd).not.toContain('顶部「连接器中心」');
-    expect(briefingMd).toContain('左侧「数据源」');
-    expect(actionsJson).not.toContain('「连接器中心」');
-    expect(actionsJson).toContain('左侧「数据源」');
+  it('removes built-in core-jarvis plugin and shows unambiguous sidebar filter button', async () => {
+    await expect(fs.access(path.join(REPO_ROOT, 'plugins', 'core-jarvis'))).rejects.toThrow();
 
     // Verify TopBar sidebar checklist filter button shows clear "筛选" text
     const snap = await buildCleanStartSnapshot({

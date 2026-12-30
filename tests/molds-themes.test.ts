@@ -28,8 +28,7 @@ import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.
 
 const EXPECTED_PACK_IDS = [
   'core-focus',
-  'core-inbox',
-  'core-jarvis'
+  'core-inbox'
 ] as const;
 
 const EXPECTED_THEME_IDS = ['czero-editorial'] as const;
@@ -46,7 +45,7 @@ afterEach(() => {
 });
 
 describe('Layer 2 official plugins, themes, and my-space.example validation', () => {
-  it('validates all 3 core official plugin manifests and their defaults/ payloads', async () => {
+  it('validates all 2 core official plugin manifests and their defaults/ payloads', async () => {
     const repoRoot = resolveRepoRoot();
     for (const packId of EXPECTED_PACK_IDS) {
       const pluginDir = path.join(repoRoot, 'plugins', packId);

@@ -4,8 +4,7 @@
   "colorMode": "light",
   "enabledPacks": [
     "core-focus",
-    "core-inbox",
-    "core-jarvis"
+    "core-inbox"
   ],
   "bentoCards": [
     {

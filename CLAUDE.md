@@ -26,7 +26,7 @@ npm run mcp:config -- --client claude
 | Layer | Paths | Rule for Claude Code |
 |---|---|---|
 | **Layer 1 · Kernel** | `core/` (`schema`, `migrator`, `kb`, `connectors`, `prompts`, `agent-bridge`, `scheduler`, `mcp-server`, `server`, `molds`, `theme-runtime`, `web`) | **DO NOT edit `core/`** for user data, connector config, theme switches, or new hobby packs. Only touch `core/` when explicitly developing/upgrading the workbench engine itself. |
-| **Layer 2 · Assets** | `plugins/`, `themes/`, `connectors/` (plus gitignored `*/installed/`) | **Unified Plugin Spec v2 (`docs/PLUGIN-SPEC.md`)**: Built-in core board plugins (`core-focus`, `core-inbox`, `core-jarvis`), official themes, and **8 official read-only KB connectors** live here. Third-party assets go ONLY into `plugins/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
+| **Layer 2 · Assets** | `plugins/`, `themes/`, `connectors/` (plus gitignored `*/installed/`) | **Unified Plugin Spec v2 (`docs/PLUGIN-SPEC.md`)**: Built-in core board plugins (`core-focus`, `core-inbox`), official themes, and **8 official read-only KB connectors** live here. Third-party assets go ONLY into `plugins/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
 | **Layer 3 · User Space** | `my-space/` (gitignored; seeded from `my-space.example/`) | Personal profile, layout, user/Agent board plugins (`my-space/plugins/<id>/plugin.json` + `my-space/plugins/state.json`), card data (`my-space/data/<id>/`), `kb/`, `connectors/`, `inbox/chat-stream/`, `.secrets/` (`0700`/`0600`), `.vault/`, and `.backups/` live here. NEVER leak `.secrets/` plaintext, NEVER overwrite `my-space/` without a snapshot, NEVER commit `my-space/` to Git, and NEVER run `git push` unless explicitly asked. |
 
 ### Git Auto-Commit Rule (Mandatory)
@@ -74,7 +74,7 @@ If MCP is unavailable, Claude Code may edit files inside `my-space/` directly (`
 
 ## 5. Cross-Pack Synergy Rules
 
-- **Jarvis × Focus**: Surface high-priority follow-ups from emails/chats/docs into `core-jarvis` & `core-focus`.
+- **KB × Focus**: Surface high-priority follow-ups from emails/chats/docs into `core-focus` & `core-inbox`.
 - **Fitness × Chef**: Match `pack-chef` recipes to `dailyCaloriesTarget`, `dailyProteinGramsTarget`, `dietaryRestrictions`, workout intensity, and `inStock` ingredients.
 - **Chef × Finance**: Plan menus within `weeklyGroceryBudget` / `monthlyLivingBudget` and log expenses into `pack-finance`.
 - **Travel × Pet**: Automatically include pet-care checklists for 2+ day trips when `pack-pet` is enabled or `hasPets === true`.
@@ -88,6 +88,5 @@ If MCP is unavailable, Claude Code may edit files inside `my-space/` directly (`
 - `create-hobby-pack/SKILL.md` — Zero-code, aesthetically unified custom hobby module creation following `moduleDesignSpec`.
 - `install-theme-or-pack/SKILL.md` — Validating and installing external theme/pack directories.
 - `upgrade-workbench/SKILL.md` — 4-step lossless upgrade (`snapshot` -> `update` -> `npm run migrate && npm run build` -> `verify`).
-- `jarvis-briefing/SKILL.md` — Cross-source morning/evening briefing using `connector_status`, `kb_search`, and `workbench_upsert_data`.
 - `connect-data-source/SKILL.md` — Auto-discovery, non-secret MCP configuration, secure wizard guidance, and initial sync across all 8 official read-only connectors.
 - `kb-research/SKILL.md` — Multi-query cross-source research & source-cited synthesis via `kb_search` + `kb_get_doc`.

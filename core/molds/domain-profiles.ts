@@ -670,15 +670,6 @@ export function getChecklistCardProfile(
   cardId = '',
   context?: DomainProfileContext
 ): ChecklistCardDomainProfile {
-  if (cardId === 'cross-source-actions') {
-    return {
-      emptyText:
-        '还没有跨源待办。接入数据源后会自动沉淀跟进事项，也可以直接记下今天要处理的事务。',
-      quickAddPlaceholder: '+ 添加待跟进事项，回车保存…',
-      defaultGroupLabel: '待跟进'
-    };
-  }
-
   if (cardId === 'grocery-list' || packId === 'pack-chef') {
     return {
       emptyText: '买菜清单还是空的，记下要采购的生鲜、主食或厨房常备调味吧。',
@@ -743,18 +734,6 @@ export function getMetricTrendProfile(
   unit = '',
   context?: DomainProfileContext
 ): MetricTrendDomainProfile {
-  if (cardId === 'kb-pulse') {
-    return {
-      emptyText: '暂无入库记录，接入数据源后将自动统计近 7 日入库趋势。',
-      valuePlaceholder: `数值 (${unit || '篇'})`,
-      notePlaceholder: '备注（可选，如 邮箱增量同步）',
-      connectorShortcut: {
-        label: '配置数据源',
-        primaryInEmpty: true
-      }
-    };
-  }
-
   if (cardId === 'monthly-budget' || packId === 'pack-finance') {
     return {
       emptyText: '还没有消费支出记录，记下第一笔或导入账单数据源自动统计趋势。',

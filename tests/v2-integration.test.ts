@@ -153,7 +153,7 @@ function parseSseText(raw: string): Array<{ event: string; data: Record<string, 
 }
 
 describe('v2.0 HTTP + SSE Backend Integration', () => {
-  it('verifies demo seed -> KB search/doc/recent/reindex, core-jarvis & czero-editorial discovery, and SSE kb-updated', async () => {
+  it('verifies demo seed -> KB search/doc/recent/reindex, core packs & czero-editorial discovery, and SSE kb-updated', async () => {
     const repoRoot = resolveRepoRoot();
     const spaceDir = path.join(await makeTempDir('czero-v2-kb-'), 'my-space');
 
@@ -171,14 +171,14 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     const sse = await openSse(`${baseUrl}/api/events`);
     cleanups.push(() => sse.close());
 
-    // 1. /api/workbench discovers core-jarvis pack and czero-editorial theme seamlessly
+    // 1. /api/workbench discovers core-focus, core-inbox packs and czero-editorial theme (without removed core-jarvis)
     const wbRes = await fetch(`${baseUrl}/api/workbench`);
     expect(wbRes.status).toBe(200);
     const wb = (await wbRes.json()) as {
       packs: Array<{ manifest: { id: string } }>;
       themes: Array<{ manifest: { id: string } }>;
     };
-    expect(wb.packs.some((p) => p.manifest.id === 'core-jarvis')).toBe(true);
+    expect(wb.packs.map((p) => p.manifest.id)).toEqual(['core-focus', 'core-inbox']);
     expect(wb.themes.some((t) => t.manifest.id === 'czero-editorial')).toBe(true);
 
     // 2. Empty KB reads preserve zero-pollution
@@ -190,24 +190,22 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect(emptyStats.totalDocuments).toBe(0);
     expect(await fs.readdir(spaceDir)).toEqual([]);
 
-    // 3. POST /api/demo/seed populates 16 demo docs, enables core-jarvis, broadcasts kb-updated
+    // 3. POST /api/demo/seed populates 16 demo docs and broadcasts kb-updated
     const seedRes = await fetch(`${baseUrl}/api/demo/seed`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ enableJarvisPack: true })
+      body: JSON.stringify({})
     });
     expect(seedRes.status).toBe(200);
     const seedJson = (await seedRes.json()) as {
       ok: boolean;
       seededCount: number;
       connectorsCovered: string[];
-      jarvisPackEnabled: boolean;
       kbStats: { totalDocuments: number };
     };
     expect(seedJson.ok).toBe(true);
     expect(seedJson.seededCount).toBe(16);
     expect(seedJson.connectorsCovered).toHaveLength(7);
-    expect(seedJson.jarvisPackEnabled).toBe(true);
     expect(seedJson.kbStats.totalDocuments).toBe(16);
 
     const kbUpdatedEvent = await sse.waitForEvent(
@@ -561,7 +559,7 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect(webhookJson.ingestedCount).toBe(1);
   });
 
-  it('supports chat CLIs, session CRUD, custom CLI SSE streaming & disconnect abort, scheduler autopilot/briefing, MCP configs, and live doctor', async () => {
+  it('supports chat CLIs, session CRUD, custom CLI SSE streaming & disconnect abort, connector sync scheduler state, MCP configs, and live doctor', async () => {
     const repoRoot = resolveRepoRoot();
     const spaceDir = path.join(await makeTempDir('czero-v2-chat-'), 'my-space');
     const mockCliDir = await makeTempDir('czero-v2-mock-cli-');
@@ -587,22 +585,12 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       'utf-8'
     );
 
-    let briefingCalls = 0;
     const srv = createWorkbenchServer({
       port: 0,
       host: '127.0.0.1',
       spaceDir,
       repoRoot,
-      debounceMs: 50,
-      runBriefing: async () => {
-        briefingCalls += 1;
-        return {
-          ok: true,
-          summary: `第 ${briefingCalls} 次晨报已生成并回写工作台。`,
-          adapterId: 'custom',
-          durationMs: 12
-        };
-      }
+      debounceMs: 50
     });
     cleanups.push(() => srv.close());
     const port = await srv.start();
@@ -706,89 +694,31 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     const afterDelRes = await fetch(`${baseUrl}/api/chat/sessions/${sessionId}`);
     expect(afterDelRes.status).toBe(404);
 
-    // 4. Tiered Scheduler: state -> autopilot -> briefing (new-doc gate + execution + daily cap)
+    // 4. Connector Sync Scheduler state endpoint (removed autopilot/briefing endpoints return 404)
     const schedStateJson = (await (
       await fetch(`${baseUrl}/api/scheduler/state`)
     ).json()) as {
       ok: boolean;
       running: boolean;
-      state: { autopilot: { enabled: boolean; maxDailyRuns: number } };
+      state: { connectorStates: Record<string, unknown>; recentLogs: unknown[] };
     };
     expect(schedStateJson.ok).toBe(true);
     expect(schedStateJson.running).toBe(true);
-    expect(schedStateJson.state.autopilot.enabled).toBe(false);
+    expect(schedStateJson.state.connectorStates).toEqual({});
 
-    const autopilotJson = (await (
-      await fetch(`${baseUrl}/api/scheduler/autopilot`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          enabled: true,
-          scheduleHours: ['08:30'],
-          maxDailyRuns: 1,
-          onlyWhenNewDocs: true
-        })
-      })
-    ).json()) as {
-      ok: boolean;
-      autopilot: { enabled: boolean; scheduleHours: string[]; maxDailyRuns: number };
-    };
-    expect(autopilotJson.ok).toBe(true);
-    expect(autopilotJson.autopilot.enabled).toBe(true);
-    expect(autopilotJson.autopilot.maxDailyRuns).toBe(1);
+    const removedAutopilotRes = await fetch(`${baseUrl}/api/scheduler/autopilot`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true })
+    });
+    expect(removedAutopilotRes.status).toBe(404);
 
-    // Briefing on empty KB is skipped by new-doc gate (0 CLI quota used)
-    const skippedEmptyJson = (await (
-      await fetch(`${baseUrl}/api/scheduler/briefing`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({})
-      })
-    ).json()) as {
-      ok: boolean;
-      outcome: { status: string; reason: string };
-    };
-    expect(skippedEmptyJson.ok).toBe(true);
-    expect(skippedEmptyJson.outcome.status).toBe('skipped');
-    expect(skippedEmptyJson.outcome.reason).toBe('no_new_docs');
-    expect(briefingCalls).toBe(0);
-
-    // Seed demo docs -> briefing runs once -> second call hits daily cap!
-    await fetch(`${baseUrl}/api/demo/seed`, {
+    const removedBriefingRes = await fetch(`${baseUrl}/api/scheduler/briefing`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({})
     });
-
-    const firstBriefingJson = (await (
-      await fetch(`${baseUrl}/api/scheduler/briefing`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({})
-      })
-    ).json()) as {
-      ok: boolean;
-      outcome: { status: string; dailyRunCount: number };
-    };
-    expect(firstBriefingJson.ok).toBe(true);
-    expect(firstBriefingJson.outcome.status).toBe('success');
-    expect(firstBriefingJson.outcome.dailyRunCount).toBe(1);
-    expect(briefingCalls).toBe(1);
-
-    const cappedBriefingJson = (await (
-      await fetch(`${baseUrl}/api/scheduler/briefing`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({})
-      })
-    ).json()) as {
-      ok: boolean;
-      outcome: { status: string; reason: string };
-    };
-    expect(cappedBriefingJson.ok).toBe(true);
-    expect(cappedBriefingJson.outcome.status).toBe('skipped');
-    expect(cappedBriefingJson.outcome.reason).toBe('daily_cap_reached');
-    expect(briefingCalls).toBe(1);
+    expect(removedBriefingRes.status).toBe(404);
 
     // 5. GET /api/mcp-configs
     const mcpCfgJson = (await (

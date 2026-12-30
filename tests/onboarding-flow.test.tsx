@@ -776,25 +776,10 @@ function installOnboardingMockNetwork(
       return json({
         ok: true,
         running: true,
-        briefingInFlight: false,
         state: {
           schemaVersion: '1.0.0',
           updatedAt: new Date().toISOString(),
-          autopilot: {
-            enabled: false,
-            scheduleHours: ['08:00'],
-            maxDailyRuns: 2,
-            onlyWhenNewDocs: true,
-            windowGraceMinutes: 60
-          },
           connectorStates: {},
-          briefing: {
-            dateKey: '2026-12-30',
-            dailyRunCount: 0,
-            lastBriefingAt: null,
-            lastBriefingStatus: 'idle',
-            triggeredWindowsToday: []
-          },
           recentLogs: []
         }
       });

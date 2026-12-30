@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   Loader2,
   Pencil,
-  Plug,
   Plus,
   Sparkles,
   Trash2
@@ -162,7 +161,6 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
   actionContext
 }) => {
   const canEdit = Boolean(onMutateCard && packId && cardId);
-  const isJarvisBriefing = packId === 'core-jarvis' && cardId === 'daily-briefing';
   const effectiveCategory = resolveEffectivePackCategory(aestheticContext, packId);
   const surfaceAttrs = buildMoldSurfaceAttributes(aestheticContext, packId);
   const semanticMeta = getMoldSemanticMeta('markdown-note');
@@ -188,12 +186,9 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
   const [draftMood, setDraftMood] = useState('');
   const [draftQuote, setDraftQuote] = useState('');
   const [saving, setSaving] = useState(false);
-  const [briefingLocalBusy, setBriefingLocalBusy] = useState(false);
   const [reviewLocalBusy, setReviewLocalBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const briefingBusy =
-    briefingLocalBusy || Boolean(actionContext?.connectorSummary?.briefingBusy);
   const reviewBusy = reviewLocalBusy || Boolean(actionContext?.reviewBusy);
   const suppressReviewBar = Boolean(actionContext?.suppressReviewBar);
   const showWeeklyReviewAction = Boolean(
@@ -277,19 +272,6 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
     }
   };
 
-  const handleTriggerBriefing = async () => {
-    if (!actionContext?.onTriggerBriefing || briefingBusy) return;
-    setBriefingLocalBusy(true);
-    setErrorMsg(null);
-    try {
-      await actionContext.onTriggerBriefing('auto');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '生成晨报失败，请稍后重试');
-    } finally {
-      setBriefingLocalBusy(false);
-    }
-  };
-
   const handleTriggerWeeklyReview = async () => {
     if (!actionContext?.onTriggerWeeklyReview || reviewBusy) return;
     setReviewLocalBusy(true);
@@ -319,72 +301,8 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
     });
   };
 
-  const connectorSummary = actionContext?.connectorSummary;
-  const suppressBriefingBar = Boolean(actionContext?.suppressBriefingBar);
-  const showBriefingBar =
-    isJarvisBriefing &&
-    !suppressBriefingBar &&
-    (Boolean(actionContext?.onTriggerBriefing) ||
-      Boolean(actionContext?.onNavigateTab) ||
-      Boolean(connectorSummary) ||
-      canEdit);
-
   return (
     <div className="cz-mold cz-markdown-mold" data-mold="markdown-note" {...surfaceAttrs}>
-      {showBriefingBar && !isEditing && (
-        <div className="cz-md-briefing-bar" onClick={stopCardEvent} onPointerDown={stopCardEvent}>
-          <span className="cz-md-status-chip cz-mono-num">
-            <span
-              className={`cz-md-status-dot${
-                connectorSummary && connectorSummary.configuredCount > 0 ? '' : ' is-idle'
-              }`}
-              aria-hidden="true"
-            />
-            {connectorSummary
-              ? `已接入 ${connectorSummary.configuredCount} 个数据源 · ${connectorSummary.totalDocs} 篇文档`
-              : '跨源晨报就绪'}
-          </span>
-          <div className="cz-mold-toolbar-group">
-            {!isEmpty && actionContext?.onTriggerBriefing && (
-              <button
-                type="button"
-                className="cz-mold-pill-btn is-primary"
-                disabled={briefingBusy}
-                onClick={() => void handleTriggerBriefing()}
-              >
-                {briefingBusy ? (
-                  <Loader2 size={13} className="cz-spin" />
-                ) : (
-                  <Sparkles size={13} />
-                )}
-                <span>{briefingBusy ? '生成中…' : '立即生成晨报'}</span>
-              </button>
-            )}
-            {!isEmpty && actionContext?.onNavigateTab && (
-              <button
-                type="button"
-                className="cz-mold-pill-btn"
-                onClick={() => actionContext.onNavigateTab?.('connectors')}
-              >
-                <Plug size={13} />
-                <span>配置数据源</span>
-              </button>
-            )}
-            {canEdit && (
-              <button
-                type="button"
-                className="cz-mold-pill-btn is-ghost"
-                aria-label="编辑晨报内容"
-                onClick={openEditor}
-              >
-                <Pencil size={13} />
-                {!compact && <span>编辑</span>}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {showWeeklyReviewAction && !isEmpty && !isEditing && (
         <div
           className="cz-md-briefing-bar"
@@ -551,95 +469,46 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
             <div
               className={`cz-mold-empty${effectiveCategory === 'custom' ? ' is-custom-empty' : ''}`}
             >
-              {effectiveCategory === 'custom' && !isJarvisBriefing && (
+              {effectiveCategory === 'custom' && (
                 <div className="cz-mold-empty-kicker">
                   <span className="cz-mold-empty-dot" aria-hidden="true" />
                   <span>{semanticMeta.emptyKicker}</span>
                 </div>
               )}
-              {isJarvisBriefing ? (
-                <>
-                  <p className="cz-mold-empty-text">
-                    还没有生成今日跨源晨报。接入邮箱、文档等数据源后可自动汇总，也可以立刻基于现有待办与灵感生成一份本地晨报。
-                  </p>
-                  {!suppressBriefingBar ? (
-                    <div className="cz-mold-empty-actions">
-                      {actionContext?.onTriggerBriefing && (
-                        <button
-                          type="button"
-                          className="cz-mold-pill-btn is-primary"
-                          disabled={briefingBusy}
-                          onClick={() => void handleTriggerBriefing()}
-                        >
-                          <Sparkles size={13} />
-                          <span>{briefingBusy ? '生成中…' : '立即生成晨报'}</span>
-                        </button>
+              <p className="cz-mold-empty-text">
+                {suppressReviewBar && profile.suppressedEmptyText
+                  ? profile.suppressedEmptyText
+                  : profile.emptyText}
+              </p>
+              {(showWeeklyReviewAction || (canEdit && profile.starterTemplate)) && (
+                <div className="cz-mold-empty-actions">
+                  {showWeeklyReviewAction && (
+                    <button
+                      type="button"
+                      className="cz-mold-pill-btn is-primary"
+                      disabled={reviewBusy}
+                      onClick={() => void handleTriggerWeeklyReview()}
+                    >
+                      {reviewBusy ? (
+                        <Loader2 size={13} className="cz-spin" />
+                      ) : (
+                        <Sparkles size={13} />
                       )}
-                      {actionContext?.onNavigateTab && (
-                        <button
-                          type="button"
-                          className="cz-mold-pill-btn"
-                          onClick={() => actionContext.onNavigateTab?.('connectors')}
-                        >
-                          <Plug size={13} />
-                          <span>配置数据源</span>
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    canEdit && (
-                      <div className="cz-mold-empty-actions">
-                        <button
-                          type="button"
-                          className="cz-mold-pill-btn is-ghost"
-                          aria-label="编辑晨报内容"
-                          onClick={openEditor}
-                        >
-                          <Pencil size={13} />
-                          <span>手动编辑</span>
-                        </button>
-                      </div>
-                    )
+                      <span>{reviewBusy ? '汇总中…' : '汇总本周复盘草稿'}</span>
+                    </button>
                   )}
-                </>
-              ) : (
-                <>
-                  <p className="cz-mold-empty-text">
-                    {suppressReviewBar && profile.suppressedEmptyText
-                      ? profile.suppressedEmptyText
-                      : profile.emptyText}
-                  </p>
-                  {(showWeeklyReviewAction || (canEdit && profile.starterTemplate)) && (
-                    <div className="cz-mold-empty-actions">
-                      {showWeeklyReviewAction && (
-                        <button
-                          type="button"
-                          className="cz-mold-pill-btn is-primary"
-                          disabled={reviewBusy}
-                          onClick={() => void handleTriggerWeeklyReview()}
-                        >
-                          {reviewBusy ? (
-                            <Loader2 size={13} className="cz-spin" />
-                          ) : (
-                            <Sparkles size={13} />
-                          )}
-                          <span>{reviewBusy ? '汇总中…' : '汇总本周复盘草稿'}</span>
-                        </button>
-                      )}
-                      {canEdit && profile.starterTemplate && (
-                        <button
-                          type="button"
-                          className="cz-mold-pill-btn is-primary"
-                          disabled={saving}
-                          onClick={() => void handleApplyStarterTemplate()}
-                        >
-                          <Sparkles size={13} />
-                          <span>{profile.starterTemplate.buttonLabel}</span>
-                        </button>
-                      )}
-                    </div>
+                  {canEdit && profile.starterTemplate && (
+                    <button
+                      type="button"
+                      className="cz-mold-pill-btn is-primary"
+                      disabled={saving}
+                      onClick={() => void handleApplyStarterTemplate()}
+                    >
+                      <Sparkles size={13} />
+                      <span>{profile.starterTemplate.buttonLabel}</span>
+                    </button>
                   )}
-                </>
+                </div>
               )}
             </div>
           ) : (
@@ -648,26 +517,7 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
             </div>
           )}
 
-          {!isEmpty && isJarvisBriefing && suppressBriefingBar && canEdit && (
-            <div
-              className="cz-mold-toolbar"
-              style={{ justifyContent: 'flex-end', marginTop: '8px' }}
-              onClick={stopCardEvent}
-              onPointerDown={stopCardEvent}
-            >
-              <button
-                type="button"
-                className="cz-mold-pill-btn is-ghost"
-                aria-label="编辑晨报内容"
-                onClick={openEditor}
-              >
-                <Pencil size={13} />
-                <span>编辑</span>
-              </button>
-            </div>
-          )}
-
-          {canEdit && !isJarvisBriefing && (
+          {canEdit && (
             <div
               className="cz-md-quickbar-wrap"
               onClick={stopCardEvent}

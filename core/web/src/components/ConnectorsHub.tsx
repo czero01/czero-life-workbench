@@ -289,7 +289,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   const handleSeedDemo = async () => {
     setDemoSeeding(true);
     try {
-      const res = await seedDemoSandbox({ enableJarvisPack: true });
+      const res = await seedDemoSandbox();
       showToast(
         'ok',
         `已一键载入 ${res.seededCount} 条演示文档（覆盖 ${res.connectorsCovered.length} 类数据源），可直接去知识库体验检索！`

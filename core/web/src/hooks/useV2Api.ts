@@ -4,9 +4,6 @@ import type {
   AgentsStatusResponse,
   LocalAgentId,
   AttachedKbSnippet,
-  AutopilotBriefingConfig,
-  BriefingTriggerMode,
-  BriefingTriggerResponse,
   ChatSession,
   CheckLocalPathResponse,
   CliAdapterId,
@@ -31,7 +28,6 @@ import type {
   ManualChatIngestResponse,
   OnboardingDiscoveryResponse,
   OnboardingPromptsResponse,
-  SchedulerState,
   SchedulerStateResponse,
   SpaceResetOptions,
   SpaceResetResponse,
@@ -42,26 +38,10 @@ import type {
 } from '../types/v2.js';
 
 const inFlightGets = new Map<string, Promise<unknown>>();
-let briefingBurstUntil = 0;
-let briefingBurstKbStats: KbStats | null = null;
-let briefingBurstConnectors: ConnectorsListResponse | null = null;
-
-function invalidateBriefingBurstCache(): void {
-  briefingBurstUntil = 0;
-  briefingBurstKbStats = null;
-  briefingBurstConnectors = null;
-}
 
 /** Reset in-memory GET deduplication state (primarily for test isolation). */
 export function resetV2ApiCache(): void {
   inFlightGets.clear();
-  invalidateBriefingBurstCache();
-}
-
-function startBriefingBurstWindow(durationMs = 350): void {
-  briefingBurstKbStats = null;
-  briefingBurstConnectors = null;
-  briefingBurstUntil = Date.now() + durationMs;
 }
 
 function dedupeInFlight<T>(key: string, factory: () => Promise<T>): Promise<T> {
@@ -136,20 +116,13 @@ async function fetchJson<T>(url: string, init?: RequestInit, fallbackError = '�
    Connectors & Demo Seed API
    ========================================================= */
 export async function fetchConnectors(): Promise<ConnectorsListResponse> {
-  if (briefingBurstConnectors && Date.now() <= briefingBurstUntil) {
-    return briefingBurstConnectors;
-  }
-  return dedupeInFlight('GET:/api/connectors', async () => {
-    const res = await fetchJson<ConnectorsListResponse>(
+  return dedupeInFlight('GET:/api/connectors', () =>
+    fetchJson<ConnectorsListResponse>(
       '/api/connectors',
       undefined,
       '加载连接器列表失败'
-    );
-    if (Date.now() <= briefingBurstUntil) {
-      briefingBurstConnectors = res;
-    }
-    return res;
-  });
+    )
+  );
 }
 
 export async function saveConnectorConfig(
@@ -161,7 +134,6 @@ export async function saveConnectorConfig(
     intervalMinutes?: number;
   }
 ): Promise<{ ok: true; connector: ConnectorSummary; healthSummary: ConnectorHealthSummary }> {
-  invalidateBriefingBurstCache();
   return fetchJson(
     `/api/connectors/${encodeURIComponent(connectorId)}/config`,
     {
@@ -176,7 +148,6 @@ export async function deleteConnectorConfig(
   connectorId: string,
   opts?: { purgeDocs?: boolean }
 ): Promise<DeleteConnectorConfigResponse> {
-  invalidateBriefingBurstCache();
   const qs = opts?.purgeDocs ? '?purgeDocs=true' : '';
   const res = await fetchJson<DeleteConnectorConfigResponse>(
     `/api/connectors/${encodeURIComponent(connectorId)}/config${qs}`,
@@ -237,7 +208,6 @@ export async function syncConnector(
   connectorId: string,
   mode: 'incremental' | 'full' = 'incremental'
 ): Promise<ConnectorSyncResponse> {
-  invalidateBriefingBurstCache();
   return fetchJson(
     `/api/connectors/${encodeURIComponent(connectorId)}/sync`,
     {
@@ -252,7 +222,6 @@ export async function importConnectorFiles(
   connectorId: string,
   files: Array<{ name: string; contentText?: string; contentBase64?: string }>
 ): Promise<ConnectorImportResponse> {
-  invalidateBriefingBurstCache();
   return fetchJson(
     `/api/connectors/${encodeURIComponent(connectorId)}/import`,
     {
@@ -270,7 +239,6 @@ export async function ingestManualChat(payload: {
   occurredAt?: string;
   tags?: string[];
 }): Promise<ManualChatIngestResponse> {
-  invalidateBriefingBurstCache();
   return fetchJson(
     '/api/connectors/chat-stream/manual',
     {
@@ -282,15 +250,13 @@ export async function ingestManualChat(payload: {
 }
 
 export async function seedDemoSandbox(options?: {
-  enableJarvisPack?: boolean;
   switchTheme?: string;
 }): Promise<DemoSeedResponse> {
-  invalidateBriefingBurstCache();
   return fetchJson(
     '/api/demo/seed',
     {
       method: 'POST',
-      body: JSON.stringify(options ?? { enableJarvisPack: true })
+      body: JSON.stringify(options ?? {})
     },
     '载入演示数据失败'
   );
@@ -321,7 +287,6 @@ export async function checkLocalPath(localPath: string): Promise<CheckLocalPathR
 }
 
 export async function resetSpace(opts?: SpaceResetOptions): Promise<SpaceResetResponse> {
-  invalidateBriefingBurstCache();
   return fetchJson<SpaceResetResponse>(
     '/api/space/reset',
     {
@@ -349,20 +314,13 @@ export async function saveLayoutPatchFallback(
    Knowledge Base API
    ========================================================= */
 export async function fetchKbStats(): Promise<KbStats> {
-  if (briefingBurstKbStats && Date.now() <= briefingBurstUntil) {
-    return briefingBurstKbStats;
-  }
   return dedupeInFlight('GET:/api/kb/stats', async () => {
     const data = await fetchJson<KbStats & { ok?: boolean; stats?: KbStats }>(
       '/api/kb/stats',
       undefined,
       '获取知识库统计失败'
     );
-    const stats = data.stats ?? data;
-    if (Date.now() <= briefingBurstUntil) {
-      briefingBurstKbStats = stats;
-    }
-    return stats;
+    return data.stats ?? data;
   });
 }
 
@@ -415,7 +373,6 @@ export async function fetchKbDoc(docId: string): Promise<KbDocumentDetail> {
 }
 
 export async function reindexKb(): Promise<KbReindexResponse> {
-  invalidateBriefingBurstCache();
   return fetchJson<KbReindexResponse>(
     '/api/kb/reindex',
     { method: 'POST', body: JSON.stringify({}) },
@@ -652,49 +609,6 @@ export async function fetchSchedulerState(): Promise<SchedulerStateResponse> {
       '获取调度状态失败'
     )
   );
-}
-
-export async function updateAutopilotConfig(
-  patch: Partial<AutopilotBriefingConfig>
-): Promise<{ ok: boolean; autopilot: AutopilotBriefingConfig; state: SchedulerState }> {
-  return fetchJson(
-    '/api/scheduler/autopilot',
-    {
-      method: 'POST',
-      body: JSON.stringify(patch)
-    },
-    '保存晨报设置失败'
-  );
-}
-
-export async function triggerBriefing(opts?: {
-  mode?: BriefingTriggerMode;
-  force?: boolean;
-}): Promise<BriefingTriggerResponse> {
-  const payload: { mode?: BriefingTriggerMode; force?: boolean } = {};
-  if (opts?.mode !== undefined) payload.mode = opts.mode;
-  if (opts?.force !== undefined) payload.force = opts.force;
-
-  const res = await fetchJson<BriefingTriggerResponse>(
-    '/api/scheduler/briefing',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    },
-    '触发跨源晨报失败'
-  );
-  // Coalesce burst /api/kb/stats and /api/connectors refreshes triggered by SSE + manual reload
-  startBriefingBurstWindow(350);
-  return res;
-}
-
-export async function triggerBriefingNow(
-  forceOrOpts: boolean | { mode?: BriefingTriggerMode; force?: boolean } = false
-): Promise<BriefingTriggerResponse> {
-  if (typeof forceOrOpts === 'boolean') {
-    return triggerBriefing({ force: forceOrOpts });
-  }
-  return triggerBriefing(forceOrOpts);
 }
 
 export async function fetchDoctorReport(): Promise<DoctorReport> {

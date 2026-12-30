@@ -1139,30 +1139,29 @@ describe('core/agent-bridge local CLI detector', () => {
   });
 });
 
-describe('v2.0 core-jarvis official plugin and LifeOS theme validation', () => {
-  it('validates plugins/core-jarvis plugin.json and all 3 default mold payloads', async () => {
+describe('v2.0 core official plugins and LifeOS theme validation', () => {
+  it('validates plugins/core-focus and plugins/core-inbox plugin.json and default mold payloads (without core-jarvis)', async () => {
     const repoRoot = resolveRepoRoot();
-    const pluginDir = path.join(repoRoot, 'plugins', 'core-jarvis');
-    const manifestRaw = await fs.readFile(path.join(pluginDir, 'plugin.json'), 'utf-8');
-    const manifest = PluginManifestSchema.parse(JSON.parse(manifestRaw));
+    await expect(fs.access(path.join(repoRoot, 'plugins', 'core-jarvis'))).rejects.toThrow();
 
-    expect(manifest.id).toBe('core-jarvis');
-    expect(manifest.schemaVersion).toBe('2.0.0');
-    expect(manifest.category).toBe('core');
-    expect(manifest.slots.bentoCards.map((c) => c.id)).toEqual([
-      'daily-briefing',
-      'cross-source-actions',
-      'kb-pulse'
-    ]);
+    for (const coreId of ['core-focus', 'core-inbox'] as const) {
+      const pluginDir = path.join(repoRoot, 'plugins', coreId);
+      const manifestRaw = await fs.readFile(path.join(pluginDir, 'plugin.json'), 'utf-8');
+      const manifest = PluginManifestSchema.parse(JSON.parse(manifestRaw));
 
-    for (const card of manifest.slots.bentoCards) {
-      const raw = await fs.readFile(path.join(pluginDir, 'defaults', card.dataFile), 'utf-8');
-      if (card.dataFile.endsWith('.md')) {
-        const md = parseMarkdownNoteFile(raw, card.title);
-        expect(MarkdownNotePayloadSchema.safeParse(md).success).toBe(true);
-      } else {
-        const res = validateMoldPayload(card.mold, JSON.parse(raw));
-        expect(res.success).toBe(true);
+      expect(manifest.id).toBe(coreId);
+      expect(manifest.schemaVersion).toBe('2.0.0');
+      expect(manifest.category).toBe('core');
+
+      for (const card of manifest.slots.bentoCards) {
+        const raw = await fs.readFile(path.join(pluginDir, 'defaults', card.dataFile), 'utf-8');
+        if (card.dataFile.endsWith('.md')) {
+          const md = parseMarkdownNoteFile(raw, card.title);
+          expect(MarkdownNotePayloadSchema.safeParse(md).success).toBe(true);
+        } else {
+          const res = validateMoldPayload(card.mold, JSON.parse(raw));
+          expect(res.success).toBe(true);
+        }
       }
     }
   });

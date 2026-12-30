@@ -4,7 +4,6 @@ import {
   THINKING_DEPTH_OPTIONS
 } from './AgentModelPicker.js';
 import { useTheme } from '../../../theme-runtime/index.js';
-import { PackMark } from './PackMark.js';
 import { FeishuSyncPanel } from './FeishuSyncPanel.js';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
 import {
@@ -13,25 +12,20 @@ import {
   type VaultLanPolicyResponse
 } from '../hooks/useVaultApi.js';
 import { ArrowRight, Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, Wifi, WifiOff } from 'lucide-react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   copyTextToClipboard,
   fetchAgentsStatus,
   fetchDoctorReport,
   fetchLocalClis,
   fetchMcpConfigs,
-  fetchSchedulerState,
   linkLocalAgent,
   resetSpace,
   saveLayoutPatchFallback,
-  triggerBriefing,
-  updateAgentPreferences,
-  updateAutopilotConfig
+  updateAgentPreferences
 } from '../hooks/useV2Api.js';
 import type {
   AgentsStatusResponse,
-  BriefingOutcome,
-  BriefingTriggerMode,
   CliAdapterId,
   CliDetectionReport,
   DetectedAgentInfo,
@@ -40,14 +34,12 @@ import type {
   GeneratedMcpConfig,
   LinkAgentResponse,
   LocalAgentId,
-  SchedulerStateResponse,
   SingleMcpClient,
   ThinkingDepth
 } from '../types/v2.js';
-import { formatRelativeTime } from '../utils/safeHighlight.js';
 
 export interface AutopilotMcpHubProps {
-  sseTick: number;
+  sseTick?: number;
   syncTick?: number;
   vaultTick?: number;
   agentTick?: number;
@@ -72,18 +64,6 @@ export interface AutopilotMcpHubProps {
   onOpenZeroBarrierOnboarding?: (step?: 1 | 2 | 3) => void;
 }
 
-interface BriefingFeedbackState {
-  status: 'generated' | 'success' | 'skipped' | 'error';
-  engine?: 'ai' | 'local';
-  summary?: string;
-  error?: string;
-  reason?: BriefingOutcome['reason'];
-  docCount?: number;
-  todoCount?: number;
-  noteCount?: number;
-  connectorCount?: number;
-}
-
 const COLOR_MODE_OPTIONS: Array<{ id: 'light' | 'dark' | 'system'; label: string }> = [
   { id: 'light', label: '浅色' },
   { id: 'dark', label: '深色' },
@@ -105,10 +85,7 @@ const OVERALL_STATUS_META: Record<
   error: { label: '存在待修复项', className: 'is-error' }
 };
 
-const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
-
 export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
-  sseTick,
   syncTick = 0,
   vaultTick = 0,
   agentTick = 0,
@@ -121,11 +98,9 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   colorMode,
   onChangeTheme,
   onResetSpace,
-  onOpenConnectors,
   onOpenZeroBarrierOnboarding
 }) => {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
-  const [schedulerResp, setSchedulerResp] = useState<SchedulerStateResponse | null>(null);
   const [cliReport, setCliReport] = useState<CliDetectionReport | null>(null);
   const [agentsStatus, setAgentsStatus] = useState<AgentsStatusResponse | null>(null);
   const [linkingAgentId, setLinkingAgentId] = useState<LocalAgentId | null>(null);
@@ -157,22 +132,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     text: string;
   } | null>(null);
 
-  // Autopilot form state
-  const [apEnabled, setApEnabled] = useState(false);
-  const [apHours, setApHours] = useState<string[]>(['08:00']);
-  const [newHourInput, setNewHourInput] = useState('20:00');
-  const [apMaxRuns, setApMaxRuns] = useState(2);
-  const [apOnlyNew, setApOnlyNew] = useState(true);
-  const [apAdapter, setApAdapter] = useState<string>('');
-  const [savingAutopilot, setSavingAutopilot] = useState(false);
-  const [autopilotFeedback, setAutopilotFeedback] = useState<string | null>(null);
-
-  // Manual Briefing trigger state
-  const [forceBriefing, setForceBriefing] = useState(false);
-  const [runningBriefing, setRunningBriefing] = useState(false);
-  const [briefingResult, setBriefingResult] = useState<BriefingFeedbackState | null>(null);
-  const lastLocalSchedulerSyncRef = useRef<number>(0);
-
   // Workspace clean-start reset state (two-step inline confirmation)
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetClearKb, setResetClearKb] = useState(true);
@@ -196,7 +155,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     setError(null);
     const results = await Promise.allSettled([
       fetchDoctorReport(),
-      fetchSchedulerState(),
       fetchLocalClis(),
       fetchMcpConfigs('all'),
       fetchAgentsStatus(),
@@ -204,28 +162,18 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     ]);
 
     if (results[0].status === 'fulfilled') setDoctor(results[0].value);
-    if (results[1].status === 'fulfilled') {
-      const sched = results[1].value;
-      setSchedulerResp(sched);
-      const ap = sched.state.autopilot;
-      setApEnabled(ap.enabled);
-      setApHours(ap.scheduleHours.length > 0 ? ap.scheduleHours : ['08:00']);
-      setApMaxRuns(ap.maxDailyRuns);
-      setApOnlyNew(ap.onlyWhenNewDocs);
-      setApAdapter(ap.preferredAdapter ?? '');
+    if (results[1].status === 'fulfilled') setCliReport(results[1].value);
+    if (results[2].status === 'fulfilled') {
+      setMcpConfigs(results[2].value);
     }
-    if (results[2].status === 'fulfilled') setCliReport(results[2].value);
     if (results[3].status === 'fulfilled') {
-      setMcpConfigs(results[3].value);
+      setAgentsStatus(results[3].value);
     }
     if (results[4].status === 'fulfilled') {
-      setAgentsStatus(results[4].value);
-    }
-    if (results[5].status === 'fulfilled') {
-      setVaultLanPolicy(results[5].value);
+      setVaultLanPolicy(results[4].value);
     }
 
-    const coreResults = results.slice(0, 4);
+    const coreResults = results.slice(0, 3);
     const firstRejected = coreResults.find((r) => r.status === 'rejected');
     if (firstRejected && firstRejected.status === 'rejected') {
       setError(
@@ -320,15 +268,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
-
-  useEffect(() => {
-    if (sseTick === 0) return;
-    // Avoid redundant fetch right after our own briefing/autopilot save already returned fresh state
-    if (Date.now() - lastLocalSchedulerSyncRef.current < 800) return;
-    void fetchSchedulerState()
-      .then((sched) => setSchedulerResp(sched))
-      .catch(() => undefined);
-  }, [sseTick]);
 
   useEffect(() => {
     if (vaultTick === 0) return;
@@ -428,88 +367,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
     }
   };
 
-  const handleAddHour = () => {
-    const trimmed = newHourInput.trim();
-    if (!HHMM_RE.test(trimmed)) {
-      setAutopilotFeedback('请输入 24 小时制 HH:MM 格式（如 08:30 或 20:00）。');
-      return;
-    }
-    if (apHours.includes(trimmed) || apHours.length >= 6) return;
-    setApHours((prev) => [...prev, trimmed].sort());
-    setAutopilotFeedback(null);
-  };
-
-  const handleRemoveHour = (hour: string) => {
-    if (apHours.length <= 1) return;
-    setApHours((prev) => prev.filter((h) => h !== hour));
-  };
-
-  const handleSaveAutopilot = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingAutopilot(true);
-    setAutopilotFeedback(null);
-    try {
-      const res = await updateAutopilotConfig({
-        enabled: apEnabled,
-        scheduleHours: apHours,
-        maxDailyRuns: apMaxRuns,
-        onlyWhenNewDocs: apOnlyNew,
-        ...(apAdapter ? { preferredAdapter: apAdapter as CliAdapterId } : {})
-      });
-      lastLocalSchedulerSyncRef.current = Date.now();
-      setSchedulerResp((prev) => (prev ? { ...prev, state: res.state } : prev));
-      setAutopilotFeedback('晨报设置已保存。');
-    } catch (err) {
-      setAutopilotFeedback(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingAutopilot(false);
-    }
-  };
-
-  const handleTriggerBriefing = async (mode: BriefingTriggerMode = 'auto') => {
-    setRunningBriefing(true);
-    setBriefingResult(null);
-    try {
-      const res = await triggerBriefing({
-        mode,
-        force: mode === 'local' ? true : forceBriefing
-      });
-      lastLocalSchedulerSyncRef.current = Date.now();
-      if (res.state) {
-        setSchedulerResp((prev) => (prev ? { ...prev, state: res.state } : prev));
-      }
-
-      const resolvedStatus: BriefingFeedbackState['status'] =
-        res.status ??
-        (res.outcome?.status === 'success'
-          ? 'generated'
-          : res.outcome?.status ?? (res.ok ? 'generated' : 'error'));
-
-      setBriefingResult({
-        status: resolvedStatus,
-        engine: res.engine,
-        summary: res.summary ?? res.outcome?.summary,
-        error: res.outcome?.error,
-        reason: res.outcome?.reason,
-        docCount: res.docCount,
-        todoCount: res.todoCount,
-        noteCount: res.noteCount,
-        connectorCount: res.connectorCount
-      });
-
-      if (resolvedStatus === 'generated') {
-        onWorkbenchMutated?.();
-      }
-    } catch (err) {
-      setBriefingResult({
-        status: 'error',
-        error: err instanceof Error ? err.message : String(err)
-      });
-    } finally {
-      setRunningBriefing(false);
-    }
-  };
-
   const selectedTheme = themes.find((theme) => theme.id === selectedThemeId) ?? themes[0];
   const showThemePicker = themes.some((theme) => theme.id !== selectedThemeId);
   const selectedMcpCard =
@@ -522,7 +379,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
       <div className="cz-cabin-page-head">
         <div>
           <h2 className="cz-cabin-page-title">工作台设置</h2>
-          <p className="cz-cabin-page-desc">管理主题外观、飞书同步和每日晨报，检查运行环境和本机 AI 引擎，配置 MCP 客户端。</p>
+          <p className="cz-cabin-page-desc">管理主题外观和飞书同步，检查运行环境和本机 AI 引擎，配置 MCP 客户端。</p>
         </div>
 
         <div className="cz-cabin-head-actions">
@@ -720,266 +577,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
             onWorkbenchMutated={onWorkbenchMutated}
           />
 
-          {/* 1. Tiered Scheduler & Briefing Card */}
-          <section className="cz-v2-panel cz-panel-span-2" aria-label="每日晨报">
-            <div className="cz-v2-panel-head">
-              <div>
-                <h3 className="cz-v2-panel-title"><PackMark id="core-focus" /> 每日晨报</h3>
-              </div>
-              {schedulerResp && (
-                <span className="cz-badge cz-mono-num">
-                  今日已运行 {schedulerResp.state.briefing.dailyRunCount} /{' '}
-                  {schedulerResp.state.autopilot.maxDailyRuns} 次
-                </span>
-              )}
-            </div>
-
-            <div className="cz-briefing-hero-box">
-              <div className="cz-briefing-hero-copy">
-                <strong>汇总近期更新</strong>
-                <p className="cz-muted-text">
-                  有本机 AI 与知识库时自动生成深度跨源晨报；尚未接入外部数据源时，也可 0 额度汇总当前待办与灵感。
-                </p>
-                <label className="cz-wiz-checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={forceBriefing}
-                    onChange={(e) => setForceBriefing(e.target.checked)}
-                  />
-                  <span className="cz-muted-text">没有新文档时也生成</span>
-                </label>
-              </div>
-              <div className="cz-briefing-action-col">
-                <button
-                  type="button"
-                  className="cz-btn is-primary cz-briefing-trigger-btn"
-                  disabled={runningBriefing || schedulerResp?.briefingInFlight}
-                  onClick={() => void handleTriggerBriefing('auto')}
-                >
-                  {runningBriefing || schedulerResp?.briefingInFlight
-                    ? '正在生成今日跨源晨报...'
-                    : '✦ 生成今日跨源晨报'}
-                </button>
-                <button
-                  type="button"
-                  className="cz-btn cz-btn-ghost cz-btn-compact"
-                  disabled={runningBriefing || schedulerResp?.briefingInFlight}
-                  onClick={() => void handleTriggerBriefing('local')}
-                >
-                  仅用本地待办与灵感快速汇总（0 额度）
-                </button>
-              </div>
-            </div>
-
-            {briefingResult && (
-              <div
-                className={`cz-wizard-result-banner ${
-                  briefingResult.status === 'generated' || briefingResult.status === 'success'
-                    ? 'is-ok'
-                    : briefingResult.status === 'skipped'
-                      ? 'is-warn'
-                      : 'is-error'
-                }`}
-                role="status"
-              >
-                <div className="cz-wizard-result-title">
-                  {briefingResult.status === 'generated' || briefingResult.status === 'success'
-                    ? briefingResult.engine === 'local'
-                      ? '✓ 已生成本地晨报（0 额度）'
-                      : '✓ 今日跨源晨报已生成'
-                    : briefingResult.status === 'skipped'
-                      ? '已跳过本次晨报'
-                      : '✕ 晨报生成失败'}
-                </div>
-                <p>
-                  {briefingResult.summary ||
-                    briefingResult.error ||
-                    (briefingResult.engine === 'local'
-                      ? '已基于当前待办、灵感与已接入数据源生成本地晨报（0 额度）。'
-                      : briefingResult.reason === 'no_new_docs'
-                        ? '上次生成晨报后没有新增文档。你可以直接用当前待办与灵感生成本地晨报，或接入更多数据源。'
-                        : briefingResult.reason === 'daily_cap_reached'
-                          ? '已达到今天的晨报生成上限。'
-                          : `状态：${briefingResult.reason ?? briefingResult.status}`)}
-                </p>
-
-                {briefingResult.engine === 'local' &&
-                  briefingResult.todoCount !== undefined && (
-                    <div className="cz-wizard-sync-stats cz-mono-num">
-                      <span>待办 {briefingResult.todoCount} 项</span>
-                      <span>灵感 {briefingResult.noteCount ?? 0} 条</span>
-                      <span>知识库 {briefingResult.docCount ?? 0} 篇</span>
-                      <span>数据源 {briefingResult.connectorCount ?? 0} 个</span>
-                    </div>
-                  )}
-
-                {((briefingResult.engine === 'local' &&
-                  briefingResult.connectorCount === 0) ||
-                  briefingResult.status === 'skipped' ||
-                  briefingResult.status === 'error') && (
-                  <div className="cz-briefing-result-actions">
-                    {(briefingResult.status === 'skipped' ||
-                      briefingResult.status === 'error') && (
-                      <button
-                        type="button"
-                        className="cz-btn cz-btn-compact"
-                        disabled={runningBriefing}
-                        onClick={() => void handleTriggerBriefing('local')}
-                      >
-                        用当前待办与灵感生成本地晨报
-                      </button>
-                    )}
-                    {onOpenConnectors && (
-                      <button
-                        type="button"
-                        className="cz-btn cz-btn-compact cz-btn-ghost"
-                        onClick={() => onOpenConnectors()}
-                      >
-                        去接入更多数据源 →
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Optional Low-Frequency Autopilot Config */}
-            <form className="cz-autopilot-form" onSubmit={(e) => void handleSaveAutopilot(e)}>
-              <div className="cz-autopilot-form-grid">
-                <label className="cz-wiz-checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={apEnabled}
-                    onChange={(e) => setApEnabled(e.target.checked)}
-                  />
-                  <span className="cz-wiz-checkbox-label">
-                    开启自动巡航，定时生成晨报
-                  </span>
-                </label>
-
-                <label className="cz-wiz-checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={apOnlyNew}
-                    onChange={(e) => setApOnlyNew(e.target.checked)}
-                  />
-                  <span className="cz-wiz-checkbox-label">
-                    仅在有新文档时生成
-                  </span>
-                </label>
-              </div>
-
-              <div className="cz-autopilot-controls-row">
-                <div className="cz-wiz-field">
-                  <span className="cz-wiz-label">生成时间（24 小时制）</span>
-                  <div className="cz-wiz-tags-list">
-                    {apHours.map((h) => (
-                      <span key={h} className="cz-wiz-tag-chip cz-mono-num">
-                        <span>{h}</span>
-                        {apHours.length > 1 && (
-                          <button
-                            type="button"
-                            aria-label={`移除时间 ${h}`}
-                            onClick={() => handleRemoveHour(h)}
-                          >
-                            ×
-                          </button>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="cz-wiz-tags-input-row">
-                    <input
-                      type="text"
-                      aria-label="新增晨报时间"
-                      className="cz-input cz-input-compact"
-                      placeholder="HH:MM 如 20:00"
-                      value={newHourInput}
-                      onChange={(e) => setNewHourInput(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="cz-btn cz-btn-compact"
-                      onClick={handleAddHour}
-                    >
-                      添加时段
-                    </button>
-                  </div>
-                </div>
-
-                <label className="cz-wiz-field">
-                  <span className="cz-wiz-label">每日生成上限（次）</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10}
-                    aria-label="每日生成上限"
-                    className="cz-input cz-input-compact"
-                    value={apMaxRuns}
-                    onChange={(e) =>
-                      setApMaxRuns(Math.min(10, Math.max(1, Number(e.target.value) || 1)))
-                    }
-                  />
-                </label>
-
-                <label className="cz-wiz-field">
-                  <span className="cz-wiz-label">晨报使用的 AI 引擎</span>
-                  <select
-                    aria-label="晨报使用的 AI 引擎"
-                    className="cz-select cz-select-compact"
-                    value={apAdapter}
-                    onChange={(e) => setApAdapter(e.target.value)}
-                  >
-                    <option value="">自动选择</option>
-                    {(cliReport?.clis ?? []).map((cli) => (
-                      <option key={cli.id} value={cli.id}>
-                        {cli.name} {cli.available ? '(已就绪)' : '(未检测到)'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <div className="cz-autopilot-form-foot">
-                {autopilotFeedback && (
-                  <span className="cz-muted-text" role="status">
-                    {autopilotFeedback}
-                  </span>
-                )}
-                <button
-                  type="submit"
-                  className="cz-btn"
-                  disabled={savingAutopilot}
-                >
-                  {savingAutopilot ? '保存中...' : '保存晨报设置'}
-                </button>
-              </div>
-            </form>
-
-            {schedulerResp && schedulerResp.state.recentLogs.length > 0 && (
-              <div className="cz-scheduler-logs">
-                <div className="cz-section-mini-label">最近运行记录</div>
-                <ul className="cz-scheduler-log-list">
-                  {schedulerResp.state.recentLogs.slice(0, 6).map((log) => (
-                    <li key={log.id} className="cz-scheduler-log-item">
-                      <span className={`cz-status-pill is-${log.status === 'success' ? 'ok' : log.status === 'skipped' ? 'warn' : 'error'}`}>
-                        {log.layer === 'sync' ? '同步' : '晨报'}
-                      </span>
-                      <span className="cz-scheduler-log-target cz-mono-num">
-                        {log.targetId}
-                      </span>
-                      <span className="cz-scheduler-log-summary">{log.summary}</span>
-                      <span className="cz-muted-text cz-mono-num">
-                        {formatRelativeTime(log.timestamp)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </section>
-
-          {/* 2. Live Doctor Diagnostics */}
+          {/* 1. Live Doctor Diagnostics */}
           <section className="cz-v2-panel" aria-label="运行环境">
             <div className="cz-v2-panel-head">
               <div>

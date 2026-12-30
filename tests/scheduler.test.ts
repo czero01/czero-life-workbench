@@ -134,132 +134,63 @@ describe('core/scheduler Layer A: catch-up sync & overlap prevention (0 AI token
     expect(events.some((e) => e.type === 'connector_sync_skipped')).toBe(true);
     expect(scheduler.isConnectorInFlight('email-imap')).toBe(false);
   });
-});
 
-describe('core/scheduler Layer B: new-data gate, daily CLI circuit breaker, and optional autopilot', () => {
-  it('enforces onlyWhenNewDocs gate and daily maxDailyRuns circuit breaker with next-day rollover', async () => {
-    const spaceDir = await makeTempDir('czero-sched-briefing-');
-    let currentClock = new Date(2026, 11, 27, 8, 15, 0); // 2026-12-27 08:15 local
-    let hasNewDocs = false;
-
-    const runBriefingMock = vi.fn(async () => ({
-      ok: true,
-      summary: '已更新今日跨源晨报（命中 4 篇新文档）'
-    }));
-
-    const events: SchedulerLifecycleEvent[] = [];
-    const scheduler = createTieredScheduler({
-      spaceDir,
-      now: () => currentClock,
-      tickIntervalMs: 0,
-      getConnectorSchedules: () => [],
-      runConnectorSync: async () => ({ ok: true, added: 0, updated: 0 }),
-      hasNewDocsSince: () => ({
-        hasNewDocs,
-        newDocCount: hasNewDocs ? 4 : 0
+  it('loads legacy scheduler-state.json containing removed autopilot/briefing fields losslessly', async () => {
+    const spaceDir = await makeTempDir('czero-sched-legacy-');
+    await fs.writeFile(
+      path.join(spaceDir, 'scheduler-state.json'),
+      JSON.stringify({
+        schemaVersion: '1.0.0',
+        updatedAt: '2026-12-29T08:00:00.000Z',
+        autopilot: { enabled: true, scheduleHours: ['08:00'], maxDailyRuns: 2 },
+        briefing: { dateKey: '2026-12-29', dailyRunCount: 1, lastBriefingStatus: 'success' },
+        connectorStates: {
+          'local-docs': {
+            connectorId: 'local-docs',
+            lastSyncedAt: '2026-12-29T07:55:00.000Z',
+            lastAttemptAt: '2026-12-29T07:55:00.000Z',
+            lastStatus: 'success',
+            lastAdded: 5,
+            lastUpdated: 1,
+            nextDueAt: '2026-12-29T08:25:00.000Z'
+          }
+        },
+        recentLogs: [
+          {
+            id: 'legacy-briefing-log',
+            layer: 'briefing',
+            targetId: 'jarvis-briefing',
+            trigger: 'manual',
+            status: 'success',
+            summary: 'old briefing',
+            timestamp: '2026-12-29T08:00:00.000Z',
+            durationMs: 120
+          },
+          {
+            id: 'sync-log-1',
+            layer: 'sync',
+            targetId: 'local-docs',
+            trigger: 'scheduled',
+            status: 'success',
+            summary: 'synced 5 docs',
+            timestamp: '2026-12-29T07:55:00.000Z',
+            durationMs: 80
+          }
+        ]
       }),
-      runBriefing: runBriefingMock,
-      onEvent: (evt) => events.push(evt)
-    });
-
-    // Defaults: autopilot disabled, maxDailyRuns: 2, onlyWhenNewDocs: true
-    const initState = await scheduler.getState();
-    expect(initState.autopilot.enabled).toBe(false);
-    expect(initState.autopilot.scheduleHours).toEqual(['08:00']);
-    expect(initState.autopilot.maxDailyRuns).toBe(2);
-    expect(initState.autopilot.onlyWhenNewDocs).toBe(true);
-
-    // 1. No new docs -> skips waking CLI (0 token spend)
-    const skippedNoDocs = await scheduler.triggerBriefingNow();
-    expect(skippedNoDocs.status).toBe('skipped');
-    expect(skippedNoDocs.reason).toBe('no_new_docs');
-    expect(runBriefingMock).not.toHaveBeenCalled();
-
-    // 2. New docs arrive -> Run #1 succeeds
-    hasNewDocs = true;
-    const run1 = await scheduler.triggerBriefingNow();
-    expect(run1.status).toBe('success');
-    expect(run1.dailyRunCount).toBe(1);
-    expect(runBriefingMock).toHaveBeenCalledTimes(1);
-
-    // 3. Run #2 succeeds (reaches daily cap 2/2)
-    const run2 = await scheduler.triggerBriefingNow();
-    expect(run2.status).toBe('success');
-    expect(run2.dailyRunCount).toBe(2);
-    expect(runBriefingMock).toHaveBeenCalledTimes(2);
-
-    // 4. Run #3 hits daily circuit breaker -> skips CLI call!
-    const capped = await scheduler.triggerBriefingNow();
-    expect(capped.status).toBe('skipped');
-    expect(capped.reason).toBe('daily_cap_reached');
-    expect(capped.dailyRunCount).toBe(2);
-    expect(runBriefingMock).toHaveBeenCalledTimes(2);
-
-    // 5. Explicit force override bypasses cap when user insists
-    const forced = await scheduler.triggerBriefingNow({ force: true });
-    expect(forced.status).toBe('success');
-    expect(forced.dailyRunCount).toBe(3);
-    expect(runBriefingMock).toHaveBeenCalledTimes(3);
-
-    // 6. Next day clock rollover resets dailyRunCount to 0 -> allowed again!
-    currentClock = new Date(2026, 11, 28, 8, 5, 0);
-    const nextDayRun = await scheduler.triggerBriefingNow();
-    expect(nextDayRun.status).toBe('success');
-    expect(nextDayRun.dailyRunCount).toBe(1);
-    expect(runBriefingMock).toHaveBeenCalledTimes(4);
-
-    expect(events.some((e) => e.type === 'briefing_skipped')).toBe(true);
-    expect(events.some((e) => e.type === 'briefing_completed')).toBe(true);
-  });
-
-  it('respects autopilot enabled=false default and fires once per scheduleHour window when enabled', async () => {
-    const spaceDir = await makeTempDir('czero-sched-autopilot-');
-    let currentClock = new Date(2026, 11, 27, 8, 10, 0); // 08:10 local
-
-    const runBriefingMock = vi.fn(async () => ({
-      ok: true,
-      summary: '晨间自动巡航完成'
-    }));
+      'utf-8'
+    );
 
     const scheduler = createTieredScheduler({
       spaceDir,
-      now: () => currentClock,
       tickIntervalMs: 0,
       getConnectorSchedules: () => [],
-      runConnectorSync: async () => ({ ok: true, added: 0, updated: 0 }),
-      hasNewDocsSince: () => ({ hasNewDocs: true, newDocCount: 5 }),
-      runBriefing: runBriefingMock
+      runConnectorSync: async () => ({ ok: true, added: 0, updated: 0 })
     });
 
-    // Disabled by default -> tick does NOT trigger briefing
-    const tickDisabled = await scheduler.tick();
-    expect(tickDisabled.briefingOutcome).toBeNull();
-    expect(runBriefingMock).not.toHaveBeenCalled();
-
-    // Enable autopilot at 08:00
-    await scheduler.updateAutopilotConfig({
-      enabled: true,
-      scheduleHours: ['08:00', '20:00'],
-      maxDailyRuns: 2
-    });
-
-    // 08:10 hits 08:00 window (within 60m grace)
-    const tick1 = await scheduler.tick();
-    expect(tick1.briefingOutcome?.status).toBe('success');
-    expect(tick1.briefingOutcome?.trigger).toBe('scheduled');
-    expect(runBriefingMock).toHaveBeenCalledTimes(1);
-
-    // 08:25 must NOT fire 08:00 window a second time
-    currentClock = new Date(2026, 11, 27, 8, 25, 0);
-    const tick2 = await scheduler.tick();
-    expect(tick2.briefingOutcome).toBeNull();
-    expect(runBriefingMock).toHaveBeenCalledTimes(1);
-
-    // 20:05 hits evening 20:00 window -> fires second allowed run
-    currentClock = new Date(2026, 11, 27, 20, 5, 0);
-    const tick3 = await scheduler.tick();
-    expect(tick3.briefingOutcome?.status).toBe('success');
-    expect(runBriefingMock).toHaveBeenCalledTimes(2);
+    const state = await scheduler.getState();
+    expect(state.connectorStates['local-docs']?.lastAdded).toBe(5);
+    expect(state.recentLogs.map((l) => l.id)).toEqual(['sync-log-1']);
   });
 
   it('recomputes connector nextDueAt immediately when intervalMinutes or enabled state changes', async () => {

@@ -46,10 +46,7 @@ import {
   deleteConnectorSourceFiles
 } from '../kb/index.js';
 import { emptyKbStats, readKbStatsZeroPollution } from '../mcp-server/store.js';
-import {
-  AutopilotBriefingPatchSchema,
-  type TieredScheduler
-} from '../scheduler/index.js';
+import type { TieredScheduler } from '../scheduler/index.js';
 import type { VaultSessionManager } from '../vault/index.js';
 import { VAULT_SESSION_HEADER } from './vault-routes.js';
 import { buildAllOnboardingPrompts } from '../prompts/index.js';
@@ -80,11 +77,6 @@ import {
   sendError,
   sendJson
 } from './http-utils.js';
-import {
-  collectSpaceBriefingCounts,
-  generateLocalBriefing,
-  writeReal7DayKbPulse
-} from './local-briefing.js';
 import { generateLocalWeeklyReview } from './local-review.js';
 import { seedSpaceFromExampleIfNeeded } from './workbench-loader.js';
 
@@ -101,7 +93,6 @@ export interface V2RouteContext {
   broadcastWorkbenchUpdate: (reason: string, relPath?: string | null) => void;
   activeChatAborts: Set<AbortController>;
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
-  hasCustomBriefingRunner?: boolean;
 }
 
 const SaveConnectorConfigBodySchema = z.object({
@@ -153,7 +144,6 @@ const ManualChatBodySchema = z.object({
 });
 
 const DemoSeedBodySchema = z.object({
-  enableJarvisPack: z.boolean().optional(),
   switchTheme: safeIdSchema.optional()
 });
 
@@ -202,11 +192,6 @@ const AgentPreferencesPatchBodySchema = z.object({
     .record(z.string().min(1).max(64), ThinkingDepthSchema.nullable())
     .optional(),
   linkedAgents: z.array(z.string().trim().min(1).max(64)).max(32).optional()
-});
-
-const TriggerBriefingBodySchema = z.object({
-  mode: z.enum(['auto', 'ai', 'local']).optional(),
-  force: z.boolean().optional()
 });
 
 const WeeklyReviewDraftBodySchema = z.object({
@@ -1052,15 +1037,12 @@ export async function handleV2ApiRequest(
     }
 
     const seeded = await ctx.connectorManager.seedDemoData(ctx.ingestDocuments);
-    let jarvisPackEnabled = false;
 
-    if (parsed.data.enableJarvisPack) {
+    if (parsed.data.switchTheme) {
       await seedSpaceFromExampleIfNeeded(ctx.repoRoot, ctx.spaceDir);
       await applyLayoutUpdate(ctx.repoRoot, ctx.spaceDir, {
-        enablePacks: ['core-jarvis'],
-        ...(parsed.data.switchTheme ? { activeTheme: parsed.data.switchTheme } : {})
+        activeTheme: parsed.data.switchTheme
       });
-      jarvisPackEnabled = true;
       ctx.broadcastWorkbenchUpdate('demo-seed', 'layout.json');
     }
 
@@ -1077,7 +1059,6 @@ export async function handleV2ApiRequest(
       seededCount: seeded.seededCount,
       connectorsCovered: seeded.connectorsCovered,
       result: seeded.result,
-      jarvisPackEnabled,
       kbStats
     });
     return true;
@@ -1746,183 +1727,14 @@ export async function handleV2ApiRequest(
   }
 
   // =========================================================================
-  // 5. Tiered Scheduler Endpoints
+  // 5. Connector Sync Scheduler State Endpoint
   // =========================================================================
   if (method === 'GET' && pathname === '/api/scheduler/state') {
     const state = await ctx.scheduler.getState();
     sendJson(res, 200, {
       ok: true,
       state,
-      running: ctx.scheduler.isRunning(),
-      briefingInFlight: ctx.scheduler.isBriefingInFlight()
-    });
-    return true;
-  }
-
-  if (method === 'POST' && pathname === '/api/scheduler/autopilot') {
-    const body = await readJsonBody(req);
-    const parsed = AutopilotBriefingPatchSchema.safeParse(body);
-    if (!parsed.success) {
-      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
-        issues: parsed.error.issues
-      });
-      return true;
-    }
-    const autopilot = await ctx.scheduler.updateAutopilotConfig(parsed.data);
-    const state = await ctx.scheduler.getState();
-    sendJson(res, 200, {
-      ok: true,
-      autopilot,
-      state
-    });
-    return true;
-  }
-
-  if (method === 'POST' && pathname === '/api/scheduler/briefing') {
-    const body = await readJsonBody(req);
-    const parsed = TriggerBriefingBodySchema.safeParse(body);
-    if (!parsed.success) {
-      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
-        issues: parsed.error.issues
-      });
-      return true;
-    }
-
-    const startedMs = Date.now();
-    const requestedMode = parsed.data.mode;
-    const effectiveMode =
-      requestedMode ?? (ctx.hasCustomBriefingRunner ? 'ai' : 'auto');
-
-    const respondWithLocalBriefing = async () => {
-      const localResult = await generateLocalBriefing({
-        repoRoot: ctx.repoRoot,
-        spaceDir: ctx.spaceDir,
-        kb: ctx.kb,
-        connectorManager: ctx.connectorManager
-      });
-      const durationMs = Math.max(0, Date.now() - startedMs);
-      ctx.broadcastWorkbenchUpdate(
-        'local-briefing',
-        'data/core-jarvis/daily-briefing.md'
-      );
-      const state = await ctx.scheduler.getState();
-      const outcome = {
-        status: 'success' as const,
-        trigger: 'manual' as const,
-        dailyRunCount: state.briefing.dailyRunCount,
-        maxDailyRuns: state.autopilot.maxDailyRuns,
-        summary: localResult.summary,
-        durationMs
-      };
-      sendJson(res, 200, {
-        ok: true,
-        status: 'generated',
-        engine: 'local',
-        summary: localResult.summary,
-        generatedAt: localResult.generatedAt,
-        docCount: localResult.docCount,
-        todoCount: localResult.todoCount,
-        noteCount: localResult.noteCount,
-        connectorCount: localResult.connectorCount,
-        outcome,
-        state
-      });
-    };
-
-    if (effectiveMode === 'local') {
-      await respondWithLocalBriefing();
-      return true;
-    }
-
-    if (effectiveMode === 'auto') {
-      const kbStats = await getSafeKbStats(ctx.kb);
-      const hasKbDocs = kbStats.totalDocuments > 0;
-      let canRunAi = false;
-
-      if (hasKbDocs) {
-        if (ctx.hasCustomBriefingRunner) {
-          canRunAi = true;
-        } else {
-          const [detection, schedState] = await Promise.all([
-            detectLocalClis({
-              repoRoot: ctx.repoRoot,
-              spaceDir: ctx.spaceDir,
-              probeVersion: false
-            }),
-            ctx.scheduler.getState()
-          ]);
-          canRunAi =
-            Boolean(detection.recommendedAdapter) ||
-            schedState.autopilot.preferredAdapter === 'custom';
-        }
-      }
-
-      if (canRunAi) {
-        const outcome = await ctx.scheduler.triggerBriefingNow({
-          force: parsed.data.force === true,
-          trigger: 'manual'
-        });
-        if (outcome.status === 'success') {
-          await writeReal7DayKbPulse(ctx.repoRoot, ctx.spaceDir, ctx.kb);
-          ctx.broadcastWorkbenchUpdate(
-            'ai-briefing',
-            'data/core-jarvis/daily-briefing.md'
-          );
-          const [counts, state] = await Promise.all([
-            collectSpaceBriefingCounts(ctx.spaceDir, ctx.kb, ctx.connectorManager),
-            ctx.scheduler.getState()
-          ]);
-          sendJson(res, 200, {
-            ok: true,
-            status: 'generated',
-            engine: 'ai',
-            summary: outcome.summary ?? '今日跨源晨报已生成。',
-            generatedAt: new Date().toISOString(),
-            docCount: counts.docCount,
-            todoCount: counts.todoCount,
-            noteCount: counts.noteCount,
-            connectorCount: counts.connectorCount,
-            outcome,
-            state
-          });
-          return true;
-        }
-      }
-
-      // Automatic zero-token local briefing fallback whenever no CLI, no KB docs,
-      // or AI run was skipped/unavailable so clicking "生成今日晨报" always succeeds!
-      await respondWithLocalBriefing();
-      return true;
-    }
-
-    // Explicit AI-only mode (or legacy custom runner test mode without explicit `mode`)
-    const outcome = await ctx.scheduler.triggerBriefingNow({
-      force: parsed.data.force === true,
-      trigger: 'manual'
-    });
-    if (outcome.status === 'success') {
-      await writeReal7DayKbPulse(ctx.repoRoot, ctx.spaceDir, ctx.kb);
-      ctx.broadcastWorkbenchUpdate(
-        'ai-briefing',
-        'data/core-jarvis/daily-briefing.md'
-      );
-    }
-    const [counts, state] = await Promise.all([
-      collectSpaceBriefingCounts(ctx.spaceDir, ctx.kb, ctx.connectorManager),
-      ctx.scheduler.getState()
-    ]);
-    sendJson(res, 200, {
-      ok: outcome.status !== 'error',
-      status: outcome.status === 'success' ? 'generated' : outcome.status,
-      engine: 'ai',
-      summary: outcome.summary ?? outcome.error ?? '',
-      generatedAt: new Date().toISOString(),
-      docCount: counts.docCount,
-      todoCount: counts.todoCount,
-      noteCount: counts.noteCount,
-      connectorCount: counts.connectorCount,
-      outcome,
-      state
+      running: ctx.scheduler.isRunning()
     });
     return true;
   }

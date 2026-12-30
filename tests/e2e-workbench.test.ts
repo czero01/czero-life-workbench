@@ -17,8 +17,7 @@ import { buildMcpConfigs, runMcpConfigCli } from '../scripts/generate-mcp-config
 
 const EXPECTED_PACK_IDS = [
   'core-focus',
-  'core-inbox',
-  'core-jarvis'
+  'core-inbox'
 ] as const;
 
 const tempDirs: string[] = [];
@@ -377,7 +376,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
 
     // 1B. Seeded space mode via real initSpace + migrateSpace
     const initRes = await initSpace(spaceDir, { repoRoot });
-    expect(initRes.fileCount).toBeGreaterThanOrEqual(6);
+    expect(initRes.fileCount).toBeGreaterThanOrEqual(5);
     const migrateRes = await migrateSpace(spaceDir);
     expect(migrateRes.status).toBe('up-to-date');
     expect(migrateRes.backupDir).toBeTruthy();

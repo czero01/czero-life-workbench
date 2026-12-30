@@ -31,11 +31,11 @@ czero-life-workbench/
 │   ├── kb/                    # node:sqlite FTS5 + 中文二元分词 + 规范 Markdown 源层
 │   ├── connectors/            # 连接器运行时、Secrets 保险箱与 Demo Sandbox
 │   ├── agent-bridge/          # 本机 CLI 探测、流式子进程桥接与会话持久化
-│   ├── scheduler/             # 动静分层调度器（Layer A 0额度拉取 / Layer B 熔断晨报）
-│   ├── mcp-server/            # 收敛型 9-Tool MCP Server
+│   ├── scheduler/             # 数据源 0 额度定时增量同步调度器
+│   ├── mcp-server/            # 收敛型 11-Tool MCP Server
 │   ├── server/                # HTTP + SSE 实时服务（桌台/连接器/KB/对话/调度/体检 API）
 │   ├── molds/ & theme-runtime/ & web/   # 8 大标准模具、五维主题引擎与四舱工作台 UI
-├── packs/                     # Layer 2-A · 4 个通用底座（含 core-jarvis）+ 6 个生活人群包 + installed/
+├── plugins/                   # Layer 2-A · 2 个核心基础板块（core-focus / core-inbox）+ installed/
 ├── themes/                    # Layer 2-B · C-Zero LifeOS 设计变量与样式
 ├── connectors/                # Layer 2-C · 7 大官方只读连接器 + installed/ (gitignored)
 ├── my-space.example/          # 完整示例种子数据
@@ -114,9 +114,9 @@ MCP Server（`core/mcp-server/`）对外暴露 9 个经 Zod 严格校验的高�
 
 ## 板块、外观与内置 Skills
 
-- **4 大通用底座 + 6 大官方生活包**：`core-focus`、`core-inbox`、`core-review`、**`core-jarvis`（贾维斯情报舱）**，以及 `pack-fitness`、`pack-chef`、`pack-learning`、`pack-finance`、`pack-pet`、`pack-travel`。
+- **2 大核心基础板块**：`core-focus`（待办）、`core-inbox`（灵感记录），其余垂直场景按需以 Plugin v2 板块动态扩展。
 - **统一外观**沿用 `czero-editorial` 标识。读取旧版内置主题设置时自动使用新外观，保留个人数据与卡片布局。
-- **7 个内置 Agent Skills（`.codex/skills/`）**：`onboarding-interview`、`create-hobby-pack`、`install-theme-or-pack`、`upgrade-workbench`、**`jarvis-briefing`**、**`connect-data-source`**、**`kb-research`**。
+- **6 个内置 Agent Skills（`.codex/skills/`）**：`onboarding-interview`、`create-hobby-pack`、`install-theme-or-pack`、`upgrade-workbench`、**`connect-data-source`**、**`kb-research`**。
 
 ---
 

@@ -24,13 +24,13 @@ import {
   validateMoldPayload
 } from '../core/schema/index.js';
 import { createWorkbenchServer } from '../core/server/index.js';
-import { formatLocalDateKey } from '../core/server/local-briefing.js';
 import {
+  formatLocalDateKey,
   generateLocalWeeklyReview,
   syncTodayActivityHeatmap
 } from '../core/server/local-review.js';
 
-const CORE_PACK_IDS = ['core-focus', 'core-inbox', 'core-jarvis'] as const;
+const CORE_PACK_IDS = ['core-focus', 'core-inbox'] as const;
 
 const DOMAIN_CARD_FIXTURES: Array<{ packId: string; card: PackCardDef }> = [
   { packId: 'core-review', card: { id: 'activity-heatmap', title: '近期活跃足迹', mold: 'heatmap-streak', dataFile: 'activity-heatmap.json', defaultSize: '2x1', homeFeatured: true } },
@@ -449,7 +449,7 @@ describe('Domain-accurate buildEmptyMoldPayload() across all 21 official cards',
     expect(resetRes.status).toBe(200);
 
     // Delete one card file to verify workbench-loader fallback also passes packId
-    await fs.rm(path.join(spaceDir, 'data', 'core-jarvis', 'kb-pulse.json'));
+    await fs.rm(path.join(spaceDir, 'data', 'core-focus', 'today-top3.json'));
 
     const wb = (await (await fetch(`${baseUrl}/api/workbench`)).json()) as {
       warnings: string[];
@@ -465,12 +465,6 @@ describe('Domain-accurate buildEmptyMoldPayload() across all 21 official cards',
         .find((p) => p.manifest.id === packId)
         ?.cards.find((c) => c.id === cardId)?.data;
 
-    expect(findCardData('core-jarvis', 'kb-pulse')).toMatchObject({
-      metricName: '每日新增文档',
-      unit: '篇',
-      chartType: 'bar',
-      points: []
-    });
     expect(findCardData('core-focus', 'today-top3')).toMatchObject({
       groups: [
         { id: 'todo', label: '待处理', items: [] },
@@ -507,7 +501,7 @@ describe('Zero-token weekly review synthesizer & POST /api/review/weekly-draft',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         mode: 'clean-start',
-        keepPacks: ['core-focus', 'core-inbox', 'core-jarvis']
+        keepPacks: ['core-focus', 'core-inbox']
       })
     });
 

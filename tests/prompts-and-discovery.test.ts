@@ -298,7 +298,7 @@ describe('core/prompts — Module Design Spec & Onboarding Prompt Playbook Engin
       targetAgentName: 'Antigravity',
       deliveryMode: 'copy-paste',
       discovery,
-      enabledPackIds: ['core-focus', 'core-jarvis'],
+      enabledPackIds: ['core-focus', 'core-inbox'],
       kbTotalDocuments: 0,
       configuredConnectorIds: []
     });

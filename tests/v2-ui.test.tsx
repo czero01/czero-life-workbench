@@ -30,8 +30,7 @@ import { bindJarvisGesture } from '../core/web/src/components/jarvisGesture.js';
 import {
   fetchConnectors,
   fetchKbStats,
-  resetV2ApiCache,
-  triggerBriefing
+  resetV2ApiCache
 } from '../core/web/src/hooks/useV2Api.js';
 import type {
   ChatSession,
@@ -381,25 +380,10 @@ function createDefaultMockState(
     scheduler: {
       ok: true,
       running: true,
-      briefingInFlight: false,
       state: {
         schemaVersion: '1.0.0',
         updatedAt: new Date().toISOString(),
-        autopilot: {
-          enabled: false,
-          scheduleHours: ['08:00'],
-          maxDailyRuns: 2,
-          onlyWhenNewDocs: true,
-          windowGraceMinutes: 60
-        },
         connectorStates: {},
-        briefing: {
-          dateKey: '2026-12-27',
-          dailyRunCount: 0,
-          lastBriefingAt: null,
-          lastBriefingStatus: 'idle',
-          triggeredWindowsToday: []
-        },
         recentLogs: []
       }
     },
@@ -690,7 +674,7 @@ function installMockNetwork(state: MockServerState) {
         ok: true,
         mode: 'clean-start',
         backupDir: 'my-space/.backups/20261229-231500',
-        enabledPacks: ['core-focus', 'core-inbox', 'core-jarvis'],
+        enabledPacks: ['core-focus', 'core-inbox'],
         clearedKb: true,
         clearedChatSessions: false
       });
@@ -761,7 +745,6 @@ function installMockNetwork(state: MockServerState) {
           'calendar-bills'
         ],
         result: { added: 16, updated: 0, skipped: 0 },
-        jarvisPackEnabled: true,
         kbStats: state.kbStats
       });
     }
@@ -942,37 +925,6 @@ function installMockNetwork(state: MockServerState) {
 
     if (urlStr === '/api/scheduler/state' && method === 'GET') {
       return jsonRes(state.scheduler);
-    }
-
-    if (urlStr === '/api/scheduler/autopilot' && method === 'POST') {
-      const patch = (parsedBody ?? {}) as Partial<
-        SchedulerStateResponse['state']['autopilot']
-      >;
-      state.scheduler.state.autopilot = {
-        ...state.scheduler.state.autopilot,
-        ...patch
-      };
-      return jsonRes({
-        ok: true,
-        autopilot: state.scheduler.state.autopilot,
-        state: state.scheduler.state
-      });
-    }
-
-    if (urlStr === '/api/scheduler/briefing' && method === 'POST') {
-      state.scheduler.state.briefing.dailyRunCount += 1;
-      return jsonRes({
-        ok: true,
-        outcome: {
-          status: 'success',
-          trigger: 'manual',
-          dailyRunCount: state.scheduler.state.briefing.dailyRunCount,
-          maxDailyRuns: state.scheduler.state.autopilot.maxDailyRuns,
-          summary: '已综合 16 篇跨源文档生成今日晨报并回写至贾维斯情报舱。',
-          durationMs: 850
-        },
-        state: state.scheduler.state
-      });
     }
 
     if (urlStr.startsWith('/api/mcp-configs') && method === 'GET') {
@@ -1753,7 +1705,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     });
   });
 
-  it('5. renders Autopilot & MCP Hub (Live Doctor + fix copy, Scheduler Briefing trigger, and all 6 MCP client tabs)', async () => {
+  it('5. renders Settings Hub (Live Doctor + fix copy and all 6 MCP client tabs, without removed daily briefing panel)', async () => {
     const state = createDefaultMockState(
       await buildMockSnapshot(),
       await buildMockConnectors()
@@ -1767,9 +1719,10 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: '工作台设置' })).toBeTruthy();
-      for (const name of ['每日晨报', '运行环境', '本机 AI 引擎', 'MCP 客户端配置']) {
+      for (const name of ['运行环境', '本机 AI 引擎', 'MCP 客户端配置']) {
         expect(screen.getByRole('region', { name })).toBeTruthy();
       }
+      expect(screen.queryByRole('region', { name: '每日晨报' })).toBeNull();
       expect(screen.getByText('Node.js 与内置 SQLite FTS5')).toBeTruthy();
     });
 
@@ -1778,12 +1731,6 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.click(copyFixBtns[0]);
     await waitFor(() => {
       expect(net.writeTextMock).toHaveBeenCalledWith('npm run build');
-    });
-
-    // Trigger 1-click daily cross-source briefing
-    fireEvent.click(screen.getByRole('button', { name: /生成今日跨源晨报/ }));
-    await waitFor(() => {
-      expect(screen.getByText(/已综合 16 篇跨源文档生成今日晨报/)).toBeTruthy();
     });
 
     // Verify all 6 MCP client tabs & copy functionality
@@ -1807,16 +1754,6 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       expect(net.writeTextMock).toHaveBeenCalledWith(
         '{"mcpServers":{"czero-workbench":{"command":"node"}}}'
       );
-    });
-
-    // Save optional low-frequency daily autopilot config with circuit breaker
-    fireEvent.click(screen.getByLabelText(/开启自动巡航/));
-    fireEvent.change(screen.getByLabelText('每日生成上限'), { target: { value: '3' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存晨报设置' }));
-    await waitFor(() => {
-      expect(screen.getByText(/晨报设置已保存/)).toBeTruthy();
-      expect(state.scheduler.state.autopilot.enabled).toBe(true);
-      expect(state.scheduler.state.autopilot.maxDailyRuns).toBe(3);
     });
   });
 
@@ -2060,48 +1997,12 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(onOpenConnectors).toHaveBeenCalledTimes(1);
   });
 
-  it('10. supports local 0-token briefing feedback, theme controls, and clean-start reset in AutopilotMcpHub', async () => {
+  it('10. supports theme controls and clean-start reset in AutopilotMcpHub (without daily briefing card)', async () => {
     const state = createDefaultMockState(
       await buildMockSnapshot(),
       await buildMockConnectors()
     );
     restoreNetwork = installMockNetwork(state).restore;
-
-    // Override fetch to return rich local zero-token briefing response for /api/scheduler/briefing
-    const baseFetch = globalThis.fetch;
-    const wrappedFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const urlStr = typeof input === 'string' ? input : input.toString();
-      if (urlStr === '/api/scheduler/briefing' && (init?.method ?? 'GET').toUpperCase() === 'POST') {
-        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
-        state.calls.push({ method: 'POST', url: urlStr, body });
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            status: 'generated',
-            engine: 'local',
-            summary: '已基于当前待办、灵感与已接入数据源生成本地晨报（0 额度）。',
-            generatedAt: new Date().toISOString(),
-            docCount: 0,
-            todoCount: 2,
-            noteCount: 1,
-            connectorCount: 0,
-            outcome: {
-              status: 'success',
-              trigger: 'manual',
-              dailyRunCount: 0,
-              maxDailyRuns: 2,
-              summary: '已基于当前待办、灵感与已接入数据源生成本地晨报（0 额度）。',
-              durationMs: 12
-            },
-            state: state.scheduler.state
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      return baseFetch(input, init);
-    });
-    globalThis.fetch = wrappedFetch as unknown as typeof fetch;
-    window.fetch = wrappedFetch as unknown as typeof fetch;
 
     const onChangeTheme = vi.fn().mockResolvedValue(undefined);
     const onResetSpace = vi
@@ -2127,19 +2028,12 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     const appearance = await screen.findByRole('region', { name: '主题与明暗模式' });
     expect(screen.queryByLabelText('欢迎问候语')).toBeNull();
     expect(screen.queryByRole('button', { name: '保存个人资料' })).toBeNull();
+    expect(screen.queryByRole('region', { name: '每日晨报' })).toBeNull();
     // Switch theme and dark mode
     fireEvent.click(within(appearance).getByRole('radio', { name: /贾维斯指挥舱/ }));
     expect(onChangeTheme).toHaveBeenCalledWith({ activeTheme: 'jarvis-hud' });
     fireEvent.click(within(appearance).getByRole('radio', { name: '深色' }));
     expect(onChangeTheme).toHaveBeenCalledWith({ colorMode: 'dark' });
-
-    // Local 0-token briefing feedback & "去接入更多数据源" CTA when connectorCount === 0
-    fireEvent.click(screen.getByRole('button', { name: /生成今日跨源晨报/ }));
-    expect(await screen.findByText(/已生成本地晨报（0 额度）/)).toBeTruthy();
-    expect(screen.getByText(/待办 2 项/)).toBeTruthy();
-    const goConnBtn = screen.getByRole('button', { name: /去接入更多数据源/ });
-    fireEvent.click(goConnBtn);
-    expect(onOpenConnectors).toHaveBeenCalledTimes(1);
 
     // Two-step clean-start workspace reset
     const resetRegion = screen.getByRole('region', { name: '数据空间与重置' });
@@ -2156,7 +2050,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     });
   });
 
-  it('11. reports 0 条灵感 on empty inbox, 3 张卡片 on empty kb-pulse, neutral beginner prompts, clickable KB badge & Escape close in JarvisChatDrawer', async () => {
+  it('11. reports 0 条灵感 on empty inbox, 3 张卡片 on custom board, neutral beginner prompts, clickable KB badge & Escape close in JarvisChatDrawer', async () => {
     const emptyInboxPack = {
       manifest: PackManifestSchema.parse({
         id: 'core-inbox',
@@ -2189,80 +2083,80 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       ]
     };
 
-    const jarvisPack = {
+    const customBoardPack = {
       manifest: PackManifestSchema.parse({
-        id: 'core-jarvis',
-        name: '贾维斯情报舱',
-        category: 'core',
-        icon: '✦',
+        id: 'hobby-studio',
+        name: '创作工作室',
+        category: 'custom',
+        icon: 'writing',
         accentToken: 'indigo',
-        description: '跨源晨报',
+        description: '内容创作看板',
         cards: [
           {
-            id: 'daily-briefing',
-            title: '今日跨源晨报',
+            id: 'script-notes',
+            title: '选题草稿',
             mold: 'markdown-note',
-            dataFile: 'daily-briefing.md',
+            dataFile: 'script-notes.md',
             defaultSize: '2x2'
           },
           {
-            id: 'cross-source-actions',
-            title: '跨源待办与跟进',
+            id: 'publish-tasks',
+            title: '发布清单',
             mold: 'checklist-card',
-            dataFile: 'cross-source-actions.json',
+            dataFile: 'publish-tasks.json',
             defaultSize: '2x1'
           },
           {
-            id: 'kb-pulse',
-            title: '知识库入库脉搏',
+            id: 'views-trend',
+            title: '近 7 日趋势',
             mold: 'metric-trend',
-            dataFile: 'kb-pulse.json',
+            dataFile: 'views-trend.json',
             defaultSize: '1x1'
           }
         ]
       }),
-      source: 'core' as const,
+      source: 'custom' as const,
       cards: [
         {
-          id: 'daily-briefing',
-          title: '今日跨源晨报',
+          id: 'script-notes',
+          title: '选题草稿',
           mold: 'markdown-note' as const,
-          dataFile: 'daily-briefing.md',
+          dataFile: 'script-notes.md',
           defaultSize: '2x2' as const,
           homeFeatured: true,
-          data: { title: '今日跨源晨报', content: '', tags: [] }
+          data: { title: '选题草稿', content: '', tags: [] }
         },
         {
-          id: 'cross-source-actions',
-          title: '跨源待办与跟进',
+          id: 'publish-tasks',
+          title: '发布清单',
           mold: 'checklist-card' as const,
-          dataFile: 'cross-source-actions.json',
+          dataFile: 'publish-tasks.json',
           defaultSize: '2x1' as const,
           homeFeatured: true,
-          data: { groups: [{ id: 'g1', label: '待跟进', items: [] }], showProgress: true }
+          data: { groups: [{ id: 'g1', label: '待发布', items: [] }], showProgress: true }
         },
         {
-          id: 'kb-pulse',
-          title: '知识库入库脉搏',
+          id: 'views-trend',
+          title: '近 7 日趋势',
           mold: 'metric-trend' as const,
-          dataFile: 'kb-pulse.json',
+          dataFile: 'views-trend.json',
           defaultSize: '1x1' as const,
           homeFeatured: false,
-          data: { metricName: '每日入库文档', unit: '篇', points: [] }
+          data: { metricName: '阅读量', unit: '次', points: [] }
         }
       ]
     };
 
-    // Unit-check jarvisBrief on empty content, whitespace/headings-only, and empty kb-pulse
+    // Unit-check jarvisBrief on empty content, whitespace/headings-only, and custom board
     for (const emptyText of ['', '   \n\t ', '# 灵感记录\n\n- ', '灵感速记收件箱']) {
       emptyInboxPack.cards[0].data.content = emptyText;
-      const items = jarvisBrief([emptyInboxPack, jarvisPack], 0);
+      const items = jarvisBrief([emptyInboxPack, customBoardPack], 0);
       const inboxBrief = items.find((i) => i.label === '灵感记录');
       expect(inboxBrief?.value).toBe('0');
       expect(inboxBrief?.summary).toBe('0 条灵感');
-      const jarvisItem = items.find((i) => i.label === '贾维斯情报舱');
-      expect(jarvisItem?.value).toBe('3');
-      expect(jarvisItem?.summary).toBe('3 张卡片');
+      const customItem = items.find((i) => i.label === '创作工作室');
+      expect(customItem?.value).toBe('3');
+      expect(customItem?.summary).toBe('3 张卡片');
     }
 
     const state = createDefaultMockState(
@@ -2278,7 +2172,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       <JarvisChatDrawer
         open
         nickname="小许"
-        packs={[emptyInboxPack, jarvisPack]}
+        packs={[emptyInboxPack, customBoardPack]}
         kbDocCount={0}
         onOpenKnowledge={vi.fn()}
         onOpenConnectors={onOpenConnectors}
@@ -2310,22 +2204,17 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
-  it('12. deduplicates burst /api/kb/stats and /api/connectors fetches after triggerBriefing completes', async () => {
+  it('12. deduplicates concurrent in-flight /api/kb/stats and /api/connectors fetches', async () => {
     const state = createDefaultMockState(
       await buildMockSnapshot(),
       await buildMockConnectors()
     );
     restoreNetwork = installMockNetwork(state).restore;
 
-    await triggerBriefing({ mode: 'auto', force: false });
-
     const beforeStats = state.calls.filter((c) => c.url === '/api/kb/stats').length;
     const beforeConns = state.calls.filter((c) => c.url === '/api/connectors').length;
 
-    // Simulate overlapping manual + SSE + snapshot refresh bursts right after briefing
     await Promise.all([fetchKbStats(), fetchKbStats(), fetchConnectors(), fetchConnectors()]);
-    await fetchKbStats();
-    await fetchConnectors();
 
     const afterStats = state.calls.filter((c) => c.url === '/api/kb/stats').length;
     const afterConns = state.calls.filter((c) => c.url === '/api/connectors').length;

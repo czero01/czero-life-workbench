@@ -35,11 +35,10 @@ export const CORE_RHYTHM_OPTIONS: Array<{
   desc: string;
 }> = [
   { packId: 'core-focus', label: '待办', icon: 'calendar', desc: '进度看板与每日待办' },
-  { packId: 'core-inbox', label: '灵感记录', icon: 'collection', desc: '随手记录想法' },
-  { packId: 'core-jarvis', label: '贾维斯情报舱', icon: 'coding', desc: '跨源晨报与动态' }
+  { packId: 'core-inbox', label: '灵感记录', icon: 'collection', desc: '随手记录想法' }
 ];
 
-// Core workbench ships with only the 3 universal packs; vertical domains are added via custom packs or plugins.
+// Core workbench ships with only the 2 universal packs; vertical domains are added via custom packs or plugins.
 export const OFFICIAL_HOBBY_OPTIONS: HobbyOption[] = [];
 
 export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [

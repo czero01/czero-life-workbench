@@ -43,5 +43,5 @@ Present the answer clearly in Chinese (or the user's language) with:
 
 ### Step 5: Optional Workbench Write-Back
 Only when the user asks to save the research or add follow-ups:
-- Save follow-up tasks to `core-jarvis` (`cross-source-actions`) or `core-focus` (`today-top3`) via `workbench_upsert_data`.
-- Save a structured dossier note to `core-jarvis` (`daily-briefing`), `core-inbox`, or a custom pack created via `workbench_create_custom_pack` using standard molds (`markdown-note` / `checklist-card`).
+- Save follow-up tasks to `core-focus` (`today-top3`) via `workbench_upsert_data`.
+- Save a structured dossier note to `core-inbox` (`quick-inbox`) or a custom pack created via `workbench_create_custom_pack` using standard molds (`markdown-note` / `checklist-card`).

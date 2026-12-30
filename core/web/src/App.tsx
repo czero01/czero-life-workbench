@@ -206,8 +206,7 @@ export const App: React.FC = () => {
   const [knowledgeConnectorFilter, setKnowledgeConnectorFilter] = useState<string | null>(null);
   const [pendingConnectorId, setPendingConnectorId] = useState<string | null>(null);
 
-  // Shell status & briefing state
-  const [briefingBusy, setBriefingBusy] = useState(false);
+  // Shell status state
   const [reviewBusy, setReviewBusy] = useState(false);
   const [shellToast, setShellToast] = useState<string | null>(null);
   const shellToastTimerRef = useRef<number | null>(null);
@@ -230,7 +229,7 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Live v2 summary badges (deduplicated so briefing/SSE bursts don't spam /api/kb/stats)
+  // Live v2 summary badges (deduplicated so SSE bursts don't spam /api/kb/stats)
   const [kbDocCount, setKbDocCount] = useState<number | undefined>(undefined);
   const [connectorsConfiguredCount, setConnectorsConfiguredCount] = useState<number | undefined>(
     undefined
@@ -381,7 +380,7 @@ export const App: React.FC = () => {
   const navigateToTab = useCallback(
     (
       tab: CabinId,
-      opts?: { connectorId?: string; section?: 'profile' | 'briefing' | 'reset' }
+      opts?: { connectorId?: string; section?: 'profile' | 'reset' }
     ) => {
       setChatOpen(false);
       setSelectedCabin(null);
@@ -453,45 +452,6 @@ export const App: React.FC = () => {
       }
     },
     [resetSpace, showShellToast]
-  );
-
-  const handleTriggerBriefing = useCallback(
-    async (mode: 'auto' | 'local' = 'auto'): Promise<string> => {
-      if (briefingBusy) return '正在生成今日晨报，请稍候…';
-      setBriefingBusy(true);
-      try {
-        const res = await fetch('/api/scheduler/briefing', {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ mode, force: true })
-        });
-        if (!res.ok) {
-          const text = await res.text();
-          throw new Error(`触发晨报失败 (${res.status}): ${text.slice(0, 160)}`);
-        }
-        const data = (await res.json()) as {
-          ok?: boolean;
-          engine?: 'ai' | 'local';
-          summary?: string;
-          outcome?: { summary?: string; status?: string };
-        };
-        await refresh();
-        const message =
-          data.summary ||
-          data.outcome?.summary ||
-          (data.engine === 'local'
-            ? '已基于当前待办与灵感生成本地晨报（0 额度）'
-            : '今日跨源晨报已更新');
-        showShellToast(message);
-        return message;
-      } finally {
-        setBriefingBusy(false);
-      }
-    },
-    [briefingBusy, refresh, showShellToast]
   );
 
   const handleTriggerWeeklyReview = useCallback(
@@ -668,13 +628,9 @@ export const App: React.FC = () => {
   const moldActionContext = useMemo<MoldActionContext>(
     () => ({
       onNavigateTab: (tab, opts) => navigateToTab(tab, opts),
-      onTriggerBriefing: async (mode) => {
-        await handleTriggerBriefing(mode ?? 'auto');
-      },
       connectorSummary: {
         configuredCount: connectorsConfiguredCount ?? 0,
-        totalDocs: kbDocCount ?? 0,
-        briefingBusy
+        totalDocs: kbDocCount ?? 0
       },
       onTriggerWeeklyReview: handleTriggerWeeklyReview,
       reviewBusy,
@@ -685,10 +641,8 @@ export const App: React.FC = () => {
     }),
     [
       navigateToTab,
-      handleTriggerBriefing,
       connectorsConfiguredCount,
       kbDocCount,
-      briefingBusy,
       handleTriggerWeeklyReview,
       reviewBusy,
       handleSplitToFocus,
@@ -1075,7 +1029,6 @@ export const App: React.FC = () => {
           }
           onMutateCard={upsertCardData}
           actionContext={moldActionContext}
-          onTriggerBriefing={handleTriggerBriefing}
           onTriggerWeeklyReview={handleTriggerWeeklyReview}
           onSaveConstraints={handleSaveConstraints}
         />

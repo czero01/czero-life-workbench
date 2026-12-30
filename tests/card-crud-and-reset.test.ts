@@ -15,7 +15,6 @@ import {
   validateMoldPayload
 } from '../core/schema/index.js';
 import { createWorkbenchServer } from '../core/server/index.js';
-import { formatLocalDateKey } from '../core/server/local-briefing.js';
 
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -156,7 +155,7 @@ describe('Empty-state schemas, markdown preservation & profile onboarding', () =
   it('validates clean buildEmptyMoldPayload() across all 8 molds with zero demo items', () => {
     for (const mold of MOLD_IDS) {
       const card: PackCardDef = {
-        id: mold === 'metric-trend' ? 'kb-pulse' : `empty-${mold}`,
+        id: `empty-${mold}`,
         title: `空白 ${mold}`,
         mold,
         dataFile: mold === 'markdown-note' ? 'note.md' : `${mold}.json`,
@@ -197,8 +196,8 @@ describe('Empty-state schemas, markdown preservation & profile onboarding', () =
         case 'metric-trend': {
           const p = checked.success ? (checked.data as { points: unknown[]; chartType: string; unit: string }) : null;
           expect(p?.points).toEqual([]);
-          expect(p?.chartType).toBe('bar');
-          expect(p?.unit).toBe('篇');
+          expect(p?.chartType).toBe('line');
+          expect(p?.unit).toBe('次');
           break;
         }
         case 'gallery-shelf': {
@@ -304,7 +303,7 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         mode: 'clean-start',
-        keepPacks: ['core-focus', 'core-inbox', 'core-jarvis']
+        keepPacks: ['core-focus', 'core-inbox']
       })
     });
     expect(resetRes.status).toBe(200);
@@ -571,7 +570,7 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
     await fetch(`${baseUrl}/api/demo/seed`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ enableJarvisPack: true })
+      body: JSON.stringify({})
     });
 
     await fetch(`${baseUrl}/api/connectors/email-imap/config`, {
@@ -652,7 +651,7 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
     };
     expect(resetJson.ok).toBe(true);
     expect(resetJson.mode).toBe('clean-start');
-    expect(resetJson.enabledPacks).toEqual(['core-focus', 'core-inbox', 'core-jarvis']);
+    expect(resetJson.enabledPacks).toEqual(['core-focus', 'core-inbox']);
     expect(resetJson.clearedKb).toBe(true);
     expect(resetJson.clearedChatSessions).toBe(true);
     expect(resetJson.clearedConnectors).toBe(false);
@@ -731,19 +730,18 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
     expect(wb.profile.onboarding?.cleanStartApplied).toBe(true);
     expect(wb.profile.onboarding?.autoLaunchZeroBarrier).toBe(true);
 
-    const jarvisPack = wb.packs.find((p) => p.manifest.id === 'core-jarvis');
-    const briefingCard = jarvisPack?.cards.find((c) => c.id === 'daily-briefing');
-    const kbPulseCard = jarvisPack?.cards.find((c) => c.id === 'kb-pulse');
-    expect((briefingCard?.data as { content: string }).content).toBe('');
-    expect((kbPulseCard?.data as { points: unknown[] }).points).toEqual([]);
+    const inboxPack = wb.packs.find((p) => p.manifest.id === 'core-inbox');
+    const inboxCard = inboxPack?.cards.find((c) => c.id === 'quick-inbox');
+    expect((inboxCard?.data as { content: string }).content).toBe('');
+    expect(wb.packs.some((p) => p.manifest.id === 'core-jarvis')).toBe(false);
 
-    // ANTI-RESURRECTION: disable & re-enable core-jarvis after deleting its data -> MUST seed empty payloads, NOT fake defaults!
-    await fs.rm(path.join(spaceDir, 'data', 'core-jarvis'), { recursive: true, force: true });
+    // ANTI-RESURRECTION: disable & re-enable core-inbox after deleting its data -> MUST seed empty payloads, NOT fake defaults!
+    await fs.rm(path.join(spaceDir, 'data', 'core-inbox'), { recursive: true, force: true });
     const enableRes = await fetch(`${baseUrl}/api/layout`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        enablePacks: ['core-jarvis'],
+        enablePacks: ['core-inbox'],
         profilePatch: {
           onboarding: {
             completedSteps: ['clean-start', 'enable-pack']
@@ -761,31 +759,26 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
       'enable-pack'
     ]);
 
-    const pulseRaw = JSON.parse(
-      await fs.readFile(path.join(spaceDir, 'data', 'core-jarvis', 'kb-pulse.json'), 'utf-8')
-    ) as { points: unknown[] };
-    expect(pulseRaw.points).toEqual([]);
-
-    const briefingRaw = await fs.readFile(
-      path.join(spaceDir, 'data', 'core-jarvis', 'daily-briefing.md'),
+    const inboxRaw = await fs.readFile(
+      path.join(spaceDir, 'data', 'core-inbox', 'quick-inbox.md'),
       'utf-8'
     );
-    expect(parseMarkdownNoteFile(briefingRaw).content).toBe('');
+    expect(parseMarkdownNoteFile(inboxRaw).content).toBe('');
 
     // Deleting a card file on disk in clean-start space MUST NOT resurrect fake defaults on GET /api/workbench
-    await fs.rm(path.join(spaceDir, 'data', 'core-jarvis', 'kb-pulse.json'));
+    await fs.rm(path.join(spaceDir, 'data', 'core-inbox', 'quick-inbox.md'));
     const wbAfterDelete = (await (await fetch(`${baseUrl}/api/workbench`)).json()) as {
       warnings: string[];
       packs: Array<{
         manifest: { id: string };
-        cards: Array<{ id: string; data: { points?: unknown[] } }>;
+        cards: Array<{ id: string; data: { content?: string } }>;
       }>;
     };
     expect(wbAfterDelete.warnings).toEqual([]);
-    const pulseCard = wbAfterDelete.packs
-      .find((p) => p.manifest.id === 'core-jarvis')
-      ?.cards.find((c) => c.id === 'kb-pulse');
-    expect(pulseCard?.data.points).toEqual([]);
+    const quickInboxCard = wbAfterDelete.packs
+      .find((p) => p.manifest.id === 'core-inbox')
+      ?.cards.find((c) => c.id === 'quick-inbox');
+    expect(quickInboxCard?.data.content).toBe('');
 
     // Test clear-kb mode preserves profile/cards while clearing KB
     await fetch(`${baseUrl}/api/connectors/chat-stream/manual`, {
@@ -870,7 +863,6 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
       JSON.stringify({
         schemaVersion: '1.0.0',
         updatedAt: '2026-12-29T00:00:00.000Z',
-        autopilot: { enabled: false, scheduleHours: ['08:00'], maxDailyRuns: 2, onlyWhenNewDocs: true, windowGraceMinutes: 60 },
         connectorStates: {
           'local-docs': {
             connectorId: 'local-docs',
@@ -881,13 +873,6 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
             lastUpdated: 0,
             nextDueAt: null
           }
-        },
-        briefing: {
-          dateKey: '2026-12-29',
-          dailyRunCount: 1,
-          lastBriefingAt: '2026-12-29T08:00:00.000Z',
-          lastBriefingStatus: 'success',
-          triggeredWindowsToday: ['08:00']
         },
         recentLogs: []
       })
@@ -992,280 +977,6 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
       zeroBarrierDismissedAt: dismissedAt,
       completedSteps: []
     });
-  });
-});
-
-describe('Local zero-token morning briefing + real 7d kb-pulse', () => {
-  it('runs local fallback automatically on zero data and computes real 7d kb-pulse without touching manual cross-source actions', async () => {
-    const repoRoot = resolveRepoRoot();
-    const spaceDir = path.join(await makeTempDir('czero-briefing-'), 'my-space');
-    const docsDir = await makeTempDir('czero-briefing-docs-');
-
-    const srv = createWorkbenchServer({
-      port: 0,
-      host: '127.0.0.1',
-      spaceDir,
-      repoRoot,
-      debounceMs: 40,
-      disableScheduler: true
-    });
-    cleanups.push(() => srv.close());
-    const port = await srv.start();
-    const baseUrl = `http://127.0.0.1:${port}`;
-
-    // Clean-start space
-    await fetch(`${baseUrl}/api/space/reset`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'clean-start' })
-    });
-
-    // Add a manual item into core-jarvis/cross-source-actions to verify it is NEVER overwritten
-    await fetch(`${baseUrl}/api/cards/upsert`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        packId: 'core-jarvis',
-        cardId: 'cross-source-actions',
-        operation: 'append',
-        payload: {
-          items: [{ id: 'manual-action-1', text: '我手动记录的跨源跟进', checked: false }]
-        }
-      })
-    });
-
-    // 1. Trigger briefing in 'auto' mode on 0 KB docs -> automatic local fallback!
-    const zeroBriefingRes = await fetch(`${baseUrl}/api/scheduler/briefing`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'auto' })
-    });
-    expect(zeroBriefingRes.status).toBe(200);
-    const zeroBriefing = (await zeroBriefingRes.json()) as {
-      ok: boolean;
-      status: string;
-      engine: string;
-      summary: string;
-      generatedAt: string;
-      docCount: number;
-      todoCount: number;
-      noteCount: number;
-      connectorCount: number;
-    };
-    expect(zeroBriefing.ok).toBe(true);
-    expect(zeroBriefing.status).toBe('generated');
-    expect(zeroBriefing.engine).toBe('local');
-    expect(zeroBriefing.docCount).toBe(0);
-    expect(zeroBriefing.todoCount).toBe(0);
-    expect(zeroBriefing.noteCount).toBe(0);
-    expect(zeroBriefing.connectorCount).toBe(0);
-
-    const zeroMdRaw = await fs.readFile(
-      path.join(spaceDir, 'data', 'core-jarvis', 'daily-briefing.md'),
-      'utf-8'
-    );
-    expect(zeroMdRaw).toContain('数据源');
-    expect(zeroMdRaw).not.toContain('顶部「连接器中心」');
-
-    const zeroPulse = JSON.parse(
-      await fs.readFile(path.join(spaceDir, 'data', 'core-jarvis', 'kb-pulse.json'), 'utf-8')
-    ) as { points: Array<{ date: string; value: number }> };
-    expect(zeroPulse.points).toHaveLength(7);
-    expect(zeroPulse.points.every((p) => p.value === 0)).toBe(true);
-    const todayMd = formatLocalDateKey(new Date()).slice(5);
-    expect(zeroPulse.points[6].date).toBe(todayMd);
-
-    // 2. Populate real todos, inbox notes, connector, and KB docs across today & yesterday
-    await fetch(`${baseUrl}/api/cards/upsert`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        packId: 'core-focus',
-        cardId: 'today-top3',
-        operation: 'append',
-        payload: {
-          items: [
-            { id: 't1', text: '准备产品评审材料', checked: false, priority: 'high' },
-            { id: 't2', text: '晨跑 20 分钟', checked: true, priority: 'normal' }
-          ]
-        }
-      })
-    });
-    await fetch(`${baseUrl}/api/cards/upsert`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        packId: 'core-inbox',
-        cardId: 'quick-inbox',
-        operation: 'replace',
-        payload: {
-          title: '灵感记录',
-          content: '- 整理新项目架构草图\n- 周末买手冲滤纸\n- 归档播客书单',
-          tags: []
-        }
-      })
-    });
-
-    await fs.writeFile(
-      path.join(docsDir, 'alpha.md'),
-      '# Alpha 进展\n\n本周完成核心接口重构。\n',
-      'utf-8'
-    );
-    await fetch(`${baseUrl}/api/connectors/local-docs/config`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ config: { directories: [docsDir] }, enabled: true })
-    });
-    await fetch(`${baseUrl}/api/connectors/local-docs/sync`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'full' })
-    });
-
-    const yesterday = new Date(Date.now() - 24 * 3600_000).toISOString();
-    await srv.kb.upsertDocuments([
-      {
-        connectorId: 'chat-stream',
-        sourceType: 'chat',
-        externalId: 'chat-yesterday-1',
-        title: '昨日客户沟通记录',
-        content: '确认了下周交付节点。',
-        occurredAt: yesterday,
-        syncedAt: yesterday
-      },
-      {
-        connectorId: 'chat-stream',
-        sourceType: 'chat',
-        externalId: 'chat-today-2',
-        title: '今日内部站会纪要',
-        content: '完成联调验证。',
-        occurredAt: new Date().toISOString()
-      }
-    ]);
-
-    const realBriefingRes = await fetch(`${baseUrl}/api/scheduler/briefing`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'local' })
-    });
-    expect(realBriefingRes.status).toBe(200);
-    const realBriefing = (await realBriefingRes.json()) as {
-      ok: boolean;
-      status: string;
-      engine: string;
-      docCount: number;
-      todoCount: number;
-      noteCount: number;
-      connectorCount: number;
-    };
-    expect(realBriefing.ok).toBe(true);
-    expect(realBriefing.status).toBe('generated');
-    expect(realBriefing.engine).toBe('local');
-    expect(realBriefing.docCount).toBe(3);
-    expect(realBriefing.todoCount).toBe(2);
-    expect(realBriefing.noteCount).toBe(3);
-    expect(realBriefing.connectorCount).toBe(1);
-
-    const realMd = await fs.readFile(
-      path.join(spaceDir, 'data', 'core-jarvis', 'daily-briefing.md'),
-      'utf-8'
-    );
-    expect(realMd).toContain('准备产品评审材料');
-    expect(realMd).toContain('整理新项目架构草图');
-    expect(realMd).toContain('归档播客书单');
-    expect(realMd).toContain('今日内部站会纪要');
-    expect(realMd).not.toContain('顶部「连接器中心」');
-
-    const realPulse = JSON.parse(
-      await fs.readFile(path.join(spaceDir, 'data', 'core-jarvis', 'kb-pulse.json'), 'utf-8')
-    ) as { points: Array<{ date: string; value: number }> };
-    expect(realPulse.points).toHaveLength(7);
-    expect(realPulse.points[5].value).toBe(1); // yesterday
-    expect(realPulse.points[6].value).toBe(2); // today (alpha.md + chat-today-2)
-    expect(realPulse.points.slice(0, 5).every((p) => p.value === 0)).toBe(true);
-
-    // Manual item in cross-source-actions MUST still be intact!
-    const actionsRaw = JSON.parse(
-      await fs.readFile(
-        path.join(spaceDir, 'data', 'core-jarvis', 'cross-source-actions.json'),
-        'utf-8'
-      )
-    ) as { groups: Array<{ items: Array<{ id: string; text: string }> }> };
-    expect(actionsRaw.groups[0].items).toEqual([
-      expect.objectContaining({ id: 'manual-action-1', text: '我手动记录的跨源跟进' })
-    ]);
-  });
-
-  it('uses AI engine in auto mode when AI runner succeeds with KB docs, and falls back to local if AI fails', async () => {
-    const repoRoot = resolveRepoRoot();
-    const spaceDir = path.join(await makeTempDir('czero-briefing-auto-'), 'my-space');
-    let shouldAiFail = false;
-
-    const srv = createWorkbenchServer({
-      port: 0,
-      host: '127.0.0.1',
-      spaceDir,
-      repoRoot,
-      debounceMs: 40,
-      disableScheduler: true,
-      runBriefing: async () => {
-        if (shouldAiFail) {
-          return { ok: false, error: 'Simulated CLI error' };
-        }
-        return { ok: true, summary: 'AI 晨报已生成。', adapterId: 'custom', durationMs: 5 };
-      }
-    });
-    cleanups.push(() => srv.close());
-    const port = await srv.start();
-    const baseUrl = `http://127.0.0.1:${port}`;
-
-    await fetch(`${baseUrl}/api/space/reset`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'clean-start' })
-    });
-    await srv.kb.upsertDocuments([
-      {
-        connectorId: 'chat-stream',
-        sourceType: 'chat',
-        externalId: 'auto-doc-1',
-        title: 'AI 模式测试文档',
-        content: '测试内容',
-        occurredAt: new Date().toISOString()
-      }
-    ]);
-
-    // Auto mode with KB docs + working AI runner -> engine: 'ai'
-    const aiRes = await fetch(`${baseUrl}/api/scheduler/briefing`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'auto', force: true })
-    });
-    expect(aiRes.status).toBe(200);
-    const aiJson = (await aiRes.json()) as { ok: boolean; status: string; engine: string; docCount: number };
-    expect(aiJson.ok).toBe(true);
-    expect(aiJson.status).toBe('generated');
-    expect(aiJson.engine).toBe('ai');
-    expect(aiJson.docCount).toBe(1);
-
-    // Auto mode when AI runner fails -> seamless local fallback!
-    shouldAiFail = true;
-    const fallbackRes = await fetch(`${baseUrl}/api/scheduler/briefing`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'auto', force: true })
-    });
-    expect(fallbackRes.status).toBe(200);
-    const fallbackJson = (await fallbackRes.json()) as {
-      ok: boolean;
-      status: string;
-      engine: string;
-      docCount: number;
-    };
-    expect(fallbackJson.ok).toBe(true);
-    expect(fallbackJson.status).toBe('generated');
-    expect(fallbackJson.engine).toBe('local');
-    expect(fallbackJson.docCount).toBe(1);
   });
 });
 

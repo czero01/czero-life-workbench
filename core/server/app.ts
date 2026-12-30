@@ -6,11 +6,6 @@ import type os from 'node:os';
 import path from 'node:path';
 import { ZodError, z } from 'zod';
 import {
-  type CliAdapterId,
-  detectLocalClis,
-  runCliChatTurn
-} from '../agent-bridge/index.js';
-import {
   type ConnectorManager,
   ConnectorNotFoundError,
   ConnectorValidationError,
@@ -29,7 +24,6 @@ import {
 } from '../plugins/index.js';
 import {
   type TieredScheduler,
-  type TieredSchedulerOptions,
   createTieredScheduler
 } from '../scheduler/index.js';
 import {
@@ -103,7 +97,6 @@ export interface CreateWorkbenchServerOptions {
   networkInterfaces?: () => NodeJS.Dict<os.NetworkInterfaceInfo[]>;
   disableScheduler?: boolean;
   schedulerTickIntervalMs?: number;
-  runBriefing?: TieredSchedulerOptions['runBriefing'];
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
   pluginFetch?: typeof fetch;
   feishuSyncFetch?: typeof fetch;
@@ -150,13 +143,6 @@ const MIME_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8'
 };
-
-const DEFAULT_BRIEFING_PROMPT = [
-  '请执行 C-Zero LifeOS 跨源晨报任务（参考 .codex/skills/jarvis-briefing/SKILL.md）：',
-  '1. 调用 connector_status 与 kb_search 检查最近 24-48 小时新增的邮件、文档、行业雷达、自媒体与对话记录；',
-  '2. 调用 workbench_get_context 了解当前个人画像与关注重点；',
-  '3. 按「紧急待处理 / 今日重点洞察 / 跨源跟进建议」生成带出处引用的简洁中文晨报，并调用 workbench_upsert_data 写入 core-jarvis 的 daily-briefing 卡片与 cross-source-actions 卡片。'
-].join('\n');
 
 export function createWorkbenchServer(
   options: CreateWorkbenchServerOptions = {}
@@ -246,67 +232,6 @@ export function createWorkbenchServer(
     }
   });
 
-  const defaultRunBriefing: NonNullable<TieredSchedulerOptions['runBriefing']> = async ({
-    config
-  }) => {
-    const detection = await detectLocalClis({
-      repoRoot,
-      spaceDir,
-      probeVersion: false
-    });
-
-    let selectedAdapter: CliAdapterId | null = null;
-    if (config.preferredAdapter) {
-      if (config.preferredAdapter === 'custom') {
-        selectedAdapter = 'custom';
-      } else if (
-        detection.clis.some(
-          (cli) => cli.id === config.preferredAdapter && cli.available
-        )
-      ) {
-        selectedAdapter = config.preferredAdapter;
-      }
-    }
-    if (!selectedAdapter) {
-      selectedAdapter = detection.recommendedAdapter;
-    }
-
-    if (!selectedAdapter) {
-      return {
-        ok: false,
-        error:
-          '未检测到可用的本机 AI CLI（Codex / Claude / OpenCode / Gemini），请在「设置」中复制 MCP 客户端配置并添加到桌面应用或安装本机 CLI。'
-      };
-    }
-
-    const turn = await runCliChatTurn({
-      adapterId: selectedAdapter,
-      prompt: config.briefingPrompt?.trim() || DEFAULT_BRIEFING_PROMPT,
-      spaceDir,
-      repoRoot,
-      persistSession: false,
-      timeoutMs: 120_000
-    });
-
-    if (!turn.ok) {
-      return {
-        ok: false,
-        adapterId: selectedAdapter,
-        durationMs: turn.durationMs,
-        error: turn.error?.message ?? '本机 CLI 执行晨报生成失败'
-      };
-    }
-
-    return {
-      ok: true,
-      adapterId: selectedAdapter,
-      durationMs: turn.durationMs,
-      summary:
-        turn.fullText.trim().slice(0, 280) ||
-        `已通过本机 ${selectedAdapter} CLI 完成今日跨源晨报更新。`
-    };
-  };
-
   const scheduler = createTieredScheduler({
     spaceDir,
     tickIntervalMs: options.schedulerTickIntervalMs,
@@ -352,25 +277,6 @@ export function createWorkbenchServer(
         error: res.error
       };
     },
-    hasNewDocsSince: async (sinceIso) => {
-      if (!fsSync.existsSync(kb.dbPath)) {
-        return { hasNewDocs: false, newDocCount: 0 };
-      }
-      if (!sinceIso) {
-        const stats = await kb.getStats();
-        return {
-          hasNewDocs: stats.totalDocuments > 0,
-          newDocCount: stats.totalDocuments
-        };
-      }
-      const recent = await kb.listRecentDocuments({ limit: 100 });
-      const newCount = recent.filter((doc) => doc.syncedAt > sinceIso).length;
-      return {
-        hasNewDocs: newCount > 0,
-        newDocCount: newCount
-      };
-    },
-    runBriefing: options.runBriefing ?? defaultRunBriefing,
     onEvent: (event) => {
       broadcastEvent('scheduler-event', event);
     }
@@ -390,8 +296,7 @@ export function createWorkbenchServer(
       watcher?.scheduleBroadcast(reason, relPath);
     },
     activeChatAborts,
-    resolveRemoteAddress: options.resolveRemoteAddress,
-    hasCustomBriefingRunner: Boolean(options.runBriefing)
+    resolveRemoteAddress: options.resolveRemoteAddress
   };
 
   const handleRequest = async (

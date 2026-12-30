@@ -25,8 +25,7 @@ import {
 
 export const DEFAULT_CLEAN_START_PACKS = [
   'core-focus',
-  'core-inbox',
-  'core-jarvis'
+  'core-inbox'
 ] as const;
 
 export const SpaceResetRequestSchema = z.object({

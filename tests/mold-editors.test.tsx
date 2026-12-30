@@ -76,7 +76,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       const { rerender } = render(
         <div onClick={parentClick}>
           <MoldRenderer
-            packId="core-jarvis"
+            packId="custom-followups"
             card={emptyCard}
             compact
             onMutateCard={onMutateCard}
@@ -84,11 +84,6 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
           />
         </div>
       );
-
-      // Empty state + connector shortcut
-      fireEvent.click(screen.getByRole('button', { name: '去配置数据源' }));
-      expect(onNavigateTab).toHaveBeenCalledWith('connectors');
-      expect(parentClick).not.toHaveBeenCalled();
 
       // Quick-add with options in compact mode
       fireEvent.click(screen.getByLabelText('展开待办选项'));
@@ -100,7 +95,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
 
       await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
       const [packArg, cardArg, opArg, payload1] = onMutateCard.mock.calls[0];
-      expect(packArg).toBe('core-jarvis');
+      expect(packArg).toBe('custom-followups');
       expect(cardArg).toBe('cross-source-actions');
       expect(opArg).toBe('replace');
       const parsed1 = ChecklistPayloadSchema.parse(payload1);
@@ -124,7 +119,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       });
       rerender(
         <MoldRenderer
-          packId="core-jarvis"
+          packId="custom-followups"
           card={populatedCard}
           compact={false}
           onMutateCard={onMutateCard}
@@ -169,7 +164,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       };
       rerender(
         <MoldRenderer
-          packId="core-jarvis"
+          packId="custom-followups"
           card={makeCard({
             id: 'cross-source-actions',
             title: '跨源待办与跟进',
@@ -373,39 +368,6 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       fireEvent.click(screen.getByRole('button', { name: '清空内容' }));
       await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(3));
       expect((onMutateCard.mock.calls[2][3] as MarkdownNotePayload).content).toBe('');
-    });
-
-    it('renders Jarvis briefing action bar with connector summary, trigger, and navigate actions', async () => {
-      const onTriggerBriefing = vi.fn().mockResolvedValue(undefined);
-      const onNavigateTab = vi.fn();
-      const actionContext: MoldActionContext = {
-        onTriggerBriefing,
-        onNavigateTab,
-        connectorSummary: { configuredCount: 2, totalDocs: 14, briefingBusy: false }
-      };
-
-      const emptyBriefing = makeCard({
-        id: 'daily-briefing',
-        title: '今日跨源晨报',
-        mold: 'markdown-note',
-        data: { content: '', tags: [] }
-      });
-
-      render(
-        <MoldRenderer
-          packId="core-jarvis"
-          card={emptyBriefing}
-          compact
-          actionContext={actionContext}
-        />
-      );
-
-      expect(screen.getByText(/已接入 2 个数据源 · 14 篇文档/)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: '立即生成晨报' }));
-      await waitFor(() => expect(onTriggerBriefing).toHaveBeenCalledWith('auto'));
-
-      fireEvent.click(screen.getByRole('button', { name: '配置数据源' }));
-      expect(onNavigateTab).toHaveBeenCalledWith('connectors');
     });
   });
 
@@ -635,25 +597,25 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
   });
 
   describe('6. MetricTrendMold', () => {
-    it('does not crash on empty points or 1 point, shows kb-pulse connector CTA, and supports adding/editing/deleting points', async () => {
+    it('does not crash on empty points or 1 point, shows connector CTA on budget card, and supports adding/editing/deleting points', async () => {
       const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
       const onNavigateTab = vi.fn();
 
-      const emptyKbPulse = {
-        metricName: '每日新增文档',
-        unit: '篇',
+      const emptyMetric = {
+        metricName: '每周可变消费支出',
+        unit: '元',
         chartType: 'bar' as const,
         points: []
       } as unknown as MetricTrendPayload;
 
       const { rerender } = render(
         <MoldRenderer
-          packId="core-jarvis"
+          packId="pack-finance"
           card={makeCard({
-            id: 'kb-pulse',
-            title: '知识库入库脉搏',
+            id: 'monthly-budget',
+            title: '月度预算水位',
             mold: 'metric-trend',
-            data: emptyKbPulse
+            data: emptyMetric
           })}
           compact={false}
           onMutateCard={onMutateCard}
@@ -661,9 +623,9 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
         />
       );
 
-      expect(screen.getByText(/暂无入库记录，接入数据源后将自动统计近 7 日入库趋势/)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: '配置数据源' }));
-      expect(onNavigateTab).toHaveBeenCalledWith('connectors');
+      expect(screen.getByText(/还没有消费支出记录/)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '导入账单数据源' }));
+      expect(onNavigateTab).toHaveBeenCalledWith('connectors', { connectorId: 'calendar-bills' });
 
       // Add first point
       fireEvent.click(screen.getByRole('button', { name: '记录数据点' }));
@@ -690,10 +652,10 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
           onMutateCard={onMutateCard}
         />
       );
-      expect(screen.getByRole('img', { name: '每日新增文档趋势图' })).toBeTruthy();
+      expect(screen.getByRole('img', { name: '每周可变消费支出趋势图' })).toBeTruthy();
 
       // Click SVG point to edit and delete
-      const svg = screen.getByRole('img', { name: '每日新增文档趋势图' });
+      const svg = screen.getByRole('img', { name: '每周可变消费支出趋势图' });
       const circle = svg.querySelector('circle.cz-metric-dot')!;
       fireEvent.click(circle);
       fireEvent.change(screen.getByLabelText('编辑数据数值'), { target: { value: '15' } });

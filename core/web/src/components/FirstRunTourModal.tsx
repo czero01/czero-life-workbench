@@ -60,7 +60,7 @@ const steps = {
   autopilot: {
     icon: Settings,
     title: '工作台设置',
-    text: '在这里一键生成每日晨报（0 文档也能本地汇总待办与灵感）、检查运行环境和本机 AI 引擎，或复制 MCP 客户端配置。'
+    text: '在这里管理外观主题、飞书云同步，检查运行环境和本机 AI 引擎，或复制 MCP 客户端配置。'
   },
   profile: {
     icon: CircleUserRound,
@@ -272,7 +272,7 @@ export const FirstRunTourModal: React.FC<FirstRunTourModalProps> = ({
     setSeeding(true);
     setError('');
     try {
-      const result = await seedDemoSandbox({ enableJarvisPack: true });
+      const result = await seedDemoSandbox();
       setSeededCount(result.kbStats?.totalDocuments ?? result.seededCount);
       onSeededDemo();
     } catch (err) {

@@ -10,8 +10,8 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight, CalendarDays, ChartNoAxesCombined, ChartPie, Check, ChevronDown,
-  Coffee, CookingPot, Dumbbell, GalleryHorizontalEnd, LayoutGrid, ListChecks, Loader2, NotebookPen,
-  Plug, Search, SearchX, Sparkles, Timer, X
+  Coffee, CookingPot, Dumbbell, GalleryHorizontalEnd, LayoutGrid, ListChecks, NotebookPen,
+  Search, SearchX, Timer, X
 } from 'lucide-react';
 import {
   MoldRenderer,
@@ -41,7 +41,6 @@ export interface DeepCabinDrawerProps {
   onToggleItem: MoldToggleHandler;
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
-  onTriggerBriefing?: (mode?: 'auto' | 'local') => Promise<string | void>;
   onTriggerWeeklyReview?: (opts?: {
     syncActivityToday?: boolean;
     syncOnly?: boolean;
@@ -104,17 +103,11 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   onToggleItem,
   onMutateCard,
   actionContext,
-  onTriggerBriefing,
   onTriggerWeeklyReview,
   onSaveConstraints
 }) => {
   const [keyword, setKeyword] = useState('');
   const [choosing, setChoosing] = useState(false);
-  const [briefingBusy, setBriefingBusy] = useState(false);
-  const [briefingNotice, setBriefingNotice] = useState<{
-    kind: 'ok' | 'error';
-    text: string;
-  } | null>(null);
   const drawer = useRef<HTMLElement>(null);
   const switcher = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -142,34 +135,8 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   useEffect(() => {
     setKeyword('');
     setChoosing(false);
-    setBriefingNotice(null);
   }, [pack?.manifest.id]);
 
-  const handleRunBriefing = async (mode: 'auto' | 'local' = 'auto') => {
-    const runner = onTriggerBriefing ?? actionContext?.onTriggerBriefing;
-    if (!runner || briefingBusy) return;
-    setBriefingBusy(true);
-    setBriefingNotice(null);
-    try {
-      const summary = await runner(mode);
-      setBriefingNotice({
-        kind: 'ok',
-        text: typeof summary === 'string' && summary.trim()
-          ? summary.trim()
-          : '今日晨报已生成并写入卡片'
-      });
-    } catch (err) {
-      setBriefingNotice({
-        kind: 'error',
-        text: err instanceof Error ? err.message : '生成晨报失败，请稍后重试'
-      });
-    } finally {
-      setBriefingBusy(false);
-    }
-  };
-
-  const showJarvisHeaderStrip =
-    keyword.trim().length === 0 && pack?.manifest.id === 'core-jarvis';
   const showReviewHeaderStrip =
     keyword.trim().length === 0 && pack?.manifest.id === 'core-review';
   const showDomainActionStrip =
@@ -180,7 +147,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
     onTriggerWeeklyReview ?? actionContext?.onTriggerWeeklyReview;
 
   const drawerActionContext = useMemo<MoldActionContext | undefined>(() => {
-    if (!actionContext && !onTriggerBriefing && !effectiveReviewTrigger && !showReviewHeaderStrip) {
+    if (!actionContext && !effectiveReviewTrigger && !showReviewHeaderStrip) {
       return undefined;
     }
     return {
@@ -192,30 +159,13 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             else actionContext.onNavigateTab?.(tab);
           }
         : undefined,
-      onTriggerBriefing:
-        onTriggerBriefing || actionContext?.onTriggerBriefing
-          ? async (mode) => {
-              await handleRunBriefing(mode ?? 'auto');
-            }
-          : undefined,
       onTriggerWeeklyReview: effectiveReviewTrigger,
-      connectorSummary: actionContext?.connectorSummary
-        ? {
-            ...actionContext.connectorSummary,
-            briefingBusy:
-              briefingBusy || Boolean(actionContext.connectorSummary.briefingBusy)
-          }
-        : undefined,
-      suppressBriefingBar: showJarvisHeaderStrip,
       suppressReviewBar: showReviewHeaderStrip
     };
   }, [
     actionContext,
-    briefingBusy,
     dismiss,
     effectiveReviewTrigger,
-    onTriggerBriefing,
-    showJarvisHeaderStrip,
     showReviewHeaderStrip
   ]);
 
@@ -435,69 +385,6 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               </div>
             )}
           </div>
-
-          {!query && pack.manifest.id === 'core-jarvis' && (
-            <div className="cabin-jarvis-strip" role="region" aria-label="贾维斯情报舱快捷操作">
-              <div className="cabin-jarvis-strip-row">
-                <div className="cabin-jarvis-status">
-                  <span
-                    className={`cabin-jarvis-dot${
-                      (drawerActionContext?.connectorSummary?.configuredCount ?? 0) > 0
-                        ? ' is-live'
-                        : ''
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span>
-                    已接入{' '}
-                    <strong className="cz-mono-num">
-                      {drawerActionContext?.connectorSummary?.configuredCount ?? 0}
-                    </strong>{' '}
-                    个数据源 · 已同步{' '}
-                    <strong className="cz-mono-num">
-                      {drawerActionContext?.connectorSummary?.totalDocs ?? 0}
-                    </strong>{' '}
-                    篇文档
-                  </span>
-                </div>
-                <div className="cabin-jarvis-actions">
-                  {drawerActionContext?.onNavigateTab && (
-                    <button
-                      type="button"
-                      className="cz-btn cz-btn-compact"
-                      onClick={() => drawerActionContext.onNavigateTab?.('connectors')}
-                    >
-                      <Plug size={14} />
-                      <span>配置数据源</span>
-                    </button>
-                  )}
-                  {(onTriggerBriefing || actionContext?.onTriggerBriefing) && (
-                    <button
-                      type="button"
-                      className="cz-btn cz-btn-compact is-primary"
-                      disabled={briefingBusy}
-                      onClick={() => void handleRunBriefing('auto')}
-                    >
-                      {briefingBusy ? (
-                        <Loader2 size={14} className="cz-spin" />
-                      ) : (
-                        <Sparkles size={14} />
-                      )}
-                      <span>{briefingBusy ? '正在生成晨报…' : '立即生成晨报'}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-              {briefingNotice && (
-                <div
-                  className={`cabin-jarvis-toast${briefingNotice.kind === 'error' ? ' is-error' : ''}`}
-                  role="status"
-                >
-                  {briefingNotice.text}
-                </div>
-              )}
-            </div>
-          )}
 
           {showDomainActionStrip && (
             <PackCabinActionStrip

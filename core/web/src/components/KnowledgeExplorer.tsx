@@ -366,7 +366,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
     setSeeding(true);
     setError(null);
     try {
-      const res = await seedDemoSandbox({ enableJarvisPack: true });
+      const res = await seedDemoSandbox();
       setStatusBanner(`已载入 ${res.seededCount} 条演示知识库文档。`);
       await loadStats();
       await executeQuery(

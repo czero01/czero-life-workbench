@@ -335,7 +335,6 @@ button svg { flex-shrink: 0; }
 .cz-empty-kb-card { border-style:solid; }
 .cz-empty-kb-icon { line-height:1; padding:12px; }
 .cz-empty-kb-icon .buddy { scale:1.65; }
-.cz-briefing-hero-box { background:#f7f7f5; border:1px solid #f0f0ec; }
 .cz-v2-panel-title { display:flex; gap:12px; align-items:center; margin:0; font-size:17px; font-weight:650; }
 .cz-main.cz-v2-cabin { gap:16px; }
 .cz-main input[type=checkbox] { accent-color:#ef6129; }

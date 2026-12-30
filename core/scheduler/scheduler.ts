@@ -6,13 +6,7 @@ import {
   withSpaceLock
 } from '../schema/paths.js';
 import {
-  AutopilotBriefingConfigSchema,
-  AutopilotBriefingPatchSchema,
   SchedulerStateSchema,
-  type AutopilotBriefingConfig,
-  type AutopilotBriefingPatch,
-  type BriefingOutcome,
-  type BriefingTriggerSource,
   type ConnectorScheduleItem,
   type ConnectorSyncOutcome,
   type SchedulerLifecycleEvent,
@@ -25,18 +19,6 @@ import {
 const SCHEDULER_STATE_FILENAME = 'scheduler-state.json';
 const MAX_RECENT_LOGS = 50;
 const DEFAULT_TICK_INTERVAL_MS = 60_000;
-
-function formatLocalDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function parseHourMinutes(hhmm: string): number {
-  const [hStr, mStr] = hhmm.split(':');
-  return Number(hStr) * 60 + Number(mStr);
-}
 
 function makeLogId(): string {
   return `log-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
@@ -54,7 +36,6 @@ function pickLatestIso(a?: string | null, b?: string | null): string | null {
 export class TieredScheduler {
   private readonly options: TieredSchedulerOptions;
   private readonly inFlightConnectors = new Set<string>();
-  private briefingInFlight = false;
   private tickTimer: NodeJS.Timeout | null = null;
   private running = false;
 
@@ -76,32 +57,12 @@ export class TieredScheduler {
 
   private createDefaultState(): SchedulerState {
     const nowDate = this.now();
-    const autopilot = AutopilotBriefingConfigSchema.parse(
-      this.options.defaultAutopilot ?? {}
-    );
     return {
       schemaVersion: '1.0.0',
       updatedAt: nowDate.toISOString(),
-      autopilot,
       connectorStates: {},
-      briefing: {
-        dateKey: formatLocalDateKey(nowDate),
-        dailyRunCount: 0,
-        lastBriefingAt: null,
-        lastBriefingStatus: 'idle',
-        triggeredWindowsToday: []
-      },
       recentLogs: []
     };
-  }
-
-  private rolloverDateIfNeeded(state: SchedulerState, nowDate: Date): void {
-    const today = formatLocalDateKey(nowDate);
-    if (state.briefing.dateKey !== today) {
-      state.briefing.dateKey = today;
-      state.briefing.dailyRunCount = 0;
-      state.briefing.triggeredWindowsToday = [];
-    }
   }
 
   private async readStateUnlocked(): Promise<SchedulerState> {
@@ -111,11 +72,18 @@ export class TieredScheduler {
     );
     try {
       const raw = await fs.readFile(statePath, 'utf-8');
-      const parsed = SchedulerStateSchema.safeParse(JSON.parse(raw));
+      const json = JSON.parse(raw) as Record<string, unknown>;
+      if (json && Array.isArray(json.recentLogs)) {
+        json.recentLogs = json.recentLogs.filter(
+          (entry) =>
+            entry &&
+            typeof entry === 'object' &&
+            (entry as { layer?: unknown }).layer === 'sync'
+        );
+      }
+      const parsed = SchedulerStateSchema.safeParse(json);
       if (parsed.success) {
-        const state = parsed.data;
-        this.rolloverDateIfNeeded(state, this.now());
-        return state;
+        return parsed.data;
       }
       return this.createDefaultState();
     } catch (err) {
@@ -161,36 +129,12 @@ export class TieredScheduler {
     );
   }
 
-  async updateAutopilotConfig(
-    patch: AutopilotBriefingPatch
-  ): Promise<AutopilotBriefingConfig> {
-    const validatedPatch = AutopilotBriefingPatchSchema.parse(patch);
-    const updated = await this.mutateState((state) => {
-      const next = AutopilotBriefingConfigSchema.parse({
-        ...state.autopilot,
-        ...validatedPatch
-      });
-      state.autopilot = next;
-      return next;
-    });
-    this.emit({
-      type: 'config_updated',
-      autopilot: updated,
-      timestamp: this.now().toISOString()
-    });
-    return updated;
-  }
-
   isRunning(): boolean {
     return this.running;
   }
 
   isConnectorInFlight(connectorId: string): boolean {
     return this.inFlightConnectors.has(connectorId);
-  }
-
-  isBriefingInFlight(): boolean {
-    return this.briefingInFlight;
   }
 
   /**
@@ -508,245 +452,11 @@ export class TieredScheduler {
   }
 
   /**
-   * Layer B (CLI quota protected): Trigger a cross-source Jarvis briefing.
-   * Respects daily circuit breaker (`maxDailyRuns`) and new-document gate (`onlyWhenNewDocs`)
-   * unless `force: true` is explicitly passed.
-   */
-  async triggerBriefingNow(options?: {
-    force?: boolean;
-    trigger?: BriefingTriggerSource;
-    windowKey?: string;
-  }): Promise<BriefingOutcome> {
-    const trigger: BriefingTriggerSource = options?.trigger ?? 'manual';
-    const force = options?.force === true;
-    const startedMs = Date.now();
-
-    if (this.briefingInFlight) {
-      const state = await this.getState();
-      const outcome: BriefingOutcome = {
-        status: 'skipped',
-        trigger,
-        reason: 'already_running',
-        dailyRunCount: state.briefing.dailyRunCount,
-        maxDailyRuns: state.autopilot.maxDailyRuns,
-        durationMs: 0,
-        summary: '今日简报正在生成中，已跳过重复触发。'
-      };
-      this.emit({
-        type: 'briefing_skipped',
-        outcome,
-        timestamp: this.now().toISOString()
-      });
-      return outcome;
-    }
-
-    this.briefingInFlight = true;
-    try {
-      const state = await this.getState();
-      const nowIso = this.now().toISOString();
-
-      // 1. Daily CLI quota circuit breaker
-      if (!force && state.briefing.dailyRunCount >= state.autopilot.maxDailyRuns) {
-        const summary = `今日已达 CLI 巡航上限（${state.briefing.dailyRunCount}/${state.autopilot.maxDailyRuns} 次），已熔断省额度。`;
-        const outcome: BriefingOutcome = {
-          status: 'skipped',
-          trigger,
-          reason: 'daily_cap_reached',
-          dailyRunCount: state.briefing.dailyRunCount,
-          maxDailyRuns: state.autopilot.maxDailyRuns,
-          durationMs: Date.now() - startedMs,
-          summary
-        };
-        await this.mutateState((s) => {
-          s.briefing.lastBriefingStatus = 'skipped';
-          s.briefing.lastBriefingSummary = summary;
-          this.appendLog(s, {
-            layer: 'briefing',
-            targetId: 'jarvis-briefing',
-            trigger,
-            status: 'skipped',
-            reason: 'daily_cap_reached',
-            summary,
-            timestamp: nowIso,
-            durationMs: outcome.durationMs
-          });
-        });
-        this.emit({ type: 'briefing_skipped', outcome, timestamp: nowIso });
-        return outcome;
-      }
-
-      // 2. New-document gate (skip waking CLI when KB has no new items since last briefing)
-      let newDocCount: number | undefined;
-      if (!force && state.autopilot.onlyWhenNewDocs && this.options.hasNewDocsSince) {
-        const check = await this.options.hasNewDocsSince(
-          state.briefing.lastBriefingAt
-        );
-        newDocCount = check.newDocCount;
-        if (!check.hasNewDocs) {
-          const summary = '自上次晨报以来知识库无新增文档，已跳过唤醒本机 CLI（0 额度消耗）。';
-          const outcome: BriefingOutcome = {
-            status: 'skipped',
-            trigger,
-            reason: 'no_new_docs',
-            dailyRunCount: state.briefing.dailyRunCount,
-            maxDailyRuns: state.autopilot.maxDailyRuns,
-            newDocCount: check.newDocCount ?? 0,
-            durationMs: Date.now() - startedMs,
-            summary
-          };
-          await this.mutateState((s) => {
-            s.briefing.lastBriefingStatus = 'skipped';
-            s.briefing.lastBriefingSummary = summary;
-            this.appendLog(s, {
-              layer: 'briefing',
-              targetId: 'jarvis-briefing',
-              trigger,
-              status: 'skipped',
-              reason: 'no_new_docs',
-              summary,
-              timestamp: nowIso,
-              durationMs: outcome.durationMs
-            });
-          });
-          this.emit({ type: 'briefing_skipped', outcome, timestamp: nowIso });
-          return outcome;
-        }
-      }
-
-      if (!this.options.runBriefing) {
-        const outcome: BriefingOutcome = {
-          status: 'skipped',
-          trigger,
-          reason: 'no_runner_configured',
-          dailyRunCount: state.briefing.dailyRunCount,
-          maxDailyRuns: state.autopilot.maxDailyRuns,
-          durationMs: Date.now() - startedMs,
-          summary: '尚未配置本机 CLI 简报执行器。'
-        };
-        this.emit({ type: 'briefing_skipped', outcome, timestamp: nowIso });
-        return outcome;
-      }
-
-      // 3. Reserve quota slot & execute CLI briefing
-      this.emit({
-        type: 'briefing_started',
-        trigger,
-        timestamp: nowIso
-      });
-
-      const nextCount = await this.mutateState((s) => {
-        this.rolloverDateIfNeeded(s, this.now());
-        s.briefing.dailyRunCount += 1;
-        s.briefing.lastBriefingStatus = 'running';
-        return s.briefing.dailyRunCount;
-      });
-
-      const execResult = await this.options.runBriefing({
-        trigger,
-        lastBriefingAt: state.briefing.lastBriefingAt,
-        config: state.autopilot
-      });
-      const finishIso = this.now().toISOString();
-      const durationMs = execResult.durationMs ?? Math.max(0, Date.now() - startedMs);
-
-      if (execResult.ok) {
-        const summary = execResult.summary ?? '今日跨源晨报已更新至工作台。';
-        const outcome: BriefingOutcome = {
-          status: 'success',
-          trigger,
-          dailyRunCount: nextCount,
-          maxDailyRuns: state.autopilot.maxDailyRuns,
-          newDocCount,
-          summary,
-          durationMs
-        };
-        await this.mutateState((s) => {
-          s.briefing.lastBriefingAt = finishIso;
-          s.briefing.lastBriefingStatus = 'success';
-          s.briefing.lastBriefingSummary = summary;
-          s.briefing.lastBriefingError = undefined;
-          this.appendLog(s, {
-            layer: 'briefing',
-            targetId: 'jarvis-briefing',
-            trigger,
-            status: 'success',
-            summary,
-            timestamp: finishIso,
-            durationMs
-          });
-        });
-        this.emit({ type: 'briefing_completed', outcome, timestamp: finishIso });
-        return outcome;
-      }
-
-      const errorMsg = execResult.error ?? '简报生成失败';
-      const outcome: BriefingOutcome = {
-        status: 'error',
-        trigger,
-        dailyRunCount: nextCount,
-        maxDailyRuns: state.autopilot.maxDailyRuns,
-        newDocCount,
-        error: errorMsg,
-        summary: errorMsg,
-        durationMs
-      };
-      await this.mutateState((s) => {
-        s.briefing.lastBriefingStatus = 'error';
-        s.briefing.lastBriefingError = errorMsg;
-        s.briefing.lastBriefingSummary = errorMsg;
-        this.appendLog(s, {
-          layer: 'briefing',
-          targetId: 'jarvis-briefing',
-          trigger,
-          status: 'error',
-          summary: errorMsg,
-          timestamp: finishIso,
-          durationMs
-        });
-      });
-      this.emit({ type: 'briefing_failed', outcome, timestamp: finishIso });
-      return outcome;
-    } catch (err) {
-      const finishIso = this.now().toISOString();
-      const durationMs = Math.max(0, Date.now() - startedMs);
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      const currentState = await this.getState();
-      const outcome: BriefingOutcome = {
-        status: 'error',
-        trigger,
-        dailyRunCount: currentState.briefing.dailyRunCount,
-        maxDailyRuns: currentState.autopilot.maxDailyRuns,
-        error: errorMsg,
-        summary: errorMsg,
-        durationMs
-      };
-      await this.mutateState((s) => {
-        s.briefing.lastBriefingStatus = 'error';
-        s.briefing.lastBriefingError = errorMsg;
-        this.appendLog(s, {
-          layer: 'briefing',
-          targetId: 'jarvis-briefing',
-          trigger,
-          status: 'error',
-          summary: errorMsg,
-          timestamp: finishIso,
-          durationMs
-        });
-      });
-      this.emit({ type: 'briefing_failed', outcome, timestamp: finishIso });
-      return outcome;
-    } finally {
-      this.briefingInFlight = false;
-    }
-  }
-
-  /**
-   * Single scheduler evaluation tick: checks Layer A due connectors and Layer B
-   * daily autopilot windows. Safe to call directly in tests or on interval timer.
+   * Single scheduler evaluation tick: checks Layer A due connectors (0 AI tokens).
+   * Safe to call directly in tests or on interval timer.
    */
   async tick(): Promise<{
     connectorOutcomes: ConnectorSyncOutcome[];
-    briefingOutcome: BriefingOutcome | null;
   }> {
     const state = await this.getState();
     const nowDate = this.now();
@@ -769,35 +479,7 @@ export class TieredScheduler {
       )
     );
 
-    // Layer B: optional low-frequency daily autopilot
-    let briefingOutcome: BriefingOutcome | null = null;
-    const freshState = await this.getState();
-    if (freshState.autopilot.enabled) {
-      const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
-      const grace = freshState.autopilot.windowGraceMinutes;
-      const matchingWindow = freshState.autopilot.scheduleHours.find((hhmm) => {
-        if (freshState.briefing.triggeredWindowsToday.includes(hhmm)) {
-          return false;
-        }
-        const winMins = parseHourMinutes(hhmm);
-        return nowMins >= winMins && nowMins < winMins + grace;
-      });
-
-      if (matchingWindow) {
-        await this.mutateState((s) => {
-          this.rolloverDateIfNeeded(s, nowDate);
-          if (!s.briefing.triggeredWindowsToday.includes(matchingWindow)) {
-            s.briefing.triggeredWindowsToday.push(matchingWindow);
-          }
-        });
-        briefingOutcome = await this.triggerBriefingNow({
-          trigger: 'scheduled',
-          windowKey: matchingWindow
-        });
-      }
-    }
-
-    return { connectorOutcomes, briefingOutcome };
+    return { connectorOutcomes };
   }
 
   /**

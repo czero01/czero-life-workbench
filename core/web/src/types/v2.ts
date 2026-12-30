@@ -208,7 +208,6 @@ export interface DemoSeedResponse {
   seededCount: number;
   connectorsCovered: string[];
   result: { added: number; updated: number; skipped: number };
-  jarvisPackEnabled: boolean;
   kbStats?: KbStats;
 }
 
@@ -779,16 +778,6 @@ export type AgentStreamEvent =
 /* =========================================================
    Scheduler, Doctor & MCP Config Types
    ========================================================= */
-export interface AutopilotBriefingConfig {
-  enabled: boolean;
-  scheduleHours: string[];
-  maxDailyRuns: number;
-  onlyWhenNewDocs: boolean;
-  preferredAdapter?: CliAdapterId;
-  windowGraceMinutes: number;
-  briefingPrompt?: string;
-}
-
 export interface ConnectorSchedulerRecord {
   connectorId: string;
   lastSyncedAt: string | null;
@@ -800,19 +789,9 @@ export interface ConnectorSchedulerRecord {
   nextDueAt: string | null;
 }
 
-export interface BriefingSchedulerState {
-  dateKey: string;
-  dailyRunCount: number;
-  lastBriefingAt: string | null;
-  lastBriefingStatus: 'idle' | 'running' | 'success' | 'skipped' | 'error';
-  lastBriefingSummary?: string;
-  lastBriefingError?: string;
-  triggeredWindowsToday: string[];
-}
-
 export interface SchedulerRunLog {
   id: string;
-  layer: 'sync' | 'briefing';
+  layer: 'sync';
   targetId: string;
   trigger: 'scheduled' | 'catchup' | 'manual';
   status: 'success' | 'skipped' | 'error';
@@ -825,9 +804,7 @@ export interface SchedulerRunLog {
 export interface SchedulerState {
   schemaVersion: string;
   updatedAt: string;
-  autopilot: AutopilotBriefingConfig;
   connectorStates: Record<string, ConnectorSchedulerRecord>;
-  briefing: BriefingSchedulerState;
   recentLogs: SchedulerRunLog[];
 }
 
@@ -835,7 +812,6 @@ export interface SchedulerStateResponse {
   ok: boolean;
   state: SchedulerState;
   running: boolean;
-  briefingInFlight: boolean;
 }
 
 export interface DeleteConnectorConfigResponse {
@@ -890,38 +866,6 @@ export interface SpaceResetResponse {
   clearedKb?: boolean;
   clearedChatSessions?: boolean;
   clearedConnectors?: boolean;
-}
-
-export type BriefingTriggerMode = 'auto' | 'ai' | 'local';
-
-export interface BriefingOutcome {
-  status: 'success' | 'skipped' | 'error';
-  trigger: 'manual' | 'scheduled';
-  reason?:
-    | 'already_running'
-    | 'daily_cap_reached'
-    | 'no_new_docs'
-    | 'no_runner_configured';
-  dailyRunCount: number;
-  maxDailyRuns: number;
-  newDocCount?: number;
-  summary?: string;
-  error?: string;
-  durationMs: number;
-}
-
-export interface BriefingTriggerResponse {
-  ok: boolean;
-  status?: 'generated' | 'skipped' | 'error';
-  engine?: 'ai' | 'local';
-  summary?: string;
-  generatedAt?: string;
-  docCount?: number;
-  todoCount?: number;
-  noteCount?: number;
-  connectorCount?: number;
-  outcome: BriefingOutcome;
-  state: SchedulerState;
 }
 
 export type DoctorCheckStatus = 'pass' | 'warn' | 'fail';
