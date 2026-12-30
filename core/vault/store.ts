@@ -1927,6 +1927,59 @@ export class VaultSessionManager {
 
     return lines.join('\n');
   }
+
+  /**
+   * Server-internal helper (NEVER exposed via HTTP/MCP): runs a callback with a
+   * temporary copy of the currently unlocked master password buffer, zeroing it
+   * immediately when the callback finishes. Returns null when the vault is locked.
+   */
+  async withUnlockedMasterPassword<T>(
+    fn: (passwordBuf: Buffer) => Promise<T>
+  ): Promise<T | null> {
+    this.checkAndExpireSessionIfNeeded();
+    if (!this.passwordBuf || !this.sessionToken) {
+      return null;
+    }
+    const copy = Buffer.from(this.passwordBuf);
+    try {
+      return await fn(copy);
+    } finally {
+      zeroBuffer(copy);
+    }
+  }
+
+  /**
+   * Reload encrypted vault & bills payloads from disk when an external sync pull
+   * updated `.vault/*.enc.json` while the session is unlocked. If decryption fails
+   * (e.g. master password was changed on another device), locks the session cleanly.
+   */
+  async reloadFromDiskIfUnlocked(): Promise<{ reloaded: boolean; lockedDueToMismatch: boolean }> {
+    return this.runSerialized(async () => {
+      this.checkAndExpireSessionIfNeeded();
+      if (!this.passwordBuf || !this.sessionToken) {
+        return { reloaded: false, lockedDueToMismatch: false };
+      }
+      try {
+        const env = await readEncryptedEnvelopeFromDisk(this.spaceDir);
+        if (env) {
+          const dec = await decryptVaultEnvelope(env, this.passwordBuf);
+          this.vaultId = dec.envelope.vaultId;
+          this.createdAt = dec.envelope.createdAt;
+          this.payload = dec.payload;
+        }
+        const billsEnv = await readEncryptedBillsEnvelopeFromDisk(this.spaceDir);
+        if (billsEnv) {
+          const decBills = await decryptVaultBillsEnvelope(billsEnv, this.passwordBuf);
+          this.billsCreatedAt = decBills.envelope.createdAt;
+          this.billsPayload = decBills.payload;
+        }
+        return { reloaded: true, lockedDueToMismatch: false };
+      } catch {
+        this.lockAndZero('sync_password_changed');
+        return { reloaded: false, lockedDueToMismatch: true };
+      }
+    });
+  }
 }
 
 export function createVaultSessionManager(

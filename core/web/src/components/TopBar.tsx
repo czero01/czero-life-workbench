@@ -12,6 +12,10 @@ import type { ResolvedPack, ResolvedTheme } from '../../../schema/workbench.js';
 import type { SpaceResetOptions, SpaceResetResponse } from '../hooks/useWorkbench.js';
 import type { CabinId } from '../types/v2.js';
 import { DeskScene } from './DeskScene.js';
+import {
+  FeishuSyncMiniBadge,
+  type FeishuSyncBadgeSummary
+} from './FeishuSyncPanel.js';
 import { resolvePackIconComponent } from './PackMark.js';
 import { WorkbenchSidebar } from './WorkbenchSidebar.js';
 
@@ -28,6 +32,8 @@ export interface TopBarProps {
   connectorsConfiguredCount?: number;
   vaultUnlocked?: boolean;
   attachedCount?: number;
+  feishuSyncSummary?: FeishuSyncBadgeSummary | null;
+  onOpenFeishuSync?: () => void;
   onChangeCabin?: (cabin: CabinId, source?: HTMLElement) => void;
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
   onSelectPlugin?: (pluginId: string, source?: HTMLElement) => void;
@@ -52,6 +58,7 @@ const tabs = [
 export const TopBar: React.FC<TopBarProps> = ({
   profile, mobile = false, isDemoFallback, liveConnected, packs = [], plugins = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
+  feishuSyncSummary, onOpenFeishuSync,
   onChangeCabin, onSelectPack, onSelectPlugin, onOpenHobbyStudio, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
   onOpenProfileAppearance, onOpenCleanStart
@@ -213,6 +220,13 @@ export const TopBar: React.FC<TopBarProps> = ({
       <button type="button" className="tool-icon" aria-label="手机扫码看" data-hint="手机扫码看" onClick={onOpenLanQr}>
         {mobile ? <QrCode size={19} /> : <Smartphone size={19} strokeWidth={1.8} />}
       </button>
+      {onOpenFeishuSync && (
+        <FeishuSyncMiniBadge
+          summary={feishuSyncSummary ?? null}
+          compact={mobile}
+          onClick={onOpenFeishuSync}
+        />
+      )}
       <div className="profile-menu" ref={profileMenu} onBlur={event => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setMenu(false);
       }}>

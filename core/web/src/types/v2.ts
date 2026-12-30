@@ -989,4 +989,5 @@ export interface V2SseCounters {
   kb: number;
   scheduler: number;
   plugins?: number;
+  sync?: number;
 }

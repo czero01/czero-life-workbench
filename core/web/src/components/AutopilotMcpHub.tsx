@@ -4,6 +4,8 @@ import {
   THINKING_DEPTH_OPTIONS
 } from './AgentModelPicker.js';
 import { PackMark } from './PackMark.js';
+import { FeishuSyncPanel } from './FeishuSyncPanel.js';
+import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
 import { Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, User } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -40,6 +42,9 @@ import { formatRelativeTime } from '../utils/safeHighlight.js';
 
 export interface AutopilotMcpHubProps {
   sseTick: number;
+  syncTick?: number;
+  vaultUnlocked?: boolean;
+  onFeishuSyncStatusChange?: (snapshot: FeishuSyncStatusSnapshot) => void;
   onOpenChatWithAdapter?: (adapterId: CliAdapterId) => void;
   onWorkbenchMutated?: () => void;
   profile?: { nickname: string; greeting?: string; bio?: string };
@@ -98,6 +103,9 @@ const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   sseTick,
+  syncTick = 0,
+  vaultUnlocked = false,
+  onFeishuSyncStatusChange,
   onOpenChatWithAdapter,
   onWorkbenchMutated,
   profile,
@@ -702,6 +710,14 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
               </div>
             </section>
           )}
+
+          {/* Feishu Cloud Sync Panel (Token Auto-Refresh, Storage Usage & Encrypted Sync) */}
+          <FeishuSyncPanel
+            syncTick={syncTick}
+            vaultUnlocked={vaultUnlocked}
+            onStatusChange={onFeishuSyncStatusChange}
+            onWorkbenchMutated={onWorkbenchMutated}
+          />
 
           {/* 1. Tiered Scheduler & Briefing Card */}
           <section className="cz-v2-panel cz-panel-span-2" aria-label="每日晨报">

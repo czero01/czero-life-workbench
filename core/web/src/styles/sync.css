@@ -1,0 +1,502 @@
+/* =========================================================
+   Feishu Cloud Sync Panel & TopBar / Sidebar Status Badge
+   ========================================================= */
+
+.cz-feishu-sync-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cz-feishu-head-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.cz-sync-pill.is-ok {
+  background: color-mix(in srgb, #16a34a 14%, var(--cz-bg-surface));
+  color: color-mix(in srgb, #15803d 92%, var(--cz-text-primary));
+  border-color: color-mix(in srgb, #16a34a 35%, transparent);
+}
+
+.cz-sync-pill.is-warn {
+  background: color-mix(in srgb, #d97706 14%, var(--cz-bg-surface));
+  color: color-mix(in srgb, #b45309 94%, var(--cz-text-primary));
+  border-color: color-mix(in srgb, #d97706 38%, transparent);
+}
+
+.cz-sync-pill.is-error {
+  background: color-mix(in srgb, #dc2626 14%, var(--cz-bg-surface));
+  color: color-mix(in srgb, #b91c1c 94%, var(--cz-text-primary));
+  border-color: color-mix(in srgb, #dc2626 38%, transparent);
+}
+
+.cz-sync-pill.is-muted {
+  background: color-mix(in srgb, var(--cz-text-secondary) 10%, var(--cz-bg-surface));
+  color: var(--cz-text-secondary);
+}
+
+.cz-sync-hero-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: clamp(10px, var(--cz-radius-md), 16px);
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 60%, var(--cz-bg-surface));
+}
+
+.cz-sync-hero-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 220px;
+  flex: 1;
+}
+
+.cz-sync-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.cz-sync-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 920px) {
+  .cz-sync-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cz-sync-subcard,
+.cz-sync-config-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: clamp(10px, var(--cz-radius-md), 16px);
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+}
+
+.cz-sync-subcard-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cz-sync-token-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
+  .cz-sync-token-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cz-sync-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 65%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 70%, transparent);
+}
+
+.cz-sync-kv-label {
+  font-size: 0.76rem;
+  color: var(--cz-text-secondary);
+}
+
+.cz-sync-kv-code {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+  word-break: break-all;
+}
+
+.cz-sync-inline-error {
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 0.82rem;
+  color: color-mix(in srgb, #dc2626 90%, var(--cz-text-primary));
+  background: color-mix(in srgb, #dc2626 10%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, #dc2626 30%, transparent);
+}
+
+.cz-sync-auto-toggle {
+  font-size: 0.84rem;
+}
+
+.cz-sync-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: auto;
+}
+
+.cz-sync-storage-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 65%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 70%, transparent);
+}
+
+.cz-sync-storage-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.cz-sync-storage-numbers strong {
+  font-size: 1.35rem;
+  line-height: 1.1;
+}
+
+.cz-sync-meter {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--cz-border-subtle) 75%, transparent);
+}
+
+.cz-sync-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--cz-accent-primary), #16a34a);
+  transition: width 0.35s ease;
+}
+
+.cz-sync-storage-subrow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--cz-text-secondary);
+}
+
+.cz-sync-breakdown-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 0.8rem;
+  color: var(--cz-text-secondary);
+}
+
+.cz-sync-sqlite-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: color-mix(in srgb, #15803d 85%, var(--cz-text-secondary));
+}
+
+.cz-sync-quota-note {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.cz-sync-file-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0 0;
+  border-top: 1px dashed var(--cz-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.cz-sync-file-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.cz-sync-file-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 90%, transparent);
+  color: var(--cz-text-secondary);
+}
+
+.cz-sync-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-sync-conflict-box,
+.cz-sync-secrets-unlock-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 12px;
+}
+
+.cz-sync-conflict-box {
+  background: color-mix(in srgb, #dc2626 9%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, #dc2626 38%, transparent);
+}
+
+.cz-sync-secrets-unlock-box {
+  background: color-mix(in srgb, #d97706 10%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, #d97706 38%, transparent);
+}
+
+.cz-sync-conflict-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.92rem;
+}
+
+.cz-sync-conflict-box p,
+.cz-sync-secrets-unlock-box p {
+  margin: 0;
+  font-size: 0.84rem;
+}
+
+.cz-sync-conflict-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 0.78rem;
+  color: var(--cz-text-secondary);
+}
+
+.cz-sync-conflict-actions,
+.cz-sync-inline-pwd-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.cz-sync-inline-pwd-row .cz-input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.cz-sync-guide-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 75%, var(--cz-bg-surface));
+  border: 1px solid var(--cz-border-subtle);
+  font-size: 0.84rem;
+  line-height: 1.65;
+}
+
+.cz-sync-guide-box ol {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cz-sync-copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.cz-sync-copy-row code {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--cz-bg-surface);
+  border: 1px solid var(--cz-border-subtle);
+  font-size: 0.8rem;
+  word-break: break-all;
+}
+
+.cz-sync-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .cz-sync-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cz-sync-scopes-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cz-sync-scopes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  font-size: 0.84rem;
+}
+
+@media (max-width: 760px) {
+  .cz-sync-scopes-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cz-sync-master-pwd-row {
+  padding-top: 2px;
+}
+
+.cz-sync-form-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--cz-border-subtle);
+}
+
+.cz-sync-debounce-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  font-size: 0.84rem;
+}
+
+.cz-sync-inline-sec {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-sync-sec-input {
+  width: 68px;
+  text-align: center;
+}
+
+/* =========================================================
+   TopBar / Sidebar Mini Feishu Sync Status Badge
+   ========================================================= */
+
+.cz-topbar-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 85%, transparent);
+  background: color-mix(in srgb, var(--cz-bg-surface) 78%, transparent);
+  color: var(--cz-text-primary);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.18s, border-color 0.18s, transform 0.18s;
+}
+
+.cz-topbar-sync-badge:hover {
+  background: color-mix(in srgb, var(--cz-bg-surface) 95%, transparent);
+}
+
+.cz-topbar-sync-badge.is-compact {
+  width: 36px;
+  padding: 0;
+}
+
+.cz-topbar-sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: #9aa2ae;
+}
+
+.cz-topbar-sync-badge.is-ok .cz-topbar-sync-dot {
+  background: #22c55e;
+}
+
+.cz-topbar-sync-badge.is-syncing .cz-topbar-sync-dot {
+  background: #2563eb;
+}
+
+.cz-topbar-sync-badge.is-warn {
+  border-color: color-mix(in srgb, #d97706 42%, transparent);
+  background: color-mix(in srgb, #d97706 11%, var(--cz-bg-surface));
+  color: color-mix(in srgb, #b45309 92%, var(--cz-text-primary));
+}
+
+.cz-topbar-sync-badge.is-warn .cz-topbar-sync-dot {
+  background: #f59e0b;
+}
+
+.cz-topbar-sync-badge.is-error {
+  border-color: color-mix(in srgb, #dc2626 48%, transparent);
+  background: color-mix(in srgb, #dc2626 12%, var(--cz-bg-surface));
+  color: color-mix(in srgb, #b91c1c 92%, var(--cz-text-primary));
+}
+
+.cz-topbar-sync-badge.is-error .cz-topbar-sync-dot {
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+}
+
+/* Desktop Sidebar Integration */
+.work-rail .cz-topbar-sync-badge {
+  grid-column: 1 / -1;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 0 12px;
+  height: 36px;
+}
+
+.work-rail[data-collapsed='true'] .cz-topbar-sync-badge {
+  width: 40px;
+  padding: 0;
+  justify-content: center;
+}
+
+.work-rail[data-collapsed='true'] .cz-topbar-sync-label {
+  display: none;
+}
+
+@keyframes cz-sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.cz-spin {
+  animation: cz-sync-spin 1s linear infinite;
+}

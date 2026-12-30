@@ -4,6 +4,7 @@ import { App } from './App.js';
 import './styles/base.css';
 import './styles/v2-cabins.css';
 import './styles/vault.css';
+import './styles/sync.css';
 import './styles/studio.css';
 import './styles/jarvis.css';
 import './styles/voice.css';

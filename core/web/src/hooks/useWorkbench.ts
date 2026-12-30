@@ -152,7 +152,8 @@ export function useWorkbench(): UseWorkbenchResult {
     connectors: 0,
     kb: 0,
     scheduler: 0,
-    plugins: 0
+    plugins: 0,
+    sync: 0
   });
 
   const refresh = useCallback(async () => {
@@ -221,6 +222,12 @@ export function useWorkbench(): UseWorkbenchResult {
       }));
       void refresh();
     };
+    const handleFeishuSyncUpdated = () => {
+      setV2Events((prev) => ({
+        ...prev,
+        sync: (prev.sync ?? 0) + 1
+      }));
+    };
 
     eventSource.addEventListener('workbench-update', handleUpdate);
     eventSource.addEventListener('connector-updated', handleConnectorUpdated);
@@ -228,6 +235,7 @@ export function useWorkbench(): UseWorkbenchResult {
     eventSource.addEventListener('kb-updated', handleKbUpdated);
     eventSource.addEventListener('scheduler-event', handleSchedulerEvent);
     eventSource.addEventListener('plugin-updated', handlePluginUpdated);
+    eventSource.addEventListener('feishu-sync-updated', handleFeishuSyncUpdated);
 
     return () => {
       eventSource.removeEventListener('workbench-update', handleUpdate);
@@ -236,6 +244,7 @@ export function useWorkbench(): UseWorkbenchResult {
       eventSource.removeEventListener('kb-updated', handleKbUpdated);
       eventSource.removeEventListener('scheduler-event', handleSchedulerEvent);
       eventSource.removeEventListener('plugin-updated', handlePluginUpdated);
+      eventSource.removeEventListener('feishu-sync-updated', handleFeishuSyncUpdated);
       eventSource.close();
       setLiveConnected(false);
     };

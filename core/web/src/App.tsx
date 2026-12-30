@@ -23,8 +23,13 @@ import {
   ProfileAppearanceModal,
   TopBar
 } from './components/TopBar.js';
+import type { FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
 import { VaultCabin, type VaultCabinSection } from './components/VaultCabin.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
+import {
+  fetchFeishuSyncStatus,
+  type FeishuSyncStatusSnapshot
+} from './hooks/useFeishuSyncApi.js';
 import {
   fetchConnectors,
   fetchKbStats
@@ -60,12 +65,50 @@ export const App: React.FC = () => {
   // Cabin Navigation (including strictly local-only AI-isolated Vault cabin & dynamic plugin cabins)
   const [activeCabin, setActiveCabin] = useState<CabinId>(() => {
     if (window.location.hash === '#vault') return 'vault';
+    if (window.location.hash === '#autopilot' || window.location.hash === '#feishu-sync') {
+      return 'autopilot';
+    }
     if (window.location.hash.startsWith('#plugin/')) {
       const pid = window.location.hash.slice('#plugin/'.length).trim();
       if (pid) return `plugin:${pid}`;
     }
     return 'desk';
   });
+  const [feishuSyncSummary, setFeishuSyncSummary] = useState<FeishuSyncBadgeSummary | null>(null);
+  const toFeishuBadgeSummary = useCallback((snap: FeishuSyncStatusSnapshot): FeishuSyncBadgeSummary => ({
+    configured: snap.configured,
+    authorized: snap.authorized,
+    enabled: snap.config.enabled,
+    inFlight: snap.inFlight,
+    tokenState: snap.token.state,
+    syncState: snap.sync.state,
+    isDirty: snap.sync.isDirty,
+    hasConflict: Boolean(snap.sync.conflict),
+    syncedBytes: snap.storage.syncedBytes,
+    lastSyncAt: snap.sync.lastSyncAt
+  }), []);
+  const handleFeishuSyncSnapshot = useCallback(
+    (snap: FeishuSyncStatusSnapshot) => {
+      setFeishuSyncSummary(toFeishuBadgeSummary(snap));
+    },
+    [toFeishuBadgeSummary]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchFeishuSyncStatus()
+      .then((snap) => {
+        if (!cancelled) {
+          setFeishuSyncSummary(toFeishuBadgeSummary(snap));
+        }
+      })
+      .catch(() => {
+        // Silently ignore on LAN mobile devices (loopback-only endpoint) or demo mode
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [v2Events.sync, toFeishuBadgeSummary]);
   // In-memory only vault session token (NEVER persisted to storage; vault secrets remain 100% AI-isolated)
   const [vaultSessionToken, setVaultSessionToken] = useState<string | null>(null);
   const [vaultInitialSection, setVaultInitialSection] = useState<VaultCabinSection | null>(null);
@@ -274,6 +317,12 @@ export const App: React.FC = () => {
       if (window.location.hash === '#vault') {
         setSelectedCabin(null);
         setActiveCabin('vault');
+      } else if (
+        window.location.hash === '#autopilot' ||
+        window.location.hash === '#feishu-sync'
+      ) {
+        setSelectedCabin(null);
+        setActiveCabin('autopilot');
       } else if (window.location.hash.startsWith('#plugin/')) {
         const pid = window.location.hash.slice('#plugin/'.length).trim();
         if (pid) {
@@ -773,6 +822,15 @@ export const App: React.FC = () => {
           kbDocCount={kbDocCount}
           connectorsConfiguredCount={connectorsConfiguredCount}
           vaultUnlocked={Boolean(vaultSessionToken)}
+          feishuSyncSummary={feishuSyncSummary}
+          onOpenFeishuSync={() => {
+            navigate('autopilot');
+            window.setTimeout(() => {
+              document
+                .getElementById('feishu-sync')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 80);
+          }}
           mobile={mobile}
           onChangeCabin={navigate}
           onSelectPack={openCabin}
@@ -886,6 +944,9 @@ export const App: React.FC = () => {
           {activeCabin === 'autopilot' && (
             <AutopilotMcpHub
               sseTick={effectiveSchedulerTick}
+              syncTick={v2Events.sync ?? 0}
+              vaultUnlocked={Boolean(vaultSessionToken)}
+              onFeishuSyncStatusChange={handleFeishuSyncSnapshot}
               onOpenChatWithAdapter={(adapterId) => {
                 setPreferredChatAdapter(adapterId);
                 setChatOpen(true);

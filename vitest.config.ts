@@ -28,7 +28,8 @@ export default defineConfig({
             'tests/vault.test.ts',
             'tests/vault-bills.test.ts',
             'tests/privacy-isolation.test.ts',
-            'tests/plugins.test.ts'
+            'tests/plugins.test.ts',
+            'tests/feishu-sync.test.ts'
           ]
         }
       },
@@ -51,7 +52,8 @@ export default defineConfig({
             'tests/kb-reader-ui.test.tsx',
             'tests/vault-ui.test.tsx',
             'tests/vault-bills-ui.test.tsx',
-            'tests/plugins-ui.test.tsx'
+            'tests/plugins-ui.test.tsx',
+            'tests/feishu-sync-ui.test.tsx'
           ]
         }
       }

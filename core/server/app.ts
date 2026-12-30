@@ -61,6 +61,10 @@ import {
   writeCardDataFile
 } from '../schema/index.js';
 import {
+  type FeishuSyncManager,
+  createFeishuSyncManager
+} from '../sync/index.js';
+import {
   type VaultSessionManager,
   createVaultSessionManager
 } from '../vault/index.js';
@@ -74,6 +78,7 @@ import { detectLanInfo } from './lan.js';
 import { handlePackIconRequest } from './pack-icon-routes.js';
 import { handlePluginApiRequest } from './plugin-routes.js';
 import { resetWorkbenchSpace } from './space-reset.js';
+import { handleSyncApiRequest } from './sync-routes.js';
 import { handleVaultApiRequest } from './vault-routes.js';
 import { handleVoice } from './voice.js';
 import { type V2RouteContext, handleV2ApiRequest } from './v2-routes.js';
@@ -100,6 +105,8 @@ export interface CreateWorkbenchServerOptions {
   runBriefing?: TieredSchedulerOptions['runBriefing'];
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
   pluginFetch?: typeof fetch;
+  feishuSyncFetch?: typeof fetch;
+  disableFeishuSyncBackground?: boolean;
 }
 
 export interface WorkbenchServerHandle {
@@ -115,6 +122,7 @@ export interface WorkbenchServerHandle {
   pluginManager: PluginManager;
   scheduler: TieredScheduler;
   vaultManager: VaultSessionManager;
+  feishuSyncManager: FeishuSyncManager;
 }
 
 const ChecklistToggleRequestSchema = z.object({
@@ -201,6 +209,33 @@ export function createWorkbenchServer(
   const broadcast = (event: WorkbenchBroadcastEvent): void => {
     broadcastEvent('workbench-update', event);
   };
+
+  const feishuSyncManager = createFeishuSyncManager({
+    spaceDir,
+    getPort: () => boundPort,
+    kb,
+    vaultManager,
+    fetchFn: options.feishuSyncFetch,
+    onStatusChanged: (snapshot) => {
+      // Emit strictly safe metadata over SSE (never include secret or vault filenames)
+      broadcastEvent('feishu-sync-updated', {
+        configured: snapshot.configured,
+        authorized: snapshot.authorized,
+        inFlight: snapshot.inFlight,
+        tokenState: snapshot.token.state,
+        syncState: snapshot.sync.state,
+        isDirty: snapshot.sync.isDirty,
+        hasConflict: Boolean(snapshot.sync.conflict),
+        syncedBytes: snapshot.storage.syncedBytes,
+        syncedFileCount: snapshot.storage.syncedFileCount,
+        lastSyncAt: snapshot.sync.lastSyncAt,
+        timestamp: new Date().toISOString()
+      });
+    },
+    onSpaceMutated: (reason) => {
+      watcher?.scheduleBroadcast(reason, null);
+    }
+  });
 
   const defaultRunBriefing: NonNullable<TieredSchedulerOptions['runBriefing']> = async ({
     config
@@ -897,6 +932,39 @@ export function createWorkbenchServer(
         resolveRemoteAddress: options.resolveRemoteAddress
       });
       if (handledVault) {
+        if (
+          res.statusCode >= 200 &&
+          res.statusCode < 300 &&
+          ((method === 'POST' &&
+            (pathname === '/api/vault/init' ||
+              pathname === '/api/vault/entries' ||
+              pathname === '/api/vault/change-password' ||
+              pathname === '/api/vault/restore' ||
+              pathname === '/api/vault/bills/import-local' ||
+              pathname === '/api/vault/bills/import')) ||
+            (method === 'PATCH' &&
+              (pathname === '/api/vault/settings' ||
+                pathname === '/api/vault/bills/ai-policy' ||
+                /^\/api\/vault\/entries\/[^/]+$/.test(pathname))) ||
+            (method === 'DELETE' &&
+              (pathname === '/api/vault/bills' ||
+                /^\/api\/vault\/entries\/[^/]+$/.test(pathname) ||
+                /^\/api\/vault\/bills\/imports\/[^/]+$/.test(pathname))))
+        ) {
+          feishuSyncManager.markDirty('vault-update');
+        }
+        return;
+      }
+      const handledSync = await handleSyncApiRequest({
+        req,
+        res,
+        pathname,
+        method,
+        searchParams,
+        syncManager: feishuSyncManager,
+        resolveRemoteAddress: options.resolveRemoteAddress
+      });
+      if (handledSync) {
         return;
       }
       const handledPackIcon = await handlePackIconRequest({
@@ -1050,6 +1118,9 @@ export function createWorkbenchServer(
       debounceMs: options.debounceMs ?? 120,
       onBroadcast: (evt) => {
         broadcast(evt);
+        if (evt.reason !== 'feishu-sync-pull') {
+          feishuSyncManager.markDirty(evt.reason);
+        }
         const normalizedRel = evt.relPath?.replace(/\\/g, '/') ?? '';
         if (normalizedRel.startsWith('connectors/')) {
           broadcastEvent('connector-updated', {
@@ -1117,10 +1188,15 @@ export function createWorkbenchServer(
         .catch(() => undefined);
     }
 
+    if (!options.disableScheduler && !options.disableFeishuSyncBackground) {
+      feishuSyncManager.startBackgroundTasks();
+    }
+
     return boundPort;
   };
 
   const close = async (): Promise<void> => {
+    feishuSyncManager.stopBackgroundTasks();
     vaultManager.lockAndZero('shutdown');
     scheduler.stop();
 
@@ -1179,6 +1255,7 @@ export function createWorkbenchServer(
     connectorManager,
     pluginManager,
     scheduler,
-    vaultManager
+    vaultManager,
+    feishuSyncManager
   };
 }
