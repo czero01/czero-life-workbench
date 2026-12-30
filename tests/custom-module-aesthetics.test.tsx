@@ -707,7 +707,7 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
       detectConfiguredSubEntry('agent-logs', true, { sources: [], directories: ['~/chats'] })?.id
     ).toBe('custom-dir');
 
-    // 3. Detect immediately, and only show the form on request.
+    // 3. Show application choices immediately, independently of scan results.
     const rawManifest = await fs.readFile(
       path.join(resolveRepoRoot(), 'connectors', 'agent-logs', 'connector.json'),
       'utf-8'
@@ -735,7 +735,11 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
       calls.push({ url, body: JSON.parse(String(init?.body ?? '{}')) });
       if (url.endsWith('/test')) {
         if (fail) throw new Error('无法访问');
-        return Response.json({ ok: total > 0, details: { totalMatched: total, pendingCount: pending } });
+        return Response.json({ ok: total > 0, details: {
+          totalMatched: total, pendingCount: pending,
+          bySource: total === 20_000 ? { antigravity: total } : {},
+          scanLimitReached: total === 20_000
+        } });
       }
       if (url.endsWith('/config')) return Response.json({ ok: true, connector: agentLogsConnector });
       if (url.endsWith('/sync')) {
@@ -752,7 +756,9 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
         <ConnectorWizardModal open connector={agentLogsConnector} onClose={vi.fn()} onSaved={onSaved} />
       );
       expect(screen.queryByText('下一步')).toBeNull();
-      expect(screen.queryByLabelText('快捷切换本机 AI 智能体来源')).toBeNull();
+      const app = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
+      expect(screen.getByText('已选 6 个应用')).toBeTruthy();
+      expect(app('Gemini CLI').checked).toBe(true);
       expect(screen.queryByLabelText('后台增量拉取频率')).toBeNull();
       expect(screen.getByRole('button', { name: '一键导入' }).hasAttribute('disabled')).toBe(true);
       expect(await screen.findByText('93')).toBeTruthy();
@@ -760,12 +766,11 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
       expect(calls.map((r) => r.url)).toEqual(['/api/connectors/agent-logs/test']);
       expect(calls[0].body.settings.sources).toHaveLength(6);
 
+      fireEvent.click(app('Gemini CLI'));
+      expect(app('Gemini CLI').checked).toBe(false);
+      expect(screen.getByText('已选 5 个应用')).toBeTruthy();
+      expect(screen.getByRole('button', { name: '仅保存' })).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: '高级选项' }));
-      const sourcesGroup = screen.getByLabelText('快捷切换本机 AI 智能体来源');
-      const geminiChip = sourcesGroup.querySelector('button:last-child')!;
-      expect(geminiChip.getAttribute('aria-pressed')).toBe('true');
-      fireEvent.click(geminiChip);
-      expect(geminiChip.getAttribute('aria-pressed')).toBe('false');
       const dirsGroup = screen.getByLabelText('常见 Agent 日志目录快捷填入');
       fireEvent.click(dirsGroup.querySelector('button')!);
       expect(await screen.findByText('✓ 目录存在')).toBeTruthy();
@@ -790,6 +795,10 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
       pending = 0;
       modal.rerender(<ConnectorWizardModal open connector={saved} onClose={vi.fn()} />);
       expect(await screen.findByText('暂未发现会话')).toBeTruthy();
+      expect(screen.getByText('已选 2 个应用')).toBeTruthy();
+      expect(app('Codex').checked).toBe(true);
+      expect(app('Claude Code').checked).toBe(true);
+      expect(app('Antigravity').checked).toBe(false);
       expect(calls.at(-1)?.body.settings.sources).toEqual(saved.settings.sources);
       expect(screen.getByRole('button', { name: '一键导入' }).hasAttribute('disabled')).toBe(true);
       fail = true;
@@ -804,6 +813,27 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
       expect(await screen.findByText('11')).toBeTruthy();
       expect(calls.at(-1)?.body.settings.sources).toEqual(['codex']);
       expect(screen.queryByText(/补充 Codex 会话目录/)).toBeNull();
+      fireEvent.click(app('Codex'));
+      expect(screen.getByText(/请勾选应用/)).toBeTruthy();
+      expect(screen.getByRole('button', { name: '一键导入' }).hasAttribute('disabled')).toBe(true);
+
+      // A capped scan can report a single app even when several are selected.
+      total = 20_000;
+      pending = 12_147;
+      const capped = { ...saved, settings: { sources: ['antigravity', 'codex'], directories: ['~/.gemini/antigravity/brain'] } };
+      modal.rerender(<ConnectorWizardModal open connector={capped} onClose={vi.fn()} />);
+      expect(await screen.findByText(/本次检测到 Antigravity/)).toBeTruthy();
+      expect(screen.getByText(/已达到扫描上限/)).toBeTruthy();
+      expect(app('Codex').checked).toBe(true);
+      expect(app('Antigravity').checked).toBe(true);
+      expect(app('Claude Code').checked).toBe(false);
+      expect(screen.getByText(/1 个手动添加的目录/)).toBeTruthy();
+      fireEvent.click(app('Codex'));
+      fireEvent.click(app('Antigravity'));
+      expect(screen.getByText('已选 0 个应用')).toBeTruthy();
+      expect(await screen.findByText(/本次检测到 Antigravity/)).toBeTruthy();
+      expect(calls.at(-1)?.body.settings.sources).toEqual([]);
+      expect(calls.at(-1)?.body.settings.directories).toEqual(capped.settings.directories);
     } finally {
       globalThis.fetch = origFetch;
     }

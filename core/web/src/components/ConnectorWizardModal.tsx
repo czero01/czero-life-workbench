@@ -657,10 +657,11 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
   const handleToggleAgentLogSource = (sourceId: string) => {
     setSettingsValues((prev) => {
       const existing = Array.isArray(prev.sources) ? (prev.sources as string[]) : [];
-      const exists = existing.includes(sourceId);
+      const matches = (id: string) => id.trim().toLowerCase() === sourceId;
+      const exists = existing.some(matches);
       return {
         ...prev,
-        sources: exists ? existing.filter((s) => s !== sourceId) : [...existing, sourceId]
+        sources: exists ? existing.filter((s) => !matches(s)) : [...existing, sourceId]
       };
     });
     clearFieldError('sources');
@@ -834,33 +835,6 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
           {fieldErr && (
             <div className="cz-wiz-field-error" role="alert">
               {fieldErr}
-            </div>
-          )}
-
-          {connector.id === 'agent-logs' && field.key === 'sources' && (
-            <div className="cz-common-dirs-wrap" aria-label="快捷切换本机 AI 智能体来源">
-              <span className="cz-common-dirs-label">
-                <Sparkles size={13} aria-hidden="true" />
-                常见本机智能体（点按勾选或取消）：
-              </span>
-              <div className="cz-common-dirs-list">
-                {AGENT_LOG_SOURCE_PRESETS.map((preset) => {
-                  const selected = tags.includes(preset.id);
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      aria-pressed={selected}
-                      className={`cz-common-dir-chip${selected ? ' is-added' : ''}`}
-                      onClick={() => handleToggleAgentLogSource(preset.id)}
-                    >
-                      {selected && <Check size={12} aria-hidden="true" />}
-                      <span>{preset.label}</span>
-                      <span className="cz-common-dir-path cz-mono-num">{preset.pathHint}</span>
-                    </button>
-                  );
-                })}
-              </div>
             </div>
           )}
 
@@ -1321,6 +1295,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
             onClose={onClose}
             onSaved={onSaved}
             sourceNames={AGENT_LOG_SOURCE_PRESETS}
+            onToggleSource={handleToggleAgentLogSource}
             initialAdvanced={['custom-dir', 'ics-calendar', 'caldav', 'webhook', 'opencli'].includes(initialEntryId ?? '')}
             hasDraft={Object.values(tagDrafts).some((draft) => draft.trim().length > 0)}
           >

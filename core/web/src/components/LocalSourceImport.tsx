@@ -27,7 +27,8 @@ interface LocalSourceImportProps {
   onClose: () => void;
   onSaved?: (connector?: ConnectorSummary, kbStats?: KbStats) => void;
   children: React.ReactNode;
-  sourceNames: ReadonlyArray<{ id: string; label: string }>;
+  sourceNames: ReadonlyArray<{ id: string; label: string; pathHint: string }>;
+  onToggleSource: (id: string) => void;
   initialAdvanced: boolean;
   hasDraft: boolean;
 }
@@ -64,7 +65,7 @@ async function scanLocal(connectorId: string, settings: Record<string, unknown>)
 
 export function LocalSourceImport({
   settings, enabled, intervalMinutes, saving, setSaving, onClose, onSaved, children,
-  sourceNames, initialAdvanced, hasDraft, connectorId, entryId, secrets, setDirectories, onUpload, onPaste, onImportBills
+  sourceNames, onToggleSource, initialAdvanced, hasDraft, connectorId, entryId, secrets, setDirectories, onUpload, onPaste, onImportBills
 }: LocalSourceImportProps) {
   const [advanced, setAdvanced] = useState(initialAdvanced);
   const [revision, setRevision] = useState(0);
@@ -86,8 +87,12 @@ export function LocalSourceImport({
   const autoPick = useRef(dirs.length === 0);
   const updateDirs = useRef(setDirectories);
   updateDirs.current = setDirectories;
-  const selected = docs ? dirs.length > 0 : !agent || dirs.length > 0 ||
-    (Array.isArray(settings.sources) && settings.sources.length > 0);
+  const sourceIds = new Set(Array.isArray(settings.sources)
+    ? settings.sources.map((id) => String(id).trim().toLowerCase()).filter(Boolean) : []);
+  const initialSources = useRef(sourceIds);
+  const sourcesChanged = agent && (sourceIds.size !== initialSources.current.size ||
+    [...sourceIds].some((id) => !initialSources.current.has(id)));
+  const selected = docs ? dirs.length > 0 : !agent || dirs.length > 0 || sourceIds.size > 0;
   const online = Boolean(settings.useOpenCli || String(settings.icsUrls ?? '').trim() || settings.caldavUrl);
 
   useEffect(() => {
@@ -214,7 +219,7 @@ export function LocalSourceImport({
   const sources = Object.entries(scan?.bySource ?? {}).filter(([, count]) => count > 0).map(([id, count]) => {
     const label = agent ? sourceNames.find((s) => s.id === id)?.label ?? '自定义目录'
       : docs ? id.split(/[/\\]/).pop() : id;
-    return `${label} ${count}${agent ? ' 条' : docs ? ' 份' : ' 个'}`;
+    return `${label} ${count.toLocaleString()}${agent ? ' 条' : docs ? ' 份' : ' 个'}`;
   });
   const hasBills = Boolean(scan?.billScanId && scan.billCount && onImportBills);
   const importBills = async () => {
@@ -238,6 +243,26 @@ export function LocalSourceImport({
   return (
     <>
       <div className="cz-wizard-body">
+        {agent && !result && (
+          <div className="cz-wiz-field" role="group" aria-label="选择要同步的应用">
+            <div className="cz-wiz-label-row">
+              <span className="cz-wiz-label">同步应用</span>
+              <span className="cz-wiz-help">已选 {sourceIds.size} 个应用</span>
+            </div>
+            <div className="cz-session-apps">
+              {sourceNames.map(({ id, label, pathHint }) => (
+                <label key={id} title={pathHint} className={`cz-subentry-chip${sourceIds.has(id) ? ' is-active' : ''}`}>
+                  <input type="checkbox" checked={sourceIds.has(id)} disabled={saving}
+                    onChange={() => onToggleSource(id)} />
+                  {label}
+                </label>
+              ))}
+            </div>
+            {dirs.length > 0 && <p className="cz-wiz-help">
+              另有 {dirs.length} 个手动添加的目录，取消勾选应用后仍会扫描。可在「高级选项」中移除。
+            </p>}
+          </div>
+        )}
         <section className="cz-session-preview" role="status" aria-live="polite">
           <div className="cz-session-preview-head">
             <span>{scope}</span>
@@ -260,7 +285,7 @@ export function LocalSourceImport({
             </p>
           ) : !selected || hasDraft ? (
             <p className="cz-wizard-step-desc">
-              {hasDraft ? '按回车添加后会自动检测。' : '请在高级选项中选择来源或添加会话目录。'}
+              {hasDraft ? '按回车添加后会自动检测。' : '请勾选应用，或在「高级选项」中添加会话目录。'}
             </p>
           ) : scanError ? (
             <p className="cz-wizard-step-desc">检测失败，{scanError}</p>
@@ -278,7 +303,8 @@ export function LocalSourceImport({
               <h3 className="cz-wizard-step-heading">
                 发现{scan.limited ? '至少' : ''} <strong className="cz-mono-num">{scan.total.toLocaleString()}</strong> {info.unit}
               </h3>
-              {sources.length > 0 && <p className="cz-wizard-step-desc">{sources.join('　·　')}</p>}
+              {sources.length > 0 && <p className="cz-wizard-step-desc">{agent && '本次检测到 '}{sources.join('　·　')}</p>}
+              {agent && scan.limited && <p className="cz-wiz-help">已达到扫描上限，部分已选应用的记录可能未统计。</p>}
               <p className="cz-wizard-step-desc">
                 {!scan.pending ? (online ? '本机文件已是最新，可继续同步在线来源。' : '已是最新，无需重复导入。')
                   : scan.pending < scan.total ? `其中 ${scan.pending} 条是新增或有变化的记录。`
@@ -335,7 +361,7 @@ export function LocalSourceImport({
         )}
       </div>
       <div className="cz-wizard-foot cz-session-foot">
-        {advanced && !saving && (
+        {(advanced || sourcesChanged) && !saving && !result && (
           <button type="button" className="cz-btn" disabled={!selected || hasDraft} onClick={() => void submit(false)}>
             仅保存
           </button>

@@ -2898,6 +2898,23 @@
 }
 
 /* Local conversation import */
+.cz-session-apps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+  gap: 6px;
+}
+
+.cz-session-apps .cz-subentry-chip {
+  min-height: 36px;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+
+.cz-session-apps input {
+  margin: 0;
+  accent-color: #15803d;
+}
+
 .cz-session-preview {
   display: grid;
   gap: 8px;

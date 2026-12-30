@@ -610,7 +610,7 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
           fieldOverrides: {
             sources: {
               label: '自动扫描的智能体来源',
-              placeholder: '点击下方芯片快速勾选，或输入来源 ID 回车添加',
+              placeholder: '输入来源 ID 后按回车添加',
               helpText: '仅扫描本机已存在的目录，未安装的智能体会自动跳过。'
             },
             directories: {
