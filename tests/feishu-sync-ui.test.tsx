@@ -202,6 +202,29 @@ describe('FeishuSyncPanel & FeishuSyncMiniBadge UI', () => {
       expect(preview.closest('.fs-search-item')?.querySelector('code')).toHaveTextContent(scope);
     }
     expect(screen.getByText(/请切到右侧「用户身份权限」/, { selector: 'figcaption' })).toBeVisible();
+    fireEvent.click(screen.getByText('在哪里点「开通权限」？'));
+    expect(screen.getByRole('img', { name: /批量处理左侧/ })).toHaveAttribute('src', '/feishu-guide/permissions.jpg');
+    expect(screen.getByRole('link', { name: '创建版本' })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app/cli_demo_app_001/version/create'
+    );
+    const guide = screen.getByRole('group', { name: '发布与审核图解' });
+    const previous = screen.getByRole('button', { name: '上一张' });
+    const next = screen.getByRole('button', { name: '下一张' });
+    expect(previous).toBeDisabled();
+    for (const image of ['version', 'availability', 'submit', 'notification', 'queue', 'review', 'status']) {
+      expect(guide.querySelector('button img')).toHaveAttribute('src', `/feishu-guide/${image}.jpg`);
+      if (image !== 'status') fireEvent.click(next);
+    }
+    expect(next).toBeDisabled();
+    expect(guide.querySelector('figcaption')).toHaveTextContent('仍是「待上线」');
+    fireEvent.click(previous);
+    expect(guide.querySelector('figcaption')).toHaveTextContent('请管理员核对');
+    fireEvent.click(screen.getByRole('button', { name: /查看审批消息/ }));
+    expect(guide.querySelector('figcaption')).toHaveTextContent('等待管理员处理即可');
+    fireEvent.change(screen.getByLabelText('选择发布步骤'), { target: { value: '0' } });
+    expect(previous).toBeDisabled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(window.open).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: '已发布，继续' }));

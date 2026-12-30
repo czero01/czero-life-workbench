@@ -39,7 +39,8 @@ function readAppId(value: string) {
   return match?.[1] ?? value;
 }
 
-function FeishuExample({ src, alt, title, hint }: {
+function FeishuExample({ src, alt, title, hint, variant }: {
+  variant: 'credential' | 'search' | 'operation';
   src: string;
   alt: string;
   title: string;
@@ -47,7 +48,7 @@ function FeishuExample({ src, alt, title, hint }: {
 }) {
   const preview = useRef<HTMLDialogElement>(null);
   return (
-    <figure className={hint ? 'fs-example fs-search-example' : 'fs-example fs-credential-example'}>
+    <figure className={`fs-example fs-${variant}-example`}>
       <button type="button" aria-label={`放大查看${title}`} aria-haspopup="dialog" onClick={() => preview.current?.showModal()}>
         <span className="fs-example-caption">
           <span>{title} · 已打码</span>
@@ -70,6 +71,94 @@ function FeishuExample({ src, alt, title, hint }: {
         {hint && <p>{hint}</p>}
       </dialog>
     </figure>
+  );
+}
+
+const publishExamples = [
+  {
+    image: 'version',
+    title: '填写版本信息',
+    hint: '在「版本管理与发布」点击「创建版本」。首次发布可填 1.0.0，更新说明可填「更新权限」。',
+    alt: '版本详情表单，应用版本号为 1.0.0，更新说明为更新权限'
+  },
+  {
+    image: 'availability',
+    title: '设置可用范围',
+    hint: '往下找到「可用范围」，点「编辑」把自己加入成员。个人使用只选自己即可，确认后点页面底部的「保存」。',
+    alt: '可用范围中的部分成员、编辑入口和表单底部的保存按钮'
+  },
+  {
+    image: 'submit',
+    title: '申请线上发布',
+    hint: '在版本详情右上角点「申请线上发布」，再在弹窗里确认一次。若提示需要审核，请留意飞书消息。',
+    alt: '确认提交发布申请弹窗，右下角是申请线上发布按钮'
+  },
+  {
+    image: 'notification',
+    title: '查看审批消息',
+    hint: '在飞书搜索「开发者小助手」。看到蓝色的「应用已提交审批」后，等待管理员处理即可。只有收到橙色「待你审批」的审核人需要进入管理后台。',
+    alt: '开发者小助手发给申请人的蓝色通知和发给审核人的橙色通知'
+  },
+  {
+    image: 'queue',
+    title: '找到申请',
+    admin: true,
+    hint: '管理员从消息卡片点「进入管理后台审核」，在「工作台 → 应用审核」中找到对应应用和版本，点右侧「审核」。',
+    alt: '管理后台的应用审核列表，应用行右侧有审核入口'
+  },
+  {
+    image: 'review',
+    title: '核对权限',
+    admin: true,
+    hint: '请管理员核对申请人、申请的云文件权限和可用范围，确认符合组织要求后，再点右上角的「通过」。',
+    alt: '待审版本详情，右上角依次为拒绝、加签和通过'
+  },
+  {
+    image: 'status',
+    title: '确认发布结果',
+    hint: '图中仍是「待上线」。请核对应用名和版本，等「开发者小助手」通知该应用已发布成功，或在开放平台确认已上线，再点下方「已发布，继续」。',
+    alt: '审核详情的版本号旁仍显示待上线，尚未确认发布成功'
+  }
+];
+
+function PublishGuide() {
+  const [index, setIndex] = useState(0);
+  const current = publishExamples[index];
+  return (
+    <div className="fs-publish" role="group" aria-label="发布与审核图解">
+      <div className="fs-publish-list">
+        {publishExamples.map(({ title, admin }, i) => (
+          <button type="button" key={title} aria-current={index === i ? 'step' : undefined} onClick={() => setIndex(i)}>
+            <span>{i + 1}</span>{title}{admin && <small>管理员</small>}
+          </button>
+        ))}
+      </div>
+      <div className="fs-publish-view">
+        <div className="fs-publish-controls">
+          <select aria-label="选择发布步骤" value={index} onChange={(e) => setIndex(Number(e.target.value))}>
+            {publishExamples.map(({ title, admin }, i) => (
+              <option key={title} value={i}>{i + 1}. {title}{admin && '（管理员）'}</option>
+            ))}
+          </select>
+          <span>{index + 1} / {publishExamples.length}</span>
+          <button type="button" aria-label="上一张" disabled={!index} onClick={() => setIndex(index - 1)}>
+            <ArrowLeft size={16} aria-hidden />
+          </button>
+          <button type="button" aria-label="下一张" disabled={index === publishExamples.length - 1} onClick={() => setIndex(index + 1)}>
+            <ArrowRight size={16} aria-hidden />
+          </button>
+        </div>
+        <div aria-live="polite" aria-atomic="true">
+          <FeishuExample
+            variant="operation"
+            title={current.title}
+            src={`/feishu-guide/${current.image}.jpg`}
+            alt={current.alt}
+            hint={current.hint}
+          />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -285,6 +374,7 @@ export function FeishuSetup({
               分别点击 App ID 和 App Secret 旁的 <Copy size={14} aria-label="复制" />，粘贴到下方。密钥无需显示明文。
             </p>
             <FeishuExample
+              variant="credential"
               title="飞书后台示例"
               src="/feishu-credentials-example.png"
               alt="飞书后台示例，左侧选中凭证与基础信息，右侧 App ID 和 App Secret 各有一个复制按钮"
@@ -354,6 +444,20 @@ export function FeishuSetup({
                 点击「开通权限」，选择<strong>「用户身份权限」</strong>，逐个复制下面的权限名到飞书搜索框。
                 云空间读写权限可管理你有权访问的所有云文件。
               </p>
+              <details className="fs-help fs-permission-entry">
+                <summary>
+                  <CircleHelp size={15} aria-hidden />
+                  在哪里点「开通权限」？
+                  <ChevronDown size={14} aria-hidden />
+                </summary>
+                <FeishuExample
+                  variant="operation"
+                  title="开通权限入口"
+                  src="/feishu-guide/permissions.jpg"
+                  alt="左侧选择权限管理，点击批量处理左侧的蓝色开通权限按钮"
+                  hint="在左侧「开发配置」下点「权限管理」。找到权限列表上方的「批量处理」，它左边的蓝色按钮就是「开通权限」。"
+                />
+              </details>
               <div className="fs-search-grid">
                 {status.requiredScopes.map((scope) => {
                   const example = searchExamples[scope];
@@ -362,6 +466,7 @@ export function FeishuSetup({
                       <CopyRow label={example?.label ?? '权限名称'} value={scope} />
                       {example && (
                         <FeishuExample
+                          variant="search"
                           title={`${scope} 搜索示例`}
                           src={example.src}
                           alt={example.alt}
@@ -375,12 +480,14 @@ export function FeishuSetup({
             </section>
             <section>
               <h5>
-                3. 发布应用 <Link href={publishGuide}>官方发布教程</Link>
+                3. 发布应用
+                <span className="fs-console-links">
+                  <Link href={publishGuide}>官方发布教程</Link>
+                  <Link href={`${appUrl}/version/create`}>创建版本</Link>
+                </span>
               </h5>
-              <p>
-                在「版本管理与发布」点击「创建版本」。首次版本号可填
-                1.0.0，更新说明填「同步个人工作台」，可用范围包含自己。保存并申请线上发布，等管理员审核通过后再继续。
-              </p>
+              <p>提交申请后，普通成员只需等待发布通知。第 5、6 张图供管理员审核时参考。</p>
+              <PublishGuide />
             </section>
             <div className="fs-footer">
               {back}

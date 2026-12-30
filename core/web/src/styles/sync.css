@@ -799,3 +799,89 @@
 @container feishu (max-width: 550px) {
   .fs-example-caption { padding-inline: 10px; font-size: 12px; }
 }
+
+.fs-permission-entry .fs-example { max-width: 640px; margin-top: 8px; }
+.fs-operation-example { background: var(--cz-bg-surface); }
+.fs-operation-example img { aspect-ratio: 2.45; object-fit: contain; background: white; border-radius: 0; }
+.fs-operation-example .fs-example-scroll img { min-width: min(620px, 160vw); }
+.fs-operation-example dialog { width: min(1000px, 94vw); background: var(--cz-bg-surface); }
+.fs-operation-example figcaption, .fs-operation-example dialog p {
+  margin: 0;
+  padding: 12px 14px;
+  border-top: 1px solid var(--fs-line);
+  font-size: 14px;
+  color: var(--cz-text-primary);
+  line-height: 1.75;
+}
+.fs-publish {
+  display: grid;
+  grid-template-columns: 175px minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px;
+  background: var(--fs-tint);
+  border-radius: 16px;
+  container: publish / inline-size;
+}
+.fs-publish-list { display: grid; align-content: start; gap: 4px; }
+.fs-publish-list button, .fs-publish-controls button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  min-height: 38px;
+  border: 1px solid transparent;
+  background: none;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--cz-text-secondary);
+  cursor: pointer;
+}
+.fs-publish-list button span { font-variant-numeric: tabular-nums; width: 14px; }
+.fs-publish-list button small {
+  font-size: 11px;
+  padding: 0 5px;
+  margin-left: auto;
+  background: var(--fs-line);
+  border-radius: 5px;
+}
+.fs-publish-list button[aria-current], .fs-publish-list button:hover, .fs-publish-controls button:enabled:hover {
+  background: var(--cz-bg-surface);
+  color: var(--fs-blue);
+}
+.fs-publish-list button[aria-current] {
+  font-weight: 600;
+  border-color: var(--fs-line);
+  box-shadow: 0 2px 5px #12355f0a;
+}
+.fs-publish-view { display: flex; flex-direction: column-reverse; justify-content: start; gap: 8px; min-width: 0; }
+.fs-publish-controls { display: flex; align-items: center; gap: 6px; }
+.fs-publish-controls span {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--cz-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.fs-publish-controls button { background: var(--cz-bg-surface); border-color: var(--fs-line); }
+.fs-publish-controls button:disabled { opacity: .42; cursor: default; }
+.fs-publish-controls select { display: none; }
+@container publish (max-width: 575px) {
+  .fs-publish-list, .fs-publish-controls span { display: none; }
+  .fs-publish-view { grid-column: 1 / -1; flex-direction: column; }
+  .fs-publish-controls select {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    height: 38px;
+    padding: 0 6px;
+    border: 1px solid var(--fs-line);
+    border-radius: 9px;
+    background: var(--cz-bg-surface);
+    color: var(--cz-text-primary);
+    font-size: 13px;
+  }
+}
+@container feishu (max-width: 550px) {
+  .fs-publish { padding: 8px; grid-template-columns: minmax(0, 1fr); }
+  .fs-operation-example figcaption { padding: 10px; font-size: 13px; }
+}
