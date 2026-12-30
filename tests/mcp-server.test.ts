@@ -1165,7 +1165,7 @@ describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantee
       expect(hits.length).toBeGreaterThanOrEqual(1);
       expect(hits[0].snippet).toContain('<mark>');
 
-      // 5. kb_get_doc retrieves full canonical document & chunkRange
+      // 5. kb_get_doc defaults to chunk-scoped reading when chunkRange is passed, and returns full content when requested
       const docRes = await client.callTool({
         name: 'kb_get_doc',
         arguments: {
@@ -1176,8 +1176,22 @@ describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantee
       expect(docRes.isError).toBeFalsy();
       const docPayload = parseToolJson(docRes);
       expect((docPayload.document as { id: string }).id).toBe(hits[0].docId);
-      expect(String(docPayload.content)).toContain('48,000');
-      expect((docPayload.chunks as unknown[]).length).toBe(1);
+      expect(docPayload.content).toBe('');
+      const chunks = docPayload.chunks as Array<{ rawText?: string }>;
+      expect(chunks.length).toBe(1);
+      expect(String(chunks[0]?.rawText)).toContain('48,000');
+
+      const fullDocRes = await client.callTool({
+        name: 'kb_get_doc',
+        arguments: {
+          docId: hits[0].docId,
+          chunkRange: [0, 0],
+          includeContent: true
+        }
+      });
+      expect(fullDocRes.isError).toBeFalsy();
+      const fullDocPayload = parseToolJson(fullDocRes);
+      expect(String(fullDocPayload.content)).toContain('48,000');
 
       // 6. workbench_get_context reflects live kbStats & connectorHealthSummary
       const ctxRes = await client.callTool({

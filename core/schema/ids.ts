@@ -33,3 +33,8 @@ export const ACCENT_TOKENS = [
 
 export const AccentTokenSchema = z.enum(ACCENT_TOKENS);
 export type AccentToken = z.infer<typeof AccentTokenSchema>;
+
+export {
+  SAFE_PACK_ICON_ASSET_REGEX,
+  safePackIconAssetSchema
+} from './pack-icons.js';

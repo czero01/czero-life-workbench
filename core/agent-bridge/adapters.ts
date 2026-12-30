@@ -1,9 +1,11 @@
 import path from 'node:path';
+import { buildOnDemandPrivacyGuardrail } from '../prompts/jarvis-system-prompt.js';
 import type {
   AgentStreamEvent,
   AttachedKbSnippet,
   CitationRef,
-  CliAdapterId
+  CliAdapterId,
+  ThinkingDepth
 } from './types.js';
 
 export interface AdapterBuildContext {
@@ -17,6 +19,8 @@ export interface AdapterBuildContext {
   externalSessionId?: string;
   model?: string;
   defaultModel?: string;
+  thinkingDepth?: ThinkingDepth;
+  defaultThinkingDepth?: ThinkingDepth;
   customCommandTemplate?: string;
   customEnv?: Record<string, string>;
   baseEnv: NodeJS.ProcessEnv;
@@ -34,6 +38,7 @@ export interface StreamParseState {
   streamedTextBuffer: string;
   seenCitationIds: Set<string>;
   toolNameByCallId: Map<string, string>;
+  startedToolCallIds: Set<string>;
   attachedByDocId: Map<string, AttachedKbSnippet>;
   emittedAnyDelta: boolean;
 }
@@ -49,6 +54,7 @@ export function createStreamParseState(
     streamedTextBuffer: '',
     seenCitationIds: new Set<string>(),
     toolNameByCallId: new Map<string, string>(),
+    startedToolCallIds: new Set<string>(),
     attachedByDocId,
     emittedAnyDelta: false
   };
@@ -129,8 +135,42 @@ export function buildOpenCodeMcpOverlay(
   });
 }
 
+export function resolveEffectiveThinkingDepth(
+  explicitDepth?: ThinkingDepth,
+  fallbackDepth?: ThinkingDepth
+): Exclude<ThinkingDepth, 'auto'> | undefined {
+  const candidate = explicitDepth ?? fallbackDepth;
+  if (!candidate || candidate === 'auto') return undefined;
+  return candidate;
+}
+
+export function mapAntigravityEffort(
+  depth: Exclude<ThinkingDepth, 'auto'> | undefined,
+  model?: string
+): string | undefined {
+  if (!depth) return undefined;
+  if (model && /orchestrator/i.test(model)) {
+    return undefined;
+  }
+  if (
+    depth === 'xhigh' &&
+    model &&
+    /^(claude-|gemini-4-carbon|gemini-3[.-])/i.test(model)
+  ) {
+    return 'high';
+  }
+  return depth;
+}
+
+export function mapClaudeEffortLevel(
+  depth: Exclude<ThinkingDepth, 'auto'> | undefined
+): string | undefined {
+  if (!depth) return undefined;
+  return depth === 'xhigh' ? 'max' : depth;
+}
+
 export function adapterNeedsTempMcpConfig(adapterId: CliAdapterId): boolean {
-  return adapterId === 'claude' || adapterId === 'gemini' || adapterId === 'custom';
+  return adapterId === 'claude' || adapterId === 'custom';
 }
 
 export function buildEffectivePrompt(options: {
@@ -141,8 +181,12 @@ export function buildEffectivePrompt(options: {
   const trimmedPrompt = options.prompt.trim();
   const sections: string[] = [];
 
-  if (options.systemPromptHint && options.systemPromptHint.trim().length > 0) {
-    sections.push(options.systemPromptHint.trim());
+  const trimmedHint = options.systemPromptHint?.trim() ?? '';
+  if (trimmedHint.length > 0) {
+    sections.push(trimmedHint);
+  }
+  if (!trimmedHint.includes('my-space/.vault/')) {
+    sections.push(buildOnDemandPrivacyGuardrail());
   }
 
   const attached = options.attachedContext ?? [];
@@ -285,16 +329,23 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
   const resolvedSpace = path.resolve(ctx.spaceDir);
   const resolvedRoot = path.resolve(ctx.repoRoot);
   const effectiveModel = resolveEffectiveModel(ctx.model, ctx.defaultModel);
+  const effectiveThinkingDepth = resolveEffectiveThinkingDepth(
+    ctx.thinkingDepth,
+    ctx.defaultThinkingDepth
+  );
   const commonEnv = buildCleanEnv(ctx.baseEnv, {
     CZERO_SPACE_DIR: resolvedSpace,
     CZERO_ROOT: resolvedRoot,
     ...(ctx.mcpConfigPath ? { CZERO_MCP_CONFIG: ctx.mcpConfigPath } : {}),
+    ...(effectiveThinkingDepth
+      ? { CZERO_THINKING_DEPTH: effectiveThinkingDepth }
+      : {}),
     ...(ctx.customEnv ?? {})
   });
 
   switch (ctx.adapterId) {
     case 'codex': {
-      // Verified against `codex exec --help`, `codex exec resume --help`, and live `codex-cli 0.154.0`.
+      // Verified against `codex exec --help`, `codex exec resume --help`, and live `codex-cli 0.180.0`.
       // `-c` accepts dotted TOML overrides so MCP auto-wires and pre-approves all czero_workbench
       // tools non-interactively without editing ~/.codex/config.toml.
       const mcpConfigOverrides = [
@@ -321,6 +372,9 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
         if (effectiveModel) {
           args.push('-m', effectiveModel);
         }
+        if (effectiveThinkingDepth) {
+          args.push('--effort', effectiveThinkingDepth);
+        }
         args.push(ctx.externalSessionId, '-');
         return {
           command: ctx.binaryPath,
@@ -341,6 +395,9 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
       if (effectiveModel) {
         args.push('-m', effectiveModel);
       }
+      if (effectiveThinkingDepth) {
+        args.push('--effort', effectiveThinkingDepth);
+      }
       args.push('-');
       return {
         command: ctx.binaryPath,
@@ -350,8 +407,56 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
       };
     }
 
+    case 'antigravity': {
+      // Verified against live `agy 1.6.6` & official https://antigravity.google/docs/cli/headless.md.
+      // Streams single-turn NDJSON user message on stdin and scopes permissions strictly to
+      // `mcp(czero-workbench/*)` via session-only `--settings` (never saved to disk).
+      const args = [
+        '--input-format',
+        'stream-json',
+        '--output-format',
+        'stream-json',
+        '--disable-slash-commands',
+        '--settings',
+        JSON.stringify({
+          permissions: {
+            allow: ['mcp(czero-workbench/*)']
+          }
+        })
+      ];
+      if (ctx.externalSessionId) {
+        args.push('--conversation', ctx.externalSessionId);
+      }
+      if (effectiveModel) {
+        args.push('--model', effectiveModel);
+      }
+      const agyEffort = mapAntigravityEffort(effectiveThinkingDepth, effectiveModel);
+      if (agyEffort) {
+        args.push('--effort', agyEffort);
+      }
+      return {
+        command: ctx.binaryPath,
+        args,
+        stdinText: `${JSON.stringify({
+          event: 'user',
+          message: { content: ctx.effectivePrompt }
+        })}\n`,
+        env: commonEnv
+      };
+    }
+
     case 'claude': {
-      const args = ['-p', '--output-format', 'stream-json', '--verbose'];
+      const allowedTools = CZERO_WORKBENCH_MCP_TOOLS.map(
+        (toolName) => `mcp__czero-workbench__${toolName}`
+      ).join(',');
+      const args = [
+        '-p',
+        '--output-format',
+        'stream-json',
+        '--verbose',
+        '--allowedTools',
+        allowedTools
+      ];
       if (ctx.mcpConfigPath) {
         args.push('--mcp-config', ctx.mcpConfigPath);
       }
@@ -361,11 +466,14 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
       if (effectiveModel) {
         args.push('--model', effectiveModel);
       }
-      args.push(ctx.effectivePrompt);
+      const claudeEffort = mapClaudeEffortLevel(effectiveThinkingDepth);
       return {
         command: ctx.binaryPath,
         args,
-        env: commonEnv
+        stdinText: ctx.effectivePrompt,
+        env: buildCleanEnv(commonEnv, {
+          ...(claudeEffort ? { CLAUDE_CODE_EFFORT_LEVEL: claudeEffort } : {})
+        })
       };
     }
 
@@ -379,7 +487,7 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
       if (effectiveModel) {
         args.push('--model', effectiveModel);
       }
-      args.push(ctx.effectivePrompt);
+      args.push('--', ctx.effectivePrompt);
       return {
         command: ctx.binaryPath,
         args,
@@ -393,7 +501,14 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
     }
 
     case 'gemini': {
-      const args = ['-p', ctx.effectivePrompt, '--output-format', 'stream-json'];
+      const args = [
+        '-p',
+        ctx.effectivePrompt,
+        '--output-format',
+        'stream-json',
+        '--allowed-mcp-server-names',
+        'czero-workbench'
+      ];
       if (effectiveModel) {
         args.push('-m', effectiveModel);
       }
@@ -416,7 +531,9 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
         mcpConfigPath: ctx.mcpConfigPath ?? '',
         spaceDir: resolvedSpace,
         repoRoot: resolvedRoot,
-        model: effectiveModel ?? ''
+        model: effectiveModel ?? '',
+        thinkingDepth: effectiveThinkingDepth ?? '',
+        reasoningEffort: effectiveThinkingDepth ?? ''
       });
       const [command, ...args] = tokens;
       return {
@@ -659,6 +776,48 @@ function emitTextDelta(
   events.push(...extractInlineCitationsFromText(delta, state, timestamp));
 }
 
+function normalizeMcpToolDescriptor(
+  rawToolName: string,
+  rawInput?: unknown,
+  rawServer?: string
+): { toolName: string; server?: string; input?: unknown } {
+  const inputObj = asRecord(rawInput);
+  if (rawToolName === 'call_mcp_tool' && inputObj) {
+    const innerTool = readString(inputObj, 'ToolName') ?? readString(inputObj, 'toolName');
+    if (innerTool) {
+      return {
+        toolName: innerTool,
+        server:
+          readString(inputObj, 'ServerName') ??
+          readString(inputObj, 'serverName') ??
+          rawServer,
+        input: inputObj.Arguments ?? inputObj.arguments ?? rawInput
+      };
+    }
+  }
+  const claudePrefix = /^mcp__(czero[-_]workbench)__(.+)$/.exec(rawToolName);
+  if (claudePrefix) {
+    return {
+      toolName: claudePrefix[2],
+      server: rawServer ?? claudePrefix[1],
+      input: rawInput
+    };
+  }
+  const agyPrefix = /^mcp_(czero[-_]workbench)_(.+)$/.exec(rawToolName);
+  if (agyPrefix) {
+    return {
+      toolName: agyPrefix[2],
+      server: rawServer ?? agyPrefix[1],
+      input: rawInput
+    };
+  }
+  return {
+    toolName: rawToolName,
+    ...(rawServer ? { server: rawServer } : {}),
+    ...(rawInput !== undefined ? { input: rawInput } : {})
+  };
+}
+
 export function parseCliStdoutLine(
   rawLine: string,
   adapterId: CliAdapterId,
@@ -684,15 +843,122 @@ export function parseCliStdoutLine(
 
   const events: AgentStreamEvent[] = [];
   const eventType = readString(obj, 'type') ?? '';
+  const eventName = readString(obj, 'event') ?? '';
 
-  // Capture session/thread IDs across all adapters
+  // Capture session/thread/conversation IDs across all adapters
   const sessionCandidate =
     readString(obj, 'thread_id') ??
     readString(obj, 'session_id') ??
     readString(obj, 'sessionID') ??
-    readString(asRecord(obj.part), 'sessionID');
+    readString(obj, 'conversation_id') ??
+    readString(asRecord(obj.part), 'sessionID') ??
+    readString(asRecord(obj.step_update), 'conversation_id') ??
+    readString(asRecord(obj.result), 'conversation_id');
   if (sessionCandidate && !state.externalSessionId) {
     state.externalSessionId = sessionCandidate;
+  }
+
+  // 0. Antigravity CLI (`agy --output-format stream-json`) official NDJSON protocol
+  if (eventName === 'init') {
+    events.push({
+      type: 'status',
+      phase: 'running',
+      message: '已连接本机 Antigravity 会话',
+      adapterId,
+      externalSessionId: state.externalSessionId,
+      timestamp
+    });
+    return events;
+  }
+  if (eventName === 'step_update') {
+    const step = asRecord(obj.step_update);
+    const stepType = readString(step, 'step_type');
+    const stepState = readString(step, 'state');
+
+    if (stepType === 'agent_response') {
+      const delta = readString(step, 'text_delta');
+      if (delta) {
+        emitTextDelta(delta, state, timestamp, events, false);
+      } else if (stepState === 'ACTIVE') {
+        events.push({
+          type: 'status',
+          phase: 'thinking',
+          message: 'Antigravity 正在思考与规划…',
+          adapterId,
+          externalSessionId: state.externalSessionId,
+          timestamp
+        });
+      }
+      return events;
+    }
+
+    if (stepType === 'tool') {
+      const toolInfo = asRecord(step?.tool_info);
+      const rawToolName =
+        readString(toolInfo, 'name') ?? readString(step, 'tool_name') ?? 'tool';
+      const stepIndex = step?.step_index;
+      const callId =
+        stepIndex !== undefined && stepIndex !== null
+          ? `agy-step-${String(stepIndex)}`
+          : readString(step, 'id');
+      const normalized = normalizeMcpToolDescriptor(
+        rawToolName,
+        toolInfo?.parameters
+      );
+      if (callId) {
+        state.toolNameByCallId.set(callId, normalized.toolName);
+      }
+      if (!callId || !state.startedToolCallIds.has(callId)) {
+        if (callId) state.startedToolCallIds.add(callId);
+        events.push({
+          type: 'tool_call',
+          callId,
+          toolName: normalized.toolName,
+          server: normalized.server,
+          input: normalized.input,
+          timestamp
+        });
+      }
+      if (stepState === 'DONE') {
+        const errObj = asRecord(toolInfo?.error);
+        const isError = Boolean(errObj);
+        const output = isError
+          ? (readString(errObj, 'message') ?? errObj)
+          : toolInfo?.output;
+        events.push({
+          type: 'tool_result',
+          callId,
+          toolName: normalized.toolName,
+          output,
+          isError,
+          summary: summarizeToolOutput(output, isError),
+          timestamp
+        });
+        events.push(...extractCitationsFromToolOutput(output, state, timestamp));
+      }
+      return events;
+    }
+
+    return events;
+  }
+  if (eventName === 'result') {
+    const resObj = asRecord(obj.result);
+    const status = readString(resObj, 'status');
+    if (status && status !== 'SUCCESS') {
+      events.push({
+        type: 'error',
+        code: `AGY_${status}`,
+        message:
+          readString(resObj, 'error') ?? `Antigravity 执行返回状态：${status}`,
+        timestamp
+      });
+    } else {
+      const finalResponse = readString(resObj, 'response');
+      if (finalResponse && !state.emittedAnyDelta) {
+        emitTextDelta(finalResponse, state, timestamp, events, true);
+      }
+    }
+    return events;
   }
 
   // 1. Direct normalized event protocol (useful for custom CLIs & mocks)
@@ -893,13 +1159,15 @@ export function parseCliStdoutLine(
           }
         } else if (blockType === 'tool_use') {
           const callId = readString(block, 'id');
-          const toolName = readString(block, 'name') ?? 'tool';
-          if (callId) state.toolNameByCallId.set(callId, toolName);
+          const rawToolName = readString(block, 'name') ?? 'tool';
+          const normalized = normalizeMcpToolDescriptor(rawToolName, block?.input);
+          if (callId) state.toolNameByCallId.set(callId, normalized.toolName);
           events.push({
             type: 'tool_call',
             callId,
-            toolName,
-            input: block?.input,
+            toolName: normalized.toolName,
+            server: normalized.server,
+            input: normalized.input,
             timestamp
           });
         }

@@ -58,12 +58,12 @@ export interface PromptPlaybookMetadata {
 }
 
 const DEFAULT_OFFICIAL_PACKS: readonly OfficialPackHint[] = [
-  { id: 'pack-fitness', name: '健身减脂活力包', icon: '💪', description: '体重趋势、训练打卡与减脂目标' },
-  { id: 'pack-chef', name: '每日私厨与清库存', icon: '🍳', description: '冰箱库存、今晚食谱与买菜清单' },
-  { id: 'pack-learning', name: '阅读观影与充电', icon: '📚', description: '书影架、学习进度与读书金句' },
-  { id: 'pack-finance', name: '攒钱记账与心愿单', icon: '💰', description: '月度预算、心愿基金与账单随记' },
-  { id: 'pack-pet', name: '铲屎官养宠包', icon: '🐱', description: '驱虫疫苗倒计时、体重与护理清单' },
-  { id: 'pack-travel', name: '旅行户外与周末', icon: '🧭', description: '行程倒计时、打包清单与灵感手记' }
+  { id: 'pack-fitness', name: '健身减脂活力包', icon: 'fitness', description: '体重趋势、训练打卡与减脂目标' },
+  { id: 'pack-chef', name: '每日私厨与清库存', icon: 'cooking', description: '冰箱库存、今晚食谱与买菜清单' },
+  { id: 'pack-learning', name: '阅读观影与充电', icon: 'reading', description: '书影架、学习进度与读书金句' },
+  { id: 'pack-finance', name: '攒钱记账与心愿单', icon: 'finance', description: '月度预算、心愿基金与账单随记' },
+  { id: 'pack-pet', name: '铲屎官养宠包', icon: 'pets', description: '驱虫疫苗倒计时、体重与护理清单' },
+  { id: 'pack-travel', name: '旅行户外与周末', icon: 'travel', description: '行程倒计时、打包清单与灵感手记' }
 ];
 
 const PROMPT_METADATA: Record<OnboardingPromptId, PromptPlaybookMetadata> = {
@@ -197,7 +197,7 @@ function formatPacksSnapshot(context: PromptPlaybookContext): string {
       official
         .map((p) => {
           const mark = enabledSet.has(p.id) ? '[已启用]' : '';
-          return `${p.icon ?? ''}${p.name}(\`${p.id}\`)${mark}`;
+          return `${p.name}(\`${p.id}\`)${mark}`;
         })
         .join('、')
   );
@@ -297,7 +297,7 @@ function buildHobbyCraftingSections(context: PromptPlaybookContext): {
     '请通过 `czero-workbench` MCP 帮我完成兴趣定制与独立模块编排：',
     '1. 先调用 `workbench_get_context` 和 `workbench_list_catalog({ section: "all" })` 查看现有官方包、8 种标准模具和 `moduleDesignSpec`。',
     '2. 已有官方模块能覆盖的兴趣，帮我通过 `workbench_manage_layout` 开启并填入我的真实起步数据；官方模板没有的小众爱好，请直接通过 `workbench_create_custom_pack`（开启 `enableImmediately: true` 与 `autoPlaceOnBento: true`）现场捏造一个全新独立模块！',
-    '3. 现场捏造的模块请严格遵守统一审美规范：2–4 张互补标准模具卡、1–2 张 `homeFeatured: true` 上桌（主卡 `2x1` + 伴随卡 `1x1`）、契合领域的 `accentToken` 与 `aesthetic` 风格、精炼中文标题与短眉标 `eyebrow`，并配置有意义的 `crossPackLinks`。',
+    '3. 现场捏造的模块请严格遵守统一审美规范：2–4 张互补标准模具卡、1–2 张 `homeFeatured: true` 上桌（主卡 `2x1` + 伴随卡 `1x1`）、从 `moduleDesignSpec.iconSystem` 精选语义 `icon` ID（禁止原始 Emoji；若你原生具备官方生图能力，也可按 `imageGenStylePrompt` 生成 1:1 哑光黏土风 WebP/PNG 存入 `my-space/assets/pack-icons/` 并传入 `iconAsset`，无生图能力则直接用精选图标）、契合领域的 `accentToken` 与 `aesthetic` 风格、精炼中文标题与短眉标 `eyebrow`，并配置有意义的 `crossPackLinks`。',
     '',
     '【当前模块快照】',
     packsSnapshot
@@ -390,7 +390,7 @@ function buildCraftSingleModuleSections(context: PromptPlaybookContext): {
     '1. 先调用 `workbench_list_catalog({ section: "all" })` 检查已有 pack ID（避免重名冲突）、8 种标准模具 schema 及 `moduleDesignSpec`。',
     '2. 如果用户已给出明确主题，无需反复追问，直接构思最契合该领域的 **2–4 张互补卡片**；如果主题非常模糊，只用 1 句简短问题确认核心想记录的 1–2 件事。',
     '3. 调用 `workbench_create_custom_pack` 注册模块：',
-    '   - 传入精炼的 `id`（推荐 `hobby-<slug>`）、`name`、`icon`、`accentToken`、`description`、`aesthetic`（`style` / `badgeLabel` / `headerSubtitle` / `layoutPreset`）、`crossPackLinks`。',
+    '   - 传入精炼的 `id`（推荐 `hobby-<slug>`）、`name`、精选语义 `icon` ID（从 `moduleDesignSpec.iconSystem.curatedIcons` 选取，无法归类用 `"module"`，禁止原始 Emoji）、可选 `iconAsset`（仅当具备官方生图工具并已按 `imageGenStylePrompt` 保存 1:1 哑光黏土风 WebP/PNG 到 `my-space/assets/pack-icons/<id>.webp` 时传入）、`accentToken`、`description`、`aesthetic`（`style` / `badgeLabel` / `headerSubtitle` / `layoutPreset`）、`crossPackLinks`。',
     '   - 每张卡包含 `id`、`title`、`eyebrow`、`subtitle`、`tone`、`mold`、`defaultSize`、`homeFeatured` 与严格符合对应模具 Schema 的 `initialData`。',
     '   - 设置 `enableImmediately: true` 与 `autoPlaceOnBento: true`，使主卡立刻美观排布到桌面 Bento 网格。',
     '4. 若 MCP 返回 `VALIDATION_ERROR`，阅读 `issues` 与 `correctionHint` 自动修正并重试，直到创建成功。',
@@ -409,6 +409,7 @@ function buildCraftSingleModuleSections(context: PromptPlaybookContext): {
     '设计要求：',
     '- 先调 `workbench_list_catalog({ section: "all" })` 查看 8 种标准模具与 `moduleDesignSpec`，避免 ID 冲突。',
     '- 用 `workbench_create_custom_pack`（开启 `enableImmediately: true` 与 `autoPlaceOnBento: true`）组合 2–4 张互补卡片：1–2 张核心卡上桌（主卡 `2x1` + 伴随卡 `1x1`），其余细节卡留在深度专舱。',
+    '- 图标请从 `moduleDesignSpec.iconSystem` 选取统一语义 `icon` ID（无匹配时用 `"module"`，勿用原始 Emoji；若当前环境原生支持官方生图，可按 `imageGenStylePrompt` 生成 1:1 哑光黏土风图标保存到 `my-space/assets/pack-icons/` 并附加 `iconAsset`）。',
     '- 配色 `accentToken`、`aesthetic` 风格（`editorial` / `atelier` / `minimal` / `ledger` / `studio`）、短眉标 `eyebrow`、`tone` 层级和中文微文案必须与工作台统一出版风审美一致，并填入自然可用的起步内容与 `crossPackLinks`。'
   ].join('\n');
 

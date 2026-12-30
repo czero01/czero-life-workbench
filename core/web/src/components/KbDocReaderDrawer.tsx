@@ -1,13 +1,21 @@
-import { SheetHandle } from './SheetHandle.js';
-import { SourceIcon } from './SourceIcon.js';
-import React, { useEffect, useState } from 'react';
-import { fetchKbDoc } from '../hooks/useV2Api.js';
+import { Check, Copy, FileText, Layers, Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { copyTextToClipboard, fetchKbDoc } from '../hooks/useV2Api.js';
 import type { AttachedKbSnippet, KbDocumentDetail } from '../types/v2.js';
 import {
   formatRelativeTime,
   getConnectorLabel,
   isSafeHttpUrl
 } from '../utils/safeHighlight.js';
+import {
+  AgentDialogueView,
+  KbMarkdownView,
+  cleanDocTitle,
+  cleanSnippetForPreview,
+  parseAgentDialogueTurns
+} from './KbMarkdownView.js';
+import { SheetHandle } from './SheetHandle.js';
+import { SourceIcon } from './SourceIcon.js';
 
 export interface KbDocReaderDrawerProps {
   docId: string | null;
@@ -15,82 +23,7 @@ export interface KbDocReaderDrawerProps {
   onAskInChat?: (snippet: AttachedKbSnippet) => void;
 }
 
-/**
- * Safely renders plain Markdown text blocks without dangerouslySetInnerHTML.
- */
-function renderSafeDocumentBlocks(content: string): React.ReactNode[] {
-  const lines = content.split(/\r?\n/);
-  const blocks: React.ReactNode[] = [];
-  let inCodeBlock = false;
-  let codeLines: string[] = [];
-  let keyIdx = 0;
-
-  const flushCode = () => {
-    if (codeLines.length > 0) {
-      blocks.push(
-        <pre key={`code-${keyIdx++}`} className="cz-kb-code-block">
-          <code>{codeLines.join('\n')}</code>
-        </pre>
-      );
-      codeLines = [];
-    }
-  };
-
-  for (const line of lines) {
-    if (line.trim().startsWith('```')) {
-      if (inCodeBlock) {
-        flushCode();
-        inCodeBlock = false;
-      } else {
-        inCodeBlock = true;
-      }
-      continue;
-    }
-
-    if (inCodeBlock) {
-      codeLines.push(line);
-      continue;
-    }
-
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    if (trimmed.startsWith('### ')) {
-      blocks.push(
-        <h4 key={`h4-${keyIdx++}`} className="cz-kb-doc-h4">
-          {trimmed.slice(4)}
-        </h4>
-      );
-    } else if (trimmed.startsWith('## ')) {
-      blocks.push(
-        <h3 key={`h3-${keyIdx++}`} className="cz-kb-doc-h3">
-          {trimmed.slice(3)}
-        </h3>
-      );
-    } else if (trimmed.startsWith('# ')) {
-      blocks.push(
-        <h2 key={`h2-${keyIdx++}`} className="cz-kb-doc-h2">
-          {trimmed.slice(2)}
-        </h2>
-      );
-    } else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-      blocks.push(
-        <p key={`li-${keyIdx++}`} className="cz-kb-doc-bullet">
-          • {trimmed.slice(2)}
-        </p>
-      );
-    } else {
-      blocks.push(
-        <p key={`p-${keyIdx++}`} className="cz-kb-doc-p">
-          {line}
-        </p>
-      );
-    }
-  }
-
-  flushCode();
-  return blocks;
-}
+type ReaderViewMode = 'rendered' | 'chunks' | 'raw';
 
 export const KbDocReaderDrawer: React.FC<KbDocReaderDrawerProps> = ({
   docId,
@@ -100,7 +33,8 @@ export const KbDocReaderDrawer: React.FC<KbDocReaderDrawerProps> = ({
   const [detail, setDetail] = useState<KbDocumentDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'content' | 'chunks'>('content');
+  const [viewMode, setViewMode] = useState<ReaderViewMode>('rendered');
+  const [copiedRaw, setCopiedRaw] = useState(false);
 
   useEffect(() => {
     if (!docId) {
@@ -111,7 +45,8 @@ export const KbDocReaderDrawer: React.FC<KbDocReaderDrawerProps> = ({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setViewMode('content');
+    setViewMode('rendered');
+    setCopiedRaw(false);
 
     fetchKbDoc(docId)
       .then((data) => {
@@ -142,23 +77,43 @@ export const KbDocReaderDrawer: React.FC<KbDocReaderDrawerProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [docId, onClose]);
 
+  const doc = detail?.document;
+  const isAgentLog = doc?.connectorId === 'agent-logs';
+
+  const parsedDialogue = useMemo(() => {
+    if (!detail || !isAgentLog) return null;
+    return parseAgentDialogueTurns(detail.content);
+  }, [detail, isAgentLog]);
+
   if (!docId) return null;
 
-  const doc = detail?.document;
   const connMeta = doc ? getConnectorLabel(doc.connectorId) : null;
+  const displayTitle = doc ? cleanDocTitle(doc.title) : '正在加载原文...';
 
   const handleAttachDoc = () => {
     if (!detail || !onAskInChat) return;
-    const excerpt = (detail.content || detail.chunks[0]?.rawText || '').slice(0, 1200);
+    const rawExcerpt = detail.content || detail.chunks[0]?.rawText || '';
+    const cleanedExcerpt = isAgentLog
+      ? cleanSnippetForPreview(rawExcerpt, false).slice(0, 1200)
+      : rawExcerpt.slice(0, 1200);
     onAskInChat({
       docId: detail.document.id,
-      title: detail.document.title,
-      snippet: excerpt,
+      title: displayTitle,
+      snippet: cleanedExcerpt,
       sourceLabel: `${connMeta?.label ?? detail.document.connectorId} · ${detail.document.sourceType}`,
       connectorId: detail.document.connectorId,
       occurredAt: detail.document.occurredAt,
       sourceUrl: detail.document.sourceUrl
     });
+  };
+
+  const handleCopyRaw = async () => {
+    if (!detail) return;
+    const ok = await copyTextToClipboard(detail.content);
+    if (ok) {
+      setCopiedRaw(true);
+      window.setTimeout(() => setCopiedRaw(false), 1800);
+    }
   };
 
   return (
@@ -182,7 +137,7 @@ export const KbDocReaderDrawer: React.FC<KbDocReaderDrawerProps> = ({
               {doc && <span className="cz-badge cz-mono-num">{doc.sourceType}</span>}
               <span className="cz-muted-text cz-mono-num">{docId}</span>
             </div>
-            <h2 className="cz-cabin-title">{doc?.title ?? '正在加载原文...'}</h2>
+            <h2 className="cz-cabin-title">{displayTitle}</h2>
             {doc && (
               <div className="cz-kb-doc-meta-line">
                 {doc.author && <span>作者：{doc.author}</span>}
@@ -246,46 +201,94 @@ export const KbDocReaderDrawer: React.FC<KbDocReaderDrawerProps> = ({
                 </div>
               )}
 
-              <div className="cz-mode-segmented" role="tablist" aria-label="文档查看方式">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === 'content'}
-                  className={`cz-mode-btn${viewMode === 'content' ? ' is-active' : ''}`}
-                  onClick={() => setViewMode('content')}
-                >
-                  完整原文
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === 'chunks'}
-                  className={`cz-mode-btn${viewMode === 'chunks' ? ' is-active' : ''}`}
-                  onClick={() => setViewMode('chunks')}
-                >
-                  语义分块 ({detail.chunks.length}/{detail.totalChunks})
-                </button>
+              <div className="cz-kb-reader-toolbar">
+                <div className="cz-mode-segmented" role="tablist" aria-label="文档查看方式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'rendered'}
+                    className={`cz-mode-btn${viewMode === 'rendered' ? ' is-active' : ''}`}
+                    onClick={() => setViewMode('rendered')}
+                  >
+                    <Sparkles size={13} aria-hidden="true" />
+                    <span>美观排版</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'chunks'}
+                    className={`cz-mode-btn${viewMode === 'chunks' ? ' is-active' : ''}`}
+                    onClick={() => setViewMode('chunks')}
+                  >
+                    <Layers size={13} aria-hidden="true" />
+                    <span>
+                      语义分块 ({detail.chunks.length}/{detail.totalChunks})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'raw'}
+                    className={`cz-mode-btn${viewMode === 'raw' ? ' is-active' : ''}`}
+                    onClick={() => setViewMode('raw')}
+                  >
+                    <FileText size={13} aria-hidden="true" />
+                    <span>原始文本</span>
+                  </button>
+                </div>
+
+                {viewMode === 'raw' && (
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact"
+                    onClick={() => void handleCopyRaw()}
+                  >
+                    {copiedRaw ? (
+                      <>
+                        <Check size={13} aria-hidden="true" />
+                        <span>已复制原文</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={13} aria-hidden="true" />
+                        <span>复制原文</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
 
-              {viewMode === 'content' ? (
-                <article className="cz-kb-doc-article">
-                  {renderSafeDocumentBlocks(detail.content)}
-                </article>
-              ) : (
+              {viewMode === 'rendered' ? (
+                parsedDialogue ? (
+                  <AgentDialogueView dialogue={parsedDialogue} />
+                ) : (
+                  <KbMarkdownView content={detail.content} stripNoise={isAgentLog} />
+                )
+              ) : viewMode === 'chunks' ? (
                 <div className="cz-kb-chunks-list">
                   {detail.chunks.map((chunk) => (
                     <section key={chunk.id} className="cz-kb-chunk-card">
                       <div className="cz-kb-chunk-head">
                         <span className="cz-mono-num">Chunk #{chunk.chunkIndex + 1}</span>
-                        {chunk.heading && <strong>{chunk.heading}</strong>}
+                        {chunk.heading && <strong>{cleanDocTitle(chunk.heading)}</strong>}
                         <span className="cz-muted-text cz-mono-num">
                           {chunk.charCount} 字
                         </span>
                       </div>
-                      <p className="cz-kb-chunk-body">{chunk.rawText}</p>
+                      <div className="cz-kb-chunk-body">
+                        <KbMarkdownView
+                          content={chunk.rawText}
+                          compact
+                          stripNoise={isAgentLog}
+                        />
+                      </div>
                     </section>
                   ))}
                 </div>
+              ) : (
+                <pre className="cz-kb-raw-pre">
+                  <code>{detail.content}</code>
+                </pre>
               )}
 
               <div className="cz-kb-doc-path-footer cz-mono-num">

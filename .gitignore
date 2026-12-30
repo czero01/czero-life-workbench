@@ -1,6 +1,8 @@
 node_modules/
 dist/
 my-space/
+.vault/
+*.vault.enc.json
 packs/installed/*
 !packs/installed/.gitkeep
 themes/installed/*

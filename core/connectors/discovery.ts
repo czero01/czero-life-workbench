@@ -89,6 +89,8 @@ export interface LocalDiscoveryOptions {
 
 const HARD_EXCLUDED_DIR_NAMES = new Set([
   '.secrets',
+  '.vault',
+  '.backups',
   '.git',
   'node_modules',
   '.ssh',
@@ -116,7 +118,7 @@ const HARD_EXCLUDED_DIR_NAMES = new Set([
 ]);
 
 const SENSITIVE_NAME_PATTERN =
-  /(^|\.)(env|secrets?|tokens?|credentials?|auth|keychain|cookies?|password|id_rsa|id_ed25519)(\.|$)/i;
+  /(^|[._-])(env|secrets?|tokens?|credentials?|auth|keychain|cookies?|password|id_rsa|id_ed25519|vault(?:\.enc)?|mcp_oauth_tokens|byok-secrets)(\.|$)|\.(?:pb|sqlite3?|db|vscdb)(?:-(?:wal|shm))?$/i;
 
 const DOC_EXTENSIONS = new Set([
   '.md',
@@ -247,6 +249,7 @@ async function countMatchingFilesBounded(
 
     for (const entry of entries) {
       if (count >= options.maxCount) break;
+      if (entry.isSymbolicLink()) continue;
       if (HARD_EXCLUDED_DIR_NAMES.has(entry.name)) continue;
       if (SENSITIVE_NAME_PATTERN.test(entry.name)) continue;
 

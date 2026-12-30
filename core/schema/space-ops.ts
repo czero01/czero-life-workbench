@@ -36,12 +36,24 @@ import {
   normalizeCustomPackManifest
 } from './pack.js';
 import {
+  PACK_ICON_MAX_BYTES,
+  resolvePackIconId,
+  safePackIconAssetSchema,
+  validatePackIconAssetBytes
+} from './pack-icons.js';
+import {
+  SecurityError,
   atomicWriteFile,
   atomicWriteJson,
   resolveSafeChild,
   withSpaceLock
 } from './paths.js';
-import { type Profile, ProfileSchema } from './profile.js';
+import {
+  type Profile,
+  ProfileSchema,
+  type ThinkingDepth,
+  ThinkingDepthSchema
+} from './profile.js';
 import { type ThemeManifest, ThemeManifestSchema } from './theme.js';
 import { CURRENT_SCHEMA_VERSION, SUPPORTED_MOLD_SCHEMA } from './version.js';
 import type { PackSource, ThemeSource } from './workbench.js';
@@ -1032,6 +1044,10 @@ export const ProfileAgentPreferencesPatchSchema = z.object({
   defaultModels: z
     .record(z.string().min(1).max(64), z.string().max(160).nullable())
     .optional(),
+  defaultThinkingDepth: ThinkingDepthSchema.nullable().optional(),
+  thinkingDepthByAgent: z
+    .record(z.string().min(1).max(64), ThinkingDepthSchema.nullable())
+    .optional(),
   linkedAgents: z.array(z.string().min(1).max(64)).max(32).optional(),
   updatedAt: z.string().optional()
 });
@@ -1373,6 +1389,7 @@ export async function applyLayoutUpdate(
         const patchPrefs = update.profilePatch.agentPreferences;
         const basePrefs = mergedAgentPreferences ?? {
           defaultModels: {},
+          thinkingDepthByAgent: {},
           linkedAgents: []
         };
         const nextModels: Record<string, string> = {
@@ -1387,9 +1404,22 @@ export async function applyLayoutUpdate(
             }
           }
         }
+        const nextThinkingByAgent: Record<string, ThinkingDepth> = {
+          ...(basePrefs.thinkingDepthByAgent ?? {})
+        };
+        if (patchPrefs.thinkingDepthByAgent) {
+          for (const [agentKey, depthVal] of Object.entries(patchPrefs.thinkingDepthByAgent)) {
+            if (depthVal === null) {
+              delete nextThinkingByAgent[agentKey];
+            } else {
+              nextThinkingByAgent[agentKey] = depthVal;
+            }
+          }
+        }
         const nextPrefs: Record<string, unknown> = {
           ...basePrefs,
           defaultModels: nextModels,
+          thinkingDepthByAgent: nextThinkingByAgent,
           linkedAgents:
             patchPrefs.linkedAgents !== undefined
               ? deduplicateStrings(patchPrefs.linkedAgents)
@@ -1400,6 +1430,11 @@ export async function applyLayoutUpdate(
           delete nextPrefs.defaultAdapter;
         } else if (patchPrefs.defaultAdapter !== undefined) {
           nextPrefs.defaultAdapter = patchPrefs.defaultAdapter;
+        }
+        if (patchPrefs.defaultThinkingDepth === null) {
+          delete nextPrefs.defaultThinkingDepth;
+        } else if (patchPrefs.defaultThinkingDepth !== undefined) {
+          nextPrefs.defaultThinkingDepth = patchPrefs.defaultThinkingDepth;
         }
         mergedAgentPreferences = nextPrefs as Profile['agentPreferences'];
       }
@@ -1489,7 +1524,8 @@ export const CustomPackCardInputSchema = z.object({
 export const CustomPackInputSchema = z.object({
   id: safeIdSchema,
   name: z.string().min(1).max(50),
-  icon: z.string().min(1).max(16).default('✨'),
+  icon: z.string().min(1).max(32).default('module'),
+  iconAsset: safePackIconAssetSchema.optional(),
   accentToken: AccentTokenSchema.optional(),
   description: z.string().min(1).max(240),
   aesthetic: PackAestheticSchema.optional(),
@@ -1647,12 +1683,76 @@ export async function createCustomPackInSpace(
   const resolvedAccent =
     input.accentToken ?? inferCustomPackAccent(input.id, input.name, input.description);
 
+  const resolvedIcon = resolvePackIconId({
+    icon: input.icon,
+    packId: input.id,
+    name: input.name,
+    description: input.description
+  });
+
+  // Validate supplied iconAsset existence, realpath containment, size <= 2 MiB & raster magic bytes BEFORE disk writes
+  if (input.iconAsset) {
+    const assetsDir = resolveSafeChild(spaceDir, 'assets', 'pack-icons');
+    const candidatePath = resolveSafeChild(assetsDir, input.iconAsset);
+    let realAssetsDir: string;
+    let realFilePath: string;
+    try {
+      realAssetsDir = await fs.realpath(assetsDir);
+      realFilePath = await fs.realpath(candidatePath);
+    } catch {
+      throw new SpaceOperationError(
+        'ASSET_NOT_FOUND',
+        `Pack icon asset "${input.iconAsset}" was not found in my-space/assets/pack-icons/.`,
+        {
+          statusCode: 404,
+          correctionHint: `Save the generated WebP/PNG/JPEG icon to "${candidatePath}" first, or omit "iconAsset" to use curated vector icon "${resolvedIcon}".`
+        }
+      );
+    }
+    const assetsPrefix = realAssetsDir.endsWith(path.sep)
+      ? realAssetsDir
+      : `${realAssetsDir}${path.sep}`;
+    if (realFilePath !== realAssetsDir && !realFilePath.startsWith(assetsPrefix)) {
+      throw new SecurityError(
+        `Pack icon asset "${input.iconAsset}" escapes my-space/assets/pack-icons/.`
+      );
+    }
+    const stat = await fs.stat(realFilePath);
+    if (!stat.isFile()) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        `Pack icon asset "${input.iconAsset}" is not a regular file.`,
+        { statusCode: 400 }
+      );
+    }
+    if (stat.size > PACK_ICON_MAX_BYTES) {
+      throw new SpaceOperationError(
+        'PAYLOAD_TOO_LARGE',
+        `Pack icon asset "${input.iconAsset}" exceeds the ${Math.round(
+          PACK_ICON_MAX_BYTES / (1024 * 1024)
+        )} MiB limit.`,
+        { statusCode: 413 }
+      );
+    }
+    const bytes = await fs.readFile(realFilePath);
+    const assetCheck = validatePackIconAssetBytes(input.iconAsset, bytes);
+    if (!assetCheck.ok) {
+      if (assetCheck.code === 'SECURITY_ERROR') {
+        throw new SecurityError(assetCheck.message);
+      }
+      throw new SpaceOperationError(assetCheck.code, assetCheck.message, {
+        statusCode: assetCheck.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400
+      });
+    }
+  }
+
   const manifestCandidate = {
     schemaVersion: SUPPORTED_MOLD_SCHEMA,
     id: input.id,
     name: input.name,
     category: 'custom' as const,
-    icon: input.icon.trim() || '✨',
+    icon: resolvedIcon,
+    ...(input.iconAsset ? { iconAsset: input.iconAsset } : {}),
     accentToken: resolvedAccent,
     description: input.description,
     ...(input.aesthetic ? { aesthetic: input.aesthetic } : {}),
@@ -1784,6 +1884,7 @@ export interface CatalogResponse {
     category: PackManifest['category'];
     source: PackSource;
     icon: string;
+    iconAsset?: string;
     accentToken: z.infer<typeof AccentTokenSchema>;
     description: string;
     aesthetic?: PackAesthetic;
@@ -1830,6 +1931,7 @@ export async function listCatalog(
       category: p.manifest.category,
       source: p.source,
       icon: p.manifest.icon,
+      ...(p.manifest.iconAsset ? { iconAsset: p.manifest.iconAsset } : {}),
       accentToken: p.manifest.accentToken,
       description: p.manifest.description,
       ...(p.manifest.aesthetic ? { aesthetic: p.manifest.aesthetic } : {}),

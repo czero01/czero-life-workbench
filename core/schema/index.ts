@@ -5,6 +5,7 @@ export * from './markdown.js';
 export * from './profile.js';
 export * from './layout.js';
 export * from './molds.js';
+export * from './pack-icons.js';
 export * from './pack.js';
 export * from './theme.js';
 export * from './workbench.js';

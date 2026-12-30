@@ -1,6 +1,16 @@
 import type { AccentToken } from '../schema/ids.js';
 import type { CardSize } from '../schema/layout.js';
 import type { MoldId } from '../schema/molds.js';
+import {
+  CURATED_PACK_ICONS,
+  type CuratedPackIconMeta,
+  FALLBACK_PACK_ICON_ID,
+  PACK_ICON_ALLOWED_EXTENSIONS,
+  PACK_ICON_ASSET_SUBDIR,
+  PACK_ICON_MAX_BYTES,
+  type PackIconAllowedExtension,
+  type PackIconId
+} from '../schema/pack-icons.js';
 
 export const MODULE_AESTHETIC_STYLES = [
   'editorial',
@@ -48,6 +58,17 @@ export interface MoldDesignGuidance {
   whenToUse: string;
 }
 
+export interface ModuleIconSystemSpec {
+  readonly curatedIcons: readonly CuratedPackIconMeta[];
+  readonly fallbackIconId: PackIconId;
+  readonly assetDir: string;
+  readonly allowedExtensions: readonly PackIconAllowedExtension[];
+  readonly maxAssetBytes: number;
+  readonly accentHexMap: Readonly<Record<AccentToken, string>>;
+  readonly imageGenStylePrompt: string;
+  readonly complianceAndFallbackRule: string;
+}
+
 export interface ModuleDesignSpec {
   version: '2.0.0';
   philosophy: string;
@@ -69,6 +90,7 @@ export interface ModuleDesignSpec {
       }
     >
   >;
+  iconSystem: ModuleIconSystemSpec;
   copyGuidelines: {
     packName: string;
     packDescription: string;
@@ -190,6 +212,26 @@ export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
       recommendedCardSizes: ['1x1', '1x1', '1x1']
     }
   },
+  iconSystem: {
+    curatedIcons: CURATED_PACK_ICONS,
+    fallbackIconId: FALLBACK_PACK_ICON_ID,
+    assetDir: `my-space/${PACK_ICON_ASSET_SUBDIR}`,
+    allowedExtensions: PACK_ICON_ALLOWED_EXTENSIONS,
+    maxAssetBytes: PACK_ICON_MAX_BYTES,
+    accentHexMap: {
+      coral: '#f46532',
+      sage: '#359463',
+      amber: '#d58b1a',
+      indigo: '#8764e9',
+      plum: '#bc5586',
+      teal: '#21978f',
+      slate: '#437fe8'
+    },
+    imageGenStylePrompt:
+      'A single minimalist 3D matte-clay miniature object representing <SUBJECT>, continuing the C-Zero LifeOS studio aesthetic. Soft-touch matte clay / velvet silicone finish with subtle organic micro-grain (roughness 0.62, zero metallic glare or glossy plastic), friendly rounded pebble/squircle geometry with smooth beveled edges, clean orthographic front 3/4 view centered with 16% breathing margin. Dominant accent color <ACCENT_HEX> (<ACCENT_NAME>) paired with warm charcoal ink #26262b and off-white #ffffff details (optional tiny matte gold #f4a922 4-point accent sparkle). Soft warm studio key light from upper-left (#fffaf2), gentle cool rim light from back-right (#ddeaff), warm subtle ground bounce (#ffeee3), soft warm-taupe contact shadow underneath, isolated on a clean pure #ffffff background. Square 1:1 (512x512 or 1024x1024), legible at both 32px badge size and 240px detail hero. Strictly NO text, letters, numbers, watermarks, complex scenes, or black outlines.',
+    complianceAndFallbackRule:
+      'Tier 1（生图延续，可选）：仅当当前连接的 Agent（如 Antigravity / Codex）原生具备官方生图工具时，按 imageGenStylePrompt 生成 1:1 哑光黏土风 WebP/PNG（<= 2 MiB，禁止 SVG/外链抓取）保存到 my-space/assets/pack-icons/<pack-id>.webp，并在调用 workbench_create_custom_pack 时同时传入 iconAsset 与最匹配的精选 icon ID。Tier 2（精选 24 图标库，默认推荐）：无生图能力或生图失败时，直接省略 iconAsset，仅从 24 个精选语义 icon ID 中择一传入（禁止传入原始 Emoji）。Tier 3（通用兜底）：跨界/冷门主题无法归类时使用 "module"（几何组合图标）。'
+  },
   copyGuidelines: {
     packName: '2–8 个中文字，有质感且直觉清晰（如「手冲咖啡志」「胶片暗房」「路亚日志」），不要带「自定义」「模块」「插件」等工程词。',
     packDescription: '12–40 字的一句中文价值说明，说清它帮你追踪和享受什么。',
@@ -304,20 +346,28 @@ export function formatModuleDesignSpecForPrompt(): string {
     )
     .join('\n');
 
+  const curatedIconLine = MODULE_DESIGN_SPEC.iconSystem.curatedIcons
+    .filter((i) => !i.isFallback)
+    .map((i) => `\`${i.id}\`(${i.label})`)
+    .join('、');
+
   return [
     '## 独立模块统一视觉与结构规范（严格遵守）',
     `1. **卡片数量与桌面呼吸感**：每个模块编排 **2–4 张互补标准模具卡**，仅选 **1–2 张核心卡**设 \`homeFeatured: true\` 上桌（\`autoPlaceOnBento: true\` 自动排布），其余细节卡留在深度专舱，绝不把桌面堆满。`,
     `2. **Bento 几何节奏**：优先采用 \`hero-first\` 或 \`balanced\` —— 第 1 张主卡设为 \`2x1\`（如 \`gallery-shelf\` / \`metric-trend\`，\`recipe-steps\` 可用 \`2x2\`）并配 \`tone: "accent"\`，伴随卡设为 \`1x1\` 且配 \`tone: "subtle"\` 或 \`"elevated"\`。同一模块最多 1 张 \`accent\` 卡。`,
-    `3. **语义色系与审美风格**：`,
+    `3. **统一图标体系与风格延续（严禁生硬 Emoji）**：`,
+    `   - \`icon\` 必须从 **24 个精选语义 ID** 中择一传入：${curatedIconLine}；跨界无法归类时传通用兜底 \`"module"\`。`,
+    `   - **AI 生图风格延续（可选）**：仅当当前 Agent（如 Antigravity / Codex）原生具备官方生图工具时，可按 \`moduleDesignSpec.iconSystem.imageGenStylePrompt\` 生成 1:1 哑光黏土风 WebP/PNG（<= 2 MiB，纯白底、无文字、禁止 SVG/外链抓取）保存到 \`my-space/assets/pack-icons/<pack-id>.webp\`，再将 \`iconAsset: "<pack-id>.webp"\` 与兜底精选 \`icon\` 一并传入 \`workbench_create_custom_pack\`。若无生图能力，直接省略 \`iconAsset\`，自动使用精选矢量图标。`,
+    `4. **语义色系与审美风格**：`,
     `   - \`accentToken\` 仅从 7 色中按领域语义精选：${accentLine}。`,
     `   - \`aesthetic\` 对象请填写：\`style\`（\`editorial\` | \`atelier\` | \`minimal\` | \`ledger\` | \`studio\`）、\`badgeLabel\`（2–6 字短标签）、\`headerSubtitle\`（一句话定位）、\`layoutPreset\`（\`hero-first\` | \`balanced\` | \`compact-grid\`）。`,
-    `4. **精炼中文微文案**：模块名 2–8 字无工程腔；每张卡提供 2–8 字 \`title\`、2–6 字 \`eyebrow\`、简短 \`subtitle\`。`,
-    `5. **数据质量与文件约束**：`,
+    `5. **精炼中文微文案**：模块名 2–8 字无工程腔；每张卡提供 2–8 字 \`title\`、2–6 字 \`eyebrow\`、简短 \`subtitle\`。`,
+    `6. **数据质量与文件约束**：`,
     `   - 所有 \`id\` / \`packId\` / \`cardId\` / \`item.id\` 必须是小写字母+数字+中划线（\`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$\`），且不与官方包 ID 冲突（推荐前缀 \`hobby-\` 或 \`custom-\`）。`,
     `   - \`.md\` 后缀仅允许用于 \`markdown-note\`，其余 7 种模具必须用 \`.json\`。`,
     `   - 优先填入用户真实信息；若用户未给细节，预置 1–3 条自然贴切、可立即使用的中文起步项，严禁出现 \`test\` / \`todo 1\` / \`示例数据\` 等敷衍占位符。`,
     `   - 合理补充 \`crossPackLinks\`（如装备花费→\`pack-finance\`、日常练习→\`core-focus\`、户外出行→\`pack-travel\`）。`,
-    '6. **8 种标准模具速查**：',
+    '7. **8 种标准模具速查**：',
     moldLines
   ].join('\n');
 }

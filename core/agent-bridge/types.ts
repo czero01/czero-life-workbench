@@ -1,8 +1,16 @@
 import { z } from 'zod';
 import { safeIdSchema } from '../schema/ids.js';
+import {
+  THINKING_DEPTH_LEVELS,
+  ThinkingDepthSchema,
+  type ThinkingDepth
+} from '../schema/profile.js';
+
+export { THINKING_DEPTH_LEVELS, ThinkingDepthSchema, type ThinkingDepth };
 
 export const CLI_ADAPTER_IDS = [
   'codex',
+  'antigravity',
   'claude',
   'opencode',
   'gemini',
@@ -47,6 +55,8 @@ export interface RecommendedModelOption {
   label: string;
   description?: string;
   recommended?: boolean;
+  supportedThinkingDepths?: ThinkingDepth[];
+  defaultThinkingDepth?: ThinkingDepth;
 }
 
 export const AttachedKbSnippetSchema = z.object({
@@ -155,6 +165,8 @@ export interface DetectedAgentInfo {
   installHint: string;
   mcpSetupCommand?: string;
   supportsSessionResume?: boolean;
+  supportsThinkingDepth?: boolean;
+  supportedThinkingDepths?: ThinkingDepth[];
 }
 
 export interface DetectedCliInfo {
@@ -166,6 +178,8 @@ export interface DetectedCliInfo {
   version: string | null;
   supportsMcpAutoWire: boolean;
   supportsSessionResume: boolean;
+  supportsThinkingDepth?: boolean;
+  supportedThinkingDepths?: ThinkingDepth[];
   installHint: string;
   mcpSetupCommand?: string;
   kind?: AgentKind;
@@ -342,6 +356,10 @@ export interface RunCliChatTurnOptions {
   model?: string;
   defaultModel?: string;
   useSavedDefaultModel?: boolean;
+  thinkingDepth?: ThinkingDepth;
+  defaultThinkingDepth?: ThinkingDepth;
+  useSavedThinkingDepth?: boolean;
+  injectJarvisSystemPrompt?: boolean;
   binaryPath?: string;
   customCommandTemplate?: string;
   customEnv?: Record<string, string>;
@@ -370,6 +388,7 @@ export interface RunCliChatTurnResult {
   externalSessionId?: string;
   adapterId: CliAdapterId;
   model?: string;
+  thinkingDepth?: ThinkingDepth;
   fullText: string;
   citations: CitationRef[];
   toolCalls: RunCliChatTurnToolCall[];

@@ -793,7 +793,9 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       [
         'const model = process.argv[2] ?? "";',
         'const prompt = process.argv[3] ?? "";',
-        'console.log("USED_MODEL=" + model + " PROMPT_LEN=" + prompt.length);'
+        'const depthArg = process.argv[4] ?? "";',
+        'const depthEnv = process.env.CZERO_THINKING_DEPTH ?? "";',
+        'console.log("USED_MODEL=" + model + " USED_THINKING=" + depthEnv + " ARG_THINKING=" + depthArg + " PROMPT_LEN=" + prompt.length);'
       ].join('\n'),
       'utf-8'
     );
@@ -939,7 +941,7 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect(manualLinkJson.linked).toBe(false);
     expect(manualLinkJson.instructions.length).toBeGreaterThan(0);
 
-    // 4. PATCH /api/agents/preferences persists defaultAdapter & defaultModels cleanly in profile.json
+    // 4. PATCH /api/agents/preferences persists defaultAdapter, defaultModels & thinkingDepth cleanly in profile.json
     const prefRes = await fetch(`${baseUrl}/api/agents/preferences`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
@@ -948,6 +950,11 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
         defaultModels: {
           codex: 'gpt-5.4',
           custom: 'my-saved-default-model'
+        },
+        defaultThinkingDepth: 'medium',
+        thinkingDepthByAgent: {
+          codex: 'xhigh',
+          custom: 'high'
         },
         linkedAgents: ['codex', 'antigravity']
       })
@@ -958,6 +965,8 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       agentPreferences: {
         defaultAdapter?: string;
         defaultModels: Record<string, string>;
+        defaultThinkingDepth?: string;
+        thinkingDepthByAgent: Record<string, string>;
         linkedAgents: string[];
       };
     };
@@ -965,35 +974,102 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect(prefJson.agentPreferences.defaultAdapter).toBe('custom');
     expect(prefJson.agentPreferences.defaultModels.codex).toBe('gpt-5.4');
     expect(prefJson.agentPreferences.defaultModels.custom).toBe('my-saved-default-model');
+    expect(prefJson.agentPreferences.defaultThinkingDepth).toBe('medium');
+    expect(prefJson.agentPreferences.thinkingDepthByAgent).toEqual({
+      codex: 'xhigh',
+      custom: 'high'
+    });
     expect(prefJson.agentPreferences.linkedAgents).toEqual(['codex', 'antigravity']);
 
-    // 5. POST /api/agent/chat/stream honors saved defaultModels[adapterId] when model is omitted
+    // GET /api/agents/status & /api/chat/clis both surface persisted thinking depth settings
+    const statusAfterPrefRes = await fetch(`${baseUrl}/api/agents/status`);
+    const statusAfterPrefJson = (await statusAfterPrefRes.json()) as {
+      agentPreferences: {
+        defaultThinkingDepth?: string;
+        thinkingDepthByAgent: Record<string, string>;
+      };
+    };
+    expect(statusAfterPrefJson.agentPreferences.defaultThinkingDepth).toBe('medium');
+    expect(statusAfterPrefJson.agentPreferences.thinkingDepthByAgent.custom).toBe('high');
+
+    const clisAfterPrefRes = await fetch(`${baseUrl}/api/chat/clis`);
+    const clisAfterPrefJson = (await clisAfterPrefRes.json()) as {
+      agentPreferences: {
+        defaultThinkingDepth?: string;
+        thinkingDepthByAgent: Record<string, string>;
+      };
+    };
+    expect(clisAfterPrefJson.agentPreferences.defaultThinkingDepth).toBe('medium');
+    expect(clisAfterPrefJson.agentPreferences.thinkingDepthByAgent.codex).toBe('xhigh');
+
+    // POST /api/agents/link with thinkingDepth persists per-agent depth even for manual clients
+    const linkWithDepthRes = await fetch(`${baseUrl}/api/agents/link`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agentId: 'workbuddy', thinkingDepth: 'low' })
+    });
+    expect(linkWithDepthRes.status).toBe(200);
+    const linkWithDepthJson = (await linkWithDepthRes.json()) as {
+      ok: boolean;
+      agentPreferences: { thinkingDepthByAgent: Record<string, string> };
+    };
+    expect(linkWithDepthJson.ok).toBe(true);
+    expect(linkWithDepthJson.agentPreferences.thinkingDepthByAgent.workbuddy).toBe('low');
+
+    // 5. POST /api/agent/chat/stream honors saved defaultModels[adapterId] & thinkingDepthByAgent[adapterId]
     const streamRes = await fetch(`${baseUrl}/api/agent/chat/stream`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         adapterId: 'custom',
-        message: '测试自动应用默认模型',
-        customCommand: `"${process.execPath}" "${modelEchoCli}" "{{model}}" "{{prompt}}"`
+        message: '测试自动应用默认模型与思考深度',
+        customCommand: `"${process.execPath}" "${modelEchoCli}" "{{model}}" "{{prompt}}" "{{thinkingDepth}}"`
       })
     });
     expect(streamRes.status).toBe(200);
     const streamEvents = parseSseText(await streamRes.text());
     const doneEvt = streamEvents.find((e) => e.data.type === 'done');
     expect(String(doneEvt?.data.fullText)).toContain('USED_MODEL=my-saved-default-model');
+    expect(String(doneEvt?.data.fullText)).toContain('USED_THINKING=high');
+    expect(String(doneEvt?.data.fullText)).toContain('ARG_THINKING=high');
 
-    // Clearing a model with null removes it cleanly
+    // Explicit per-request thinkingDepth overrides saved agent preference
+    const overrideStreamRes = await fetch(`${baseUrl}/api/agent/chat/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        adapterId: 'custom',
+        thinkingDepth: 'low',
+        message: '测试单次覆盖思考深度',
+        customCommand: `"${process.execPath}" "${modelEchoCli}" "{{model}}" "{{prompt}}" "{{thinkingDepth}}"`
+      })
+    });
+    expect(overrideStreamRes.status).toBe(200);
+    const overrideEvents = parseSseText(await overrideStreamRes.text());
+    const overrideDone = overrideEvents.find((e) => e.data.type === 'done');
+    expect(String(overrideDone?.data.fullText)).toContain('USED_THINKING=low');
+    expect(String(overrideDone?.data.fullText)).toContain('ARG_THINKING=low');
+
+    // Clearing a model or thinkingDepth entry with null removes it cleanly
     const clearPrefRes = await fetch(`${baseUrl}/api/agents/preferences`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ defaultModels: { codex: null } })
+      body: JSON.stringify({
+        defaultModels: { codex: null },
+        thinkingDepthByAgent: { codex: null }
+      })
     });
     const clearPrefJson = (await clearPrefRes.json()) as {
       ok: boolean;
-      agentPreferences: { defaultModels: Record<string, string> };
+      agentPreferences: {
+        defaultModels: Record<string, string>;
+        thinkingDepthByAgent: Record<string, string>;
+      };
     };
     expect(clearPrefJson.ok).toBe(true);
     expect(clearPrefJson.agentPreferences.defaultModels.codex).toBeUndefined();
     expect(clearPrefJson.agentPreferences.defaultModels.custom).toBe('my-saved-default-model');
+    expect(clearPrefJson.agentPreferences.thinkingDepthByAgent.codex).toBeUndefined();
+    expect(clearPrefJson.agentPreferences.thinkingDepthByAgent.custom).toBe('high');
   });
 });

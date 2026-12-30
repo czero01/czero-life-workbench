@@ -59,8 +59,17 @@ describe.skipIf(process.platform === 'win32')('local model catalog', () => {
     expect(getRecommendedModelsForAgent('opencode', options())).toEqual([]);
   });
 
-  it('accepts provider-specific CLI formats and never lists a guessed model for desktop-only tools', async () => {
-    await mock('agy', "console.log('a-high\\tA (High)\\nWarnings ignored')");
+  it('accepts provider-specific CLI formats, extracts thinking depth metadata, and never guesses desktop-only models', async () => {
+    await mock(
+      'agy',
+      `console.log([
+        'a-high\\tA (High)',
+        'gemini-4-neon-xhigh\\tGemini Neon (XHigh)',
+        'claude-opus-5-5-high          Claude Opus 5.5 (High)',
+        'gemini-pro-orchestrator-neon  Orchestrator (Neon)',
+        'Warnings ignored'
+      ].join('\\n'));`
+    );
     await mock('cursor-agent', "console.log('Available models:\\na-fast - Model A')");
     await mock('gemini', "console.log('gemini-custom  200000')");
     await mock('claude', `
@@ -72,11 +81,67 @@ describe.skipIf(process.platform === 'win32')('local model catalog', () => {
         }}));
       });
     `);
-    expect((await discoverAgentModels('antigravity', options())).models).toEqual([{id:'a-high',label:'A (High)'}]);
+    expect((await discoverAgentModels('antigravity', options())).models).toEqual([
+      { id: 'a-high', label: 'A (High)' },
+      {
+        id: 'gemini-4-neon-xhigh',
+        label: 'Gemini Neon (XHigh)',
+        supportedThinkingDepths: ['low', 'medium', 'high', 'xhigh'],
+        defaultThinkingDepth: 'xhigh'
+      },
+      {
+        id: 'claude-opus-5-5-high',
+        label: 'Claude Opus 5.5 (High)',
+        supportedThinkingDepths: ['low', 'medium', 'high'],
+        defaultThinkingDepth: 'high'
+      },
+      {
+        id: 'gemini-pro-orchestrator-neon',
+        label: 'Orchestrator (Neon)',
+        supportedThinkingDepths: []
+      }
+    ]);
     expect((await discoverAgentModels('cursor', options())).models[0].id).toBe('a-fast');
     expect((await discoverAgentModels('gemini', options())).models[0].id).toBe('gemini-custom');
     expect((await discoverAgentModels('claude', options())).models[0].id).toBe('dynamic');
     expect(await discoverAgentModels('workbuddy', options())).toEqual({status:'unsupported',models:[]});
     expect(await discoverAgentModels('codex', options())).toEqual({status:'unavailable',models:[]});
+
+    // Verify Codex app-server supportedReasoningEfforts & defaultReasoningEffort extraction
+    await mock('codex', `
+      const lines = require('node:readline').createInterface({input: process.stdin});
+      lines.on('line', (line) => {
+        const {id, method} = JSON.parse(line);
+        if (method === 'initialize') return console.log(JSON.stringify({id, result:{}}));
+        if (method === 'model/list') {
+          console.log(JSON.stringify({id, result:{data:[{
+            model:'gpt-6.3-astra',
+            displayName:'GPT-6.3-Astra',
+            isDefault:true,
+            defaultReasoningEffort:'low',
+            supportedReasoningEfforts:[
+              {reasoningEffort:'low'},
+              {reasoningEffort:'medium'},
+              {reasoningEffort:'high'},
+              {reasoningEffort:'xhigh'},
+              {reasoningEffort:'ultra'}
+            ]
+          }]}}));
+        }
+      });
+    `);
+    const codexRes = await discoverAgentModels('codex', { ...options(), refresh: true });
+    expect(codexRes).toEqual({
+      status: 'ready',
+      models: [
+        {
+          id: 'gpt-6.3-astra',
+          label: 'GPT-6.3-Astra',
+          recommended: true,
+          supportedThinkingDepths: ['low', 'medium', 'high', 'xhigh'],
+          defaultThinkingDepth: 'low'
+        }
+      ]
+    });
   });
 });

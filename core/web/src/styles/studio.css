@@ -763,7 +763,6 @@ button svg { flex-shrink: 0; }
   width: 34px;
   height: 34px;
   border-radius: 11px;
-  font-size: 17px;
   line-height: 1;
   margin-top: 1px;
   background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 12%, var(--cz-bg-surface-muted));
@@ -771,11 +770,37 @@ button svg { flex-shrink: 0; }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
+.pack-icon.is-sm {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+.buddy.is-sm {
+  width: 22px;
+  height: 22px;
+}
+
+.pack-icon.has-asset {
+  overflow: hidden;
+  padding: 2px;
+  background: #ffffff;
+  border: 1px solid color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 24%, var(--cz-border-subtle));
+  box-shadow: 0 2px 6px -3px rgba(24, 20, 15, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.pack-icon.has-asset img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
 .cz-explore-link .pack-icon.is-custom-emblem {
   width: 30px;
   height: 30px;
   border-radius: 10px;
-  font-size: 15px;
   margin-top: 0;
 }
 
@@ -938,7 +963,6 @@ button svg { flex-shrink: 0; }
   .bento-card.is-custom-module .pack-icon.is-custom-emblem {
     width: 30px;
     height: 30px;
-    font-size: 15px;
   }
 }
 
@@ -967,6 +991,12 @@ button svg { flex-shrink: 0; }
   background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 20%, var(--cz-bg-surface-muted));
   border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 36%, transparent);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+:root[data-color-mode="dark"] .pack-icon.has-asset {
+  background: color-mix(in srgb, var(--cz-bg-surface) 92%, #ffffff);
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 40%, var(--cz-border-subtle));
+  box-shadow: 0 3px 10px -4px rgba(0, 0, 0, 0.45);
 }
 
 :root[data-color-mode="dark"] .bento-card.is-custom-module .bento-card-mold-pill {

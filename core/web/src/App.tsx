@@ -22,6 +22,7 @@ import {
   ProfileAppearanceModal,
   TopBar
 } from './components/TopBar.js';
+import { VaultCabin } from './components/VaultCabin.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
 import {
   fetchConnectors,
@@ -50,8 +51,12 @@ export const App: React.FC = () => {
     fetchLanInfo
   } = useWorkbench();
 
-  // Four-Cabin Navigation
-  const [activeCabin, setActiveCabin] = useState<CabinId>('desk');
+  // Cabin Navigation (including strictly local-only AI-isolated Vault cabin)
+  const [activeCabin, setActiveCabin] = useState<CabinId>(() =>
+    window.location.hash === '#vault' ? 'vault' : 'desk'
+  );
+  // In-memory only vault session token (NEVER persisted to storage, NEVER passed to AI/chat/packs)
+  const [vaultSessionToken, setVaultSessionToken] = useState<string | null>(null);
   const mobile = useMobileLayout();
 
   const navigate = useCallback(
@@ -223,11 +228,15 @@ export const App: React.FC = () => {
     [snapshot?.profile.onboarding, updateLayout]
   );
 
-  // The tour, onboarding studio, and chat are opt-in, including when opened by a direct link.
+  // The tour, onboarding studio, vault link, and chat are opt-in, including when opened by a direct link.
   useEffect(() => {
     const openFromLink = () => {
       setChatOpen(window.location.hash === '#jarvis');
       setTourOpen(window.location.hash === '#tour');
+      if (window.location.hash === '#vault') {
+        setSelectedCabin(null);
+        setActiveCabin('vault');
+      }
       if (window.location.hash === '#onboarding') {
         setOnboardingStep(1);
         setOnboardingOpen(true);
@@ -702,6 +711,7 @@ export const App: React.FC = () => {
           activeCabin={activeCabin}
           kbDocCount={kbDocCount}
           connectorsConfiguredCount={connectorsConfiguredCount}
+          vaultUnlocked={Boolean(vaultSessionToken)}
           mobile={mobile}
           onChangeCabin={navigate}
           onSelectPack={openCabin}
@@ -789,7 +799,15 @@ export const App: React.FC = () => {
             />
           )}
 
-          {/* Cabin 4: Autopilot & MCP Hub */}
+          {/* Cabin 4: Encrypted Local-Only Key Vault (AI Physically Isolated) */}
+          {activeCabin === 'vault' && (
+            <VaultCabin
+              sessionToken={vaultSessionToken}
+              onSessionTokenChange={setVaultSessionToken}
+            />
+          )}
+
+          {/* Cabin 5: Autopilot & MCP Hub */}
           {activeCabin === 'autopilot' && (
             <AutopilotMcpHub
               sseTick={effectiveSchedulerTick}

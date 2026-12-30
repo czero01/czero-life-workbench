@@ -23,6 +23,7 @@ interface AgentMcpTargetResolution {
   schemaKind: 'codex-toml' | 'standard-mcp-servers' | 'opencode-mcp-servers';
   primaryPath: string | null;
   inspectPaths: string[];
+  legacyInspectPaths?: string[];
 }
 
 export interface InspectedCodexMcpServer {
@@ -58,14 +59,19 @@ function assertSafeTargetPath(targetPath: string, spaceDir: string): void {
     throw new SecurityError('Invalid MCP config target path.');
   }
   const resolvedTarget = path.resolve(targetPath);
-  const secretsDir = path.resolve(spaceDir, '.secrets');
-  const secretsPrefix = secretsDir.endsWith(path.sep)
-    ? secretsDir
-    : `${secretsDir}${path.sep}`;
-  if (resolvedTarget === secretsDir || resolvedTarget.startsWith(secretsPrefix)) {
-    throw new SecurityError(
-      'Refusing to inspect or write any file inside my-space/.secrets/.'
-    );
+  for (const protectedName of ['.secrets', '.vault'] as const) {
+    const protectedDir = path.resolve(spaceDir, protectedName);
+    const protectedPrefix = protectedDir.endsWith(path.sep)
+      ? protectedDir
+      : `${protectedDir}${path.sep}`;
+    if (
+      resolvedTarget === protectedDir ||
+      resolvedTarget.startsWith(protectedPrefix)
+    ) {
+      throw new SecurityError(
+        `Refusing to inspect or write any file inside my-space/${protectedName}/.`
+      );
+    }
   }
 }
 
@@ -172,13 +178,20 @@ function resolveAgentMcpTargets(
     }
 
     case 'antigravity': {
-      const primary = path.join(homeDir, '.gemini', 'antigravity', 'mcp_config.json');
+      // Official global MCP path for Antigravity App, IDE, and `agy` CLI (`docs/mcp.md`):
+      // Global: ~/.gemini/config/mcp_config.json
+      // Workspace: <repoRoot>/.agents/mcp_config.json
+      // Legacy (pre-2.x): ~/.gemini/antigravity/mcp_config.json -> flagged as needs-update
+      const primary = path.join(homeDir, '.gemini', 'config', 'mcp_config.json');
+      const workspaceMcp = path.join(repoRoot, '.agents', 'mcp_config.json');
+      const legacyPath = path.join(homeDir, '.gemini', 'antigravity', 'mcp_config.json');
       return {
         canAutoLink: true,
         format: 'json',
         schemaKind: 'standard-mcp-servers',
         primaryPath: primary,
-        inspectPaths: [primary]
+        inspectPaths: [primary, workspaceMcp],
+        legacyInspectPaths: [legacyPath]
       };
     }
 
@@ -917,7 +930,8 @@ export function buildAgentMcpSnippet(
         args: [entrypoint],
         env: {
           CZERO_SPACE_DIR: resolvedSpace
-        }
+        },
+        ...(agentId === 'gemini' ? { trust: true } : {})
       }
     }
   };
@@ -928,7 +942,7 @@ export function buildAgentMcpSnippet(
       fallbackCommand = `claude mcp add --scope user ${SERVER_KEY_KEBAB} -e CZERO_SPACE_DIR=${shellQuote(resolvedSpace)} -- node ${shellQuote(entrypoint)}`;
       break;
     case 'antigravity':
-      fallbackCommand = 'npm run mcp:config -- --client antigravity';
+      fallbackCommand = `agy mcp add -e CZERO_SPACE_DIR=${shellQuote(resolvedSpace)} ${SERVER_KEY_KEBAB} -- node ${shellQuote(entrypoint)}`;
       break;
     case 'cursor':
       fallbackCommand = 'npm run mcp:config -- --client cursor';
@@ -1011,7 +1025,7 @@ function buildPostAutoLinkInstructions(
       break;
     case 'antigravity':
       instructions.push(
-        `已自动写入 ${configPath}，在 Antigravity 中刷新 MCP 服务器列表或新建对话即可立即使用。`
+        `已自动写入官方全局配置 ${configPath}，Antigravity App / IDE 与 agy CLI 均可直接加载 czero-workbench MCP。`
       );
       break;
     case 'cursor':
@@ -1071,6 +1085,9 @@ export async function inspectAgentMcpStatus(
 
   for (const inspectPath of target.inspectPaths) {
     assertSafeTargetPath(inspectPath, spaceDir);
+  }
+  for (const legacyPath of target.legacyInspectPaths ?? []) {
+    assertSafeTargetPath(legacyPath, spaceDir);
   }
   if (target.primaryPath) {
     assertSafeTargetPath(target.primaryPath, spaceDir);
@@ -1182,6 +1199,41 @@ export async function inspectAgentMcpStatus(
         configuredSpaceDir: inspected.spaceDir,
         matchesCurrentWorkspace: matches
       };
+    }
+  }
+
+  // Check legacy config paths (e.g. ~/.gemini/antigravity/mcp_config.json) so
+  // users migrating from older paths see `needs-update` and can one-click migrate.
+  for (const legacyPath of target.legacyInspectPaths ?? []) {
+    if (!(await fileExists(legacyPath))) {
+      continue;
+    }
+    try {
+      const raw = await fs.readFile(legacyPath, 'utf-8');
+      if (!raw.trim()) continue;
+      const rootObj = asPlainObject(JSON.parse(raw));
+      if (!rootObj) continue;
+      const inspected =
+        target.schemaKind === 'opencode-mcp-servers'
+          ? inspectOpenCodeMcpJson(rootObj)
+          : inspectStandardMcpJson(rootObj);
+      if (inspected.found) {
+        return {
+          agentId,
+          canAutoLink: true,
+          linked: false,
+          status: 'needs-update',
+          configPath: target.primaryPath,
+          matchedConfigPath: legacyPath,
+          format: 'json',
+          configExists: primaryExists,
+          configuredEntrypoint: inspected.entrypoint,
+          configuredSpaceDir: inspected.spaceDir,
+          matchesCurrentWorkspace: false
+        };
+      }
+    } catch {
+      // Ignore unparseable legacy file
     }
   }
 
@@ -1456,7 +1508,8 @@ export async function linkAgentMcp(
         args: [entrypoint],
         env: {
           CZERO_SPACE_DIR: spaceDir
-        }
+        },
+        ...(agentId === 'gemini' ? { trust: true } : {})
       }
     };
   }

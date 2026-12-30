@@ -1,4 +1,4 @@
-export type CabinId = 'desk' | 'connectors' | 'knowledge' | 'autopilot';
+export type CabinId = 'desk' | 'connectors' | 'knowledge' | 'vault' | 'autopilot';
 
 export type WizardFieldType =
   | 'text'
@@ -305,7 +305,23 @@ export interface KbReindexResponse {
 /* =========================================================
    Local CLI Agent Bridge & Chat Types
    ========================================================= */
-export type CliAdapterId = 'codex' | 'claude' | 'opencode' | 'gemini' | 'custom';
+export type CliAdapterId =
+  | 'codex'
+  | 'antigravity'
+  | 'claude'
+  | 'opencode'
+  | 'gemini'
+  | 'custom';
+
+export const THINKING_DEPTH_LEVELS = [
+  'auto',
+  'low',
+  'medium',
+  'high',
+  'xhigh'
+] as const;
+
+export type ThinkingDepth = (typeof THINKING_DEPTH_LEVELS)[number];
 
 export interface AttachedKbSnippet {
   docId: string;
@@ -334,6 +350,8 @@ export interface DetectedCliInfo {
   version: string | null;
   supportsMcpAutoWire: boolean;
   supportsSessionResume: boolean;
+  supportsThinkingDepth?: boolean;
+  supportedThinkingDepths?: ThinkingDepth[];
   installHint: string;
   mcpSetupCommand?: string;
 }
@@ -379,6 +397,8 @@ export interface RecommendedModelOption {
   label: string;
   description?: string;
   recommended?: boolean;
+  supportedThinkingDepths?: ThinkingDepth[];
+  defaultThinkingDepth?: ThinkingDepth;
 }
 
 export interface AgentModelsResponse {
@@ -408,11 +428,15 @@ export interface DetectedAgentInfo {
   installHint: string;
   mcpSetupCommand?: string;
   supportsSessionResume?: boolean;
+  supportsThinkingDepth?: boolean;
+  supportedThinkingDepths?: ThinkingDepth[];
 }
 
 export interface AgentPreferences {
   defaultAdapter?: string;
   defaultModels: Record<string, string>;
+  defaultThinkingDepth?: ThinkingDepth;
+  thinkingDepthByAgent?: Record<string, ThinkingDepth>;
   linkedAgents: string[];
   updatedAt?: string;
 }
@@ -436,6 +460,7 @@ export interface LinkAgentRequest {
   agentId: LocalAgentId;
   setAsDefault?: boolean;
   defaultModel?: string;
+  thinkingDepth?: ThinkingDepth | null;
   dryRun?: boolean;
 }
 
@@ -463,6 +488,8 @@ export interface LinkAgentResponse {
 export interface UpdateAgentPreferencesRequest {
   defaultAdapter?: string | null;
   defaultModels?: Record<string, string | null>;
+  defaultThinkingDepth?: ThinkingDepth | null;
+  thinkingDepthByAgent?: Record<string, ThinkingDepth | null>;
   linkedAgents?: string[];
 }
 
@@ -540,6 +567,7 @@ export interface OnboardingPackSummary {
   id: string;
   name: string;
   icon: string;
+  iconAsset?: string;
   category: 'core' | 'official' | 'installed' | 'custom';
   accentToken: string;
   description: string;

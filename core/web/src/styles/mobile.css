@@ -73,9 +73,9 @@
     bottom: calc(12px + env(safe-area-inset-bottom));
     left: 50%;
     translate: -50% 0;
-    width: min(390px, var(--page-width));
+    width: min(410px, var(--page-width));
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(var(--tab-count, 5), 1fr);
     gap: 0;
     padding: 5px;
     border: 1px solid #eae5de;
@@ -90,7 +90,7 @@
     position: absolute;
     left: 5px;
     top: 5px;
-    width: calc((100% - 10px) / 4);
+    width: calc((100% - 10px) / var(--tab-count, 5));
     height: calc(100% - 10px);
     border-radius: 30px;
     background: linear-gradient(160deg, #ff803e, #ea581a 80%);
@@ -122,7 +122,7 @@
   .studio-footer button { min-height: 44px; }
   .cz-grid-toast { bottom: var(--dock-clearance); width: max-content; max-width: 90%; }
   .cz-guide .cz-guide-ring { border-radius: 24px; }
-  .cz-guide:is([data-step="connectors"],[data-step="knowledge"],[data-step="autopilot"],[data-step="desk"]) .cz-guide-ring {
+  .cz-guide:is([data-step="connectors"],[data-step="knowledge"],[data-step="vault"],[data-step="autopilot"],[data-step="desk"]) .cz-guide-ring {
     border-radius: 34px;
   }
 

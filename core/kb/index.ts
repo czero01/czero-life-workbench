@@ -232,7 +232,11 @@ export function createKnowledgeBase(
       }
 
       let content = '';
-      if (parsedOpts.includeContent) {
+      const shouldIncludeContent =
+        parsedOpts.includeContent !== undefined
+          ? parsedOpts.includeContent
+          : parsedOpts.chunkRange === undefined;
+      if (shouldIncludeContent) {
         try {
           const canonical = await readCanonicalDocument(
             resolvedSpaceDir,

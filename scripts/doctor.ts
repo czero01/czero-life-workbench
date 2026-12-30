@@ -538,11 +538,13 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     });
   }
 
-  // 3. my-space initialization & .secrets permissions
+  // 3. my-space initialization, .secrets & optional .vault (stat-only) permissions
   const hasProfile = await pathExists(path.join(spaceDir, 'profile.json'));
   const hasLayout = await pathExists(path.join(spaceDir, 'layout.json'));
   const secretsDir = path.join(spaceDir, '.secrets');
   const hasSecretsDir = await pathExists(secretsDir);
+  const vaultDir = path.join(spaceDir, '.vault');
+  const hasVaultDir = await pathExists(vaultDir);
   const v2DirsMissing: string[] = [];
   for (const rel of [path.join('kb', 'sources'), 'connectors', path.join('inbox', 'chat-stream'), '.secrets']) {
     if (!(await pathExists(path.join(spaceDir, rel)))) {
@@ -553,6 +555,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   let secretsModeOctal: string | null = null;
   let secretsPermissionInsecure = false;
   const insecureSecretFiles: string[] = [];
+  let vaultModeOctal: string | null = null;
+  let vaultPermissionInsecure = false;
+  let vaultFileInsecure = false;
 
   if (hasSecretsDir && platform !== 'win32') {
     try {
@@ -575,6 +580,27 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     }
   }
 
+  // Strictly fs.stat-only permission audit on optional .vault/ — NEVER read or decrypt vault contents
+  if (hasVaultDir && platform !== 'win32') {
+    try {
+      const vStat = await fs.stat(vaultDir);
+      const vPerm = vStat.mode & 0o777;
+      vaultModeOctal = `0${vPerm.toString(8)}`;
+      if ((vPerm & 0o077) !== 0) {
+        vaultPermissionInsecure = true;
+      }
+      const vaultEncPath = path.join(vaultDir, 'vault.enc.json');
+      if (await pathExists(vaultEncPath)) {
+        const fStat = await fs.stat(vaultEncPath);
+        if (((fStat.mode & 0o777) & 0o077) !== 0) {
+          vaultFileInsecure = true;
+        }
+      }
+    } catch {
+      // ignore stat failure
+    }
+  }
+
   if (!hasProfile || !hasLayout) {
     checks.push({
       id: 'space-and-secrets',
@@ -586,12 +612,18 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
         hasProfile,
         hasLayout,
         v2DirsMissing,
-        secretsModeOctal
+        secretsModeOctal,
+        vaultModeOctal
       },
       fixCommand: 'npx tsx scripts/setup.ts',
       fixHint: '运行一键配置即可安全初始化 my-space/ 与 v2.0 目录（绝不覆盖已有数据）。'
     });
-  } else if (secretsPermissionInsecure || insecureSecretFiles.length > 0) {
+  } else if (
+    secretsPermissionInsecure ||
+    insecureSecretFiles.length > 0 ||
+    vaultPermissionInsecure ||
+    vaultFileInsecure
+  ) {
     const fixParts: string[] = [];
     if (secretsPermissionInsecure) {
       fixParts.push(`chmod 700 "${secretsDir}"`);
@@ -599,20 +631,40 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     if (insecureSecretFiles.length > 0) {
       fixParts.push(`chmod 600 "${secretsDir}"/*`);
     }
+    if (vaultPermissionInsecure) {
+      fixParts.push(`chmod 700 "${vaultDir}"`);
+    }
+    if (vaultFileInsecure) {
+      fixParts.push(`chmod 600 "${path.join(vaultDir, 'vault.enc.json')}"`);
+    }
+    const issuesText: string[] = [];
+    if (secretsPermissionInsecure || insecureSecretFiles.length > 0) {
+      issuesText.push(
+        `.secrets 权限过宽（当前 ${secretsModeOctal ?? '未知'}${insecureSecretFiles.length > 0 ? `，另有 ${insecureSecretFiles.length} 个密钥文件权限过宽` : ''}）`
+      );
+    }
+    if (vaultPermissionInsecure || vaultFileInsecure) {
+      issuesText.push(
+        `.vault 加密密钥库权限过宽（当前 ${vaultModeOctal ?? '未知'}${vaultFileInsecure ? '，vault.enc.json 权限过宽' : ''}）`
+      );
+    }
     checks.push({
       id: 'space-and-secrets',
       title: '个人空间 (my-space/) 与密钥目录权限',
       status: 'warn',
-      summary: `.secrets 权限过宽（当前 ${secretsModeOctal ?? '未知'}${insecureSecretFiles.length > 0 ? `，另有 ${insecureSecretFiles.length} 个密钥文件权限过宽` : ''}），建议收紧为 0700/0600`,
+      summary: `${issuesText.join('；')}，建议收紧为 0700/0600`,
       details: {
         spaceDir,
         hasProfile,
         hasLayout,
         secretsModeOctal,
-        insecureSecretFiles
+        insecureSecretFiles,
+        vaultModeOctal,
+        vaultPermissionInsecure,
+        vaultFileInsecure
       },
       fixCommand: fixParts.join(' && '),
-      fixHint: '仅允许当前系统用户读取 .secrets 目录，防止本机其他账户访问邮箱授权码。'
+      fixHint: '仅允许当前系统用户读取 .secrets 与 .vault 目录，防止本机其他账户访问敏感文件。'
     });
   } else if (v2DirsMissing.length > 0) {
     checks.push({
@@ -625,7 +677,8 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
         hasProfile,
         hasLayout,
         v2DirsMissing,
-        secretsModeOctal
+        secretsModeOctal,
+        vaultModeOctal
       },
       fixCommand: 'npx tsx scripts/setup.ts',
       fixHint: '补齐 v2.0 知识库、连接器与密钥保险箱目录（保留原有个人数据）。'
@@ -635,13 +688,14 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
       id: 'space-and-secrets',
       title: '个人空间 (my-space/) 与密钥目录权限',
       status: 'pass',
-      summary: `个人空间结构完整，.secrets 密钥目录权限安全${secretsModeOctal ? `（${secretsModeOctal}）` : ''}`,
+      summary: `个人空间结构完整，.secrets 密钥目录权限安全${secretsModeOctal ? `（${secretsModeOctal}）` : ''}${vaultModeOctal ? `，.vault 权限安全（${vaultModeOctal}）` : ''}`,
       details: {
         spaceDir,
         hasProfile,
         hasLayout,
         v2DirsMissing: [],
-        secretsModeOctal
+        secretsModeOctal,
+        vaultModeOctal
       }
     });
   }
@@ -745,7 +799,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
       id: 'local-clis',
       title: '本机 AI CLI 与可选工具',
       status: 'warn',
-      summary: '未检测到本机命令行 AI（codex / claude / opencode / gemini）',
+      summary: '未检测到本机命令行 AI（codex / claude / agy / opencode / gemini）',
       details: {
         installedAgents: [],
         opencliInstalled: Boolean(opencli?.installed),

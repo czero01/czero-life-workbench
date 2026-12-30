@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { SecurityError } from '../../core/schema/paths.js';
 import type {
   ConnectorAdapter,
   ConnectorSyncContext,
@@ -416,16 +417,24 @@ export function parseCreatorExportBuffer(
   return { posts, documents };
 }
 
+const PROTECTED_CREATOR_SEGMENTS = new Set(['.vault', '.secrets', '.ssh', '.gnupg', '.aws']);
+
 function resolveExportDir(settings: Record<string, unknown>, spaceDir: string): string {
   const custom = typeof settings.exportDir === 'string' ? settings.exportDir.trim() : '';
   if (!custom) {
     return path.join(spaceDir, 'inbox', 'creator-accounts');
   }
-  if (custom === '~') return os.homedir();
-  if (custom.startsWith('~/') || custom.startsWith('~\\')) {
-    return path.join(os.homedir(), custom.slice(2));
+  const resolved =
+    custom === '~'
+      ? path.resolve(os.homedir())
+      : custom.startsWith('~/') || custom.startsWith('~\\')
+        ? path.resolve(os.homedir(), custom.slice(2))
+        : path.resolve(custom);
+  const segments = resolved.split(/[/\\]/).map((s) => s.toLowerCase());
+  if (segments.some((s) => PROTECTED_CREATOR_SEGMENTS.has(s))) {
+    throw new SecurityError('自媒体导出目录不可指向受保护的密钥目录（.vault / .secrets / .ssh）。');
   }
-  return path.resolve(custom);
+  return resolved;
 }
 
 export const creatorAccountsAdapter: ConnectorAdapter = {
@@ -523,7 +532,8 @@ export const creatorAccountsAdapter: ConnectorAdapter = {
     // Track 2: Built-in Creator Studio CSV / JSON / MD export folder scanner
     const entries = await fs.readdir(exportDir, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.isFile() || entry.name.startsWith('.')) continue;
+      if (entry.isSymbolicLink() || !entry.isFile() || entry.name.startsWith('.')) continue;
+      if (entry.name.toLowerCase().endsWith('.vault.enc.json') || entry.name.toLowerCase() === 'vault.enc.json') continue;
       if (!/\.(csv|json|md|txt)$/i.test(entry.name)) continue;
 
       const fullPath = path.join(exportDir, entry.name);

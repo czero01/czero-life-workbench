@@ -546,3 +546,75 @@
 }
 .cz-model-refresh:hover { color: var(--cz-accent-primary); }
 .j-model-pill span { max-width: 18ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Thinking / Reasoning Depth Controls (Onboarding Guide & Settings) */
+.cz-guide-depth {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 68%, var(--cz-bg-surface));
+  display: grid;
+  gap: 8px;
+}
+
+.cz-guide-depth-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cz-guide-depth-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-guide-depth-hint {
+  font-size: 12px;
+  color: var(--guide-soft, var(--cz-text-muted));
+}
+
+.cz-depth-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cz-onboard-modal .cz-depth-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.cz-onboard-modal .cz-depth-pill:hover {
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 50%, var(--cz-border-subtle));
+  color: var(--cz-text-primary);
+}
+
+.cz-onboard-modal .cz-depth-pill[aria-pressed='true'] {
+  border-color: var(--cz-accent-primary);
+  background: color-mix(in srgb, var(--cz-accent-primary) 12%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+  font-weight: 600;
+}
+
+.cz-agent-prefs-row {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cz-agent-depth-inline {
+  margin-top: 0;
+}

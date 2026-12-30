@@ -12,6 +12,7 @@
     "core/migrator/**/*.ts",
     "core/kb/**/*.ts",
     "core/connectors/**/*.ts",
+    "core/vault/**/*.ts",
     "core/prompts/**/*.ts",
     "core/agent-bridge/**/*.ts",
     "core/scheduler/**/*.ts",

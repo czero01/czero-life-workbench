@@ -71,15 +71,17 @@ const CARD_SIZES: Array<{ value: CardSize; label: string }> = [
 
 const DRAG_ACTIVATION_PX = 6;
 
-function renderPackEmblem(pack: ResolvedPack): React.ReactNode {
-  if (pack.manifest.category === 'custom' && pack.manifest.icon?.trim()) {
-    return (
-      <span className="pack-icon is-custom-emblem" aria-hidden="true">
-        {pack.manifest.icon}
-      </span>
-    );
-  }
-  return <PackMark id={pack.manifest.id} />;
+function renderPackMark(pack: ResolvedPack): React.ReactNode {
+  return (
+    <PackMark
+      id={pack.manifest.id}
+      icon={pack.manifest.icon}
+      iconAsset={pack.manifest.iconAsset}
+      name={pack.customTitle || pack.manifest.name}
+      description={pack.manifest.description}
+      category={pack.manifest.category}
+    />
+  );
 }
 
 function isInteractiveDescendant(target: EventTarget | null, boundary: HTMLElement): boolean {
@@ -1028,7 +1030,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                   <div className="bento-card-inner">
                     {isCustomPack ? (
                       <div className="bento-card-header is-custom-header">
-                        {renderPackEmblem(pack)}
+                        {renderPackMark(pack)}
                         <div className="bento-card-header-stack">
                           <div className="bento-card-eyebrow-row">
                             <span className="bento-card-eyebrow">
@@ -1065,7 +1067,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                       </div>
                     ) : (
                       <div className="bento-card-header">
-                        <PackMark id={pack.manifest.id} />
+                        {renderPackMark(pack)}
                         <h2 className="bento-card-title"><span>{card.title}</span></h2>
                         {canDrag && !editMode && (
                           <span className="bento-card-drag-grip" data-drag-handle="true" title="拖拽换位" aria-hidden="true">
@@ -1127,7 +1129,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                           onClick={e => onSelectPack(pack.manifest.id, card.id, e.currentTarget)}
                         >
                           <span className="cz-explore-link-icon" aria-hidden="true">
-                            {renderPackEmblem(pack)}
+                            {renderPackMark(pack)}
                           </span>
                           <span className="cz-explore-link-text">
                             <strong className="cz-explore-link-title">{card.title}</strong>
@@ -1198,7 +1200,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
           <div className="bento-card-accent-bar" />
           <div className="cz-drag-floating-inner">
             <div className="cz-drag-floating-eyebrow">
-              {renderPackEmblem(draggingItem.pack)}
+              {renderPackMark(draggingItem.pack)}
               <span>{draggingItem.pack.customTitle || draggingItem.pack.manifest.name}</span>
               <span className="cz-drag-floating-pill cz-mono-num">
                 {draggingItem.size.replace('x', '×')} · 移动中

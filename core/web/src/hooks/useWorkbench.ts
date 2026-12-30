@@ -98,6 +98,7 @@ export interface CustomPackCreatePayload {
   id: string;
   name: string;
   icon: string;
+  iconAsset?: string;
   accentToken?: AccentToken;
   description: string;
   crossPackLinks?: Array<{ targetPackId: string; relation: string }>;

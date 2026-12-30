@@ -21,6 +21,8 @@ export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
   if (
     name === '.backups' ||
     name === '.secrets' ||
+    name === '.vault' ||
+    name.endsWith('.vault.enc.json') ||
     name.startsWith('.tmp-') ||
     name.includes('.tmp-')
   ) {
@@ -32,6 +34,9 @@ export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
     if (
       normalizedRel === '.secrets' ||
       normalizedRel.startsWith('.secrets/') ||
+      normalizedRel === '.vault' ||
+      normalizedRel.startsWith('.vault/') ||
+      normalizedRel.endsWith('.vault.enc.json') ||
       normalizedRel === 'kb/index.sqlite' ||
       normalizedRel.startsWith('kb/index.sqlite-') ||
       normalizedRel.startsWith('kb/index.sqlite.')

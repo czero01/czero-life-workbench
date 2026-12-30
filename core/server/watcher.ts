@@ -23,11 +23,21 @@ export interface SpaceWatcherHandle {
 export function isIgnoredWatchPath(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, '/');
   const segments = normalized.split('/');
-  if (segments.includes('.backups') || segments.includes('.secrets')) {
+  if (
+    segments.includes('.backups') ||
+    segments.includes('.secrets') ||
+    segments.includes('.vault')
+  ) {
     return true;
   }
   const baseName = path.posix.basename(normalized);
-  if (baseName.startsWith('.tmp-') || baseName.includes('.tmp-')) {
+  if (
+    baseName.startsWith('.tmp-') ||
+    baseName.includes('.tmp-') ||
+    baseName === 'chat-sessions.json' ||
+    baseName === 'scheduler-state.json' ||
+    baseName.endsWith('.vault.enc.json')
+  ) {
     return true;
   }
   if (

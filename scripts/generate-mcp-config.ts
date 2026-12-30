@@ -87,6 +87,7 @@ export interface GeneratedMcpConfig {
       targetPath: string;
       format: 'json';
       mcpJson: Record<string, unknown>;
+      cliCommand: string;
     };
   };
   clients: McpClientCard[];
@@ -322,10 +323,12 @@ export function buildMcpConfigs(options?: {
   }
 
   if (include('antigravity')) {
+    const cliCommand = `agy mcp add -e CZERO_SPACE_DIR=${shellQuote(spaceDir)} czero-workbench -- node ${shellQuote(entrypoint)}`;
     configs.antigravity = {
-      targetPath: '~/.gemini/antigravity/mcp_config.json',
+      targetPath: '~/.gemini/config/mcp_config.json',
       format: 'json',
-      mcpJson: standardMcpJson
+      mcpJson: standardMcpJson,
+      cliCommand
     };
     clients.push({
       id: 'antigravity',
@@ -333,7 +336,9 @@ export function buildMcpConfigs(options?: {
       targetPath: configs.antigravity.targetPath,
       format: 'json',
       copyContent: JSON.stringify(standardMcpJson, null, 2),
-      setupHint: '可在工作台一键自动写入 ~/.gemini/antigravity/mcp_config.json，或粘贴至 Antigravity MCP 配置中保存。'
+      cliCommand,
+      setupHint:
+        '可在工作台一键自动写入官方全局配置 ~/.gemini/config/mcp_config.json，或直接运行 agy mcp add 命令接入 Antigravity App / IDE / CLI。'
     });
   }
 
@@ -440,9 +445,14 @@ export function formatHumanMcpConfig(result: GeneratedMcpConfig): string {
 
   if (result.configs.antigravity) {
     lines.push(
-      `## 7. Antigravity (${result.configs.antigravity.targetPath})`,
+      `## 7. Antigravity (${result.configs.antigravity.targetPath} or CLI)`,
+      'Option A — Global `~/.gemini/config/mcp_config.json`:',
       '```json',
       JSON.stringify(result.configs.antigravity.mcpJson, null, 2),
+      '```',
+      'Option B — Official CLI command:',
+      '```bash',
+      result.configs.antigravity.cliCommand,
       '```',
       ''
     );

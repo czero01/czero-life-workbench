@@ -241,12 +241,19 @@ export function registerWorkbenchTools(
     {
       title: 'Create Custom Hobby Pack',
       description:
-        'Validate and register an aesthetically unified custom pack manifest in my-space/custom-packs/<id>.json using the 8 trusted molds, automatically harmonizing visual defaults and placing balanced Bento cards on the desk.',
+        'Validate and register an aesthetically unified custom pack manifest in my-space/custom-packs/<id>.json using the 8 trusted molds, curated semantic icon IDs (or optional style-matched iconAsset raster in my-space/assets/pack-icons/), automatically harmonizing visual defaults and placing balanced Bento cards on the desk.',
       annotations: WRITE_NON_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         id: z.unknown().optional().describe('string (required, safeId) - Must not collide with core/official/installed pack IDs.'),
         name: z.unknown().optional().describe('string (required, 1..50 chars) - Display name.'),
-        icon: z.unknown().optional().describe('string (1..16 chars, default "✨") - Emoji or short icon.'),
+        icon: z
+          .unknown()
+          .optional()
+          .describe('string (1..32 chars, default "module") - Curated semantic icon ID from moduleDesignSpec.iconSystem (e.g. "photography", "coffee", "music", "reading", "coding", "design", "gaming", "cycling", "fitness", "gardening", "cooking", "travel", "finance", "pets", "writing", "cinema", "study", "wellness", "craft", "analytics", "calendar", "collection", "vault", "podcast", or fallback "module").'),
+        iconAsset: z
+          .unknown()
+          .optional()
+          .describe('string (optional) - Validated raster filename (.webp/.png/.jpg) already saved under my-space/assets/pack-icons/<packId>.webp continuing the C-Zero matte-clay visual style. Falls back gracefully to curated icon if omitted.'),
         accentToken: z
           .unknown()
           .optional()
@@ -359,7 +366,11 @@ export function registerWorkbenchTools(
         maxChunksPerDoc: z
           .unknown()
           .optional()
-          .describe('number (1..50) - Optional cap of returned chunks per document.')
+          .describe('number (1..50) - Optional cap of returned chunks per document.'),
+        includeRawText: z
+          .unknown()
+          .optional()
+          .describe('boolean (default false) - Include raw chunk text and canonicalPath; keep false for compact on-demand previews and call kb_get_doc for deeper reads.')
       }
     },
     async (args) => {
@@ -391,7 +402,7 @@ export function registerWorkbenchTools(
         includeContent: z
           .unknown()
           .optional()
-          .describe('boolean (default true) - Include full canonical Markdown content.')
+          .describe('boolean (optional) - Defaults to false when chunkRange is provided (strict chunk-scoped reading), true when chunkRange is omitted.')
       }
     },
     async (args) => {

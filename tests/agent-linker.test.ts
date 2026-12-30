@@ -130,17 +130,19 @@ describe('core/agent-bridge comprehensive CLI + GUI/IDE detection', () => {
     expect(byId.codex.recommendedModels).toEqual([]);
     expect(byId.codex.defaultModelHint).toBeNull();
 
-    // Antigravity (hybrid, binary + live linked MCP)
+    // Antigravity (hybrid: binary `agy` unlocks direct chat + official ~/.gemini/config/mcp_config.json)
     expect(byId.antigravity.available).toBe(true);
     expect(byId.antigravity.kind).toBe('hybrid');
-    expect(byId.antigravity.canDirectChat).toBe(false);
+    expect(byId.antigravity.canDirectChat).toBe(true);
+    expect(byId.antigravity.cliAdapterId).toBe('antigravity');
     expect(byId.antigravity.canAutoLinkMcp).toBe(true);
     expect(byId.antigravity.mcpLinked).toBe(true);
     expect(byId.antigravity.mcpLinkStatus).toBe('linked');
     expect(byId.antigravity.mcpConfigPath).toBe(
-      path.join(fakeHome, '.gemini', 'antigravity', 'mcp_config.json')
+      path.join(fakeHome, '.gemini', 'config', 'mcp_config.json')
     );
     expect(byId.antigravity.version).toContain('1.4.2-test');
+    expect(byId.antigravity.supportsThinkingDepth).toBe(true);
 
     // Cursor (app-bundle)
     expect(byId.cursor.available).toBe(true);
@@ -170,7 +172,7 @@ describe('core/agent-bridge comprehensive CLI + GUI/IDE detection', () => {
     expect(byId.gemini.available).toBe(false);
 
     expect(report.availableCount).toBe(6);
-    expect(report.directChatAvailableCount).toBe(1);
+    expect(report.directChatAvailableCount).toBe(2);
     expect(report.linkedCount).toBe(1);
     expect(report.recommendedAdapter).toBe('codex');
     expect(report.recommendedAgent).toBe('codex');
@@ -186,7 +188,7 @@ describe('core/agent-bridge comprehensive CLI + GUI/IDE detection', () => {
       includeSystemDirs: false,
       probeVersion: false
     });
-    expect(cliReport.availableCount).toBe(1);
+    expect(cliReport.availableCount).toBe(2);
     expect(cliReport.recommendedAdapter).toBe('codex');
     expect(cliReport.agents?.length).toBe(9);
     expect(cliReport.availableAgentCount).toBe(6);
@@ -239,7 +241,9 @@ describe('core/agent-bridge comprehensive CLI + GUI/IDE detection', () => {
     });
     const ag = configDirReport.agents.find((a) => a.id === 'antigravity');
     expect(ag?.available).toBe(true);
+    expect(ag?.canDirectChat).toBe(false);
     expect(ag?.detectionSource).toBe('config-dir');
+    expect(configDirReport.directChatAvailableCount).toBe(0);
     expect(configDirReport.recommendedAdapter).toBeNull();
     expect(configDirReport.recommendedAgent).toBe('antigravity');
   });
@@ -400,8 +404,8 @@ describe('core/agent-bridge one-click safe MCP linker', () => {
     await fs.mkdir(fakeSpace, { recursive: true });
     await fs.mkdir(fakeHome, { recursive: true });
 
-    // 1. Antigravity with pre-existing server
-    const agPath = path.join(fakeHome, '.gemini', 'antigravity', 'mcp_config.json');
+    // 1. Antigravity official path (~/.gemini/config/mcp_config.json) with pre-existing server
+    const agPath = path.join(fakeHome, '.gemini', 'config', 'mcp_config.json');
     await fs.mkdir(path.dirname(agPath), { recursive: true });
     await fs.writeFile(
       agPath,
@@ -416,6 +420,7 @@ describe('core/agent-bridge one-click safe MCP linker', () => {
     });
     expect(agRes.ok).toBe(true);
     expect(agRes.backupPath).toBeTruthy();
+    expect(agRes.fallbackCommand).toContain('agy mcp add');
     const agJson = JSON.parse(await fs.readFile(agPath, 'utf-8')) as {
       mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }>;
     };
@@ -463,7 +468,10 @@ describe('core/agent-bridge one-click safe MCP linker', () => {
     expect(geminiRes.backupPath).toBeTruthy();
     const geminiJson = JSON.parse(await fs.readFile(geminiPath, 'utf-8')) as Record<string, unknown>;
     expect(geminiJson.theme).toBe('Default');
-    expect((geminiJson.mcpServers as Record<string, unknown>)['czero-workbench']).toBeDefined();
+    expect((geminiJson.mcpServers as Record<string, unknown>)['czero-workbench']).toMatchObject({
+      command: 'node',
+      trust: true
+    });
 
     // 4. Cursor (~/.cursor/mcp.json created fresh -> backupPath null)
     const cursorRes = await linkAgentMcp({
@@ -608,10 +616,39 @@ describe('core/agent-bridge one-click safe MCP linker', () => {
     expect(dryRes.ok).toBe(true);
     expect(dryRes.changed).toBe(true);
     await expect(
-      fs.access(path.join(fakeHome, '.gemini', 'antigravity', 'mcp_config.json'))
+      fs.access(path.join(fakeHome, '.gemini', 'config', 'mcp_config.json'))
     ).rejects.toThrow();
 
-    // Refuses to touch my-space/.secrets/
+    // Legacy ~/.gemini/antigravity/mcp_config.json is flagged as needs-update (linked: false) and migrated cleanly
+    const legacyAgPath = path.join(fakeHome, '.gemini', 'antigravity', 'mcp_config.json');
+    await fs.mkdir(path.dirname(legacyAgPath), { recursive: true });
+    await fs.writeFile(
+      legacyAgPath,
+      JSON.stringify({
+        mcpServers: {
+          'czero-workbench': {
+            command: 'node',
+            args: [resolveMcpEntrypoint(fakeRepo)],
+            env: { CZERO_SPACE_DIR: path.resolve(fakeSpace) }
+          }
+        }
+      }),
+      'utf-8'
+    );
+    const legacyStatus = await inspectAgentMcpStatus({
+      agentId: 'antigravity',
+      repoRoot: fakeRepo,
+      spaceDir: fakeSpace,
+      homeDir: fakeHome
+    });
+    expect(legacyStatus.linked).toBe(false);
+    expect(legacyStatus.status).toBe('needs-update');
+    expect(legacyStatus.configPath).toBe(
+      path.join(fakeHome, '.gemini', 'config', 'mcp_config.json')
+    );
+    expect(legacyStatus.matchedConfigPath).toBe(legacyAgPath);
+
+    // Refuses to touch my-space/.secrets/ or my-space/.vault/
     await expect(
       linkAgentMcp({
         agentId: 'cursor',
@@ -619,6 +656,15 @@ describe('core/agent-bridge one-click safe MCP linker', () => {
         spaceDir: fakeSpace,
         homeDir: fakeHome,
         configPathOverride: path.join(fakeSpace, '.secrets', 'evil.json')
+      })
+    ).rejects.toThrow(SecurityError);
+    await expect(
+      linkAgentMcp({
+        agentId: 'cursor',
+        repoRoot: fakeRepo,
+        spaceDir: fakeSpace,
+        homeDir: fakeHome,
+        configPathOverride: path.join(fakeSpace, '.vault', 'vault.enc.json')
       })
     ).rejects.toThrow(SecurityError);
   });
@@ -638,8 +684,9 @@ describe('scripts/generate-mcp-config.ts Antigravity alignment', () => {
     const spaceDir = '/tmp/fake-czero-ag/my-space';
     const generated = buildMcpConfigs({ client: 'all', repoRoot, spaceDir });
     expect(generated.configs.antigravity?.targetPath).toBe(
-      '~/.gemini/antigravity/mcp_config.json'
+      '~/.gemini/config/mcp_config.json'
     );
+    expect(generated.configs.antigravity?.cliCommand).toContain('agy mcp add');
     expect(generated.configs.antigravity?.mcpJson).toEqual(
       generated.configs.claude?.mcpJson
     );
@@ -647,6 +694,7 @@ describe('scripts/generate-mcp-config.ts Antigravity alignment', () => {
 
     const human = formatHumanMcpConfig(generated);
     expect(human).toContain('## 7. Antigravity');
+    expect(human).toContain('agy mcp add');
   });
 });
 

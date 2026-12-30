@@ -927,7 +927,10 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
     expect(cardEl?.getAttribute('data-aesthetic-style')).toBe('atelier');
     expect(cardEl?.getAttribute('data-card-tone')).toBe('accent');
     expect(cardEl?.querySelector('.bento-card-accent-bar.is-custom-bar')).toBeTruthy();
-    expect(cardEl?.querySelector('.pack-icon.is-custom-emblem')?.textContent).toBe('☕');
+    const emblem = cardEl?.querySelector('.pack-icon.is-custom-emblem');
+    expect(emblem?.getAttribute('data-icon-id')).toBe('coffee');
+    expect(emblem?.querySelector('svg')).toBeTruthy();
+    expect(emblem?.textContent).toBe('');
     expect(cardEl?.querySelector('.bento-card-eyebrow')?.textContent).toBe('风味档案');
     expect(cardEl?.querySelector('.bento-card-custom-badge')?.textContent).toBe('咖啡志');
     expect(cardEl?.querySelector('.bento-card-mold-pill')?.textContent).toBe('橱窗');

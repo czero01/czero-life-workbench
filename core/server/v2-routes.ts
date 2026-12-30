@@ -7,6 +7,8 @@ import {
   AttachedKbSnippetSchema,
   CliAdapterIdSchema,
   LocalAgentIdSchema,
+  ThinkingDepthSchema,
+  type ThinkingDepth,
   createChatSession,
   deleteChatSession,
   detectLocalAgents,
@@ -17,6 +19,7 @@ import {
   listChatSessions,
   readProfileAgentPreferences,
   resolveSavedDefaultModel,
+  resolveSavedThinkingDepth,
   runCliChatTurn
 } from '../agent-bridge/index.js';
 import {
@@ -43,6 +46,7 @@ import {
 } from '../scheduler/index.js';
 import { buildAllOnboardingPrompts } from '../prompts/index.js';
 import {
+  type AgentPreferences,
   LayoutSchema,
   ProfileSchema,
   SecurityError,
@@ -60,6 +64,7 @@ import {
 } from '../../scripts/generate-mcp-config.js';
 import {
   MAX_IMPORT_BODY_BYTES,
+  assertLoopbackRequest,
   isLoopbackRemoteAddress,
   parseListQueryParam,
   parseOptionalIntQueryParam,
@@ -158,6 +163,7 @@ const ChatStreamBodySchema = z
     prompt: z.string().max(64_000).optional(),
     attachedContext: z.array(AttachedKbSnippetSchema).max(20).optional(),
     model: z.string().trim().min(1).max(160).optional(),
+    thinkingDepth: ThinkingDepthSchema.optional(),
     customCommand: z.string().trim().min(1).max(1000).optional(),
     customCommandTemplate: z.string().trim().min(1).max(1000).optional(),
     systemPromptHint: z.string().max(16_000).optional(),
@@ -172,6 +178,7 @@ const LinkAgentBodySchema = z.object({
   agentId: LocalAgentIdSchema,
   setAsDefault: z.boolean().optional(),
   defaultModel: z.string().trim().max(160).nullable().optional(),
+  thinkingDepth: ThinkingDepthSchema.nullable().optional(),
   dryRun: z.boolean().optional(),
   force: z.boolean().optional()
 });
@@ -180,6 +187,10 @@ const AgentPreferencesPatchBodySchema = z.object({
   defaultAdapter: z.union([z.string().trim().min(1).max(64), z.null()]).optional(),
   defaultModels: z
     .record(z.string().min(1).max(64), z.union([z.string().trim().max(160), z.null()]))
+    .optional(),
+  defaultThinkingDepth: ThinkingDepthSchema.nullable().optional(),
+  thinkingDepthByAgent: z
+    .record(z.string().min(1).max(64), ThinkingDepthSchema.nullable())
     .optional(),
   linkedAgents: z.array(z.string().trim().min(1).max(64)).max(32).optional()
 });
@@ -346,6 +357,34 @@ function mergeSettingsAliases(
   return { ...(settings ?? {}), ...(config ?? {}) };
 }
 
+function enforceLoopback(
+  ctx: V2RouteContext,
+  req: IncomingMessage,
+  res: ServerResponse
+): boolean {
+  const check = assertLoopbackRequest(req, {
+    resolveRemoteAddress: ctx.resolveRemoteAddress
+  });
+  if (!check.ok) {
+    sendError(res, check.status, check.code, check.message);
+    return false;
+  }
+  return true;
+}
+
+function formatAgentPreferencesPayload(savedPrefs?: AgentPreferences) {
+  return {
+    ...(savedPrefs?.defaultAdapter ? { defaultAdapter: savedPrefs.defaultAdapter } : {}),
+    defaultModels: savedPrefs?.defaultModels ?? {},
+    ...(savedPrefs?.defaultThinkingDepth
+      ? { defaultThinkingDepth: savedPrefs.defaultThinkingDepth }
+      : {}),
+    thinkingDepthByAgent: savedPrefs?.thinkingDepthByAgent ?? {},
+    linkedAgents: savedPrefs?.linkedAgents ?? [],
+    ...(savedPrefs?.updatedAt ? { updatedAt: savedPrefs.updatedAt } : {})
+  };
+}
+
 export async function handleV2ApiRequest(
   ctx: V2RouteContext,
   req: IncomingMessage,
@@ -495,6 +534,7 @@ export async function handleV2ApiRequest(
     const connectorId = idCheck.data;
 
     if (action === 'config' && method === 'POST') {
+      if (!enforceLoopback(ctx, req, res)) return true;
       const body = await readJsonBody(req);
       const parsed = SaveConnectorConfigBodySchema.safeParse(body);
       if (!parsed.success) {
@@ -525,6 +565,7 @@ export async function handleV2ApiRequest(
     }
 
     if (action === 'config' && method === 'DELETE') {
+      if (!enforceLoopback(ctx, req, res)) return true;
       const manifest = await ctx.connectorManager.getManifest(connectorId);
       if (!manifest) {
         throw new ConnectorNotFoundError(connectorId);
@@ -585,6 +626,7 @@ export async function handleV2ApiRequest(
     }
 
     if (action === 'test' && method === 'POST') {
+      if (!enforceLoopback(ctx, req, res)) return true;
       const body = await readJsonBody(req);
       const parsed = TestConnectorBodySchema.safeParse(body);
       if (!parsed.success) {
@@ -615,6 +657,7 @@ export async function handleV2ApiRequest(
     }
 
     if (action === 'sync' && method === 'POST') {
+      if (!enforceLoopback(ctx, req, res)) return true;
       const body = await readJsonBody(req);
       const parsed = SyncConnectorBodySchema.safeParse(body);
       if (!parsed.success) {
@@ -767,8 +810,12 @@ export async function handleV2ApiRequest(
   }
 
   // =========================================================================
-  // 3. Knowledge Base Endpoints
+  // 3. Knowledge Base Endpoints (Strictly Local Loopback-Only for Privacy)
   // =========================================================================
+  if (pathname === '/api/kb' || pathname.startsWith('/api/kb/')) {
+    if (!enforceLoopback(ctx, req, res)) return true;
+  }
+
   if (method === 'GET' && pathname === '/api/kb/stats') {
     const stats = await getSafeKbStats(ctx.kb);
     sendJson(res, 200, {
@@ -976,12 +1023,7 @@ export async function handleV2ApiRequest(
       }),
       readProfileAgentPreferences(ctx.spaceDir)
     ]);
-    const agentPreferences = {
-      ...(savedPrefs?.defaultAdapter ? { defaultAdapter: savedPrefs.defaultAdapter } : {}),
-      defaultModels: savedPrefs?.defaultModels ?? {},
-      linkedAgents: savedPrefs?.linkedAgents ?? [],
-      ...(savedPrefs?.updatedAt ? { updatedAt: savedPrefs.updatedAt } : {})
-    };
+    const agentPreferences = formatAgentPreferencesPayload(savedPrefs);
     sendJson(res, 200, {
       ok: true,
       ...report,
@@ -991,6 +1033,7 @@ export async function handleV2ApiRequest(
   }
 
   if (method === 'POST' && pathname === '/api/agents/link') {
+    if (!enforceLoopback(ctx, req, res)) return true;
     const body = await readJsonBody(req);
     const parsed = LinkAgentBodySchema.safeParse(body);
     if (!parsed.success) {
@@ -1009,18 +1052,14 @@ export async function handleV2ApiRequest(
     });
 
     const existingPrefs = await readProfileAgentPreferences(ctx.spaceDir);
-    let updatedPrefs = {
-      ...(existingPrefs?.defaultAdapter ? { defaultAdapter: existingPrefs.defaultAdapter } : {}),
-      defaultModels: existingPrefs?.defaultModels ?? {},
-      linkedAgents: existingPrefs?.linkedAgents ?? [],
-      ...(existingPrefs?.updatedAt ? { updatedAt: existingPrefs.updatedAt } : {})
-    };
+    let updatedPrefs = formatAgentPreferencesPayload(existingPrefs);
 
     const shouldUpdateProfile =
       !parsed.data.dryRun &&
       (linkResult.linked ||
         parsed.data.setAsDefault === true ||
-        parsed.data.defaultModel !== undefined);
+        parsed.data.defaultModel !== undefined ||
+        parsed.data.thinkingDepth !== undefined);
 
     if (shouldUpdateProfile) {
       await seedSpaceFromExampleIfNeeded(ctx.repoRoot, ctx.spaceDir);
@@ -1030,6 +1069,7 @@ export async function handleV2ApiRequest(
       const prefsPatch: {
         defaultAdapter?: string | null;
         defaultModels?: Record<string, string | null>;
+        thinkingDepthByAgent?: Record<string, ThinkingDepth | null>;
         linkedAgents?: string[];
         updatedAt?: string;
       } = {
@@ -1047,17 +1087,16 @@ export async function handleV2ApiRequest(
               : parsed.data.defaultModel.trim()
         };
       }
+      if (parsed.data.thinkingDepth !== undefined) {
+        prefsPatch.thinkingDepthByAgent = {
+          [parsed.data.agentId]: parsed.data.thinkingDepth
+        };
+      }
 
       const applied = await applyLayoutUpdate(ctx.repoRoot, ctx.spaceDir, {
         profilePatch: { agentPreferences: prefsPatch }
       });
-      const saved = applied.profile.agentPreferences;
-      updatedPrefs = {
-        ...(saved?.defaultAdapter ? { defaultAdapter: saved.defaultAdapter } : {}),
-        defaultModels: saved?.defaultModels ?? {},
-        linkedAgents: saved?.linkedAgents ?? [],
-        ...(saved?.updatedAt ? { updatedAt: saved.updatedAt } : {})
-      };
+      updatedPrefs = formatAgentPreferencesPayload(applied.profile.agentPreferences);
       ctx.broadcastWorkbenchUpdate('agent-linked', 'profile.json');
       ctx.broadcastEvent('agent-updated', {
         agentId: parsed.data.agentId,
@@ -1075,6 +1114,7 @@ export async function handleV2ApiRequest(
   }
 
   if (method === 'PATCH' && pathname === '/api/agents/preferences') {
+    if (!enforceLoopback(ctx, req, res)) return true;
     const body = await readJsonBody(req);
     const parsed = AgentPreferencesPatchBodySchema.safeParse(body);
     if (!parsed.success) {
@@ -1094,6 +1134,12 @@ export async function handleV2ApiRequest(
           ...(parsed.data.defaultModels !== undefined
             ? { defaultModels: parsed.data.defaultModels }
             : {}),
+          ...(parsed.data.defaultThinkingDepth !== undefined
+            ? { defaultThinkingDepth: parsed.data.defaultThinkingDepth }
+            : {}),
+          ...(parsed.data.thinkingDepthByAgent !== undefined
+            ? { thinkingDepthByAgent: parsed.data.thinkingDepthByAgent }
+            : {}),
           ...(parsed.data.linkedAgents !== undefined
             ? { linkedAgents: parsed.data.linkedAgents }
             : {}),
@@ -1101,13 +1147,7 @@ export async function handleV2ApiRequest(
         }
       }
     });
-    const saved = applied.profile.agentPreferences;
-    const agentPreferences = {
-      ...(saved?.defaultAdapter ? { defaultAdapter: saved.defaultAdapter } : {}),
-      defaultModels: saved?.defaultModels ?? {},
-      linkedAgents: saved?.linkedAgents ?? [],
-      ...(saved?.updatedAt ? { updatedAt: saved.updatedAt } : {})
-    };
+    const agentPreferences = formatAgentPreferencesPayload(applied.profile.agentPreferences);
     ctx.broadcastWorkbenchUpdate('agent-preferences', 'profile.json');
     ctx.broadcastEvent('agent-updated', {
       agentPreferences,
@@ -1133,12 +1173,7 @@ export async function handleV2ApiRequest(
       }),
       readProfileAgentPreferences(ctx.spaceDir)
     ]);
-    const agentPreferences = {
-      ...(savedPrefs?.defaultAdapter ? { defaultAdapter: savedPrefs.defaultAdapter } : {}),
-      defaultModels: savedPrefs?.defaultModels ?? {},
-      linkedAgents: savedPrefs?.linkedAgents ?? [],
-      ...(savedPrefs?.updatedAt ? { updatedAt: savedPrefs.updatedAt } : {})
-    };
+    const agentPreferences = formatAgentPreferencesPayload(savedPrefs);
     sendJson(res, 200, {
       ok: true,
       ...report,
@@ -1148,6 +1183,7 @@ export async function handleV2ApiRequest(
   }
 
   if (method === 'GET' && pathname === '/api/chat/sessions') {
+    if (!enforceLoopback(ctx, req, res)) return true;
     const sessions = await listChatSessions(ctx.spaceDir);
     sendJson(res, 200, {
       ok: true,
@@ -1157,6 +1193,7 @@ export async function handleV2ApiRequest(
   }
 
   if (method === 'POST' && pathname === '/api/chat/sessions') {
+    if (!enforceLoopback(ctx, req, res)) return true;
     const body = await readJsonBody(req);
     const parsed = CreateSessionBodySchema.safeParse(body);
     if (!parsed.success) {
@@ -1175,6 +1212,7 @@ export async function handleV2ApiRequest(
 
   const chatSessionMatch = /^\/api\/chat\/sessions\/([^/]+)$/.exec(pathname);
   if (chatSessionMatch) {
+    if (!enforceLoopback(ctx, req, res)) return true;
     const rawId = chatSessionMatch[1];
     const idCheck = safeIdSchema.safeParse(rawId);
     if (!idCheck.success) {
@@ -1215,6 +1253,7 @@ export async function handleV2ApiRequest(
     method === 'POST' &&
     (pathname === '/api/chat/stream' || pathname === '/api/agent/chat/stream')
   ) {
+    if (!enforceLoopback(ctx, req, res)) return true;
     const body = await readJsonBody(req);
     const parsed = ChatStreamBodySchema.safeParse(body);
     if (!parsed.success) {
@@ -1227,9 +1266,14 @@ export async function handleV2ApiRequest(
     const message = (parsed.data.message ?? parsed.data.prompt)!.trim();
     const customCommandTemplate =
       parsed.data.customCommand ?? parsed.data.customCommandTemplate;
-    const resolvedModel =
-      parsed.data.model ??
-      (await resolveSavedDefaultModel(ctx.spaceDir, parsed.data.adapterId));
+    const [resolvedModel, resolvedThinkingDepth] = await Promise.all([
+      parsed.data.model
+        ? Promise.resolve(parsed.data.model)
+        : resolveSavedDefaultModel(ctx.spaceDir, parsed.data.adapterId),
+      parsed.data.thinkingDepth
+        ? Promise.resolve(parsed.data.thinkingDepth)
+        : resolveSavedThinkingDepth(ctx.spaceDir, parsed.data.adapterId)
+    ]);
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -1261,6 +1305,7 @@ export async function handleV2ApiRequest(
         sessionId: parsed.data.sessionId,
         attachedContext: parsed.data.attachedContext,
         model: resolvedModel,
+        thinkingDepth: resolvedThinkingDepth,
         customCommandTemplate,
         systemPromptHint: parsed.data.systemPromptHint,
         timeoutMs: parsed.data.timeoutMs,
@@ -1288,6 +1333,7 @@ export async function handleV2ApiRequest(
   // 4b. Zero-Barrier Onboarding Discovery & Context-Hydrated Prompts
   // =========================================================================
   if (method === 'GET' && pathname === '/api/onboarding/discovery') {
+    if (!enforceLoopback(ctx, req, res)) return true;
     const [discovery, kbStats, connectorHealth, availablePacks, spaceState] =
       await Promise.all([
         discoverLocalKnowledgeSources({ spaceDir: ctx.spaceDir }),
@@ -1315,6 +1361,7 @@ export async function handleV2ApiRequest(
         id: p.manifest.id,
         name: p.manifest.name,
         icon: p.manifest.icon,
+        ...(p.manifest.iconAsset ? { iconAsset: p.manifest.iconAsset } : {}),
         category: 'custom' as const,
         accentToken: p.manifest.accentToken,
         description: p.manifest.description,
@@ -1600,9 +1647,10 @@ export async function handleV2ApiRequest(
   }
 
   // =========================================================================
-  // 6. Local Path Helpers (Read-Only statSync, Never Reads Contents/.secrets)
+  // 6. Local Path Helpers (Loopback-Only, Read-Only statSync, Never Reads .secrets/.vault)
   // =========================================================================
   if (method === 'GET' && pathname === '/api/system/common-dirs') {
+    if (!enforceLoopback(ctx, req, res)) return true;
     const dirs = getExistingCommonDirs();
     sendJson(res, 200, {
       ok: true,
@@ -1612,6 +1660,7 @@ export async function handleV2ApiRequest(
   }
 
   if (method === 'POST' && pathname === '/api/system/check-path') {
+    if (!enforceLoopback(ctx, req, res)) return true;
     const body = await readJsonBody(req);
     const parsed = CheckPathBodySchema.safeParse(body);
     if (!parsed.success) {
@@ -1623,8 +1672,12 @@ export async function handleV2ApiRequest(
 
     const resolvedPath = expandHomePath(parsed.data.path);
     const secretsDir = path.join(ctx.spaceDir, '.secrets');
-    if (isPathInsideDir(resolvedPath, secretsDir)) {
-      throw new SecurityError('Access to .secrets directory is forbidden.');
+    const vaultDir = path.join(ctx.spaceDir, '.vault');
+    if (
+      isPathInsideDir(resolvedPath, secretsDir) ||
+      isPathInsideDir(resolvedPath, vaultDir)
+    ) {
+      throw new SecurityError('Access to .secrets or .vault directory is forbidden.');
     }
 
     const displayPath = formatDisplayPath(resolvedPath);
@@ -1653,6 +1706,7 @@ export async function handleV2ApiRequest(
   // 7. MCP Configs & Diagnostics Endpoints
   // =========================================================================
   if (method === 'GET' && pathname === '/api/mcp-configs') {
+    if (!enforceLoopback(ctx, req, res)) return true;
     const requestedClient = searchParams.get('client') ?? 'all';
     if (!VALID_MCP_CLIENTS.has(requestedClient)) {
       sendError(

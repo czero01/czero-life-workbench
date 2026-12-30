@@ -1,0 +1,1780 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Clock,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileKey2,
+  KeyRound,
+  Lock,
+  LockKeyhole,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  StickyNote,
+  Trash2,
+  Upload,
+  X
+} from 'lucide-react';
+import {
+  VaultApiError,
+  changeVaultMasterPassword,
+  copySecretToClipboard,
+  createVaultEntry,
+  deleteVaultEntry,
+  exportVaultBackup,
+  fetchVaultStatus,
+  generateCryptographicSecret,
+  initVault,
+  listVaultEntries,
+  lockVault,
+  restoreVaultBackup,
+  revealVaultEntry,
+  unlockVault,
+  updateVaultEntry,
+  updateVaultSettings,
+  type VaultCategory,
+  type VaultEntrySummary,
+  type VaultStatusResponse
+} from '../hooks/useVaultApi.js';
+
+export interface VaultCabinProps {
+  /** In-memory only session token owned by App React state (NEVER stored in browser storage). */
+  sessionToken: string | null;
+  onSessionTokenChange: (token: string | null) => void;
+}
+
+const REVEAL_AUTO_HIDE_SECONDS = 25;
+const AUTO_LOCK_PRESETS = [3, 5, 10, 15, 30, 60] as const;
+
+const CATEGORY_META: Record<
+  VaultCategory,
+  { label: string; shortLabel: string; icon: React.ComponentType<{ size?: number }>; multiline?: boolean }
+> = {
+  'api-key': { label: 'API Key', shortLabel: 'API Key', icon: KeyRound },
+  password: { label: '账号密码', shortLabel: '账号密码', icon: LockKeyhole },
+  token: { label: 'Token / 令牌', shortLabel: 'Token', icon: ShieldCheck },
+  'ssh-cert': { label: 'SSH / 证书', shortLabel: 'SSH / 证书', icon: FileKey2, multiline: true },
+  'recovery-note': { label: '恢复备忘', shortLabel: '恢复备忘', icon: StickyNote, multiline: true }
+};
+
+const ALL_CATEGORIES: readonly VaultCategory[] = [
+  'api-key',
+  'password',
+  'token',
+  'ssh-cert',
+  'recovery-note'
+];
+
+interface RevealedEntryState {
+  secretValue: string;
+  notes?: string;
+  hideAtMs: number;
+}
+
+function evaluatePasswordStrength(pwd: string): {
+  score: 0 | 1 | 2 | 3 | 4;
+  label: string;
+  className: string;
+} {
+  if (!pwd) return { score: 0, label: '未输入', className: 'is-empty' };
+  let points = 0;
+  if (pwd.length >= 8) points += 1;
+  if (pwd.length >= 12) points += 1;
+  if (/[a-z]/.test(pwd) && /[A-Z]/.test(pwd)) points += 1;
+  if (/\d/.test(pwd)) points += 1;
+  if (/[^a-zA-Z0-9]/.test(pwd)) points += 1;
+
+  if (pwd.length < 8) return { score: 1, label: '至少 8 位', className: 'is-weak' };
+  if (points <= 2) return { score: 2, label: '偏弱', className: 'is-fair' };
+  if (points <= 3) return { score: 3, label: '良好', className: 'is-good' };
+  return { score: 4, label: '高强度', className: 'is-strong' };
+}
+
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const mm = String(Math.floor(safe / 60)).padStart(2, '0');
+  const ss = String(safe % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function formatDateCompact(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
+}
+
+export const VaultCabin: React.FC<VaultCabinProps> = ({
+  sessionToken,
+  onSessionTokenChange
+}) => {
+  const [status, setStatus] = useState<VaultStatusResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loopbackBlockedMsg, setLoopbackBlockedMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Unlocked entries & filters
+  const [entries, setEntries] = useState<VaultEntrySummary[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<VaultCategory | 'all'>('all');
+  const [favoriteOnly, setFavoriteOnly] = useState(false);
+  const [expiresAtMs, setExpiresAtMs] = useState<number | null>(null);
+  const [autoLockMinutes, setAutoLockMinutes] = useState<number>(10);
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+
+  // Ephemeral single-item reveal state (strictly RAM-only, cleared on lock / unmount / 25s timer)
+  const [revealedMap, setRevealedMap] = useState<Record<string, RevealedEntryState>>({});
+  const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Setup (init) form state
+  const [initPassword, setInitPassword] = useState('');
+  const [initConfirm, setInitConfirm] = useState('');
+  const [initAutoLock, setInitAutoLock] = useState(10);
+  const [initShowPwd, setInitShowPwd] = useState(false);
+  const [initAckNoRecovery, setInitAckNoRecovery] = useState(false);
+  const [initGeneratedOnce, setInitGeneratedOnce] = useState(false);
+  const [initCopied, setInitCopied] = useState(false);
+  const [submittingAuth, setSubmittingAuth] = useState(false);
+
+  // Unlock form state
+  const [unlockPassword, setUnlockPassword] = useState('');
+  const [unlockShowPwd, setUnlockShowPwd] = useState(false);
+  const [rateLimitUntilMs, setRateLimitUntilMs] = useState<number | null>(null);
+
+  // Add / Edit entry modal
+  const [entryModalOpen, setEntryModalOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<VaultEntrySummary | null>(null);
+  const [formTitle, setFormTitle] = useState('');
+  const [formCategory, setFormCategory] = useState<VaultCategory>('api-key');
+  const [formSecret, setFormSecret] = useState('');
+  const [formSecretVisible, setFormSecretVisible] = useState(false);
+  const [formUsername, setFormUsername] = useState('');
+  const [formServiceUrl, setFormServiceUrl] = useState('');
+  const [formTags, setFormTags] = useState('');
+  const [formNotes, setFormNotes] = useState('');
+  const [formFavorite, setFormFavorite] = useState(false);
+  const [savingEntry, setSavingEntry] = useState(false);
+
+  // Change password modal
+  const [changePwdOpen, setChangePwdOpen] = useState(false);
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [nextPwd, setNextPwd] = useState('');
+  const [nextPwdConfirm, setNextPwdConfirm] = useState('');
+  const [showChangePwds, setShowChangePwds] = useState(false);
+  const [changingPwd, setChangingPwd] = useState(false);
+
+  // Restore backup modal
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreFileName, setRestoreFileName] = useState('');
+  const [restoreEnvelope, setRestoreEnvelope] = useState<unknown>(null);
+  const [restorePassword, setRestorePassword] = useState('');
+  const [restoreOverwrite, setRestoreOverwrite] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, 3200);
+  }, []);
+
+  const clearEphemeralSecrets = useCallback(() => {
+    setRevealedMap({});
+    setFormSecret('');
+    setInitPassword('');
+    setInitConfirm('');
+    setUnlockPassword('');
+    setCurrentPwd('');
+    setNextPwd('');
+    setNextPwdConfirm('');
+    setRestorePassword('');
+  }, []);
+
+  // Immediately wipe any revealed plaintext secrets when user switches away from Vault cabin
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setRevealedMap({});
+    };
+  }, []);
+
+  const handleApiError = useCallback(
+    (err: unknown) => {
+      if (err instanceof VaultApiError) {
+        if (err.code === 'LOOPBACK_ONLY' || err.code === 'CROSS_SITE_FORBIDDEN') {
+          setLoopbackBlockedMsg(err.message);
+          onSessionTokenChange(null);
+          setEntries([]);
+          clearEphemeralSecrets();
+          return;
+        }
+        if (err.code === 'VAULT_LOCKED' || err.code === 'INVALID_SESSION') {
+          onSessionTokenChange(null);
+          setEntries([]);
+          setExpiresAtMs(null);
+          clearEphemeralSecrets();
+          setErrorMsg(err.message);
+          return;
+        }
+        if (err.code === 'RATE_LIMITED' && err.retryAfterSeconds) {
+          setRateLimitUntilMs(Date.now() + err.retryAfterSeconds * 1000);
+        }
+        setErrorMsg(err.message);
+        return;
+      }
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    },
+    [onSessionTokenChange, clearEphemeralSecrets]
+  );
+
+  const loadVaultState = useCallback(
+    async (tokenOverride?: string | null) => {
+      const activeToken = tokenOverride !== undefined ? tokenOverride : sessionToken;
+      setLoading(true);
+      setErrorMsg(null);
+      setLoopbackBlockedMsg(null);
+      try {
+        const nextStatus = await fetchVaultStatus(activeToken);
+        setStatus(nextStatus);
+        setAutoLockMinutes(nextStatus.autoLockMinutes);
+        if (nextStatus.unlocked && activeToken) {
+          setExpiresAtMs(nextStatus.expiresAt ? Date.parse(nextStatus.expiresAt) : null);
+          const list = await listVaultEntries(activeToken);
+          setEntries(list.entries);
+          if (list.expiresAt) setExpiresAtMs(Date.parse(list.expiresAt));
+        } else {
+          if (activeToken && !nextStatus.unlocked) {
+            onSessionTokenChange(null);
+          }
+          setEntries([]);
+          setExpiresAtMs(null);
+          setRevealedMap({});
+        }
+      } catch (err) {
+        handleApiError(err);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [sessionToken, onSessionTokenChange, handleApiError]
+  );
+
+  useEffect(() => {
+    void loadVaultState();
+  }, [loadVaultState]);
+
+  // 1-second ticker for session auto-lock countdown, rate-limit countdown & 25s auto-hide
+  useEffect(() => {
+    const hasActiveTimers =
+      Boolean(sessionToken && expiresAtMs) ||
+      Object.keys(revealedMap).length > 0 ||
+      Boolean(rateLimitUntilMs && rateLimitUntilMs > Date.now());
+    if (!hasActiveTimers) return;
+
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setNowTickMs(now);
+
+      // Auto-hide expired single-item reveals
+      setRevealedMap((prev) => {
+        let changed = false;
+        const next: Record<string, RevealedEntryState> = {};
+        for (const [id, item] of Object.entries(prev)) {
+          if (item.hideAtMs > now) {
+            next[id] = item;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+
+      // Auto-clear expired session on client side too
+      if (expiresAtMs !== null && now >= expiresAtMs) {
+        onSessionTokenChange(null);
+        setEntries([]);
+        setExpiresAtMs(null);
+        setRevealedMap({});
+        setStatus((prev) =>
+          prev ? { ...prev, unlocked: false, lockedReason: 'timeout', expiresAt: null, remainingSeconds: 0 } : prev
+        );
+      }
+
+      if (rateLimitUntilMs !== null && now >= rateLimitUntilMs) {
+        setRateLimitUntilMs(null);
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [sessionToken, expiresAtMs, revealedMap, rateLimitUntilMs, onSessionTokenChange]);
+
+  const handleGenerateMasterKey = (target: 'init' | 'change') => {
+    try {
+      const generated = generateCryptographicSecret(28);
+      if (target === 'init') {
+        setInitPassword(generated);
+        setInitConfirm(generated);
+        setInitShowPwd(true);
+        setInitGeneratedOnce(true);
+        setInitCopied(false);
+      } else {
+        setNextPwd(generated);
+        setNextPwdConfirm(generated);
+        setShowChangePwds(true);
+      }
+      showToast('已生成 28 位高强度随机主密钥，请务必复制妥善保存');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '生成随机密钥失败');
+    }
+  };
+
+  const handleInitSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingAuth) return;
+    setErrorMsg(null);
+    if (initPassword.length < 8) {
+      setErrorMsg('主密码至少需要 8 位字符。');
+      return;
+    }
+    if (initPassword !== initConfirm) {
+      setErrorMsg('两次输入的主密码不一致，请核对。');
+      return;
+    }
+    if (!initAckNoRecovery) {
+      setErrorMsg('请先确认已了解「主密码不落盘且无法找回」的安全机制。');
+      return;
+    }
+    setSubmittingAuth(true);
+    try {
+      const res = await initVault({
+        masterPassword: initPassword,
+        autoLockMinutes: initAutoLock
+      });
+      setInitPassword('');
+      setInitConfirm('');
+      onSessionTokenChange(res.sessionToken);
+      setExpiresAtMs(Date.parse(res.expiresAt));
+      setAutoLockMinutes(res.autoLockMinutes);
+      setStatus({
+        ok: true,
+        initialized: true,
+        unlocked: true,
+        autoLockMinutes: res.autoLockMinutes,
+        expiresAt: res.expiresAt,
+        remainingSeconds: res.autoLockMinutes * 60,
+        loopbackOnly: true,
+        aiIsolated: true,
+        entryCount: 0
+      });
+      setEntries([]);
+      showToast('本地加密密钥库已创建并解锁');
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setSubmittingAuth(false);
+    }
+  };
+
+  const handleUnlockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingAuth || !unlockPassword) return;
+    setErrorMsg(null);
+    setSubmittingAuth(true);
+    try {
+      const res = await unlockVault(unlockPassword);
+      setUnlockPassword('');
+      setRateLimitUntilMs(null);
+      onSessionTokenChange(res.sessionToken);
+      setExpiresAtMs(Date.parse(res.expiresAt));
+      setAutoLockMinutes(res.autoLockMinutes);
+      const list = await listVaultEntries(res.sessionToken);
+      setEntries(list.entries);
+      setStatus({
+        ok: true,
+        initialized: true,
+        unlocked: true,
+        autoLockMinutes: res.autoLockMinutes,
+        expiresAt: list.expiresAt,
+        remainingSeconds: res.autoLockMinutes * 60,
+        loopbackOnly: true,
+        aiIsolated: true,
+        entryCount: list.entries.length
+      });
+      showToast('密钥库已解锁');
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setSubmittingAuth(false);
+    }
+  };
+
+  const handleManualLock = async () => {
+    setErrorMsg(null);
+    try {
+      await lockVault(sessionToken);
+    } catch {
+      // Always wipe client state even if server already timed out
+    } finally {
+      onSessionTokenChange(null);
+      setEntries([]);
+      setExpiresAtMs(null);
+      clearEphemeralSecrets();
+      setEntryModalOpen(false);
+      setChangePwdOpen(false);
+      setStatus((prev) =>
+        prev
+          ? { ...prev, unlocked: false, lockedReason: 'manual', expiresAt: null, remainingSeconds: 0 }
+          : prev
+      );
+      showToast('密钥库已锁定，内存密钥已立即清零');
+    }
+  };
+
+  const handleChangeAutoLock = async (nextMinutes: number) => {
+    if (!sessionToken) return;
+    setErrorMsg(null);
+    try {
+      const res = await updateVaultSettings(sessionToken, nextMinutes);
+      setAutoLockMinutes(res.autoLockMinutes);
+      setExpiresAtMs(Date.parse(res.expiresAt));
+      showToast(`自动锁定时间已设为 ${res.autoLockMinutes} 分钟`);
+    } catch (err) {
+      handleApiError(err);
+    }
+  };
+
+  const openCreateModal = () => {
+    setEditingEntry(null);
+    setFormTitle('');
+    setFormCategory(categoryFilter === 'all' ? 'api-key' : categoryFilter);
+    setFormSecret('');
+    setFormSecretVisible(false);
+    setFormUsername('');
+    setFormServiceUrl('');
+    setFormTags('');
+    setFormNotes('');
+    setFormFavorite(false);
+    setEntryModalOpen(true);
+  };
+
+  const openEditModal = async (entry: VaultEntrySummary) => {
+    setEditingEntry(entry);
+    setFormTitle(entry.title);
+    setFormCategory(entry.category);
+    setFormSecret('');
+    setFormSecretVisible(false);
+    setFormUsername(entry.username ?? '');
+    setFormServiceUrl(entry.serviceUrl ?? '');
+    setFormTags(entry.tags.join(', '));
+    setFormFavorite(entry.favorite);
+    setFormNotes(revealedMap[entry.id]?.notes ?? '');
+    setEntryModalOpen(true);
+
+    // If entry has notes and isn't currently revealed, load notes cleanly for editing
+    if (entry.hasNotes && !revealedMap[entry.id] && sessionToken) {
+      try {
+        const revealed = await revealVaultEntry(sessionToken, entry.id);
+        setFormNotes(revealed.notes ?? '');
+        setExpiresAtMs(Date.parse(revealed.expiresAt));
+      } catch {
+        // Non-fatal; user can still edit other fields
+      }
+    }
+  };
+
+  const handleSaveEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionToken || savingEntry) return;
+    setErrorMsg(null);
+
+    const trimmedTitle = formTitle.trim();
+    if (!trimmedTitle) {
+      setErrorMsg('请填写密钥名称。');
+      return;
+    }
+    if (!editingEntry && !formSecret) {
+      setErrorMsg('请填写密钥内容。');
+      return;
+    }
+
+    const parsedTags = formTags
+      .split(/[,，\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    setSavingEntry(true);
+    try {
+      if (editingEntry) {
+        const res = await updateVaultEntry(sessionToken, editingEntry.id, {
+          title: trimmedTitle,
+          category: formCategory,
+          ...(formSecret ? { secretValue: formSecret } : {}),
+          username: formUsername.trim() ? formUsername.trim() : null,
+          serviceUrl: formServiceUrl.trim() ? formServiceUrl.trim() : null,
+          notes: formNotes.trim() ? formNotes : null,
+          tags: parsedTags,
+          favorite: formFavorite
+        });
+        setEntries((prev) =>
+          prev.map((item) => (item.id === editingEntry.id ? res.entry : item))
+        );
+        setExpiresAtMs(Date.parse(res.expiresAt));
+        setRevealedMap((prev) => {
+          if (!prev[editingEntry.id]) return prev;
+          const next = { ...prev };
+          delete next[editingEntry.id];
+          return next;
+        });
+        showToast('密钥已重新加密保存（新盐值 + 新 IV）');
+      } else {
+        const res = await createVaultEntry(sessionToken, {
+          title: trimmedTitle,
+          category: formCategory,
+          secretValue: formSecret,
+          username: formUsername.trim() || undefined,
+          serviceUrl: formServiceUrl.trim() || undefined,
+          notes: formNotes.trim() ? formNotes : undefined,
+          tags: parsedTags,
+          favorite: formFavorite
+        });
+        setEntries((prev) => [res.entry, ...prev]);
+        setExpiresAtMs(Date.parse(res.expiresAt));
+        showToast('已加密存入本地密钥库');
+      }
+      setFormSecret('');
+      setEntryModalOpen(false);
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setSavingEntry(false);
+    }
+  };
+
+  const handleToggleFavorite = async (entry: VaultEntrySummary) => {
+    if (!sessionToken || busyEntryId) return;
+    setBusyEntryId(entry.id);
+    try {
+      const res = await updateVaultEntry(sessionToken, entry.id, {
+        favorite: !entry.favorite
+      });
+      setEntries((prev) => prev.map((it) => (it.id === entry.id ? res.entry : it)));
+      setExpiresAtMs(Date.parse(res.expiresAt));
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
+  const handleToggleReveal = async (entryId: string) => {
+    if (!sessionToken) return;
+    if (revealedMap[entryId]) {
+      setRevealedMap((prev) => {
+        const next = { ...prev };
+        delete next[entryId];
+        return next;
+      });
+      return;
+    }
+    setBusyEntryId(entryId);
+    setErrorMsg(null);
+    try {
+      const res = await revealVaultEntry(sessionToken, entryId);
+      setExpiresAtMs(Date.parse(res.expiresAt));
+      setRevealedMap((prev) => ({
+        ...prev,
+        [entryId]: {
+          secretValue: res.secretValue,
+          notes: res.notes,
+          hideAtMs: Date.now() + REVEAL_AUTO_HIDE_SECONDS * 1000
+        }
+      }));
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
+  const handleCopyEntrySecret = async (entry: VaultEntrySummary) => {
+    if (!sessionToken) return;
+    setBusyEntryId(entry.id);
+    setErrorMsg(null);
+    try {
+      let secretText = revealedMap[entry.id]?.secretValue;
+      if (!secretText) {
+        const res = await revealVaultEntry(sessionToken, entry.id);
+        secretText = res.secretValue;
+        setExpiresAtMs(Date.parse(res.expiresAt));
+      }
+      const ok = await copySecretToClipboard(secretText);
+      showToast(
+        ok
+          ? `已复制「${entry.title}」密钥（建议粘贴后及时清空剪贴板）`
+          : '剪贴板复制失败，请点「显示」手动复制'
+      );
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
+  const handleDeleteEntry = async (entryId: string) => {
+    if (!sessionToken) return;
+    setBusyEntryId(entryId);
+    setErrorMsg(null);
+    try {
+      const res = await deleteVaultEntry(sessionToken, entryId);
+      setEntries((prev) => prev.filter((item) => item.id !== entryId));
+      setExpiresAtMs(Date.parse(res.expiresAt));
+      setConfirmDeleteId(null);
+      setRevealedMap((prev) => {
+        if (!prev[entryId]) return prev;
+        const next = { ...prev };
+        delete next[entryId];
+        return next;
+      });
+      showToast('密钥已永久删除并重新加密归档');
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    if (!sessionToken) return;
+    setErrorMsg(null);
+    try {
+      const res = await exportVaultBackup(sessionToken);
+      const blob = new Blob([`${JSON.stringify(res.envelope, null, 2)}\n`], {
+        type: 'application/json;charset=utf-8'
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = res.filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast(`已导出加密备份 ${res.filename}（仅含 AES-256-GCM 密文）`);
+    } catch (err) {
+      handleApiError(err);
+    }
+  };
+
+  const handleRestoreFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      setRestoreEnvelope(parsed);
+      setRestoreFileName(file.name);
+    } catch {
+      setRestoreEnvelope(null);
+      setRestoreFileName('');
+      setErrorMsg('无法解析所选备份文件，请选择有效的 .vault.enc.json 加密备份。');
+    }
+  };
+
+  const handleRestoreSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!restoreEnvelope || !restorePassword || restoring) return;
+    setRestoring(true);
+    setErrorMsg(null);
+    try {
+      const res = await restoreVaultBackup({
+        envelope: restoreEnvelope,
+        masterPassword: restorePassword,
+        overwriteExisting: restoreOverwrite || !status?.initialized
+      });
+      setRestoreOpen(false);
+      setRestoreEnvelope(null);
+      setRestoreFileName('');
+      setRestorePassword('');
+      setRestoreOverwrite(false);
+      onSessionTokenChange(res.sessionToken);
+      setExpiresAtMs(Date.parse(res.expiresAt));
+      setAutoLockMinutes(res.autoLockMinutes);
+      const list = await listVaultEntries(res.sessionToken);
+      setEntries(list.entries);
+      setStatus({
+        ok: true,
+        initialized: true,
+        unlocked: true,
+        autoLockMinutes: res.autoLockMinutes,
+        expiresAt: list.expiresAt,
+        remainingSeconds: res.autoLockMinutes * 60,
+        loopbackOnly: true,
+        aiIsolated: true,
+        entryCount: list.entries.length
+      });
+      showToast(`已验证解密并恢复 ${list.entries.length} 条加密密钥`);
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleChangePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionToken || changingPwd) return;
+    setErrorMsg(null);
+    if (nextPwd.length < 8) {
+      setErrorMsg('新主密码至少需要 8 位字符。');
+      return;
+    }
+    if (nextPwd !== nextPwdConfirm) {
+      setErrorMsg('两次输入的新主密码不一致。');
+      return;
+    }
+    setChangingPwd(true);
+    try {
+      const res = await changeVaultMasterPassword(sessionToken, {
+        currentPassword: currentPwd,
+        newPassword: nextPwd
+      });
+      onSessionTokenChange(res.sessionToken);
+      setExpiresAtMs(Date.parse(res.expiresAt));
+      setCurrentPwd('');
+      setNextPwd('');
+      setNextPwdConfirm('');
+      setChangePwdOpen(false);
+      showToast('主密码已更换，全部密钥已使用新盐值与新密钥重新加密');
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setChangingPwd(false);
+    }
+  };
+
+  const filteredEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return entries.filter((item) => {
+      if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+      if (favoriteOnly && !item.favorite) return false;
+      if (q) {
+        const hay = [item.title, item.username ?? '', item.serviceUrl ?? '', ...item.tags]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [entries, categoryFilter, favoriteOnly, searchQuery]);
+
+  const countByCategory = useMemo(() => {
+    const map = new Map<VaultCategory, number>();
+    for (const entry of entries) {
+      map.set(entry.category, (map.get(entry.category) ?? 0) + 1);
+    }
+    return map;
+  }, [entries]);
+
+  const remainingSessionSeconds =
+    expiresAtMs !== null ? Math.max(0, Math.ceil((expiresAtMs - nowTickMs) / 1000)) : 0;
+  const rateLimitSeconds =
+    rateLimitUntilMs !== null ? Math.max(0, Math.ceil((rateLimitUntilMs - nowTickMs) / 1000)) : 0;
+  const initStrength = evaluatePasswordStrength(initPassword);
+  const nextPwdStrength = evaluatePasswordStrength(nextPwd);
+  const isUnlocked = Boolean(status?.unlocked && sessionToken);
+
+  return (
+    <main className="cz-main cz-v2-cabin cz-vault-cabin" aria-label="本地加密密钥库">
+      <div className="cz-cabin-page-head cz-vault-head">
+        <div>
+          <div className="cz-vault-isolation-ribbon" role="note">
+            <span className="cz-vault-badge-primary">
+              <ShieldCheck size={14} aria-hidden="true" />
+              本地加密 · AI 物理隔离不可读
+            </span>
+            <span className="cz-vault-badge-chip">AES-256-GCM + scrypt</span>
+            <span className="cz-vault-badge-chip">仅本机 127.0.0.1</span>
+            <span className="cz-vault-badge-chip">MCP / 知识库 / 快照完全隔离</span>
+          </div>
+          <h2 className="cz-cabin-page-title">本地加密密钥库</h2>
+          <p className="cz-cabin-page-desc">
+            统一收纳 API Key、账号密码、Token、SSH 私钥与恢复备忘。磁盘仅存高强度密文，任何 AI 助手、MCP 工具、本地知识库与局域网设备均绝对不可触达。
+          </p>
+        </div>
+
+        {isUnlocked && (
+          <div className="cz-cabin-head-actions">
+            <button type="button" className="cz-btn is-primary" onClick={openCreateModal}>
+              <Plus size={15} aria-hidden="true" />
+              新增密钥
+            </button>
+            <button
+              type="button"
+              className="cz-btn cz-btn-danger"
+              onClick={() => void handleManualLock()}
+            >
+              <Lock size={15} aria-hidden="true" />
+              立即锁定
+            </button>
+          </div>
+        )}
+      </div>
+
+      {toast && (
+        <div className="cz-inline-toast is-ok" role="status">
+          <span>{toast}</span>
+          <button
+            type="button"
+            className="cz-toast-close"
+            aria-label="关闭提示"
+            onClick={() => setToast(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="cz-inline-toast is-error" role="alert">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            className="cz-toast-close"
+            aria-label="关闭错误"
+            onClick={() => setErrorMsg(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* State 0: Non-loopback (LAN / Mobile) access strictly blocked */}
+      {loopbackBlockedMsg ? (
+        <section className="cz-vault-gate-card is-blocked" role="alert">
+          <div className="cz-vault-gate-icon is-danger" aria-hidden="true">
+            <ShieldAlert size={28} />
+          </div>
+          <h3>已阻断非本机访问</h3>
+          <p>{loopbackBlockedMsg}</p>
+          <p className="cz-muted-text">
+            为防止局域网窃听与未授权访问，密钥库仅允许在本机浏览器通过{' '}
+            <code>http://127.0.0.1</code> 或 <code>http://localhost</code> 打开。
+          </p>
+        </section>
+      ) : loading && !status ? (
+        <section className="cz-vault-gate-card">
+          <p className="cz-muted-text">正在检测本机加密密钥库状态…</p>
+        </section>
+      ) : status && !status.initialized ? (
+        /* State 1: Uninitialized First-Time Setup */
+        <section className="cz-vault-gate-card">
+          <div className="cz-vault-gate-icon" aria-hidden="true">
+            <LockKeyhole size={26} />
+          </div>
+          <h3>初始化本机加密密钥库</h3>
+          <p className="cz-muted-text">
+            设置一个主密码（或一键生成高强度随机主密钥）。该密钥用于派生 AES-256-GCM 加密密钥，<strong>绝不写入硬盘、绝不发送给任何 AI 或云端</strong>。
+          </p>
+
+          <form className="cz-vault-auth-form" onSubmit={(e) => void handleInitSubmit(e)}>
+            <div className="cz-vault-field">
+              <div className="cz-vault-field-head">
+                <label htmlFor="vault-init-pwd">主密码 / 随机主密钥</label>
+                <div className="cz-vault-inline-tools">
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact"
+                    onClick={() => handleGenerateMasterKey('init')}
+                  >
+                    <Sparkles size={13} aria-hidden="true" />
+                    生成高强度随机主密钥
+                  </button>
+                  {initPassword && (
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact"
+                      onClick={async () => {
+                        const ok = await copySecretToClipboard(initPassword);
+                        if (ok) {
+                          setInitCopied(true);
+                          showToast('主密钥已复制，请立即存入离线安全位置');
+                        }
+                      }}
+                    >
+                      {initCopied ? <Check size={13} /> : <Copy size={13} />}
+                      {initCopied ? '已复制' : '复制主密钥'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="cz-vault-pwd-input-wrap">
+                <input
+                  id="vault-init-pwd"
+                  type={initShowPwd ? 'text' : 'password'}
+                  className="cz-input cz-mono-num"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  placeholder="输入至少 8 位主密码，或点击上方生成随机主密钥"
+                  value={initPassword}
+                  onChange={(e) => setInitPassword(e.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="cz-vault-eye-btn"
+                  aria-label={initShowPwd ? '隐藏主密码' : '显示主密码'}
+                  onClick={() => setInitShowPwd((v) => !v)}
+                >
+                  {initShowPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+              <div className="cz-vault-strength-row">
+                <div className={`cz-vault-strength-bar ${initStrength.className}`}>
+                  <span style={{ width: `${(initStrength.score / 4) * 100}%` }} />
+                </div>
+                <span className="cz-muted-text">强度：{initStrength.label}</span>
+              </div>
+            </div>
+
+            <div className="cz-vault-field">
+              <label htmlFor="vault-init-confirm">确认主密码</label>
+              <input
+                id="vault-init-confirm"
+                type={initShowPwd ? 'text' : 'password'}
+                className="cz-input cz-mono-num"
+                autoComplete="new-password"
+                spellCheck={false}
+                placeholder="再次输入主密码以确认无误"
+                value={initConfirm}
+                onChange={(e) => setInitConfirm(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="cz-vault-field">
+              <label htmlFor="vault-init-ttl">无操作自动锁定时间</label>
+              <select
+                id="vault-init-ttl"
+                className="cz-select"
+                value={initAutoLock}
+                onChange={(e) => setInitAutoLock(Number(e.target.value))}
+              >
+                {AUTO_LOCK_PRESETS.map((m) => (
+                  <option key={m} value={m}>
+                    {m} 分钟后自动锁定并清零内存密钥
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="cz-vault-warning-box">
+              <ShieldAlert size={17} aria-hidden="true" />
+              <div>
+                <strong>零知识安全声明：主密码不可找回</strong>
+                <p>
+                  本机磁盘仅存储 <code>my-space/.vault/vault.enc.json</code>（0600 权限密文）。如果遗忘主密码，无人（包括 AI 与开发者）可以解密您的密钥。
+                  {initGeneratedOnce && ' 请务必先将上方随机主密钥抄写或备份到离线位置！'}
+                </p>
+              </div>
+            </div>
+
+            <label className="cz-vault-ack-check">
+              <input
+                type="checkbox"
+                checked={initAckNoRecovery}
+                onChange={(e) => setInitAckNoRecovery(e.target.checked)}
+              />
+              <span>我已妥善记录主密码，并了解主密码不会落盘也无法找回</span>
+            </label>
+
+            <div className="cz-vault-gate-actions">
+              <button
+                type="submit"
+                className="cz-btn is-primary"
+                disabled={submittingAuth || !initAckNoRecovery || initPassword.length < 8}
+              >
+                {submittingAuth ? '正在用 scrypt 派生密钥并初始化…' : '创建本地加密密钥库'}
+              </button>
+              <button
+                type="button"
+                className="cz-btn"
+                onClick={() => setRestoreOpen(true)}
+              >
+                <Upload size={14} aria-hidden="true" />
+                从加密备份恢复
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : !isUnlocked ? (
+        /* State 2: Locked Screen */
+        <section className="cz-vault-gate-card">
+          <div className="cz-vault-gate-icon" aria-hidden="true">
+            <Lock size={26} />
+          </div>
+          <h3>密钥库已安全锁定</h3>
+          <p className="cz-muted-text">
+            {status?.lockedReason === 'timeout'
+              ? '因长时间未操作，密钥库已自动锁定并清零内存中的解密密钥。'
+              : '所有密钥以 AES-256-GCM 加密静默保存于本机。输入主密码解锁本次内存会话。'}
+          </p>
+
+          <form className="cz-vault-auth-form" onSubmit={(e) => void handleUnlockSubmit(e)}>
+            <div className="cz-vault-field">
+              <label htmlFor="vault-unlock-pwd">主密码</label>
+              <div className="cz-vault-pwd-input-wrap">
+                <input
+                  id="vault-unlock-pwd"
+                  type={unlockShowPwd ? 'text' : 'password'}
+                  className="cz-input cz-mono-num"
+                  autoComplete="current-password"
+                  spellCheck={false}
+                  autoFocus
+                  placeholder="输入主密码以解锁本地密钥库"
+                  value={unlockPassword}
+                  disabled={submittingAuth || rateLimitSeconds > 0}
+                  onChange={(e) => setUnlockPassword(e.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="cz-vault-eye-btn"
+                  aria-label={unlockShowPwd ? '隐藏主密码' : '显示主密码'}
+                  onClick={() => setUnlockShowPwd((v) => !v)}
+                >
+                  {unlockShowPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            {rateLimitSeconds > 0 && (
+              <div className="cz-inline-toast is-error" role="status">
+                连续密码错误过多，请等待 <strong className="cz-mono-num">{rateLimitSeconds}s</strong> 后重试。
+              </div>
+            )}
+
+            <div className="cz-vault-gate-actions">
+              <button
+                type="submit"
+                className="cz-btn is-primary"
+                disabled={submittingAuth || !unlockPassword || rateLimitSeconds > 0}
+              >
+                {submittingAuth ? '正在解密验证…' : '解锁密钥库'}
+              </button>
+              <button
+                type="button"
+                className="cz-btn"
+                onClick={() => setRestoreOpen(true)}
+              >
+                <Upload size={14} aria-hidden="true" />
+                从加密备份恢复
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : (
+        /* State 3: Unlocked Vault Workspace */
+        <>
+          <section className="cz-vault-toolbar" aria-label="会话状态与安全工具">
+            <div className="cz-vault-session-status">
+              <span className="cz-vault-live-dot" aria-hidden="true" />
+              <span>已解锁（共 <strong className="cz-mono-num">{entries.length}</strong> 条）</span>
+              <span className="cz-vault-ttl-pill cz-mono-num" title="无操作后自动锁定并清零内存密钥">
+                <Clock size={13} aria-hidden="true" />
+                {formatCountdown(remainingSessionSeconds)} 后自动锁定
+              </span>
+              <select
+                aria-label="自动锁定时间"
+                className="cz-select cz-select-compact"
+                value={autoLockMinutes}
+                onChange={(e) => void handleChangeAutoLock(Number(e.target.value))}
+              >
+                {AUTO_LOCK_PRESETS.map((m) => (
+                  <option key={m} value={m}>
+                    {m} 分钟自动锁定
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="cz-vault-utility-btns">
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact"
+                onClick={() => setChangePwdOpen(true)}
+              >
+                <KeyRound size={14} aria-hidden="true" />
+                修改主密码
+              </button>
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact"
+                onClick={() => void handleExportBackup()}
+              >
+                <Download size={14} aria-hidden="true" />
+                导出加密备份
+              </button>
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact"
+                onClick={() => setRestoreOpen(true)}
+              >
+                <Upload size={14} aria-hidden="true" />
+                恢复备份
+              </button>
+            </div>
+          </section>
+
+          <section className="cz-vault-filter-bar" aria-label="筛选与搜索密钥">
+            <div className="cz-vault-search-wrap">
+              <Search size={15} className="cz-vault-search-icon" aria-hidden="true" />
+              <input
+                type="search"
+                className="cz-input cz-vault-search-input"
+                aria-label="筛选密钥条目"
+                placeholder="按名称、账号、域名或标签筛选…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+
+            <div className="cz-filter-pill-row" role="tablist" aria-label="按密钥分类筛选">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={categoryFilter === 'all'}
+                className={`cz-filter-pill${categoryFilter === 'all' ? ' is-active' : ''}`}
+                onClick={() => setCategoryFilter('all')}
+              >
+                全部 ({entries.length})
+              </button>
+              {ALL_CATEGORIES.map((cat) => {
+                const meta = CATEGORY_META[cat];
+                const Icon = meta.icon;
+                const count = countByCategory.get(cat) ?? 0;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    role="tab"
+                    aria-selected={categoryFilter === cat}
+                    className={`cz-filter-pill${categoryFilter === cat ? ' is-active' : ''}`}
+                    onClick={() => setCategoryFilter(cat)}
+                  >
+                    <Icon size={13} />
+                    <span>{meta.shortLabel}</span>
+                    {count > 0 && <span className="cz-mono-num">({count})</span>}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className={`cz-filter-pill${favoriteOnly ? ' is-active' : ''}`}
+                aria-pressed={favoriteOnly}
+                onClick={() => setFavoriteOnly((v) => !v)}
+              >
+                <Star size={13} />
+                <span>仅看常用</span>
+              </button>
+            </div>
+          </section>
+
+          {filteredEntries.length === 0 ? (
+            <section className="cz-vault-empty-card">
+              <LockKeyhole size={28} aria-hidden="true" />
+              <h3>{entries.length === 0 ? '密钥库还是空的' : '没有匹配的密钥条目'}</h3>
+              <p className="cz-muted-text">
+                {entries.length === 0
+                  ? '点击「新增密钥」安全存放你的第一个 API Key、账号密码、SSH 私钥或恢复备忘。'
+                  : '尝试清空搜索词或切换分类筛选。'}
+              </p>
+              {entries.length === 0 && (
+                <button type="button" className="cz-btn is-primary" onClick={openCreateModal}>
+                  <Plus size={15} aria-hidden="true" />
+                  新增第一条加密密钥
+                </button>
+              )}
+            </section>
+          ) : (
+            <section className="cz-vault-grid" aria-label="密钥列表">
+              {filteredEntries.map((entry) => {
+                const meta = CATEGORY_META[entry.category];
+                const Icon = meta.icon;
+                const revealed = revealedMap[entry.id];
+                const revealRemaining = revealed
+                  ? Math.max(0, Math.ceil((revealed.hideAtMs - nowTickMs) / 1000))
+                  : 0;
+                const isBusy = busyEntryId === entry.id;
+                const isConfirmingDelete = confirmDeleteId === entry.id;
+
+                return (
+                  <article key={entry.id} className="cz-vault-entry-card">
+                    <div className="cz-vault-entry-head">
+                      <div className="cz-vault-entry-title-group">
+                        <span className="cz-vault-cat-pill">
+                          <Icon size={13} />
+                          {meta.shortLabel}
+                        </span>
+                        <h3 className="cz-vault-entry-title">{entry.title}</h3>
+                      </div>
+                      <button
+                        type="button"
+                        className={`cz-vault-star-btn${entry.favorite ? ' is-fav' : ''}`}
+                        aria-label={entry.favorite ? '取消常用收藏' : '标记为常用'}
+                        aria-pressed={entry.favorite}
+                        disabled={isBusy}
+                        onClick={() => void handleToggleFavorite(entry)}
+                      >
+                        <Star size={15} fill={entry.favorite ? 'currentColor' : 'none'} />
+                      </button>
+                    </div>
+
+                    {(entry.username || entry.serviceUrl) && (
+                      <div className="cz-vault-entry-meta">
+                        {entry.username && (
+                          <div className="cz-vault-meta-row">
+                            <span className="cz-muted-text">账号 / ID</span>
+                            <code className="cz-mono-num">{entry.username}</code>
+                            <button
+                              type="button"
+                              className="cz-vault-mini-copy"
+                              aria-label={`复制账号 ${entry.username}`}
+                              onClick={async () => {
+                                if (await copySecretToClipboard(entry.username!)) {
+                                  showToast('已复制账号');
+                                }
+                              }}
+                            >
+                              <Copy size={12} />
+                            </button>
+                          </div>
+                        )}
+                        {entry.serviceUrl && (
+                          <div className="cz-vault-meta-row">
+                            <span className="cz-muted-text">服务 / 地址</span>
+                            <span className="cz-vault-url-text">{entry.serviceUrl}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className={`cz-vault-secret-box${revealed ? ' is-revealed' : ''}`}>
+                      {revealed ? (
+                        <>
+                          <pre className="cz-vault-secret-plain cz-mono-num">
+                            {revealed.secretValue}
+                          </pre>
+                          <div className="cz-vault-reveal-hint cz-mono-num">
+                            明文将在 {revealRemaining}s 后自动隐藏
+                          </div>
+                          {revealed.notes && (
+                            <div className="cz-vault-revealed-notes">
+                              <strong>加密备注：</strong>
+                              <span>{revealed.notes}</span>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <code className="cz-vault-secret-masked cz-mono-num">
+                          {entry.maskedPreview}
+                        </code>
+                      )}
+                    </div>
+
+                    {entry.tags.length > 0 && (
+                      <div className="cz-vault-tags-row">
+                        {entry.tags.map((tag) => (
+                          <span key={tag} className="cz-hero-tag">
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="cz-vault-entry-foot">
+                      <span className="cz-muted-text cz-mono-num">
+                        更新于 {formatDateCompact(entry.updatedAt)}
+                      </span>
+                      <div className="cz-vault-entry-actions">
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact"
+                          disabled={isBusy}
+                          onClick={() => void handleToggleReveal(entry.id)}
+                        >
+                          {revealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                          {revealed ? '隐藏' : '显示'}
+                        </button>
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact is-primary"
+                          disabled={isBusy}
+                          onClick={() => void handleCopyEntrySecret(entry)}
+                        >
+                          <Copy size={13} />
+                          复制
+                        </button>
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact"
+                          aria-label={`编辑 ${entry.title}`}
+                          disabled={isBusy}
+                          onClick={() => void openEditModal(entry)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        {isConfirmingDelete ? (
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact cz-btn-danger"
+                            disabled={isBusy}
+                            onClick={() => void handleDeleteEntry(entry.id)}
+                          >
+                            确认删除
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact"
+                            aria-label={`删除 ${entry.title}`}
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteId(entry.id)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </section>
+          )}
+        </>
+      )}
+
+      {/* Modal 1: Add / Edit Secret Entry */}
+      {entryModalOpen && (
+        <div
+          className="cz-backdrop is-center rail-popup"
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingEntry ? '编辑加密密钥' : '新增加密密钥'}
+          onClick={() => !savingEntry && setEntryModalOpen(false)}
+        >
+          <div className="cz-modal cz-shell-modal cz-vault-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="cz-panel-header">
+              <div>
+                <div className="cz-section-mini-label">AES-256-GCM LOCAL VAULT</div>
+                <h2 className="cz-cabin-title">{editingEntry ? '编辑加密密钥' : '新增加密密钥'}</h2>
+              </div>
+              <button
+                type="button"
+                className="cz-btn cz-close-btn"
+                aria-label="关闭密钥编辑窗口"
+                disabled={savingEntry}
+                onClick={() => setEntryModalOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form className="cz-panel-body cz-vault-modal-form" onSubmit={(e) => void handleSaveEntry(e)}>
+              <div className="cz-vault-form-row">
+                <div className="cz-vault-field">
+                  <label htmlFor="vault-entry-title">名称 *</label>
+                  <input
+                    id="vault-entry-title"
+                    type="text"
+                    className="cz-input"
+                    maxLength={120}
+                    placeholder="如：OpenAI 生产 API Key / GitHub 恢复码"
+                    value={formTitle}
+                    onChange={(e) => setFormTitle(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="cz-vault-field">
+                  <label htmlFor="vault-entry-cat">类型</label>
+                  <select
+                    id="vault-entry-cat"
+                    className="cz-select"
+                    value={formCategory}
+                    onChange={(e) => setFormCategory(e.target.value as VaultCategory)}
+                  >
+                    {ALL_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {CATEGORY_META[cat].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="cz-vault-field">
+                <div className="cz-vault-field-head">
+                  <label htmlFor="vault-entry-secret">
+                    密钥内容 {editingEntry ? '（留空则保留原密钥）' : '*'}
+                  </label>
+                  <div className="cz-vault-inline-tools">
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact"
+                      onClick={() => {
+                        setFormSecret(generateCryptographicSecret(24));
+                        setFormSecretVisible(true);
+                      }}
+                    >
+                      <RefreshCw size={12} aria-hidden="true" />
+                      生成随机强密码
+                    </button>
+                    {!CATEGORY_META[formCategory].multiline && (
+                      <button
+                        type="button"
+                        className="cz-btn cz-btn-compact"
+                        onClick={() => setFormSecretVisible((v) => !v)}
+                      >
+                        {formSecretVisible ? '掩码' : '明文'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {CATEGORY_META[formCategory].multiline ? (
+                  <textarea
+                    id="vault-entry-secret"
+                    className="cz-textarea cz-mono-num"
+                    rows={5}
+                    spellCheck={false}
+                    placeholder={
+                      editingEntry
+                        ? '留空保留当前已加密内容；输入新内容将覆盖'
+                        : '粘贴 SSH 私钥、PEM 证书或恢复短语…'
+                    }
+                    value={formSecret}
+                    onChange={(e) => setFormSecret(e.target.value)}
+                    required={!editingEntry}
+                  />
+                ) : (
+                  <input
+                    id="vault-entry-secret"
+                    type={formSecretVisible ? 'text' : 'password'}
+                    className="cz-input cz-mono-num"
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    placeholder={
+                      editingEntry
+                        ? '留空保留当前已加密密钥'
+                        : '粘贴 API Key / 密码 / 访问令牌'
+                    }
+                    value={formSecret}
+                    onChange={(e) => setFormSecret(e.target.value)}
+                    required={!editingEntry}
+                  />
+                )}
+              </div>
+
+              <div className="cz-vault-form-row">
+                <div className="cz-vault-field">
+                  <label htmlFor="vault-entry-user">账号 / Key ID（可选）</label>
+                  <input
+                    id="vault-entry-user"
+                    type="text"
+                    className="cz-input"
+                    maxLength={200}
+                    placeholder="邮箱、用户名或 AccessKey ID"
+                    value={formUsername}
+                    onChange={(e) => setFormUsername(e.target.value)}
+                  />
+                </div>
+                <div className="cz-vault-field">
+                  <label htmlFor="vault-entry-url">服务 / 网址（可选）</label>
+                  <input
+                    id="vault-entry-url"
+                    type="text"
+                    className="cz-input"
+                    maxLength={500}
+                    placeholder="https://platform.openai.com"
+                    value={formServiceUrl}
+                    onChange={(e) => setFormServiceUrl(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="cz-vault-field">
+                <label htmlFor="vault-entry-tags">标签（逗号分隔，可选）</label>
+                <input
+                  id="vault-entry-tags"
+                  type="text"
+                  className="cz-input"
+                  placeholder="如：生产环境, AI, 云服务"
+                  value={formTags}
+                  onChange={(e) => setFormTags(e.target.value)}
+                />
+              </div>
+
+              <div className="cz-vault-field">
+                <label htmlFor="vault-entry-notes">加密备注（可选，同样随密文加密）</label>
+                <textarea
+                  id="vault-entry-notes"
+                  className="cz-textarea"
+                  rows={2}
+                  maxLength={4000}
+                  placeholder="用途说明、过期提醒或绑定项目"
+                  value={formNotes}
+                  onChange={(e) => setFormNotes(e.target.value)}
+                />
+              </div>
+
+              <label className="cz-vault-ack-check">
+                <input
+                  type="checkbox"
+                  checked={formFavorite}
+                  onChange={(e) => setFormFavorite(e.target.checked)}
+                />
+                <span>标星置顶为常用密钥</span>
+              </label>
+
+              <div className="cz-shell-modal-actions">
+                <button
+                  type="button"
+                  className="cz-btn"
+                  disabled={savingEntry}
+                  onClick={() => setEntryModalOpen(false)}
+                >
+                  取消
+                </button>
+                <button type="submit" className="cz-btn is-primary" disabled={savingEntry}>
+                  {savingEntry ? '正在加密写入…' : editingEntry ? '保存更改' : '加密保存'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 2: Change Master Password */}
+      {changePwdOpen && (
+        <div
+          className="cz-backdrop is-center rail-popup"
+          role="dialog"
+          aria-modal="true"
+          aria-label="修改密钥库主密码"
+          onClick={() => !changingPwd && setChangePwdOpen(false)}
+        >
+          <div className="cz-modal cz-shell-modal cz-vault-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="cz-panel-header">
+              <div>
+                <div className="cz-section-mini-label">RE-KEY VAULT</div>
+                <h2 className="cz-cabin-title">修改主密码</h2>
+              </div>
+              <button
+                type="button"
+                className="cz-btn cz-close-btn"
+                aria-label="关闭修改主密码窗口"
+                disabled={changingPwd}
+                onClick={() => setChangePwdOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form
+              className="cz-panel-body cz-vault-modal-form"
+              onSubmit={(e) => void handleChangePasswordSubmit(e)}
+            >
+              <div className="cz-vault-field">
+                <label htmlFor="vault-cur-pwd">当前主密码</label>
+                <input
+                  id="vault-cur-pwd"
+                  type={showChangePwds ? 'text' : 'password'}
+                  className="cz-input cz-mono-num"
+                  autoComplete="current-password"
+                  value={currentPwd}
+                  onChange={(e) => setCurrentPwd(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="cz-vault-field">
+                <div className="cz-vault-field-head">
+                  <label htmlFor="vault-new-pwd">新主密码（至少 8 位）</label>
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact"
+                    onClick={() => handleGenerateMasterKey('change')}
+                  >
+                    <Sparkles size={13} aria-hidden="true" />
+                    生成高强度随机主密钥
+                  </button>
+                </div>
+                <input
+                  id="vault-new-pwd"
+                  type={showChangePwds ? 'text' : 'password'}
+                  className="cz-input cz-mono-num"
+                  autoComplete="new-password"
+                  value={nextPwd}
+                  onChange={(e) => setNextPwd(e.target.value)}
+                  required
+                />
+                <div className="cz-vault-strength-row">
+                  <div className={`cz-vault-strength-bar ${nextPwdStrength.className}`}>
+                    <span style={{ width: `${(nextPwdStrength.score / 4) * 100}%` }} />
+                  </div>
+                  <span className="cz-muted-text">强度：{nextPwdStrength.label}</span>
+                </div>
+              </div>
+              <div className="cz-vault-field">
+                <label htmlFor="vault-new-pwd-confirm">确认新主密码</label>
+                <input
+                  id="vault-new-pwd-confirm"
+                  type={showChangePwds ? 'text' : 'password'}
+                  className="cz-input cz-mono-num"
+                  autoComplete="new-password"
+                  value={nextPwdConfirm}
+                  onChange={(e) => setNextPwdConfirm(e.target.value)}
+                  required
+                />
+              </div>
+              <label className="cz-vault-ack-check">
+                <input
+                  type="checkbox"
+                  checked={showChangePwds}
+                  onChange={(e) => setShowChangePwds(e.target.checked)}
+                />
+                <span>显示密码便于核对</span>
+              </label>
+
+              <div className="cz-shell-modal-actions">
+                <button
+                  type="button"
+                  className="cz-btn"
+                  disabled={changingPwd}
+                  onClick={() => setChangePwdOpen(false)}
+                >
+                  取消
+                </button>
+                <button type="submit" className="cz-btn is-primary" disabled={changingPwd}>
+                  {changingPwd ? '正在重新加密…' : '确认更换主密码'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 3: Restore Encrypted Backup */}
+      {restoreOpen && (
+        <div
+          className="cz-backdrop is-center rail-popup"
+          role="dialog"
+          aria-modal="true"
+          aria-label="从加密备份恢复密钥库"
+          onClick={() => !restoring && setRestoreOpen(false)}
+        >
+          <div className="cz-modal cz-shell-modal cz-vault-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="cz-panel-header">
+              <div>
+                <div className="cz-section-mini-label">ENCRYPTED RESTORE</div>
+                <h2 className="cz-cabin-title">从加密备份恢复</h2>
+              </div>
+              <button
+                type="button"
+                className="cz-btn cz-close-btn"
+                aria-label="关闭恢复备份窗口"
+                disabled={restoring}
+                onClick={() => setRestoreOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form
+              className="cz-panel-body cz-vault-modal-form"
+              onSubmit={(e) => void handleRestoreSubmit(e)}
+            >
+              <div className="cz-vault-field">
+                <label htmlFor="vault-restore-file">选择 .vault.enc.json 加密备份文件</label>
+                <input
+                  id="vault-restore-file"
+                  type="file"
+                  accept=".json,.vault.enc.json,application/json"
+                  className="cz-input"
+                  onChange={(e) => void handleRestoreFileChange(e)}
+                  required
+                />
+                {restoreFileName && (
+                  <span className="cz-muted-text">已载入加密文件：{restoreFileName}</span>
+                )}
+              </div>
+
+              <div className="cz-vault-field">
+                <label htmlFor="vault-restore-pwd">备份文件对应的主密码</label>
+                <input
+                  id="vault-restore-pwd"
+                  type="password"
+                  className="cz-input cz-mono-num"
+                  autoComplete="off"
+                  placeholder="系统将先在内存中校验解密，确认无误后再写入本机"
+                  value={restorePassword}
+                  onChange={(e) => setRestorePassword(e.target.value)}
+                  required
+                />
+              </div>
+
+              {status?.initialized && (
+                <label className="cz-vault-ack-check">
+                  <input
+                    type="checkbox"
+                    checked={restoreOverwrite}
+                    onChange={(e) => setRestoreOverwrite(e.target.checked)}
+                    required
+                  />
+                  <span>确认使用此备份覆盖当前本机密钥库文件</span>
+                </label>
+              )}
+
+              <div className="cz-shell-modal-actions">
+                <button
+                  type="button"
+                  className="cz-btn"
+                  disabled={restoring}
+                  onClick={() => setRestoreOpen(false)}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="cz-btn is-primary"
+                  disabled={
+                    restoring ||
+                    !restoreEnvelope ||
+                    !restorePassword ||
+                    Boolean(status?.initialized && !restoreOverwrite)
+                  }
+                >
+                  {restoring ? '正在校验解密并恢复…' : '验证并恢复密钥库'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+};

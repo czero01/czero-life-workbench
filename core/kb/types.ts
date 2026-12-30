@@ -224,7 +224,8 @@ export const KbSearchQuerySchema = z.object({
   tagMatch: z.enum(['all', 'any']).default('all'),
   limit: z.number().int().min(1).max(100).default(10),
   offset: z.number().int().min(0).default(0),
-  maxChunksPerDoc: z.number().int().min(1).max(50).optional()
+  maxChunksPerDoc: z.number().int().min(1).max(50).optional(),
+  includeRawText: z.boolean().default(true)
 });
 
 export type KbSearchQuery = z.input<typeof KbSearchQuerySchema>;
@@ -246,7 +247,7 @@ export const KbSearchHitSchema = z.object({
   canonicalPath: z.string().min(1),
   score: z.number(),
   snippet: z.string(),
-  rawText: z.string(),
+  rawText: z.string().optional(),
   matchedTerms: z.array(z.string())
 });
 
@@ -307,7 +308,7 @@ export type ChunkRangeInput = z.input<typeof ChunkRangeSchema>;
 
 export const GetDocumentOptionsSchema = z.object({
   chunkRange: ChunkRangeSchema.optional(),
-  includeContent: z.boolean().default(true)
+  includeContent: z.boolean().optional()
 });
 
 export type GetDocumentOptions = z.input<typeof GetDocumentOptionsSchema>;

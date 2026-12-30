@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { SecurityError } from '../../core/schema/paths.js';
 import type {
   ConnectorAdapter,
   ConnectorSyncContext,
@@ -437,12 +438,33 @@ export function normalizeWebhookPayload(
   });
 }
 
+const PROTECTED_CHAT_SEGMENTS = new Set(['.vault', '.secrets', '.ssh', '.gnupg', '.aws']);
+
+function assertSafeWatchDir(resolvedDir: string, spaceDir: string): string {
+  const segments = resolvedDir.split(/[/\\]/).map((s) => s.toLowerCase());
+  if (segments.some((s) => PROTECTED_CHAT_SEGMENTS.has(s))) {
+    throw new SecurityError('对话流监控目录不可指向受保护的密钥/凭据目录（.vault / .secrets / .ssh）。');
+  }
+  for (const folder of ['.vault', '.secrets']) {
+    const abs = path.resolve(spaceDir, folder);
+    const prefix = abs.endsWith(path.sep) ? abs : `${abs}${path.sep}`;
+    if (resolvedDir === abs || resolvedDir.startsWith(prefix)) {
+      throw new SecurityError('对话流监控目录不可指向受保护的工作台密钥目录。');
+    }
+  }
+  return resolvedDir;
+}
+
 export function resolveChatWatchDir(settings: Record<string, unknown>, spaceDir: string): string {
   const raw = typeof settings.watchDir === 'string' ? settings.watchDir.trim() : '';
   if (!raw) return path.join(spaceDir, 'inbox', 'chat-stream');
-  if (raw === '~') return os.homedir();
-  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(os.homedir(), raw.slice(2));
-  return path.resolve(raw);
+  const resolved =
+    raw === '~'
+      ? path.resolve(os.homedir())
+      : raw.startsWith('~/') || raw.startsWith('~\\')
+        ? path.resolve(os.homedir(), raw.slice(2))
+        : path.resolve(raw);
+  return assertSafeWatchDir(resolved, spaceDir);
 }
 
 export const chatStreamAdapter: ConnectorAdapter = {
@@ -501,7 +523,8 @@ export const chatStreamAdapter: ConnectorAdapter = {
 
     const entries = await fs.readdir(watchDir, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.isFile() || entry.name.startsWith('.')) continue;
+      if (entry.isSymbolicLink() || !entry.isFile() || entry.name.startsWith('.')) continue;
+      if (entry.name.toLowerCase().endsWith('.vault.enc.json') || entry.name.toLowerCase() === 'vault.enc.json') continue;
       if (!/\.(jsonl|ndjson|json|txt|html|htm|csv|md)$/i.test(entry.name)) continue;
 
       const fullPath = path.join(watchDir, entry.name);

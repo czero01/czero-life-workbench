@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, LayoutGrid, Layers3,
-  Monitor, Moon, Palette, QrCode, RotateCcw, Settings, ShieldCheck, Smartphone,
+  LockKeyhole, Monitor, Moon, Palette, QrCode, RotateCcw, Settings, ShieldCheck, Smartphone,
   Sparkles, Sun, UserRoundPen, X
 } from 'lucide-react';
 import type { ColorMode } from '../../../schema/layout.js';
@@ -23,6 +23,7 @@ export interface TopBarProps {
   activeCabin?: CabinId;
   kbDocCount?: number;
   connectorsConfiguredCount?: number;
+  vaultUnlocked?: boolean;
   attachedCount?: number;
   onChangeCabin?: (cabin: CabinId, source?: HTMLElement) => void;
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
@@ -40,12 +41,13 @@ const tabs = [
   { id: 'desk', label: '工作台', ariaLabel: '工作台', title: '工作台', icon: LayoutGrid },
   { id: 'knowledge', label: '知识库', ariaLabel: '知识库', title: '知识库', icon: BookOpen },
   { id: 'connectors', label: '数据源', ariaLabel: '连接器', title: '数据源（连接器）', icon: Cable },
+  { id: 'vault', label: '密钥库', ariaLabel: '密钥库', title: '本地加密密钥库 · AI 物理隔离不可读', icon: LockKeyhole },
   { id: 'autopilot', label: '设置', ariaLabel: '设置', title: '设置', icon: Settings }
 ] as const;
 
 export const TopBar: React.FC<TopBarProps> = ({
   profile, mobile = false, isDemoFallback, liveConnected, packs = [], enabledPackIds = [],
-  activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, attachedCount,
+  activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
   onChangeCabin, onSelectPack, onOpenHobbyStudio, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
   onOpenProfileAppearance, onOpenCleanStart
@@ -117,7 +119,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const navigation = (
     <nav className={mobile ? 'site-tabs' : 'rail-tabs'} role="tablist" aria-label="四大工作舱导航"
       aria-orientation={mobile ? 'horizontal' : 'vertical'}
-      style={{ '--tab-index': tabIndex } as React.CSSProperties}
+      style={{ '--tab-index': tabIndex, '--tab-count': tabs.length } as React.CSSProperties}
       onKeyDown={event => {
         if (event.altKey || event.metaKey || event.ctrlKey || event.currentTarget.querySelector('[aria-describedby="tour-description"]')) return;
         const next = mobile ? 'ArrowRight' : 'ArrowDown';
@@ -132,13 +134,23 @@ export const TopBar: React.FC<TopBarProps> = ({
       }}>
       {tabs.map(({ id, label, ariaLabel, title, icon: Icon }) => {
         const count = id === 'knowledge' ? kbDocCount : id === 'connectors' ? connectorsConfiguredCount : undefined;
-        const detail = count === undefined ? undefined : id === 'knowledge' ? count + ' 篇文档' : '已接入 ' + count + ' 个数据源';
+        const detail =
+          id === 'vault'
+            ? vaultUnlocked
+              ? '已解锁 · 本机隔离'
+              : 'AI 隔离 · 本地加密'
+            : count === undefined
+              ? undefined
+              : id === 'knowledge'
+                ? count + ' 篇文档'
+                : '已接入 ' + count + ' 个数据源';
         return (
           <button key={id} data-tour={id} type="button" role="tab" aria-selected={activeCabin === id}
             tabIndex={activeCabin === id ? 0 : -1} aria-label={ariaLabel} title={title} aria-description={detail}
             data-hint={label} data-detail={detail} onClick={event => onChangeCabin?.(id, event.currentTarget)}>
             <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
             {!mobile && count !== undefined && <small key={count}>{count}</small>}
+            {!mobile && id === 'vault' && vaultUnlocked && <small>已解锁</small>}
           </button>
         );
       })}

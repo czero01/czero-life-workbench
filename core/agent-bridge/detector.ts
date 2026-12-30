@@ -7,22 +7,25 @@ import { promisify } from 'node:util';
 import { cachedModels, queryModelCatalog, type AgentModelCatalog } from './model-catalog.js';
 import { resolveMcpEntrypoint } from './adapters.js';
 import { buildAgentMcpSnippet, inspectAgentMcpStatus } from './linker.js';
-import type {
-  AgentDetectionSource,
-  AgentKind,
-  CliAdapterId,
-  CliDetectionReport,
-  CliFallbackAdvice,
-  DetectLocalAgentsOptions,
-  DetectLocalClisOptions,
-  DetectedAgentInfo,
-  DetectedCliInfo,
-  LocalAgentId,
-  LocalAgentsDetectionReport,
-  RecommendedModelOption
+import {
+  THINKING_DEPTH_LEVELS,
+  type AgentDetectionSource,
+  type AgentKind,
+  type CliAdapterId,
+  type CliDetectionReport,
+  type CliFallbackAdvice,
+  type DetectLocalAgentsOptions,
+  type DetectLocalClisOptions,
+  type DetectedAgentInfo,
+  type DetectedCliInfo,
+  type LocalAgentId,
+  type LocalAgentsDetectionReport,
+  type RecommendedModelOption,
+  type ThinkingDepth
 } from './types.js';
 
 const execFileAsync = promisify(execFile);
+const FULL_THINKING_DEPTHS: readonly ThinkingDepth[] = [...THINKING_DEPTH_LEVELS];
 
 interface AgentCatalogSpec {
   id: Exclude<LocalAgentId, 'custom'>;
@@ -34,6 +37,8 @@ interface AgentCatalogSpec {
   canAutoLinkMcp: boolean;
   supportsMcpAutoWire: boolean;
   supportsSessionResume: boolean;
+  supportsThinkingDepth: boolean;
+  supportedThinkingDepths: readonly ThinkingDepth[];
   macAppNames?: readonly string[];
   winRelPaths?: readonly string[];
   linuxRelPaths?: readonly string[];
@@ -52,6 +57,8 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
     supportsSessionResume: true,
+    supportsThinkingDepth: true,
+    supportedThinkingDepths: FULL_THINKING_DEPTHS,
     installHint: '安装：npm install -g @openai/codex 并执行 codex login'
   },
   {
@@ -59,18 +66,25 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     name: 'Antigravity',
     kind: 'hybrid',
     binary: 'agy',
-    canDirectChat: false,
+    canDirectChat: true,
+    cliAdapterId: 'antigravity',
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
-    supportsSessionResume: false,
+    supportsSessionResume: true,
+    supportsThinkingDepth: true,
+    supportedThinkingDepths: FULL_THINKING_DEPTHS,
     macAppNames: ['Antigravity.app'],
     winRelPaths: [
       path.join('Antigravity', 'Antigravity.exe'),
       path.join('Google', 'Antigravity', 'Antigravity.exe')
     ],
     linuxRelPaths: [path.join('antigravity', 'antigravity')],
-    configDirs: (homeDir) => [path.join(homeDir, '.gemini', 'antigravity')],
-    installHint: '安装 Antigravity 客户端后支持一键写入 ~/.gemini/antigravity/mcp_config.json'
+    configDirs: (homeDir) => [
+      path.join(homeDir, '.gemini', 'antigravity'),
+      path.join(homeDir, '.gemini', 'antigravity-cli')
+    ],
+    installHint:
+      '安装 Antigravity 客户端或 agy CLI 后支持一键写入 ~/.gemini/config/mcp_config.json（安装 agy CLI 可解锁工作台直连对话）'
   },
   {
     id: 'claude',
@@ -82,6 +96,8 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
     supportsSessionResume: true,
+    supportsThinkingDepth: true,
+    supportedThinkingDepths: FULL_THINKING_DEPTHS,
     installHint: '安装：npm install -g @anthropic-ai/claude-code 并登录账号'
   },
   {
@@ -94,6 +110,8 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
     supportsSessionResume: true,
+    supportsThinkingDepth: false,
+    supportedThinkingDepths: [],
     installHint: '安装：curl -fsSL https://opencode.ai/install | bash'
   },
   {
@@ -106,6 +124,8 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
     supportsSessionResume: false,
+    supportsThinkingDepth: false,
+    supportedThinkingDepths: [],
     installHint: '安装：npm install -g @google/gemini-cli 并完成 Google 账号登录'
   },
   {
@@ -117,6 +137,8 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
     supportsSessionResume: false,
+    supportsThinkingDepth: false,
+    supportedThinkingDepths: [],
     macAppNames: ['Cursor.app'],
     winRelPaths: [path.join('cursor', 'Cursor.exe')],
     linuxRelPaths: [path.join('cursor', 'cursor')],
@@ -131,6 +153,8 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: false,
     supportsMcpAutoWire: false,
     supportsSessionResume: false,
+    supportsThinkingDepth: false,
+    supportedThinkingDepths: [],
     macAppNames: ['WorkBuddy.app'],
     winRelPaths: [path.join('WorkBuddy', 'WorkBuddy.exe')],
     configDirs: (homeDir, platform, env) => {
@@ -154,6 +178,8 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: true,
     supportsMcpAutoWire: true,
     supportsSessionResume: false,
+    supportsThinkingDepth: false,
+    supportedThinkingDepths: [],
     macAppNames: ['Claude.app'],
     winRelPaths: [path.join('AnthropicClaude', 'claude.exe')],
     configDirs: (homeDir, platform, env) => {
@@ -180,6 +206,8 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
     canAutoLinkMcp: false,
     supportsMcpAutoWire: false,
     supportsSessionResume: false,
+    supportsThinkingDepth: false,
+    supportedThinkingDepths: [],
     macAppNames: ['DeepSeek Harness.app', 'DeepSeek.app'],
     winRelPaths: [path.join('DeepSeek Harness', 'DeepSeek Harness.exe')],
     configDirs: (homeDir) => [path.join(homeDir, '.deepseek-harness')],
@@ -189,6 +217,7 @@ const BUILTIN_AGENT_SPECS: readonly AgentCatalogSpec[] = [
 
 const BUILTIN_CLI_ORDER: readonly Exclude<CliAdapterId, 'custom'>[] = [
   'codex',
+  'antigravity',
   'claude',
   'opencode',
   'gemini'
@@ -492,19 +521,27 @@ function toDetectedCliInfo(
   binary: string
 ): DetectedCliInfo {
   const cliId = agent.cliAdapterId ?? (agent.id as CliAdapterId);
+  const cliAvailable =
+    agent.kind === 'hybrid'
+      ? agent.detectionSource === 'binary' && agent.available
+      : agent.available;
   return {
     id: cliId,
     name: agent.name,
     binary,
-    available: agent.available,
-    resolvedPath: agent.resolvedPath,
-    version: agent.version,
+    available: cliAvailable,
+    resolvedPath: cliAvailable ? agent.resolvedPath : null,
+    version: cliAvailable ? agent.version : null,
     supportsMcpAutoWire: true,
     supportsSessionResume: Boolean(agent.supportsSessionResume),
+    supportsThinkingDepth: Boolean(agent.supportsThinkingDepth),
+    supportedThinkingDepths: agent.supportedThinkingDepths
+      ? [...agent.supportedThinkingDepths]
+      : [],
     installHint: agent.installHint,
     mcpSetupCommand: agent.mcpSetupCommand,
     kind: agent.kind,
-    canDirectChat: agent.canDirectChat,
+    canDirectChat: cliAvailable ? agent.canDirectChat : false,
     canAutoLinkMcp: agent.canAutoLinkMcp,
     mcpLinked: agent.mcpLinked,
     mcpLinkStatus: agent.mcpLinkStatus,
@@ -567,13 +604,17 @@ export async function detectLocalAgents(
 
       const { fallbackCommand } = buildAgentMcpSnippet(spec.id, repoRoot, spaceDir);
       const recommendedModels = resolvedPath ? getRecommendedModelsForAgent(spec.id, options) : [];
+      const effectiveCanDirectChat =
+        spec.kind === 'hybrid'
+          ? spec.canDirectChat && binaryPath !== null
+          : spec.canDirectChat;
 
       return {
         id: spec.id,
         name: spec.name,
         kind: spec.kind,
         available: resolvedPath !== null,
-        canDirectChat: spec.canDirectChat,
+        canDirectChat: effectiveCanDirectChat,
         ...(spec.cliAdapterId ? { cliAdapterId: spec.cliAdapterId } : {}),
         canAutoLinkMcp: spec.canAutoLinkMcp,
         mcpLinked: mcpStatus.linked,
@@ -588,7 +629,9 @@ export async function detectLocalAgents(
         supportsFreeformModel: true,
         installHint: spec.installHint,
         mcpSetupCommand: fallbackCommand,
-        supportsSessionResume: spec.supportsSessionResume
+        supportsSessionResume: spec.supportsSessionResume,
+        supportsThinkingDepth: spec.supportsThinkingDepth,
+        supportedThinkingDepths: [...spec.supportedThinkingDepths]
       };
     })
   );
@@ -623,8 +666,10 @@ export async function detectLocalAgents(
       defaultModelHint: null,
       supportsFreeformModel: true,
       installHint:
-        '支持使用 {{prompt}}、{{mcpConfigPath}} 与 {{model}} 模板变量接入任意命令行 Agent。',
-      supportsSessionResume: false
+        '支持使用 {{prompt}}、{{mcpConfigPath}}、{{model}} 与 {{thinkingDepth}} 模板变量接入任意命令行 Agent。',
+      supportsSessionResume: false,
+      supportsThinkingDepth: true,
+      supportedThinkingDepths: [...FULL_THINKING_DEPTHS]
     });
   }
 

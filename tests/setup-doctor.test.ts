@@ -286,6 +286,7 @@ describe('scripts/setup.ts (beginner setup & safe v2 initialization)', () => {
       await fs.chmod(target, 0o755);
     };
     await createMockBin('codex');
+    await createMockBin('agy');
     await createMockBin('opencli');
 
     const detected = await detectLocalCliTools({
@@ -298,6 +299,9 @@ describe('scripts/setup.ts (beginner setup & safe v2 initialization)', () => {
     const byName = Object.fromEntries(detected.map((d) => [d.name, d]));
     expect(byName.codex.installed).toBe(true);
     expect(byName.codex.binaryPath).toBe(path.join(mockBin, 'codex'));
+    expect(byName.agy.installed).toBe(true);
+    expect(byName.agy.role).toBe('agent-cli');
+    expect(byName.agy.binaryPath).toBe(path.join(mockBin, 'agy'));
     expect(byName.opencli.installed).toBe(true);
     expect(byName.claude.installed).toBe(false);
     expect(byName.opencode.installed).toBe(false);

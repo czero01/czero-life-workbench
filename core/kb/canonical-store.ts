@@ -26,6 +26,7 @@ export function assertSafeKbId(value: string, label: string): string {
     value.includes('..') ||
     value.includes('\0') ||
     value === '.secrets' ||
+    value === '.vault' ||
     !SAFE_ID_REGEX.test(value)
   ) {
     throw new SecurityError(`Invalid ${label}: ${JSON.stringify(value)}`);
@@ -487,7 +488,7 @@ export async function deleteConnectorSourceFiles(
 
 /**
  * Recursively scans `<spaceDir>/kb/sources/` for canonical `.md` files.
- * Hard-skips symlinks and any dot-prefixed entries (`.secrets`, `.tmp-*`, etc.).
+ * Hard-skips symlinks and any dot-prefixed entries (`.secrets`, `.vault`, `.tmp-*`, etc.).
  */
 export async function scanCanonicalSourceFiles(
   spaceDir: string

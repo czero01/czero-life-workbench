@@ -36,6 +36,7 @@ import type {
   SpaceResetOptions,
   SpaceResetResponse,
   StoredDocument,
+  ThinkingDepth,
   UpdateAgentPreferencesRequest,
   UpdateAgentPreferencesResponse
 } from '../types/v2.js';
@@ -512,6 +513,7 @@ export interface StreamChatTurnParams {
   adapterId: CliAdapterId;
   message: string;
   model?: string;
+  thinkingDepth?: ThinkingDepth;
   attachedContext?: AttachedKbSnippet[];
   customCommand?: string;
   signal?: AbortSignal;
@@ -533,6 +535,7 @@ export async function streamChatTurn(params: StreamChatTurnParams): Promise<void
       adapterId: params.adapterId,
       message: params.message,
       ...(params.model?.trim() ? { model: params.model.trim() } : {}),
+      ...(params.thinkingDepth ? { thinkingDepth: params.thinkingDepth } : {}),
       systemPromptHint: params.systemPromptHint,
       attachedContext: params.attachedContext,
       customCommand: params.customCommand

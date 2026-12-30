@@ -2733,6 +2733,47 @@ body.cz-is-dragging-card * {
   flex: 1;
 }
 
+.cz-pack-manager-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.cz-pack-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cz-pack-upload-note {
+  padding: 7px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cz-pack-sage, #2b7a50);
+  background: color-mix(in srgb, var(--cz-pack-sage, #359463) 10%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-pack-sage, #359463) 24%, transparent);
+}
+
+.cz-pack-upload-note.is-error {
+  color: var(--cz-accent-primary);
+  background: color-mix(in srgb, var(--cz-accent-primary) 9%, var(--cz-bg-surface));
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 26%, transparent);
+}
+
+.cz-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .cz-pack-cards-config {
   display: flex;
   flex-direction: column;
@@ -2867,8 +2908,16 @@ body.cz-is-dragging-card * {
 }
 
 .cz-hobby-icon {
-  font-size: 1.65rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
+}
+
+.cz-hobby-icon .pack-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
 }
 
 .cz-hobby-check {
@@ -2936,21 +2985,35 @@ body.cz-is-dragging-card * {
 }
 
 .cz-icon-pick-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 10px;
   border: 1px solid var(--cz-border-subtle);
   background: var(--cz-bg-surface);
-  font-size: 1.1rem;
+  color: var(--cz-text-secondary);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: border-color var(--cz-transition), background-color var(--cz-transition), color var(--cz-transition), transform var(--cz-transition);
+}
+
+.cz-icon-pick-btn .pack-icon {
+  background: transparent;
+  color: inherit;
+}
+
+.cz-icon-pick-btn:hover {
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 45%, var(--cz-border-subtle));
+  color: var(--cz-text-primary);
+  transform: translateY(-1px);
 }
 
 .cz-icon-pick-btn.is-active {
   border-color: var(--cz-accent-primary);
-  background: color-mix(in srgb, var(--cz-accent-primary) 14%, var(--cz-bg-surface));
+  background: color-mix(in srgb, var(--cz-accent-primary) 12%, var(--cz-bg-surface));
+  color: var(--cz-accent-primary);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--cz-accent-primary) 22%, transparent);
 }
 

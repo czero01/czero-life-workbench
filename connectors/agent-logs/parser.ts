@@ -20,6 +20,8 @@ export interface ParsedAgentSession {
 
 const HARD_SENSITIVE_DIR_SEGMENTS = new Set([
   '.secrets',
+  '.vault',
+  '.backups',
   '.git',
   'node_modules',
   '.ssh',
@@ -33,7 +35,7 @@ const HARD_SENSITIVE_DIR_SEGMENTS = new Set([
 ]);
 
 const HARD_SENSITIVE_FILENAME_REGEX =
-  /(^|[._-])(secrets?|tokens?|credentials?|auth|keychain|cookies?|password|id_rsa|id_ed25519)(\.|$)|^\.env(\.|$)/i;
+  /(^|[._-])(secrets?|tokens?|credentials?|auth|keychain|cookies?|password|id_rsa|id_ed25519|vault(?:\.enc)?|mcp_oauth_tokens|byok-secrets)(\.|$)|^\.env(\.|$)|\.(?:pb|sqlite3?|db|vscdb)(?:-(?:wal|shm))?$/i;
 
 const SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
@@ -48,9 +50,64 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\b(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|PRIVATE_KEY|PASSWORD|AUTH_CODE)\s*[:=]\s*['"]?[^\s'",;]{8,}['"]?/gi
 ];
 
-const MAX_TURN_CHARS = 1800;
-const MAX_SESSION_CHARS = 12000;
-const MAX_TURNS_PER_SESSION = 40;
+const MAX_TURN_CHARS = 1400;
+const MAX_SESSION_CHARS = 10000;
+const MAX_TURNS_PER_SESSION = 32;
+const MAX_TITLE_CHARS = 48;
+
+const XML_NOISE_TAG_NAMES = [
+  'SYSTEM_MESSAGE',
+  'ADDITIONAL_METADATA',
+  'environment_context',
+  'INSTRUCTIONS',
+  'user_rules',
+  'skills',
+  'available_skills',
+  'subagents',
+  'turn_aborted',
+  'attached_context',
+  'system-reminder',
+  'system_instruction',
+  'system',
+  'identity',
+  'artifacts',
+  'conversation_transcript',
+  'guidelines',
+  'work_efficiently',
+  'communication_style',
+  'messaging',
+  'swarm_worker',
+  'tool_call',
+  'tool_result',
+  'function_call',
+  'function_result',
+  'thinking',
+  'thought'
+] as const;
+
+const PAIRED_XML_NOISE_REGEXES: readonly RegExp[] = [
+  ...XML_NOISE_TAG_NAMES.map(
+    (tag) => new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*?<\\/${tag}>`, 'gi')
+  ),
+  /<RULE\[[^\]]*\]>[\s\S]*?<\/RULE\[[^\]]*\]>/gi
+];
+
+const STRAY_XML_NOISE_TAG_REGEX = new RegExp(
+  `<\\/?(?:${XML_NOISE_TAG_NAMES.join('|')}|USER_REQUEST|RULE\\[[^\\]]*\\])(?:\\s[^>]*)?>`,
+  'gi'
+);
+
+const AUTOMATED_NOISE_PATTERNS: readonly RegExp[] = [
+  /^(?:@\S+\s+)?\[?(?:heartbeat|ping|pong|healthcheck|noop|ack|ok|done|ready)\]?[.!！。]*$/i,
+  /^\[(?:message|swarm|board)\]\s/i,
+  /^you have just started\./i,
+  /^(?:timer fired|cron triggered|wake up|stall check|monitor check)\b/i,
+  /^waiting for a message that calls on you/i,
+  /^the latest message is #\d+/i
+];
+
+const UUID_LIKE_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isSensitiveAgentFilePath(filePath: string): boolean {
   const normalized = filePath.split(/[/\\]/).filter(Boolean);
@@ -133,15 +190,102 @@ function asRecord(val: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function cleanTurnText(raw: string): string {
-  let text = raw
-    // Strip injected harness system wrappers & tool-noise XML envelopes
-    .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, '')
-    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '')
-    .replace(/<environment_context>[\s\S]*?<\/environment_context>/gi, '')
-    .replace(/<turn_aborted>[\s\S]*?<\/turn_aborted>/gi, '')
-    .replace(/<user_rules>[\s\S]*?<\/user_rules>/gi, '')
-    .replace(/\r\n/g, '\n')
+function stripAnsiCodes(input: string): string {
+  return input.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+}
+
+function collapseVerboseCodeAndLogBlocks(input: string): string {
+  // Collapse oversized fenced code/log/json blocks so prose decisions remain readable
+  let out = input.replace(
+    /```([a-zA-Z0-9_-]*)[ \t]*\n([\s\S]*?)```/g,
+    (full, langRaw: string, body: string) => {
+      const lang = langRaw.trim().toLowerCase();
+      const normalizedBody = body.replace(/\n$/, '');
+      const lines = normalizedBody.length > 0 ? normalizedBody.split('\n') : [];
+      const isRawToolJson =
+        (lang === 'json' || lang === '') &&
+        /"(?:tool_use|tool_result|function_call|call_id|tool_call_id|arguments)"\s*:/.test(body);
+      if (isRawToolJson) {
+        return '';
+      }
+      if (lines.length > 14 || body.length > 700) {
+        const label = lang ? `${lang} ` : '';
+        return `> [已折叠 ${label}片段 · 共 ${lines.length} 行]`;
+      }
+      return full;
+    }
+  );
+
+  // Strip raw inline terminal command output walls (e.g., "Command exited with code ...\nCommand output:\n...")
+  out = out.replace(
+    /(?:^|\n)(?:Command exited with code \d+\.?\s*\n)?Command output:\n[\s\S]{160,}?(?=\n{2,}(?:###|[\u4e00-\u9fa5A-Za-z].{0,40}[：:])|$)/gi,
+    '\n> [已省略冗长终端输出]\n'
+  );
+
+  // Strip standalone raw JSON tool/protocol blobs occupying a full paragraph
+  out = out
+    .split(/\n{2,}/)
+    .filter((para) => {
+      const t = para.trim();
+      if (!t) return false;
+      if (
+        (t.startsWith('{') && t.endsWith('}')) ||
+        (t.startsWith('[') && t.endsWith(']'))
+      ) {
+        if (
+          t.length > 240 ||
+          /"(?:tool_use|tool_result|function_call|function_call_output|call_id|tool_call_id|arguments|session_id|thread_id|conversation_id)"\s*:/.test(
+            t
+          )
+        ) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .join('\n\n');
+
+  return out;
+}
+
+export function cleanTurnText(raw: string): string {
+  if (!raw) return '';
+  let text = stripAnsiCodes(raw).replace(/\r\n/g, '\n');
+
+  // 1. Unwrap <USER_REQUEST>...</USER_REQUEST> keeping only the clean human text inside
+  text = text.replace(
+    /<USER_REQUEST(?:\s[^>]*)?>([\s\S]*?)<\/USER_REQUEST>/gi,
+    (_m, inner: string) => `\n${inner.trim()}\n`
+  );
+
+  // 2. Strip all internal XML / harness protocol blocks
+  for (const regex of PAIRED_XML_NOISE_REGEXES) {
+    regex.lastIndex = 0;
+    text = text.replace(regex, '');
+  }
+
+  // Strip stray/unclosed protocol wrapper tags & harness notice lines
+  STRAY_XML_NOISE_TAG_REGEX.lastIndex = 0;
+  text = text.replace(STRAY_XML_NOISE_TAG_REGEX, '');
+  text = text
+    .replace(
+      /^The following is a\s*not actually sent by the user\.[^\n]*$/gim,
+      ''
+    )
+    .replace(/^\[Message\]\s+timestamp=[^\n]*$/gim, '')
+    .replace(/^\[(?:swarm|board)\]\s+[^\n]*$/gim, '');
+
+  // 3. Strip inline base64 data URIs early so they never count as substantive text
+  text = text.replace(
+    /data:[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]{80,}/g,
+    '[已省略内联媒体]'
+  );
+
+  // 4. Collapse massive code/log/JSON walls & raw terminal output dumps
+  text = collapseVerboseCodeAndLogBlocks(text);
+
+  text = text
+    .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -149,6 +293,40 @@ function cleanTurnText(raw: string): string {
     text = `${text.slice(0, MAX_TURN_CHARS).trimEnd()}…[已截断]`;
   }
   return text;
+}
+
+export function isSubstantiveUserText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  // Ignore pure placeholder / omitted markers
+  const withoutPlaceholders = trimmed
+    .replace(/>\s*\[已(?:折叠|省略)[^\]]*\]/g, '')
+    .replace(/\[(?:已省略内联媒体|inline-binary-omitted|REDACTED)\]/g, '')
+    .trim();
+  if (!withoutPlaceholders) return false;
+
+  for (const pattern of AUTOMATED_NOISE_PATTERNS) {
+    if (pattern.test(withoutPlaceholders)) {
+      return false;
+    }
+  }
+
+  // Reject pure JSON blobs masquerading as user turns
+  if (
+    (withoutPlaceholders.startsWith('{') && withoutPlaceholders.endsWith('}')) ||
+    (withoutPlaceholders.startsWith('[') && withoutPlaceholders.endsWith(']'))
+  ) {
+    try {
+      JSON.parse(withoutPlaceholders);
+      return false;
+    } catch {
+      // Not pure JSON; continue evaluating as prose
+    }
+  }
+
+  // Require at least 3 meaningful CJK/alphanumeric characters
+  const meaningfulChars = withoutPlaceholders.replace(/[^\p{L}\p{N}]/gu, '');
+  return meaningfulChars.length >= 3;
 }
 
 function extractTextFromContent(content: unknown): string {
@@ -401,44 +579,121 @@ function parseJsonSession(rawText: string): {
   return { turns, title, latestTimestamp };
 }
 
+function cleanTitleSnippet(raw: string, maxLen = MAX_TITLE_CHARS): string {
+  const cleaned = cleanTurnText(raw)
+    .split('\n')
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^#+\s*/, '')
+        .replace(/^[-*+>\d.)]+\s+/, '')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[`*_~]/g, '')
+        .trim()
+    )
+    .find(
+      (line) =>
+        line.length >= 2 &&
+        !line.startsWith('```') &&
+        !line.startsWith('[已折叠') &&
+        !line.startsWith('[已省略')
+    );
+
+  if (!cleaned) return '';
+  const collapsed = cleaned.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= maxLen) return collapsed;
+  return `${collapsed.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function isUsefulExplicitTitle(title: string | undefined): title is string {
+  if (!title) return false;
+  const trimmed = title.trim();
+  if (trimmed.length < 2) return false;
+  if (UUID_LIKE_REGEX.test(trimmed)) return false;
+  if (/^(?:new (?:conversation|chat)|untitled|新对话|未命名)$/i.test(trimmed)) {
+    return false;
+  }
+  return cleanTitleSnippet(trimmed).length >= 2;
+}
+
 function deriveTitle(
   explicitTitle: string | undefined,
   turns: ParsedAgentTurn[],
   agentName: string,
   filePath: string
 ): string {
-  if (explicitTitle && explicitTitle.trim().length > 0) {
-    return `[${agentName}] ${explicitTitle.trim()}`.slice(0, 140);
+  if (isUsefulExplicitTitle(explicitTitle)) {
+    const cleanExplicit = cleanTitleSnippet(explicitTitle, 64);
+    if (cleanExplicit) {
+      return `[${agentName}] ${cleanExplicit}`.slice(0, 140);
+    }
   }
-  const firstUser = turns.find((t) => t.role === 'user' && t.text.trim().length >= 3);
+  const firstUser = turns.find(
+    (t) => t.role === 'user' && isSubstantiveUserText(t.text)
+  );
   if (firstUser) {
-    const singleLine = firstUser.text
-      .split('\n')
-      .map((l) => l.trim())
-      .find((l) => l.length >= 2 && !l.startsWith('```'));
-    if (singleLine) {
-      const clean = singleLine.replace(/^#+\s*/, '').slice(0, 72);
+    const clean = cleanTitleSnippet(firstUser.text, MAX_TITLE_CHARS);
+    if (clean) {
       return `[${agentName}] ${clean}`;
     }
   }
   const baseName = path.basename(filePath, path.extname(filePath));
-  return `[${agentName}] 会话记录 ${baseName}`.slice(0, 140);
+  const friendlyBase =
+    UUID_LIKE_REGEX.test(baseName) || baseName === 'transcript'
+      ? '对话记忆摘要'
+      : baseName;
+  return `[${agentName}] ${friendlyBase}`.slice(0, 140);
 }
 
-function formatTurnsAsMarkdown(turns: ParsedAgentTurn[]): string {
+function normalizeDialogueTurns(turns: ParsedAgentTurn[]): ParsedAgentTurn[] {
+  const cleaned: ParsedAgentTurn[] = [];
+  for (const turn of turns) {
+    const text = turn.text.trim();
+    if (!text) continue;
+    if (turn.role === 'user' && !isSubstantiveUserText(text)) {
+      continue;
+    }
+    const prev = cleaned[cleaned.length - 1];
+    if (prev && prev.role === turn.role) {
+      if (prev.text === text) continue;
+      const merged = `${prev.text}\n\n${text}`;
+      prev.text =
+        merged.length > MAX_TURN_CHARS
+          ? `${merged.slice(0, MAX_TURN_CHARS).trimEnd()}…[已截断]`
+          : merged;
+      continue;
+    }
+    cleaned.push({ ...turn, text });
+  }
+  return cleaned;
+}
+
+function formatTurnsAsMarkdown(
+  turns: ParsedAgentTurn[],
+  agentName: string
+): string {
   const limited = turns.slice(0, MAX_TURNS_PER_SESSION);
-  const blocks: string[] = [];
-  let totalChars = 0;
+  const roundCount = Math.max(
+    1,
+    limited.filter((t) => t.role === 'user').length
+  );
+  const header = `> 来源：${agentName} · 有效对话 ${roundCount} 轮`;
+  const blocks: string[] = [header];
+  let totalChars = header.length;
+  let includedTurns = 0;
 
   for (const turn of limited) {
-    const heading = turn.role === 'user' ? '### 用户' : '### Agent';
+    const heading = turn.role === 'user' ? '### 🙋 用户提问' : '### 🤖 助手结论';
     const block = `${heading}\n${turn.text}`;
-    if (totalChars + block.length > MAX_SESSION_CHARS && blocks.length > 0) {
-      blocks.push(`\n> （后续 ${turns.length - blocks.length} 轮对话已省略以保持知识库紧凑）`);
+    if (totalChars + block.length > MAX_SESSION_CHARS && includedTurns > 0) {
+      blocks.push(
+        `> （后续 ${turns.length - includedTurns} 条对话已省略以保持知识库紧凑）`
+      );
       break;
     }
     blocks.push(block);
     totalChars += block.length + 2;
+    includedTurns += 1;
   }
 
   return blocks.join('\n\n').trim();
@@ -470,31 +725,29 @@ export function parseAgentSessionBuffer(
   let occurredAt = fallbackIso;
   let turnCount = 0;
 
-  if (ext === '.jsonl') {
-    const parsed = parseJsonlSession(rawText);
-    if (parsed.turns.length === 0) return null;
-    turnCount = parsed.turns.length;
-    title = deriveTitle(parsed.title, parsed.turns, agentName, filePath);
-    content = formatTurnsAsMarkdown(parsed.turns);
-    if (parsed.latestTimestamp && Number.isFinite(Date.parse(parsed.latestTimestamp))) {
-      occurredAt = new Date(parsed.latestTimestamp).toISOString();
+  if (ext === '.jsonl' || ext === '.json') {
+    const parsed =
+      ext === '.jsonl' ? parseJsonlSession(rawText) : parseJsonSession(rawText);
+    const substantiveTurns = normalizeDialogueTurns(parsed.turns);
+    const hasSubstantiveUser = substantiveTurns.some(
+      (t) => t.role === 'user' && isSubstantiveUserText(t.text)
+    );
+    if (substantiveTurns.length === 0 || !hasSubstantiveUser) {
+      return null;
     }
-  } else if (ext === '.json') {
-    const parsed = parseJsonSession(rawText);
-    if (parsed.turns.length === 0) return null;
-    turnCount = parsed.turns.length;
-    title = deriveTitle(parsed.title, parsed.turns, agentName, filePath);
-    content = formatTurnsAsMarkdown(parsed.turns);
+    turnCount = substantiveTurns.length;
+    title = deriveTitle(parsed.title, substantiveTurns, agentName, filePath);
+    content = formatTurnsAsMarkdown(substantiveTurns, agentName);
     if (parsed.latestTimestamp && Number.isFinite(Date.parse(parsed.latestTimestamp))) {
       occurredAt = new Date(parsed.latestTimestamp).toISOString();
     }
   } else if (ext === '.md' || ext === '.markdown' || ext === '.txt') {
     const cleaned = cleanTurnText(rawText.slice(0, MAX_SESSION_CHARS));
-    if (cleaned.length < 8) return null;
+    if (!isSubstantiveUserText(cleaned) || cleaned.length < 12) return null;
     const headingMatch = /^#\s+(.+)$/m.exec(cleaned);
     const rawHeading = headingMatch?.[1]?.trim();
     title = deriveTitle(rawHeading, [], agentName, filePath);
-    content = cleaned;
+    content = `> 来源：${agentName} · 笔记产物\n\n${cleaned}`;
     turnCount = 1;
   } else {
     return null;

@@ -1,6 +1,7 @@
 import { studioLayout } from '../schema/appearance.js';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -94,12 +95,14 @@ export const ListCatalogInputSchema = z.object({
     .default('all')
 });
 
-export const KbSearchToolInputSchema = KbSearchQuerySchema;
+export const KbSearchToolInputSchema = KbSearchQuerySchema.extend({
+  includeRawText: z.boolean().default(false)
+});
 
 export const KbGetDocInputSchema = z.object({
   docId: safeIdSchema,
   chunkRange: ChunkRangeSchema.optional(),
-  includeContent: z.boolean().default(true)
+  includeContent: z.boolean().optional()
 });
 
 export const ConnectorStatusInputSchema = z.object({
@@ -424,6 +427,7 @@ export async function getWorkbenchContext(
       category: resolved.manifest.category,
       source: resolved.source,
       icon: resolved.manifest.icon,
+      ...(resolved.manifest.iconAsset ? { iconAsset: resolved.manifest.iconAsset } : {}),
       accentToken: resolved.accentOverride ?? resolved.manifest.accentToken,
       description: resolved.manifest.description,
       crossPackLinks: resolved.manifest.crossPackLinks,
@@ -1099,6 +1103,7 @@ export async function searchKnowledgeBase(
   }
 
   return withContextKb(ctx, async (kb) => {
+    const includeRawText = parsedInput.data.includeRawText === true;
     if (!fsSync.existsSync(kb.dbPath)) {
       return {
         ok: true,
@@ -1108,10 +1113,19 @@ export async function searchKnowledgeBase(
         hits: []
       };
     }
-    const result = await kb.search(parsedInput.data);
+    const result = await kb.search({
+      ...parsedInput.data,
+      includeRawText
+    });
+    const hits = includeRawText
+      ? result.hits
+      : result.hits.map(({ rawText: _rawText, canonicalPath: _canonicalPath, ...compact }) => compact);
     return {
       ok: true,
-      ...result
+      query: result.query,
+      total: result.total,
+      tookMs: result.tookMs,
+      hits
     };
   });
 }
@@ -1344,23 +1358,66 @@ function assertNoSecretFieldsOrValues(
   }
 }
 
-function assertSafeLocalDirectories(settings: Record<string, unknown>): void {
-  const pathKeys = ['directories', 'watchDir', 'inboxDir', 'directory', 'exportDir'];
+const PROTECTED_LOCAL_DIR_SEGMENTS = new Set([
+  '.vault',
+  '.secrets',
+  '.ssh',
+  '.gnupg',
+  '.aws'
+]);
+
+function expandLocalPathForGuard(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '~') return path.resolve(os.homedir());
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.resolve(os.homedir(), trimmed.slice(2));
+  }
+  return path.resolve(trimmed);
+}
+
+function isInsideProtectedFolder(target: string, container: string): boolean {
+  const resolvedTarget = path.resolve(target);
+  const resolvedContainer = path.resolve(container);
+  if (resolvedTarget === resolvedContainer) return true;
+  const prefix = resolvedContainer.endsWith(path.sep)
+    ? resolvedContainer
+    : `${resolvedContainer}${path.sep}`;
+  return resolvedTarget.startsWith(prefix);
+}
+
+function assertSafeLocalDirectories(settings: Record<string, unknown>, spaceDir: string): void {
+  const pathKeys = ['directories', 'watchDir', 'inboxDir', 'directory', 'exportDir', 'importDir'];
+  const protectedVaultDir = path.resolve(spaceDir, '.vault');
+  const protectedSecretsDir = path.resolve(spaceDir, '.secrets');
+
   for (const key of pathKeys) {
     const val = settings[key];
     if (val === undefined) continue;
     const entries = Array.isArray(val) ? val : typeof val === 'string' ? [val] : [];
     for (const item of entries) {
-      if (typeof item !== 'string') continue;
-      const segments = item.split(/[/\\]/).map((s) => s.trim().toLowerCase());
-      if (segments.includes('.secrets') || segments.includes('.ssh')) {
+      if (typeof item !== 'string' || !item.trim()) continue;
+      const rawSegments = item.split(/[/\\]/).map((s) => s.trim().toLowerCase());
+      const resolved = expandLocalPathForGuard(item);
+      const resolvedSegments = resolved.split(/[/\\]/).map((s) => s.trim().toLowerCase());
+      const allSegments = [...rawSegments, ...resolvedSegments];
+
+      if (
+        allSegments.some(
+          (seg) =>
+            PROTECTED_LOCAL_DIR_SEGMENTS.has(seg) ||
+            seg === 'vault.enc.json' ||
+            seg.endsWith('.vault.enc.json')
+        ) ||
+        isInsideProtectedFolder(resolved, protectedVaultDir) ||
+        isInsideProtectedFolder(resolved, protectedSecretsDir)
+      ) {
         throw new SpaceOperationError(
           'SECURITY_ERROR',
-          `Directory path in "${key}" cannot target protected folder (.secrets / .ssh).`,
+          `Directory path in "${key}" cannot target protected folder (.vault / .secrets / .ssh / .gnupg / .aws).`,
           {
             statusCode: 403,
             correctionHint:
-              'Provide safe personal notes, Obsidian vaults, or agent session log directories only.'
+              'Provide safe personal notes, Obsidian vaults, or agent session log directories only. Vault & secret directories are physically isolated from MCP.'
           }
         );
       }
@@ -1469,7 +1526,7 @@ export async function configureConnectorNonSecret(
       .map((f) => f.key)
   );
   assertNoSecretFieldsOrValues(settings, manifestSecretKeys, declaredNonSecretBooleanKeys);
-  assertSafeLocalDirectories(settings);
+  assertSafeLocalDirectories(settings, ctx.spaceDir);
 
   // 2. Validate non-secret settings against manifest wizard field types
   const allowedNonSecretKeys = Array.from(fieldDefs.values())

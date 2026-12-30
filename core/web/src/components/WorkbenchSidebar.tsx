@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check, ChevronDown, Layers3, ListChecks, PanelLeftClose, PanelLeftOpen, Plus, SlidersHorizontal, Waves
+  Check, ChevronDown, Layers3, PanelLeftClose, PanelLeftOpen, Plus, SlidersHorizontal, Waves
 } from 'lucide-react';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import { useNarrowDesktop } from '../hooks/useMobileLayout.js';
-import { packIcons } from './PackMark.js';
+import { resolvePackIconComponent } from './PackMark.js';
 
 interface SidebarProps {
   brand: React.ReactNode;
@@ -40,6 +40,9 @@ function collectLists(packs: ResolvedPack[]) {
     return [{
       id: pack.manifest.id + ':' + card.id,
       packId: pack.manifest.id,
+      packIcon: pack.manifest.icon,
+      packName: pack.customTitle || pack.manifest.name,
+      packDescription: pack.manifest.description,
       cardId: card.id,
       title: data.title || card.title,
       next: items.find(item => !item.checked)?.text,
@@ -50,8 +53,30 @@ function collectLists(packs: ResolvedPack[]) {
   }));
 }
 
-function CompletionRing({ packId, done, total }: { packId: string; done: number; total: number }) {
-  const Icon = done === total ? Check : packIcons[packId as keyof typeof packIcons] ?? ListChecks;
+function CompletionRing({
+  packId,
+  packIcon,
+  packName,
+  packDescription,
+  done,
+  total
+}: {
+  packId: string;
+  packIcon?: string;
+  packName?: string;
+  packDescription?: string;
+  done: number;
+  total: number;
+}) {
+  const Icon =
+    done === total
+      ? Check
+      : resolvePackIconComponent({
+          id: packId,
+          icon: packIcon,
+          name: packName,
+          description: packDescription
+        });
   return (
     <span className="rail-ring" aria-hidden="true">
       <svg viewBox="0 0 36 36" fill="none" strokeWidth="2">
@@ -205,7 +230,14 @@ export function WorkbenchSidebar({ brand, children, tools, packs, onSelectPack, 
                 title={collapsed ? undefined : list.next}
                 aria-label={`${list.title}，已完成 ${list.done} 项，共 ${list.total} 项`}
                 onClick={event => onSelectPack?.(list.packId, list.cardId, event.currentTarget)}>
-                <CompletionRing packId={list.packId} done={list.done} total={list.total} />
+                <CompletionRing
+                  packId={list.packId}
+                  packIcon={list.packIcon}
+                  packName={list.packName}
+                  packDescription={list.packDescription}
+                  done={list.done}
+                  total={list.total}
+                />
                 <span className="rail-copy">
                   <strong>{list.title}</strong>
                   <small key={list.next}>{list.next ?? '全部完成'}</small>

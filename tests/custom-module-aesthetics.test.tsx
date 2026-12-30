@@ -500,7 +500,10 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
     expect(heroCard.getAttribute('data-aesthetic-badge')).toBe('手作画室');
     expect(heroCard.getAttribute('data-card-tone')).toBe('accent');
     expect(heroCard.querySelector('.bento-card-accent-bar.is-custom-bar')).toBeTruthy();
-    expect(heroCard.querySelector('.pack-icon.is-custom-emblem')?.textContent).toBe('🎨');
+    const heroEmblem = heroCard.querySelector('.pack-icon.is-custom-emblem');
+    expect(heroEmblem?.getAttribute('data-icon-id')).toBe('design');
+    expect(heroEmblem?.querySelector('svg')).toBeTruthy();
+    expect(heroEmblem?.textContent).toBe('');
     expect(heroCard.querySelector('.bento-card-eyebrow')?.textContent).toBe('技法步骤');
     expect(heroCard.querySelector('.bento-card-custom-badge')?.textContent).toBe('手作画室');
     expect(heroCard.querySelector('.bento-card-mold-pill')?.textContent).toBe('流程');
@@ -667,9 +670,10 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
     expect(screen.getByText('AI 自造板块')).toBeTruthy();
     expect(screen.getByText('手冲实验室')).toBeTruthy();
     expect(screen.getByText('记录每日萃取曲线与季节风味豆单')).toBeTruthy();
-    expect(container.querySelector('.cabin-art .pack-icon.is-custom-emblem')?.textContent).toBe(
-      '☕'
-    );
+    const cabinArtEmblem = container.querySelector('.cabin-art .pack-icon.is-custom-emblem');
+    expect(cabinArtEmblem?.getAttribute('data-icon-id')).toBe('coffee');
+    expect(cabinArtEmblem?.querySelector('svg')).toBeTruthy();
+    expect(cabinArtEmblem?.textContent).toBe('');
 
     const cabinCard = container.querySelector('.cz-cabin-card.is-custom-cabin-card')!;
     expect(cabinCard.getAttribute('data-card-tone')).toBe('accent');

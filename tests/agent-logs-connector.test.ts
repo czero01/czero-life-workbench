@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  cleanTurnText,
   isSensitiveAgentFilePath,
+  isSubstantiveUserText,
   parseAgentSessionBuffer,
   redactSensitiveText
 } from '../connectors/agent-logs/index.js';
@@ -61,6 +63,12 @@ describe('connectors/agent-logs — Parser, Secret Redaction & Security Filterin
   it('blocks sensitive paths and redacts OpenAI/Anthropic/GitHub/Google/JWT/Bearer/PEM secrets', () => {
     expect(isSensitiveAgentFilePath('/Users/demo/.codex/auth.json')).toBe(true);
     expect(isSensitiveAgentFilePath('/Users/demo/.secrets/token.jsonl')).toBe(true);
+    expect(isSensitiveAgentFilePath('/Users/demo/my-space/.vault/vault.enc.json')).toBe(true);
+    expect(isSensitiveAgentFilePath('/Users/demo/my-space/.backups/snap/log.jsonl')).toBe(true);
+    expect(isSensitiveAgentFilePath('/Users/demo/.gemini/antigravity/mcp_oauth_tokens.json')).toBe(true);
+    expect(isSensitiveAgentFilePath('/Users/demo/.config/antigravity/byok-secrets.json')).toBe(true);
+    expect(isSensitiveAgentFilePath('/Users/demo/state.sqlite-wal')).toBe(true);
+    expect(isSensitiveAgentFilePath('/Users/demo/cache.pb')).toBe(true);
     expect(isSensitiveAgentFilePath('/Users/demo/project/.env')).toBe(true);
     expect(isSensitiveAgentFilePath('/Users/demo/.codex/sessions/rollout-1.jsonl')).toBe(false);
 
@@ -205,6 +213,115 @@ describe('connectors/agent-logs — Parser, Secret Redaction & Security Filterin
     expect(
       parseAgentSessionBuffer('/home/u/.codex/sessions/empty.jsonl', Buffer.from(noiseOnly, 'utf-8'))
     ).toBeNull();
+  });
+
+  it('distills noisy XML/protocol/terminal walls into clean Q&A summaries and skips automated noise sessions', () => {
+    const noisyAntigravity = [
+      JSON.stringify({
+        role: 'user',
+        parts: [
+          {
+            text: [
+              '<SYSTEM_MESSAGE>You have just started. [swarm] new board message #8</SYSTEM_MESSAGE>',
+              '<ADDITIONAL_METADATA>workspace=/Users/demo/code</ADDITIONAL_METADATA>',
+              '<environment_context>OS: macOS, shell: zsh</environment_context>',
+              '<INSTRUCTIONS>Internal harness rules do not leak</INSTRUCTIONS>',
+              '<user_rules>Global rule wall</user_rules>',
+              '<skills>skill-list</skills>',
+              '<available_skills>more-skills</available_skills>',
+              '<subagents>subagent-spec</subagents>',
+              '<attached_context>massive raw file dump</attached_context>',
+              '<USER_REQUEST>## 帮我整理一下 **今年 Q2 的产品上线节奏** 和 [关键里程碑](https://example.com)</USER_REQUEST>'
+            ].join('\n')
+          }
+        ]
+      }),
+      JSON.stringify({
+        role: 'model',
+        parts: [
+          {
+            text: [
+              '建议按三阶段推进：4 月完成核心闭环，5 月开放内测，6 月正式发布。',
+              '',
+              '```json',
+              '{"tool_use":"run_command","call_id":"c1","arguments":{"cmd":"ls"}}',
+              '```',
+              '',
+              '```bash',
+              ...Array.from({ length: 20 }, (_, i) => `echo "verbose build log line ${i + 1}"`),
+              '```',
+              '',
+              'data:image/png;base64,' + 'A'.repeat(180)
+            ].join('\n')
+          }
+        ]
+      })
+    ].join('\n');
+
+    const distilled = parseAgentSessionBuffer(
+      '/home/u/.gemini/antigravity/brain/596eb9c2-0cd8-47c8-9b9e-ad9c80b3c74b/.system_generated/logs/transcript.jsonl',
+      Buffer.from(noisyAntigravity, 'utf-8')
+    );
+
+    expect(distilled).not.toBeNull();
+    // Title is clean human text (no XML tags, no markdown stars, no raw UUID)
+    expect(distilled?.title).toBe('[Antigravity] 帮我整理一下 今年 Q2 的产品上线节奏 和 关键里程碑');
+    expect(distilled?.title).not.toContain('<USER_REQUEST>');
+    expect(distilled?.title).not.toContain('596eb9c2');
+
+    // Structured Q&A markdown output
+    expect(distilled?.content).toContain('> 来源：Antigravity · 有效对话 1 轮');
+    expect(distilled?.content).toContain('### 🙋 用户提问');
+    expect(distilled?.content).toContain('### 🤖 助手结论');
+    expect(distilled?.content).toContain('三阶段推进');
+    expect(distilled?.content).toContain('[已折叠 bash 片段 · 共 20 行]');
+    expect(distilled?.content).toContain('[已省略内联媒体]');
+
+    // Zero leaked internal protocol blocks or raw tool JSON
+    for (const forbidden of [
+      'SYSTEM_MESSAGE',
+      'ADDITIONAL_METADATA',
+      'environment_context',
+      'Internal harness rules',
+      'Global rule wall',
+      'skill-list',
+      'subagent-spec',
+      'massive raw file dump',
+      'tool_use',
+      'verbose build log line 10'
+    ]) {
+      expect(distilled?.content).not.toContain(forbidden);
+    }
+
+    // Automated stall-monitor / heartbeat / XML-only sessions with zero human text are skipped
+    const automatedHeartbeat = [
+      JSON.stringify({
+        role: 'user',
+        content: '<SYSTEM_MESSAGE>[Message] timestamp=2026-12-30 priority=HIGH</SYSTEM_MESSAGE>\n@monitor heartbeat'
+      }),
+      JSON.stringify({ role: 'assistant', content: 'All workers active.' })
+    ].join('\n');
+    expect(
+      parseAgentSessionBuffer('/home/u/.codex/sessions/auto-heartbeat.jsonl', Buffer.from(automatedHeartbeat, 'utf-8'))
+    ).toBeNull();
+
+    const xmlOnlySession = [
+      JSON.stringify({
+        role: 'user',
+        content: '<SYSTEM_MESSAGE>You have just started.</SYSTEM_MESSAGE><environment_context>cwd=/tmp</environment_context>'
+      }),
+      JSON.stringify({ role: 'assistant', content: 'Waiting for instructions.' })
+    ].join('\n');
+    expect(
+      parseAgentSessionBuffer('/home/u/.codex/sessions/xml-only.jsonl', Buffer.from(xmlOnlySession, 'utf-8'))
+    ).toBeNull();
+
+    // Direct helper sanity checks
+    expect(cleanTurnText('<USER_REQUEST>保留真实提问</USER_REQUEST><INSTRUCTIONS>过滤</INSTRUCTIONS>')).toBe(
+      '保留真实提问'
+    );
+    expect(isSubstantiveUserText('heartbeat')).toBe(false);
+    expect(isSubstantiveUserText('帮我整理本周待办')).toBe(true);
   });
 });
 

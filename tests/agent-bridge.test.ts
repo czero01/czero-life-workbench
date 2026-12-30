@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   CZERO_WORKBENCH_MCP_TOOLS,
+  adapterNeedsTempMcpConfig,
   appendChatMessages,
   buildCliInvocation,
   buildEffectivePrompt,
@@ -12,11 +13,14 @@ import {
   deleteChatSession,
   detectLocalClis,
   getChatSession,
+  linkAgentMcp,
   listChatSessions,
+  mapAntigravityEffort,
   parseCliStdoutLine,
   readProfileAgentPreferences,
   resolveEffectiveModel,
   resolveSavedDefaultModel,
+  resolveSavedThinkingDepth,
   runCliChatTurn,
   tokenizeCommandTemplate,
   type AgentStreamEvent
@@ -107,9 +111,11 @@ describe('core/agent-bridge command tokenization & prompt builder', () => {
     expect(prompt).toContain('网易 163 邮箱');
     expect(prompt).toContain('标准版报价 4.8 万元');
     expect(prompt).toContain('帮我对比两版报价差异');
+    expect(prompt).toContain('my-space/.vault/');
+    expect(prompt).toContain('my-space/.secrets/');
   });
 
-  it('builds verified real CLI flags for codex, claude, opencode, and gemini', () => {
+  it('builds verified real CLI flags for codex, antigravity, claude, opencode, gemini, and thinkingDepth', () => {
     const repoRoot = '/repo/czero';
     const spaceDir = '/repo/czero/my-space';
     const mcpEntry = '/repo/czero/dist/server/core/mcp-server/index.js';
@@ -121,6 +127,7 @@ describe('core/agent-bridge command tokenization & prompt builder', () => {
       repoRoot,
       spaceDir,
       mcpEntrypoint: mcpEntry,
+      thinkingDepth: 'high',
       baseEnv: {}
     });
     expect(codexNew.args.slice(0, 4)).toEqual([
@@ -135,8 +142,24 @@ describe('core/agent-bridge command tokenization & prompt builder', () => {
         `mcp_servers.czero_workbench.tools.${toolName}.approval_mode="approve"`
       );
     }
+    expect(codexNew.args).toContain('--effort');
+    expect(codexNew.args[codexNew.args.indexOf('--effort') + 1]).toBe('high');
+    expect(codexNew.env.CZERO_THINKING_DEPTH).toBe('high');
     expect(codexNew.args.at(-1)).toBe('-');
     expect(codexNew.stdinText).toBe('hello');
+
+    const codexAuto = buildCliInvocation({
+      adapterId: 'codex',
+      binaryPath: '/usr/local/bin/codex',
+      effectivePrompt: 'hello',
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint: mcpEntry,
+      thinkingDepth: 'auto',
+      baseEnv: {}
+    });
+    expect(codexAuto.args).not.toContain('--effort');
+    expect(codexAuto.env.CZERO_THINKING_DEPTH).toBeUndefined();
 
     const codexResume = buildCliInvocation({
       adapterId: 'codex',
@@ -146,6 +169,7 @@ describe('core/agent-bridge command tokenization & prompt builder', () => {
       spaceDir,
       mcpEntrypoint: mcpEntry,
       externalSessionId: 'thread-abc',
+      thinkingDepth: 'xhigh',
       baseEnv: {}
     });
     expect(codexResume.args.slice(0, 4)).toEqual([
@@ -157,7 +181,43 @@ describe('core/agent-bridge command tokenization & prompt builder', () => {
     expect(codexResume.args).toContain(
       'mcp_servers.czero_workbench.tools.kb_search.approval_mode="approve"'
     );
+    expect(codexResume.args[codexResume.args.indexOf('--effort') + 1]).toBe('xhigh');
     expect(codexResume.args.slice(-2)).toEqual(['thread-abc', '-']);
+
+    // Official Antigravity (`agy`) headless NDJSON invocation + scoped MCP permission + effort safeguards
+    const agyRun = buildCliInvocation({
+      adapterId: 'antigravity',
+      binaryPath: '/usr/local/bin/agy',
+      effectivePrompt: '帮我加一条待办',
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint: mcpEntry,
+      externalSessionId: 'conv-42',
+      model: 'gemini-4-neon-high',
+      thinkingDepth: 'xhigh',
+      baseEnv: {}
+    });
+    expect(agyRun.args).toContain('--input-format');
+    expect(agyRun.args).toContain('--output-format');
+    expect(agyRun.args).toContain('--disable-slash-commands');
+    expect(agyRun.args).not.toContain('--dangerously-skip-permissions');
+    const settingsIdx = agyRun.args.indexOf('--settings');
+    expect(JSON.parse(agyRun.args[settingsIdx + 1])).toEqual({
+      permissions: { allow: ['mcp(czero-workbench/*)'] }
+    });
+    expect(agyRun.args[agyRun.args.indexOf('--conversation') + 1]).toBe('conv-42');
+    expect(agyRun.args[agyRun.args.indexOf('--model') + 1]).toBe('gemini-4-neon-high');
+    expect(agyRun.args[agyRun.args.indexOf('--effort') + 1]).toBe('xhigh');
+    expect(JSON.parse(agyRun.stdinText!.trim())).toEqual({
+      event: 'user',
+      message: { content: '帮我加一条待办' }
+    });
+
+    // Antigravity effort safeguards: omit on Orchestrator; clamp xhigh -> high on Claude/Carbon
+    expect(mapAntigravityEffort('high', 'gemini-pro-orchestrator-neon')).toBeUndefined();
+    expect(mapAntigravityEffort('xhigh', 'claude-opus-5-5-high')).toBe('high');
+    expect(mapAntigravityEffort('xhigh', 'gemini-4-carbon-high')).toBe('high');
+    expect(mapAntigravityEffort('xhigh', 'gemini-4-neon-high')).toBe('xhigh');
 
     const opencodeRun = buildCliInvocation({
       adapterId: 'opencode',
@@ -177,6 +237,7 @@ describe('core/agent-bridge command tokenization & prompt builder', () => {
       '--auto',
       '--session',
       'ses-123',
+      '--',
       'check kb'
     ]);
     const opencodeOverlay = JSON.parse(opencodeRun.env.OPENCODE_CONFIG_CONTENT);
@@ -197,16 +258,48 @@ describe('core/agent-bridge command tokenization & prompt builder', () => {
       spaceDir,
       mcpEntrypoint: mcpEntry,
       mcpConfigPath: '/tmp/mcp.json',
+      thinkingDepth: 'xhigh',
       baseEnv: {}
     });
+    const expectedClaudeAllowed = CZERO_WORKBENCH_MCP_TOOLS.map(
+      (t) => `mcp__czero-workbench__${t}`
+    ).join(',');
     expect(claudeRun.args).toEqual([
       '-p',
       '--output-format',
       'stream-json',
       '--verbose',
+      '--allowedTools',
+      expectedClaudeAllowed,
       '--mcp-config',
-      '/tmp/mcp.json',
-      'summarize'
+      '/tmp/mcp.json'
+    ]);
+    expect(claudeRun.stdinText).toBe('summarize');
+    expect(claudeRun.env.CLAUDE_CODE_EFFORT_LEVEL).toBe('max');
+
+    // Gemini CLI uses --allowed-mcp-server-names and does not need a temp MCP JSON file
+    expect(adapterNeedsTempMcpConfig('gemini')).toBe(false);
+    expect(adapterNeedsTempMcpConfig('antigravity')).toBe(false);
+    expect(adapterNeedsTempMcpConfig('claude')).toBe(true);
+    const geminiRun = buildCliInvocation({
+      adapterId: 'gemini',
+      binaryPath: '/usr/local/bin/gemini',
+      effectivePrompt: 'hi gemini',
+      repoRoot,
+      spaceDir,
+      mcpEntrypoint: mcpEntry,
+      model: 'gemini-2.5-pro',
+      baseEnv: {}
+    });
+    expect(geminiRun.args).toEqual([
+      '-p',
+      'hi gemini',
+      '--output-format',
+      'stream-json',
+      '--allowed-mcp-server-names',
+      'czero-workbench',
+      '-m',
+      'gemini-2.5-pro'
     ]);
 
     // Verify new MCP tools are included in Codex auto-approval list
@@ -251,10 +344,20 @@ describe('core/agent-bridge command tokenization & prompt builder', () => {
       spaceDir,
       mcpEntrypoint: mcpEntry,
       defaultModel: 'my-model-v1',
-      customCommandTemplate: 'my-cli --model {{model}} --prompt {{prompt}}',
+      thinkingDepth: 'medium',
+      customCommandTemplate:
+        'my-cli --model {{model}} --effort {{thinkingDepth}} --prompt {{prompt}}',
       baseEnv: {}
     });
-    expect(customWithModel.args).toEqual(['--model', 'my-model-v1', '--prompt', 'hi']);
+    expect(customWithModel.args).toEqual([
+      '--model',
+      'my-model-v1',
+      '--effort',
+      'medium',
+      '--prompt',
+      'hi'
+    ]);
+    expect(customWithModel.env.CZERO_THINKING_DEPTH).toBe('medium');
   });
 });
 
@@ -445,6 +548,129 @@ describe('core/agent-bridge streaming JSON parsers', () => {
     );
     expect(ocState.streamedTextBuffer).toBe('找到 1 篇行业快讯。');
   });
+
+  it('parses Antigravity (`agy`) official stream-json NDJSON events and normalizes lazy & eager MCP tools', () => {
+    const agyState = createStreamParseState();
+    const agyLines = [
+      JSON.stringify({
+        event: 'init',
+        conversation_id: 'agy-conv-88',
+        init: { cwd: '/repo', permission_mode: 'request-review', tools: ['call_mcp_tool'] }
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          conversation_id: 'agy-conv-88',
+          step_index: 1,
+          state: 'ACTIVE',
+          step_type: 'tool',
+          tool_name: 'call_mcp_tool',
+          tool_info: {
+            name: 'call_mcp_tool',
+            parameters: {
+              ServerName: 'czero-workbench',
+              ToolName: 'kb_search',
+              Arguments: { query: '咖啡' }
+            }
+          }
+        }
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          conversation_id: 'agy-conv-88',
+          step_index: 1,
+          state: 'DONE',
+          step_type: 'tool',
+          tool_name: 'call_mcp_tool',
+          tool_info: {
+            name: 'call_mcp_tool',
+            parameters: {
+              ServerName: 'czero-workbench',
+              ToolName: 'kb_search',
+              Arguments: { query: '咖啡' }
+            },
+            output: JSON.stringify({
+              hits: [{ docId: 'note-coffee-1', title: '手冲配方', connectorId: 'local-docs' }]
+            })
+          }
+        }
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          conversation_id: 'agy-conv-88',
+          step_index: 2,
+          state: 'DONE',
+          step_type: 'tool',
+          tool_name: 'mcp_czero-workbench_workbench_upsert_data',
+          tool_info: {
+            name: 'mcp_czero-workbench_workbench_upsert_data',
+            parameters: { packId: 'core-focus', cardId: 'today-top3' },
+            output: JSON.stringify({ ok: true })
+          }
+        }
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          conversation_id: 'agy-conv-88',
+          step_index: 3,
+          state: 'ACTIVE',
+          step_type: 'agent_response',
+          text_delta: '已为你更新今日待办'
+        }
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          conversation_id: 'agy-conv-88',
+          step_index: 3,
+          state: 'DONE',
+          step_type: 'agent_response',
+          text_delta: '并参考了手冲笔记。'
+        }
+      }),
+      JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: 'agy-conv-88',
+          status: 'SUCCESS',
+          response: '已为你更新今日待办并参考了手冲笔记。'
+        }
+      })
+    ];
+
+    const emitted: AgentStreamEvent[] = [];
+    for (const line of agyLines) {
+      emitted.push(...parseCliStdoutLine(line, 'antigravity', agyState));
+    }
+
+    expect(agyState.externalSessionId).toBe('agy-conv-88');
+    const toolCalls = emitted.filter((e) => e.type === 'tool_call');
+    expect(toolCalls).toHaveLength(2);
+    expect(toolCalls[0].type === 'tool_call' && toolCalls[0].toolName).toBe('kb_search');
+    expect(toolCalls[0].type === 'tool_call' && toolCalls[0].server).toBe('czero-workbench');
+    expect(toolCalls[1].type === 'tool_call' && toolCalls[1].toolName).toBe('workbench_upsert_data');
+    expect(emitted.some((e) => e.type === 'citation' && e.citation.docId === 'note-coffee-1')).toBe(
+      true
+    );
+    expect(agyState.streamedTextBuffer).toBe('已为你更新今日待办并参考了手冲笔记。');
+
+    // Error result status emits structured error event
+    const errState = createStreamParseState();
+    const errEvts = parseCliStdoutLine(
+      JSON.stringify({
+        event: 'result',
+        result: { status: 'ERROR', error: 'unknown model' }
+      }),
+      'antigravity',
+      errState
+    );
+    expect(errEvts).toEqual([
+      expect.objectContaining({ type: 'error', code: 'AGY_ERROR', message: 'unknown model' })
+    ]);
+  });
 });
 
 describe('core/agent-bridge subprocess runner, abort, and session persistence', () => {
@@ -517,6 +743,8 @@ describe('core/agent-bridge subprocess runner, abort, and session persistence', 
     expect(captured.spaceDir).toBe(spaceDir);
     expect(captured.stdinText).toContain('doc-attached-1');
     expect(captured.stdinText).toContain('查一下合同金额');
+    expect(captured.stdinText).toContain('workbench_get_context');
+    expect(captured.stdinText).toContain('my-space/.vault/');
     expect(captured.argv).toContain('--json');
     expect(captured.argv).toContain('--skip-git-repo-check');
 
@@ -573,10 +801,13 @@ describe('core/agent-bridge subprocess runner, abort, and session persistence', 
     });
 
     expect(result.ok).toBe(true);
-    expect(result.fullText).toBe(`收到: ${trickyPrompt}`);
+    expect(result.fullText).toContain(`收到:`);
+    expect(result.fullText).toContain(trickyPrompt);
+    expect(result.fullText).toContain('workbench_get_context');
 
     const seen = JSON.parse(await fs.readFile(seenMcpPathFile, 'utf-8'));
-    expect(seen.prompt).toBe(trickyPrompt);
+    expect(seen.prompt).toContain(trickyPrompt);
+    expect(seen.prompt).toContain('my-space/.vault/');
     expect(seen.mcpJson.mcpServers['czero-workbench'].env.CZERO_SPACE_DIR).toBe(spaceDir);
     expect(seen.mcpJson.mcpServers['czero-workbench'].args[0]).toContain(
       path.join('dist', 'server', 'core', 'mcp-server', 'index.js')
@@ -647,18 +878,30 @@ describe('core/agent-bridge subprocess runner, abort, and session persistence', 
     });
     expect(created.id).toBe('session-alpha');
 
+    const longSnippet = '摘'.repeat(900);
     await appendChatMessages(spaceDir, 'session-alpha', [
       {
         id: 'm1',
         role: 'user',
         content: '今天有哪些重要邮件？',
-        createdAt: new Date().toISOString()
+        createdAt: new Date().toISOString(),
+        attachedContext: [
+          {
+            docId: 'doc-long-1',
+            title: '长文档',
+            snippet: longSnippet,
+            sourceLabel: '本地笔记'
+          }
+        ]
       }
     ]);
 
     const list = await listChatSessions(spaceDir);
     expect(list).toHaveLength(1);
     expect(list[0].messages).toHaveLength(1);
+    const savedSnippet = list[0].messages[0].attachedContext?.[0].snippet ?? '';
+    expect(savedSnippet.length).toBeLessThanOrEqual(400);
+    expect(savedSnippet.endsWith('…')).toBe(true);
 
     await expect(getChatSession(spaceDir, '../escape')).rejects.toThrow();
 
@@ -688,6 +931,10 @@ describe('core/agent-bridge subprocess runner, abort, and session persistence', 
           codex: 'gpt-5.4',
           claude: 'claude-sonnet-4-5'
         },
+        defaultThinkingDepth: 'medium',
+        thinkingDepthByAgent: {
+          codex: 'high'
+        },
         linkedAgents: ['codex', 'antigravity']
       }
     });
@@ -701,6 +948,8 @@ describe('core/agent-bridge subprocess runner, abort, and session persistence', 
     expect(readPrefs?.defaultAdapter).toBe('codex');
     expect(await resolveSavedDefaultModel(spaceDir, 'codex')).toBe('gpt-5.4');
     expect(await resolveSavedDefaultModel(spaceDir, 'gemini')).toBeUndefined();
+    expect(await resolveSavedThinkingDepth(spaceDir, 'codex')).toBe('high');
+    expect(await resolveSavedThinkingDepth(spaceDir, 'claude')).toBe('medium');
 
     const mockCodex = await writeExecutableScript(
       tmp,
@@ -713,38 +962,129 @@ describe('core/agent-bridge subprocess runner, abort, and session persistence', 
       `
     );
 
-    // 1. Omitting `model` falls back to profile.agentPreferences.defaultModels.codex
+    // 1. Omitting `model` & `thinkingDepth` falls back to saved preferences
     const fallbackTurn = await runCliChatTurn({
       adapterId: 'codex',
       binaryPath: mockCodex,
-      prompt: '测试默认模型',
+      prompt: '测试默认模型与思考深度',
       spaceDir,
       repoRoot: resolveRepoRoot(),
       persistSession: false
     });
     expect(fallbackTurn.ok).toBe(true);
     expect(fallbackTurn.model).toBe('gpt-5.4');
+    expect(fallbackTurn.thinkingDepth).toBe('high');
     const capturedFallback = JSON.parse(
       await fs.readFile(argsCaptureFile, 'utf-8')
     ) as string[];
     expect(capturedFallback[capturedFallback.indexOf('-m') + 1]).toBe('gpt-5.4');
+    expect(capturedFallback[capturedFallback.indexOf('--effort') + 1]).toBe('high');
 
-    // 2. Explicit `model` overrides the saved default model
+    // 2. Explicit `model` & `thinkingDepth` override saved preferences
     const overrideTurn = await runCliChatTurn({
       adapterId: 'codex',
       binaryPath: mockCodex,
-      prompt: '测试显式覆盖模型',
+      prompt: '测试显式覆盖模型与思考深度',
       model: 'o4-mini',
+      thinkingDepth: 'low',
       spaceDir,
       repoRoot: resolveRepoRoot(),
       persistSession: false
     });
     expect(overrideTurn.ok).toBe(true);
     expect(overrideTurn.model).toBe('o4-mini');
+    expect(overrideTurn.thinkingDepth).toBe('low');
     const capturedOverride = JSON.parse(
       await fs.readFile(argsCaptureFile, 'utf-8')
     ) as string[];
     expect(capturedOverride[capturedOverride.indexOf('-m') + 1]).toBe('o4-mini');
+    expect(capturedOverride[capturedOverride.indexOf('--effort') + 1]).toBe('low');
+  });
+
+  it('guards missing MCP build entrypoint and unlinked Antigravity/Gemini MCP, and runs linked Antigravity turn', async () => {
+    const tmp = await makeTempDir('czero-bridge-guards-');
+    const unbuiltRepo = path.join(tmp, 'unbuilt-repo');
+    const spaceDir = path.join(tmp, 'space');
+    const fakeHome = path.join(tmp, 'home');
+    await fs.mkdir(unbuiltRepo, { recursive: true });
+    await fs.mkdir(spaceDir, { recursive: true });
+    await fs.mkdir(fakeHome, { recursive: true });
+
+    const mockBin = await writeExecutableScript(
+      tmp,
+      'mock-agy.mjs',
+      `
+      const chunks = [];
+      for await (const c of process.stdin) chunks.push(c);
+      const raw = Buffer.concat(chunks).toString('utf-8').trim();
+      const req = JSON.parse(raw);
+      console.log(JSON.stringify({ event: 'init', conversation_id: 'agy-live-1', init: { cwd: process.cwd() } }));
+      console.log(JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          conversation_id: 'agy-live-1',
+          step_index: 1,
+          state: 'DONE',
+          step_type: 'agent_response',
+          text_delta: '已收到: ' + (req.message.content.includes('workbench_get_context') ? '有系统指令' : '无')
+        }
+      }));
+      console.log(JSON.stringify({
+        event: 'result',
+        result: { conversation_id: 'agy-live-1', status: 'SUCCESS', response: 'ok' }
+      }));
+      `
+    );
+
+    // 1. Missing dist/server/core/mcp-server/index.js fails cleanly with MCP_ENTRYPOINT_MISSING
+    const missingBuildRes = await runCliChatTurn({
+      adapterId: 'codex',
+      binaryPath: mockBin,
+      prompt: 'hi',
+      spaceDir,
+      repoRoot: unbuiltRepo,
+      persistSession: false
+    });
+    expect(missingBuildRes.ok).toBe(false);
+    expect(missingBuildRes.error?.code).toBe('MCP_ENTRYPOINT_MISSING');
+
+    // 2. Unlinked Antigravity returns recoverable MCP_NOT_LINKED
+    const unlinkedRes = await runCliChatTurn({
+      adapterId: 'antigravity',
+      binaryPath: mockBin,
+      prompt: '帮我加待办',
+      spaceDir,
+      repoRoot: resolveRepoRoot(),
+      customEnv: { HOME: fakeHome },
+      persistSession: false
+    });
+    expect(unlinkedRes.ok).toBe(false);
+    expect(unlinkedRes.error?.code).toBe('MCP_NOT_LINKED');
+
+    // 3. After linking official ~/.gemini/config/mcp_config.json, Antigravity turn succeeds
+    const linked = await linkAgentMcp({
+      agentId: 'antigravity',
+      repoRoot: resolveRepoRoot(),
+      spaceDir,
+      homeDir: fakeHome
+    });
+    expect(linked.ok).toBe(true);
+    expect(linked.linked).toBe(true);
+
+    const okRes = await runCliChatTurn({
+      adapterId: 'antigravity',
+      binaryPath: mockBin,
+      prompt: '帮我加待办',
+      spaceDir,
+      repoRoot: resolveRepoRoot(),
+      customEnv: { HOME: fakeHome },
+      thinkingDepth: 'high',
+      persistSession: false
+    });
+    expect(okRes.ok).toBe(true);
+    expect(okRes.externalSessionId).toBe('agy-live-1');
+    expect(okRes.fullText).toContain('有系统指令');
+    expect(okRes.thinkingDepth).toBe('high');
   });
 });
 

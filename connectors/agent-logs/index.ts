@@ -147,6 +147,7 @@ async function scanAgentLogFiles(
 
       for (const entry of entries) {
         if (files.length >= options.maxScan) break;
+        if (entry.isSymbolicLink()) continue;
         const fullPath = path.join(currentDir, entry.name);
         if (isSensitiveAgentFilePath(fullPath)) continue;
 
@@ -159,10 +160,11 @@ async function scanAgentLogFiles(
         } else if (entry.isFile()) {
           const ext = path.extname(entry.name).toLowerCase();
           if (!SUPPORTED_LOG_EXTENSIONS.has(ext)) continue;
-          // For Antigravity brain dirs, prioritize transcript.jsonl & markdown notes, skip raw internal json metadata
+          // For Antigravity brain dirs, prioritize compact transcript.jsonl & markdown notes,
+          // skipping raw internal json metadata and verbose duplicate transcript_full.jsonl.
           if (
             target.agentHint === 'antigravity' &&
-            ext === '.json'
+            (ext === '.json' || entry.name === 'transcript_full.jsonl')
           ) {
             continue;
           }

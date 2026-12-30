@@ -4,10 +4,12 @@ import {
   type AccentToken,
   AccentTokenSchema,
   safeFileNameSchema,
-  safeIdSchema
+  safeIdSchema,
+  safePackIconAssetSchema
 } from './ids.js';
 import { type CardSize, CardSizeSchema } from './layout.js';
 import { type MoldId, MoldIdSchema } from './molds.js';
+import { resolvePackIconId } from './pack-icons.js';
 import { SUPPORTED_MOLD_SCHEMA } from './version.js';
 
 export const PACK_AESTHETIC_STYLES = [
@@ -144,7 +146,8 @@ export const PackManifestSchema = z.object({
   id: safeIdSchema,
   name: z.string().min(1).max(50),
   category: z.enum(['core', 'official', 'custom']),
-  icon: z.string().min(1).max(16),
+  icon: z.string().min(1).max(32),
+  iconAsset: safePackIconAssetSchema.optional(),
   accentToken: AccentTokenSchema.default('coral'),
   description: z.string().min(1).max(240),
   aesthetic: PackAestheticSchema.optional(),
@@ -368,9 +371,17 @@ export function normalizeCustomPackManifest(
     ...(headerSubtitle ? { headerSubtitle } : {})
   };
 
+  const normalizedIcon = resolvePackIconId({
+    icon: manifest.icon,
+    packId: manifest.id,
+    name: manifest.name,
+    description: manifest.description
+  });
+
   return PackManifestSchema.parse({
     ...manifest,
     category: 'custom',
+    icon: normalizedIcon,
     accentToken,
     aesthetic: normalizedAesthetic,
     cards: normalizedCards

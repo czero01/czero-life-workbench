@@ -1,7 +1,12 @@
 import { spawn } from 'node:child_process';
 import { stripVTControlCharacters } from 'node:util';
 import { createInterface } from 'node:readline';
-import type { LocalAgentId, RecommendedModelOption } from './types.js';
+import {
+  THINKING_DEPTH_LEVELS,
+  type LocalAgentId,
+  type RecommendedModelOption,
+  type ThinkingDepth
+} from './types.js';
 
 export interface AgentModelCatalog {
   models: RecommendedModelOption[];
@@ -12,13 +17,93 @@ const catalogs = new Map<string, { until: number; value: AgentModelCatalog }>();
 const pending = new Map<string, Promise<AgentModelCatalog>>();
 const unavailable: AgentModelCatalog = { status: 'unavailable', models: [] };
 
-function option(id: unknown, label?: unknown, recommended = false): RecommendedModelOption | null {
+const EXPLICIT_THINKING_SET = new Set<string>(
+  THINKING_DEPTH_LEVELS.filter((level) => level !== 'auto')
+);
+
+function normalizeThinkingDepthValue(raw: unknown): ThinkingDepth | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const lower = raw.trim().toLowerCase();
+  if (EXPLICIT_THINKING_SET.has(lower)) {
+    return lower as ThinkingDepth;
+  }
+  return undefined;
+}
+
+function normalizeSupportedEfforts(raw: unknown): ThinkingDepth[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<ThinkingDepth>();
+  const out: ThinkingDepth[] = [];
+  for (const item of raw) {
+    const val =
+      typeof item === 'string'
+        ? normalizeThinkingDepthValue(item)
+        : item && typeof item === 'object'
+          ? normalizeThinkingDepthValue((item as { reasoningEffort?: unknown }).reasoningEffort)
+          : undefined;
+    if (val && !seen.has(val)) {
+      seen.add(val);
+      out.push(val);
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function inferAntigravityEffortMetadata(
+  id: string
+): Pick<RecommendedModelOption, 'supportedThinkingDepths' | 'defaultThinkingDepth'> {
+  const lower = id.toLowerCase();
+  if (lower.includes('orchestrator')) {
+    return { supportedThinkingDepths: [] };
+  }
+  const suffixMatch = /-(low|medium|high|xhigh)$/.exec(lower);
+  const defaultThinkingDepth = suffixMatch
+    ? (suffixMatch[1] as ThinkingDepth)
+    : undefined;
+
+  if (
+    lower.startsWith('gemini-4-neon') ||
+    lower.startsWith('gemini-helium') ||
+    lower.startsWith('gemini-4-hydrogen') ||
+    lower.startsWith('gemini-4-argon')
+  ) {
+    return {
+      supportedThinkingDepths: ['low', 'medium', 'high', 'xhigh'],
+      ...(defaultThinkingDepth ? { defaultThinkingDepth } : {})
+    };
+  }
+  if (
+    lower.startsWith('claude-') ||
+    lower.startsWith('gemini-4-carbon') ||
+    lower.startsWith('gemini-3.') ||
+    lower.startsWith('gemini-3-')
+  ) {
+    return {
+      supportedThinkingDepths: ['low', 'medium', 'high'],
+      ...(defaultThinkingDepth ? { defaultThinkingDepth } : {})
+    };
+  }
+  return {};
+}
+
+function option(
+  id: unknown,
+  label?: unknown,
+  recommended = false,
+  extra?: Pick<RecommendedModelOption, 'supportedThinkingDepths' | 'defaultThinkingDepth'>
+): RecommendedModelOption | null {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.:/+@\[\]-]{0,159}$/.test(id)) return null;
   const text = typeof label === 'string' ? label.trim() : '';
   return {
     id,
     label: text && text.length <= 160 && !/[\x00-\x1f]/.test(text) ? text : id,
-    ...(recommended ? { recommended: true } : {})
+    ...(recommended ? { recommended: true } : {}),
+    ...(extra?.supportedThinkingDepths !== undefined
+      ? { supportedThinkingDepths: extra.supportedThinkingDepths }
+      : {}),
+    ...(extra?.defaultThinkingDepth !== undefined
+      ? { defaultThinkingDepth: extra.defaultThinkingDepth }
+      : {})
   };
 }
 
@@ -27,8 +112,11 @@ function parseRow(agent: LocalAgentId, line: string): RecommendedModelOption | n
   const text = stripVTControlCharacters(line).trim();
   if (agent === 'opencode') return /^[^/\s]+\/\S+$/.test(text) ? option(text) : null;
   if (agent === 'antigravity') {
-    const [id, name] = text.split('\t');
-    return name ? option(id, name) : null;
+    const match = /^([a-zA-Z0-9][a-zA-Z0-9._-]{1,159})(?:\t+|\s{2,})(.+)$/.exec(text);
+    if (!match) return null;
+    const [, id, name] = match;
+    if (/^(model|name|slug|available|fetching)/i.test(id)) return null;
+    return option(id, name, false, inferAntigravityEffortMetadata(id));
   }
   const row = text.replace(/^[*•-]\s+/, '').match(/^(\S+?)(?:\s+[-–—]\s+|\s{2,}|\t)(.+)$/);
   if (agent === 'cursor') return row ? option(row[1], row[2]) : null;
@@ -106,7 +194,20 @@ function queryCli(agent: LocalAgentId, binary: string, env: NodeJS.ProcessEnv): 
           return;
         }
         for (const item of msg.result.data) {
-          if (!item.hidden) add(option(item.model || item.id, item.displayName, item.isDefault === true));
+          if (!item.hidden) {
+            const supportedThinkingDepths = normalizeSupportedEfforts(
+              item.supportedReasoningEfforts
+            );
+            const defaultThinkingDepth = normalizeThinkingDepthValue(
+              item.defaultReasoningEffort
+            );
+            add(
+              option(item.model || item.id, item.displayName, item.isDefault === true, {
+                ...(supportedThinkingDepths ? { supportedThinkingDepths } : {}),
+                ...(defaultThinkingDepth ? { defaultThinkingDepth } : {})
+              })
+            );
+          }
         }
         if (msg.result.nextCursor && requestId < 21) list(msg.result.nextCursor);
         else finish(true);

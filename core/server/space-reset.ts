@@ -122,11 +122,11 @@ async function readExistingEnabledPacks(spaceDir: string): Promise<string[]> {
  *
  * Guarantees:
  * - Always creates a filtered snapshot in `my-space/.backups/` first
- *   (strictly excluding `.backups/`, `.secrets/`, `.tmp-*`, `kb/index.sqlite*`).
- * - NEVER deletes or modifies `my-space/.secrets/` or saved connector configs
- *   in `my-space/connectors/configs.json`.
- * - In `clean-start` mode, wipes fake/demo data and custom-packs, writes clean
- *   neutral `profile.json` (`onboarding.cleanStartApplied: true`) & `layout.json`,
+ *   (strictly excluding `.backups/`, `.secrets/`, `.vault/`, `.tmp-*`, `kb/index.sqlite*`).
+ * - NEVER deletes or modifies `my-space/.secrets/`, `my-space/.vault/` (local encrypted vault),
+ *   or saved connector configs in `my-space/connectors/configs.json` (unless `clearConnectors: true`).
+ * - In `clean-start` mode, wipes fake/demo data, custom-packs, and custom `assets/pack-icons/`,
+ *   writes clean neutral `profile.json` (`onboarding.cleanStartApplied: true`) & `layout.json`,
  *   and initializes empty schema-valid card payloads for every enabled pack.
  */
 export async function resetWorkbenchSpace(
@@ -203,9 +203,14 @@ export async function resetWorkbenchSpace(
     if (body.mode === 'clean-start') {
       const { activeTheme, colorMode } = await readExistingThemePreferences(spaceDir);
 
-      // Remove fake custom-packs and card data ONLY (NEVER touch .secrets/ or connectors/configs.json)
+      // Remove fake custom-packs, card data, and custom pack icon assets ONLY
+      // (NEVER touch .secrets/, .vault/, or connectors/configs.json)
       await clearDirectoryContents(resolveSafeChild(spaceDir, 'custom-packs'));
       await clearDirectoryContents(resolveSafeChild(spaceDir, 'data'));
+      const packIconsDir = resolveSafeChild(spaceDir, 'assets', 'pack-icons');
+      if (fsSync.existsSync(packIconsDir)) {
+        await clearDirectoryContents(packIconsDir);
+      }
 
       const cleanProfile: Profile = ProfileSchema.parse({
         schemaVersion: CURRENT_SCHEMA_VERSION,

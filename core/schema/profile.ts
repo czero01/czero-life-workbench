@@ -29,10 +29,25 @@ export const ProfileOnboardingSchema = z.object({
   dismissedAt: z.string().optional()
 });
 
+export const THINKING_DEPTH_LEVELS = [
+  'auto',
+  'low',
+  'medium',
+  'high',
+  'xhigh'
+] as const;
+
+export const ThinkingDepthSchema = z.enum(THINKING_DEPTH_LEVELS);
+export type ThinkingDepth = z.infer<typeof ThinkingDepthSchema>;
+
 export const AgentPreferencesSchema = z.object({
   defaultAdapter: z.string().min(1).max(64).optional(),
   defaultModels: z
     .record(z.string().min(1).max(64), z.string().min(1).max(160))
+    .default({}),
+  defaultThinkingDepth: ThinkingDepthSchema.optional(),
+  thinkingDepthByAgent: z
+    .record(z.string().min(1).max(64), ThinkingDepthSchema)
     .default({}),
   linkedAgents: z.array(z.string().min(1).max(64)).max(32).default([]),
   updatedAt: z.string().optional()

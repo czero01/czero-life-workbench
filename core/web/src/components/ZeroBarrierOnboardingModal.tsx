@@ -1,4 +1,8 @@
-import { AgentModelPicker } from './AgentModelPicker.js';
+import {
+  AgentModelPicker,
+  AgentThinkingDepthPicker,
+  THINKING_DEPTH_OPTIONS
+} from './AgentModelPicker.js';
 import {
   ArrowLeft,
   ArrowRight,
@@ -35,7 +39,8 @@ import type {
   LinkAgentResponse,
   LocalAgentId,
   OnboardingDiscoveryResponse,
-  OnboardingPromptId
+  OnboardingPromptId,
+  ThinkingDepth
 } from '../types/v2.js';
 import { OnboardingAgentIcon } from './OnboardingAgentIcon.js';
 import '../styles/onboarding.css';
@@ -395,12 +400,15 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     setLinkResult(null);
     setPrefMessage(null);
     const chosenModel = agentPrefs.defaultModels?.[agent.id];
+    const chosenDepth =
+      agentPrefs.thinkingDepthByAgent?.[agent.id] ?? agentPrefs.defaultThinkingDepth;
 
     try {
       const result = await linkLocalAgent({
         agentId: agent.id,
         setAsDefault: agent.canAutoLinkMcp && (agent.canDirectChat || !agentPrefs.defaultAdapter),
-        ...(chosenModel ? { defaultModel: chosenModel } : {})
+        ...(chosenModel ? { defaultModel: chosenModel } : {}),
+        ...(chosenDepth && chosenDepth !== 'auto' ? { thinkingDepth: chosenDepth } : {})
       });
       setLinkResult(result);
       // Refresh detection and fall back to the link response if the status request fails.
@@ -475,6 +483,34 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     }
   };
 
+  const handleSaveThinkingDepthPreference = async (
+    agentId: LocalAgentId,
+    depthValue: ThinkingDepth
+  ) => {
+    setSavingPrefFor(agentId);
+    setPrefMessage(null);
+    try {
+      const res = await updateAgentPreferences({
+        thinkingDepthByAgent: { [agentId]: depthValue === 'auto' ? null : depthValue }
+      });
+      setAgentsStatus((prev) =>
+        prev ? { ...prev, agentPreferences: res.agentPreferences } : prev
+      );
+      const label =
+        THINKING_DEPTH_OPTIONS.find((opt) => opt.id === depthValue)?.label ?? depthValue;
+      setPrefMessage(
+        depthValue === 'auto'
+          ? `已恢复 ${agents.find((a) => a.id === agentId)?.name ?? agentId} 使用默认思考深度`
+          : `已保存 ${agents.find((a) => a.id === agentId)?.name ?? agentId} 思考深度：${label}`
+      );
+      onWorkbenchMutated();
+    } catch (err) {
+      setPrefMessage(err instanceof Error ? err.message : '保存思考深度失败');
+    } finally {
+      setSavingPrefFor(null);
+    }
+  };
+
   const toggleSourceTag = (tag: string) => {
     setSelectedSources((prev) =>
       prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag]
@@ -538,8 +574,11 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       fullUserMessage = `${trimmed}\n\n（已选兴趣：${selectedHobbies.join('、')}）`;
     }
 
-    const activeModel =
-      agentPrefs.defaultModels?.[adapterId];
+    const activeModel = agentPrefs.defaultModels?.[adapterId];
+    const activeDepth: ThinkingDepth =
+      agentPrefs.thinkingDepthByAgent?.[adapterId] ??
+      agentPrefs.defaultThinkingDepth ??
+      'auto';
 
     setTurns((prev) => [
       ...prev,
@@ -571,6 +610,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       await streamChatTurn({
         adapterId,
         model: activeModel || undefined,
+        thinkingDepth: activeDepth,
         message: fullUserMessage,
         systemPromptHint,
         signal: controller.signal,
@@ -694,6 +734,11 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   const busy = Boolean(linkingAgentId || savingPrefFor || streamingStep);
   const current = STEP_META[step - 1];
   const savedModel = activeAgent ? agentPrefs.defaultModels[activeAgent.id] ?? '' : '';
+  const savedThinkingDepth: ThinkingDepth = activeAgent
+    ? (agentPrefs.thinkingDepthByAgent?.[activeAgent.id] ??
+        agentPrefs.defaultThinkingDepth ??
+        'auto')
+    : 'auto';
   const sources = discovery?.discovery;
   const groups = [
     {
@@ -874,6 +919,17 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
             {(showOthers || !detectedAgents.length) && undetectedAgents.map(renderAgent)}
           </div>
           {activeAgent && !activeAgent.available && <p>{activeAgent.installHint}</p>}
+          {activeAgent && activeAgent.available && (
+            <AgentThinkingDepthPicker
+              agentId={activeAgent.id}
+              value={savedThinkingDepth}
+              supported={activeAgent.supportsThinkingDepth}
+              supportedLevels={activeAgent.supportedThinkingDepths}
+              disabled={busy}
+              variant="guide"
+              onChange={(depth) => void handleSaveThinkingDepthPreference(activeAgent.id, depth)}
+            />
+          )}
           <div ref={optionsRef} className="cz-onboard-options">
             {activeAgent && renderModelSettings(activeAgent)}
             {!!detectedAgents.length && !!undetectedAgents.length && (

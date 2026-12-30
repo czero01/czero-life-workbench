@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { SecurityError } from '../../core/schema/paths.js';
 import type {
   ConnectorAdapter,
   ConnectorSyncContext,
@@ -12,8 +13,47 @@ import type {
 import { parseLocalFileBuffer } from './parsers.js';
 
 const DEFAULT_EXTENSIONS = ['.md', '.markdown', '.txt', '.docx', '.pdf', '.html', '.htm', '.json', '.csv'];
-const DEFAULT_EXCLUDES = ['node_modules', '.git', '.obsidian', '.trash', 'dist', '.DS_Store', '.secrets'];
-const HARD_EXCLUDES = new Set(['.secrets', '.git']);
+const DEFAULT_EXCLUDES = [
+  'node_modules',
+  '.git',
+  '.obsidian',
+  '.trash',
+  'dist',
+  '.DS_Store',
+  '.secrets',
+  '.vault',
+  '.backups',
+  '.ssh',
+  '.gnupg',
+  '.aws'
+];
+const HARD_EXCLUDES = new Set(['.secrets', '.vault', '.git', '.ssh', '.gnupg', '.aws', '.backups']);
+
+function isProtectedLocalDocsName(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (HARD_EXCLUDES.has(name) || HARD_EXCLUDES.has(lower)) return true;
+  if (lower === 'vault.enc.json' || lower.endsWith('.vault.enc.json')) return true;
+  return false;
+}
+
+function isProtectedLocalDocsPath(targetPath: string, spaceDir?: string): boolean {
+  const resolved = path.resolve(targetPath);
+  const segments = resolved.split(/[/\\]/).filter(Boolean);
+  for (const seg of segments) {
+    if (isProtectedLocalDocsName(seg)) return true;
+  }
+  if (spaceDir) {
+    const resolvedSpace = path.resolve(spaceDir);
+    for (const protectedFolder of ['.secrets', '.vault']) {
+      const protectedAbs = path.resolve(resolvedSpace, protectedFolder);
+      const prefix = protectedAbs.endsWith(path.sep) ? protectedAbs : `${protectedAbs}${path.sep}`;
+      if (resolved === protectedAbs || resolved.startsWith(prefix)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 interface FileCursorEntry {
   mtimeMs: number;
@@ -74,7 +114,7 @@ function resolveLocalDocsConfig(settings: Record<string, unknown>) {
 }
 
 function shouldExcludeName(name: string, excludePatterns: Set<string>): boolean {
-  if (HARD_EXCLUDES.has(name)) return true;
+  if (isProtectedLocalDocsName(name)) return true;
   if (excludePatterns.has(name)) return true;
   return false;
 }
@@ -84,12 +124,17 @@ async function scanDirectoryRecursive(
   extensions: Set<string>,
   excludePatterns: Set<string>,
   maxBytes: number,
-  maxScan: number
+  maxScan: number,
+  spaceDir?: string
 ): Promise<Array<{ fullPath: string; relativePath: string; mtimeMs: number; size: number }>> {
+  if (isProtectedLocalDocsPath(rootDir, spaceDir)) {
+    return [];
+  }
   const results: Array<{ fullPath: string; relativePath: string; mtimeMs: number; size: number }> = [];
 
   const walk = async (currentDir: string, depth: number): Promise<void> => {
     if (depth > 12 || results.length >= maxScan) return;
+    if (isProtectedLocalDocsPath(currentDir, spaceDir)) return;
     let entries;
     try {
       entries = await fs.readdir(currentDir, { withFileTypes: true });
@@ -101,9 +146,11 @@ async function scanDirectoryRecursive(
 
     for (const entry of entries) {
       if (results.length >= maxScan) break;
+      if (entry.isSymbolicLink()) continue;
       if (shouldExcludeName(entry.name, excludePatterns)) continue;
 
       const fullPath = path.join(currentDir, entry.name);
+      if (isProtectedLocalDocsPath(fullPath, spaceDir)) continue;
       if (entry.isDirectory()) {
         await walk(fullPath, depth + 1);
       } else if (entry.isFile()) {
@@ -132,7 +179,11 @@ async function scanDirectoryRecursive(
 export const localDocsAdapter: ConnectorAdapter = {
   id: 'local-docs',
 
-  async testConnection(settings: Record<string, unknown>): Promise<ConnectorTestResult> {
+  async testConnection(
+    settings: Record<string, unknown>,
+    _secrets: Record<string, string>,
+    context: { spaceDir: string }
+  ): Promise<ConnectorTestResult> {
     const cfg = resolveLocalDocsConfig(settings);
     if (cfg.directories.length === 0) {
       return {
@@ -140,6 +191,12 @@ export const localDocsAdapter: ConnectorAdapter = {
         summary: '请至少配置一个本地文档目录',
         hint: '例如 ~/Documents/Notes 或你的 Obsidian Vault 目录绝对路径。'
       };
+    }
+
+    for (const dir of cfg.directories) {
+      if (isProtectedLocalDocsPath(dir, context?.spaceDir)) {
+        throw new SecurityError('禁止将本地文档扫描目录指向受保护的密钥/凭据目录（.vault / .secrets / .ssh）。');
+      }
     }
 
     const missing: string[] = [];
@@ -158,7 +215,8 @@ export const localDocsAdapter: ConnectorAdapter = {
           cfg.extensions,
           cfg.excludePatterns,
           cfg.maxBytes,
-          500
+          500,
+          context?.spaceDir
         );
         scannedCounts[dir] = files.length;
         totalMatched += files.length;
@@ -214,6 +272,9 @@ export const localDocsAdapter: ConnectorAdapter = {
     let skippedUnchanged = 0;
 
     for (const rootDir of cfg.directories) {
+      if (isProtectedLocalDocsPath(rootDir, context.spaceDir)) {
+        continue;
+      }
       let stat;
       try {
         stat = await fs.stat(rootDir);
@@ -227,7 +288,8 @@ export const localDocsAdapter: ConnectorAdapter = {
         cfg.extensions,
         cfg.excludePatterns,
         cfg.maxBytes,
-        cfg.maxFilesPerSync * 4
+        cfg.maxFilesPerSync * 4,
+        context.spaceDir
       );
 
       for (const item of files) {

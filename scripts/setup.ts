@@ -15,7 +15,7 @@ export const NODE_DOWNLOAD_URLS = {
   chinaMirror: 'https://npmmirror.com/mirrors/node/'
 } as const;
 
-export type LocalCliName = 'codex' | 'claude' | 'opencode' | 'gemini' | 'opencli';
+export type LocalCliName = 'codex' | 'agy' | 'claude' | 'opencode' | 'gemini' | 'opencli';
 
 export const LOCAL_CLI_DEFINITIONS: ReadonlyArray<{
   name: LocalCliName;
@@ -28,6 +28,12 @@ export const LOCAL_CLI_DEFINITIONS: ReadonlyArray<{
     displayName: 'Codex CLI',
     role: 'agent-cli',
     purpose: '网页右侧贾维斯对话抽屉 & 定时晨报直连引擎'
+  },
+  {
+    name: 'agy',
+    displayName: 'Antigravity CLI (agy)',
+    role: 'agent-cli',
+    purpose: '网页右侧贾维斯对话抽屉 & Antigravity 官方 CLI 直连引擎'
   },
   {
     name: 'claude',
@@ -674,7 +680,7 @@ export async function runSetup(options: SetupOptions = {}): Promise<SetupResult>
   }
   if (installedAgents.length === 0) {
     const noCliMsg =
-      '未检测到本机命令行 AI（codex/claude/opencode/gemini），仍可正常使用工作台，并通过 WorkBuddy / Cursor / DeepSeek Harness 挂载 MCP。';
+      '未检测到本机命令行 AI（codex/agy/claude/opencode/gemini），仍可正常使用工作台，并通过 Antigravity / WorkBuddy / Cursor / DeepSeek Harness 挂载 MCP。';
     log(`  ℹ ${noCliMsg}`);
     warnings.push(noCliMsg);
   }

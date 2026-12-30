@@ -1,0 +1,193 @@
+/**
+ * Browser-safe builder for copying a structured, MCP-aware handoff prompt from
+ * Jarvis Chat to external desktop/IDE MCP clients (WorkBuddy, Antigravity,
+ * Cursor, Claude Code, Codex, OpenCode, DeepSeek Harness).
+ *
+ * Strictly zero Node imports and strictly on-demand KB references (docId only).
+ */
+
+export const HANDOFF_PRESET_IDS = [
+  'continue',
+  'new-module',
+  'manage-todos',
+  'kb-briefing'
+] as const;
+
+export type HandoffPresetId = (typeof HANDOFF_PRESET_IDS)[number];
+
+export interface HandoffPresetMeta {
+  id: HandoffPresetId;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const HANDOFF_PRESETS: readonly HandoffPresetMeta[] = [
+  {
+    id: 'continue',
+    label: '当前任务接力',
+    shortLabel: '当前任务接力',
+    description: '带着当前草稿与近期对话上下文，到外部客户端继续执行并同步回工作台'
+  },
+  {
+    id: 'new-module',
+    label: '新建专属模块',
+    shortLabel: '新建模块',
+    description: '按统一视觉与高质感矢量图标规范，通过 MCP 现场新建独立板块上桌'
+  },
+  {
+    id: 'manage-todos',
+    label: '管理待办与板块',
+    shortLabel: '管理待办',
+    description: '读取工作台实时待办，帮你新增、勾选、调整优先级或更新卡片内容'
+  },
+  {
+    id: 'kb-briefing',
+    label: '按需知识库简报',
+    shortLabel: '知识库简报',
+    description: '按需调用本地知识库检索重点资料，生成带原文出处的跨源简报'
+  }
+] as const;
+
+export interface HandoffTurnSummary {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
+export interface HandoffDocRef {
+  docId: string;
+  title?: string;
+  sourceLabel?: string;
+}
+
+export interface BuildExternalAgentHandoffOptions {
+  preset: HandoffPresetId;
+  targetClientName?: string;
+  draftText?: string;
+  recentTurns?: readonly HandoffTurnSummary[];
+  attachedDocRefs?: readonly HandoffDocRef[];
+  enabledPackNames?: readonly string[];
+  nickname?: string;
+}
+
+function summarizeTurnContent(raw: string, maxChars = 180): string {
+  const compact = raw.replace(/\s+/g, ' ').trim();
+  if (compact.length <= maxChars) return compact;
+  return `${compact.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function formatAttachedDocPointers(refs?: readonly HandoffDocRef[]): string | null {
+  if (!refs || refs.length === 0) return null;
+  const lines = refs.slice(0, 12).map((ref, idx) => {
+    const label = ref.title?.trim() || ref.docId;
+    const sourcePart = ref.sourceLabel?.trim() ? `（来源：${ref.sourceLabel.trim()}）` : '';
+    return `${idx + 1}. 《${label}》${sourcePart} — \`[doc:${ref.docId}]\``;
+  });
+  return [
+    '### 已关联知识库文档索引（仅传 ID，按需读取）',
+    '请仅在需要核对正文时按需调用 `kb_get_doc({ docId, chunkRange })` 读取对应文档片段，不要整库扫描或倾倒原文：',
+    ...lines
+  ].join('\n');
+}
+
+function formatRecentTurnsBlock(turns?: readonly HandoffTurnSummary[]): string | null {
+  if (!turns || turns.length === 0) return null;
+  const meaningful = turns
+    .filter((t) => (t.role === 'user' || t.role === 'assistant') && t.content.trim().length > 0)
+    .slice(-4);
+  if (meaningful.length === 0) return null;
+
+  const lines = meaningful.map((t) => {
+    const speaker = t.role === 'user' ? '用户' : '贾维斯';
+    return `- **${speaker}**：${summarizeTurnContent(t.content)}`;
+  });
+  return ['### 近期对话摘录', ...lines].join('\n');
+}
+
+export function buildExternalAgentHandoffPrompt(
+  options: BuildExternalAgentHandoffOptions
+): string {
+  const clientName = options.targetClientName?.trim() || 'WorkBuddy';
+  const draft = options.draftText?.trim() ?? '';
+  const nickname = options.nickname?.trim();
+  const packsLine =
+    options.enabledPackNames && options.enabledPackNames.length > 0
+      ? `当前已开启板块：${options.enabledPackNames.slice(0, 10).join('、')}`
+      : null;
+
+  const intro = `你好 ${clientName}，请通过已挂载的 **\`czero-workbench\` MCP Server** 接力操作我的 C-Zero LifeOS 个人工作台${nickname ? `（用户：${nickname}）` : ''}。`;
+
+  let taskSection: string;
+  switch (options.preset) {
+    case 'new-module':
+      taskSection = [
+        '### 本次接力任务：新建统一高质感自定义模块',
+        draft
+          ? `我想新建的模块方向 / 想法：${draft}`
+          : '请先用 1 句简短中文问我想围绕什么兴趣或项目建模块（若我已说明主题则直接创建）。',
+        '执行要求：',
+        '1. 先调用 `workbench_list_catalog({ section: "all" })` 检查已有模块 ID、8 种标准模具与 `moduleDesignSpec`（含 `iconSystem` 统一图标规范）。',
+        '2. 调用 `workbench_create_custom_pack` 创建 2–4 张互补卡片（设置 `enableImmediately: true`、`autoPlaceOnBento: true`）。',
+        '3. 图标必须选用 `moduleDesignSpec.iconSystem` 精选语义图标 ID（或符合工作台风格的可选 `iconAsset`），**严禁使用原始 Emoji**，且不要修改 `core/` 源码。'
+      ].join('\n');
+      break;
+
+    case 'manage-todos':
+      taskSection = [
+        '### 本次接力任务：整理与操作工作台待办及板块卡片',
+        draft
+          ? `具体需求：${draft}`
+          : '请帮我梳理今天的待办优先级，并按我的指令勾选已完成项、补充新待办或更新相关板块卡片。',
+        '执行要求：',
+        '1. 先调用 `workbench_get_context({ includeCards: true })` 获取真实的 `packId`、`cardId` 与 `itemId`，不要凭空猜测 ID。',
+        '2. 使用 `workbench_upsert_data`（`toggle` 勾选、`append` 新增、`merge`/`replace` 更新）或 `workbench_manage_layout` 完成修改。'
+      ].join('\n');
+      break;
+
+    case 'kb-briefing':
+      taskSection = [
+        '### 本次接力任务：按需检索本地知识库并生成简报',
+        draft
+          ? `聚焦主题：${draft}`
+          : '请结合我最近同步的本地笔记、邮件与文档，提炼最值得跟进的 3 项要事与关键洞察。',
+        '执行要求：',
+        '1. 先调用 `workbench_get_context({ includeCards: false })` 了解关注重点与知识库统计。',
+        '2. **按需**调用 `kb_search` 检索相关线索，需要核对原文时再调用 `kb_get_doc({ docId, chunkRange })` 局部读取，并在结论句末标注 `[doc:<docId>]`。',
+        '3. 如我确认落盘，可调用 `workbench_upsert_data` 将简报写入 `core-jarvis` 对应卡片或将跟进项追加到 `core-focus/today-top3`。'
+      ].join('\n');
+      break;
+
+    case 'continue':
+    default:
+      taskSection = [
+        '### 本次接力任务：继续推进当前工作台指令',
+        draft
+          ? `我的当前指令：\n${draft}`
+          : '请先调用 `workbench_get_context({ includeCards: true })` 了解我的工作台现状，再接着完成当前任务。',
+        '可用 MCP 工具：`workbench_get_context`、`workbench_upsert_data`、`workbench_manage_layout`、`workbench_list_catalog`、`workbench_create_custom_pack`、`kb_search`、`kb_get_doc`。'
+      ].join('\n');
+      break;
+  }
+
+  const recentBlock =
+    options.preset === 'continue' ? formatRecentTurnsBlock(options.recentTurns) : null;
+  const docRefsBlock = formatAttachedDocPointers(options.attachedDocRefs);
+
+  const guardrails = [
+    '### 安全边界与实时联动说明',
+    '- **严格按需读取知识库**：仅在任务需要个人笔记/文档时调用 `kb_search` / `kb_get_doc`（优先指定 `chunkRange`），不要主动扫描无关本地文件。',
+    '- **绝对物理隔离红线**：严禁通过任何工具尝试读取、列出或探测 `my-space/.vault/`（本地加密密钥库）与 `my-space/.secrets/`。',
+    '- **实时热更新**：你通过 `czero-workbench` MCP 完成的所有写入都会自动实时热更新到我的 C-Zero LifeOS 工作台界面，无需手动刷新。'
+  ].join('\n');
+
+  return [
+    intro,
+    packsLine ? `> ${packsLine}` : null,
+    taskSection,
+    recentBlock,
+    docRefsBlock,
+    guardrails
+  ]
+    .filter((block): block is string => Boolean(block && block.trim().length > 0))
+    .join('\n\n');
+}

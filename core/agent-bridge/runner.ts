@@ -3,11 +3,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { buildJarvisBaseSystemPrompt } from '../prompts/jarvis-system-prompt.js';
 import { resolveRepoRoot } from '../schema/paths.js';
 import { safeIdSchema } from '../schema/ids.js';
 import {
   AgentPreferencesSchema,
-  type AgentPreferences
+  type AgentPreferences,
+  type ThinkingDepth
 } from '../schema/profile.js';
 import {
   adapterNeedsTempMcpConfig,
@@ -17,9 +19,11 @@ import {
   createStreamParseState,
   parseCliStdoutLine,
   resolveEffectiveModel,
+  resolveEffectiveThinkingDepth,
   resolveMcpEntrypoint
 } from './adapters.js';
 import { resolveCliBinary } from './detector.js';
+import { inspectAgentMcpStatus } from './linker.js';
 import {
   appendChatMessages,
   generateMessageId,
@@ -69,6 +73,23 @@ export async function resolveSavedDefaultModel(
   const candidate = prefs?.defaultModels?.[adapterId];
   const trimmed = candidate?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+export async function resolveSavedThinkingDepth(
+  spaceDir: string,
+  adapterId: string
+): Promise<ThinkingDepth | undefined> {
+  const prefs = await readProfileAgentPreferences(spaceDir);
+  return prefs?.thinkingDepthByAgent?.[adapterId] ?? prefs?.defaultThinkingDepth;
+}
+
+async function fileExists(targetPath: string): Promise<boolean> {
+  try {
+    const stat = await fs.stat(targetPath);
+    return stat.isFile();
+  } catch {
+    return false;
+  }
 }
 
 async function writeTempMcpConfigFile(
@@ -171,10 +192,93 @@ export async function runCliChatTurn(
     binaryPath = found;
   }
 
+  // Verify compiled MCP server entrypoint exists before spawning built-in MCP adapters
+  const needsMcpEntrypoint =
+    adapterId !== 'custom' ||
+    Boolean(options.customCommandTemplate?.includes('{{mcpConfigPath}}'));
+  if (needsMcpEntrypoint && !(await fileExists(mcpEntrypoint))) {
+    const err = {
+      code: 'MCP_ENTRYPOINT_MISSING',
+      message: `未检测到已编译的 MCP 服务入口 (${mcpEntrypoint})，请先在项目目录执行 \`npm run build\` 后再发起对话。`
+    };
+    emit({
+      type: 'error',
+      ...err,
+      recoverable: true,
+      timestamp: new Date().toISOString()
+    });
+    return {
+      ok: false,
+      aborted: false,
+      sessionId,
+      externalSessionId,
+      adapterId,
+      fullText: '',
+      citations: [],
+      toolCalls: [],
+      exitCode: null,
+      durationMs: Date.now() - startedAt,
+      error: err
+    };
+  }
+
+  // Antigravity (`agy`) and Gemini CLI read MCP config from user settings rather than a temp flag
+  if (adapterId === 'antigravity' || adapterId === 'gemini') {
+    const mcpStatus = await inspectAgentMcpStatus({
+      agentId: adapterId,
+      repoRoot,
+      spaceDir,
+      ...(options.customEnv?.HOME ? { homeDir: options.customEnv.HOME } : {})
+    });
+    if (!mcpStatus.linked || !mcpStatus.matchesCurrentWorkspace) {
+      const targetHint =
+        adapterId === 'antigravity'
+          ? '~/.gemini/config/mcp_config.json'
+          : '~/.gemini/settings.json';
+      const err = {
+        code: 'MCP_NOT_LINKED',
+        message: `${adapterId === 'antigravity' ? 'Antigravity (agy)' : 'Gemini CLI'} 尚未将当前工作台关联到官方 MCP 配置文件（${targetHint}）。请在「AI 开箱引导」或「设置 → 本机 AI 引擎」点击「一键关联 MCP」后再开启直连对话。`
+      };
+      emit({
+        type: 'error',
+        ...err,
+        recoverable: true,
+        timestamp: new Date().toISOString()
+      });
+      return {
+        ok: false,
+        aborted: false,
+        sessionId,
+        externalSessionId,
+        adapterId,
+        fullText: '',
+        citations: [],
+        toolCalls: [],
+        exitCode: null,
+        durationMs: Date.now() - startedAt,
+        error: err
+      };
+    }
+  }
+
+  const injectBaseSystemPrompt = options.injectJarvisSystemPrompt !== false;
+  const baseSystemPrompt = injectBaseSystemPrompt
+    ? buildJarvisBaseSystemPrompt({
+        resumed: Boolean(externalSessionId) && adapterId !== 'gemini',
+        adapterId
+      })
+    : undefined;
+  const combinedSystemPromptHint = [
+    baseSystemPrompt,
+    options.systemPromptHint?.trim()
+  ]
+    .filter((part): part is string => Boolean(part && part.length > 0))
+    .join('\n\n');
+
   const effectivePrompt = buildEffectivePrompt({
     prompt,
     attachedContext,
-    systemPromptHint: options.systemPromptHint
+    systemPromptHint: combinedSystemPromptHint || undefined
   });
 
   const savedDefaultModel =
@@ -186,6 +290,17 @@ export async function runCliChatTurn(
   const resolvedModel = resolveEffectiveModel(
     options.model,
     options.defaultModel ?? savedDefaultModel
+  );
+
+  const savedThinkingDepth =
+    !options.thinkingDepth &&
+    !options.defaultThinkingDepth &&
+    options.useSavedThinkingDepth !== false
+      ? await resolveSavedThinkingDepth(spaceDir, adapterId)
+      : undefined;
+  const resolvedThinkingDepth = resolveEffectiveThinkingDepth(
+    options.thinkingDepth,
+    options.defaultThinkingDepth ?? savedThinkingDepth
   );
 
   let tmpMcpConfigPath: string | undefined;
@@ -206,6 +321,7 @@ export async function runCliChatTurn(
       mcpConfigPath: tmpMcpConfigPath,
       externalSessionId,
       model: resolvedModel,
+      thinkingDepth: resolvedThinkingDepth,
       customCommandTemplate: options.customCommandTemplate,
       customEnv: options.customEnv,
       baseEnv: process.env
@@ -483,6 +599,7 @@ export async function runCliChatTurn(
       externalSessionId: resolvedExtSession,
       adapterId,
       ...(resolvedModel ? { model: resolvedModel } : {}),
+      ...(resolvedThinkingDepth ? { thinkingDepth: resolvedThinkingDepth } : {}),
       fullText,
       citations,
       toolCalls,
@@ -507,6 +624,7 @@ export async function runCliChatTurn(
       externalSessionId,
       adapterId,
       ...(resolvedModel ? { model: resolvedModel } : {}),
+      ...(resolvedThinkingDepth ? { thinkingDepth: resolvedThinkingDepth } : {}),
       fullText: '',
       citations: [],
       toolCalls: [],

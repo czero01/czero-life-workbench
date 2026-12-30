@@ -1,7 +1,37 @@
-import { ChevronDown, Cpu, RefreshCw } from 'lucide-react';
+import { Brain, ChevronDown, Cpu, RefreshCw } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { fetchAgentModels } from '../hooks/useV2Api.js';
-import type { AgentModelsResponse, LocalAgentId } from '../types/v2.js';
+import type { AgentModelsResponse, LocalAgentId, ThinkingDepth } from '../types/v2.js';
+
+export interface ThinkingDepthOptionMeta {
+  id: ThinkingDepth;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}
+
+export const THINKING_DEPTH_OPTIONS: readonly ThinkingDepthOptionMeta[] = [
+  { id: 'auto', label: '跟随默认', shortLabel: '自动', hint: '使用引擎与模型的默认思考深度' },
+  { id: 'low', label: '快速思考 (Low)', shortLabel: '快速', hint: '响应最快，适合待办勾选与轻量查询' },
+  { id: 'medium', label: '均衡思考 (Medium)', shortLabel: '均衡', hint: '日常规划、整理与卡片更新的最佳平衡' },
+  { id: 'high', label: '深度思考 (High)', shortLabel: '深度', hint: '适合跨源分析与专属模块架构编排' },
+  { id: 'xhigh', label: '极致深度 (XHigh)', shortLabel: '极致', hint: '最高推理预算（不支持的引擎自动适配最高档）' }
+] as const;
+
+const THINKING_DEPTH_SUPPORTED_AGENTS = new Set<LocalAgentId>([
+  'codex',
+  'antigravity',
+  'claude',
+  'custom'
+]);
+
+export function agentSupportsThinkingDepth(
+  agentId: LocalAgentId,
+  explicitSupport?: boolean
+): boolean {
+  if (explicitSupport !== undefined) return explicitSupport;
+  return THINKING_DEPTH_SUPPORTED_AGENTS.has(agentId);
+}
 
 interface ModelPickerProps {
   agentId: LocalAgentId;
@@ -76,6 +106,114 @@ export function AgentModelPicker({ agentId, value, onChange, disabled, variant }
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+export interface AgentThinkingDepthPickerProps {
+  agentId: LocalAgentId;
+  value: ThinkingDepth;
+  onChange: (value: ThinkingDepth) => void;
+  disabled?: boolean;
+  supported?: boolean;
+  supportedLevels?: ThinkingDepth[];
+  variant: 'guide' | 'settings' | 'chat';
+}
+
+export function AgentThinkingDepthPicker({
+  agentId,
+  value,
+  onChange,
+  disabled,
+  supported,
+  supportedLevels,
+  variant
+}: AgentThinkingDepthPickerProps) {
+  if (!agentSupportsThinkingDepth(agentId, supported)) {
+    return null;
+  }
+
+  const allowedSet =
+    supportedLevels && supportedLevels.length > 0
+      ? new Set<ThinkingDepth>(['auto', ...supportedLevels])
+      : null;
+  const options = allowedSet
+    ? THINKING_DEPTH_OPTIONS.filter((opt) => allowedSet.has(opt.id))
+    : THINKING_DEPTH_OPTIONS;
+  const active = options.find((opt) => opt.id === value) ?? options[0];
+
+  if (variant === 'chat') {
+    return (
+      <label
+        className="j-model-pill j-depth-pill"
+        title={`思考深度：${active.label} — ${active.hint}`}
+      >
+        <Brain size={13} aria-hidden="true" />
+        <span>思考：{active.shortLabel}</span>
+        <ChevronDown size={12} aria-hidden="true" />
+        <select
+          aria-label="选择思考深度"
+          value={active.id}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value as ThinkingDepth)}
+        >
+          {options.map((opt) => (
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+
+  if (variant === 'guide') {
+    return (
+      <div className="cz-guide-depth">
+        <div className="cz-guide-depth-head">
+          <span className="cz-guide-depth-label">
+            <Brain size={14} aria-hidden="true" />
+            <span>思考深度</span>
+          </span>
+          <span className="cz-guide-depth-hint">{active.hint}</span>
+        </div>
+        <div className="cz-depth-pills" role="group" aria-label="选择思考深度">
+          {options.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className="cz-depth-pill"
+              aria-pressed={active.id === opt.id}
+              disabled={disabled}
+              title={opt.hint}
+              onClick={() => onChange(opt.id)}
+            >
+              {opt.shortLabel}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="cz-agent-model-inline cz-agent-depth-inline">
+      <label>
+        思考深度
+        <select
+          className="cz-select cz-select-compact"
+          aria-label="默认思考深度"
+          value={active.id}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value as ThinkingDepth)}
+        >
+          {options.map((opt) => (
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </label>
     </div>
   );
 }

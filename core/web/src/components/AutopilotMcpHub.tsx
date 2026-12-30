@@ -1,4 +1,8 @@
-import { AgentModelPicker } from './AgentModelPicker.js';
+import {
+  AgentModelPicker,
+  AgentThinkingDepthPicker,
+  THINKING_DEPTH_OPTIONS
+} from './AgentModelPicker.js';
 import { PackMark } from './PackMark.js';
 import { Bot, Link2, Palette, RotateCcw, ShieldCheck, Sparkles, User } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -29,7 +33,8 @@ import type {
   LinkAgentResponse,
   LocalAgentId,
   SchedulerStateResponse,
-  SingleMcpClient
+  SingleMcpClient,
+  ThinkingDepth
 } from '../types/v2.js';
 import { formatRelativeTime } from '../utils/safeHighlight.js';
 
@@ -269,6 +274,36 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
       setAgentFeedback({
         type: 'error',
         text: err instanceof Error ? err.message : '保存默认模型失败'
+      });
+    }
+  };
+
+  const handleChangeAgentThinkingDepthFromHub = async (
+    agentId: LocalAgentId,
+    depth: ThinkingDepth
+  ) => {
+    setAgentFeedback(null);
+    try {
+      const res = await updateAgentPreferences({
+        thinkingDepthByAgent: { [agentId]: depth === 'auto' ? null : depth }
+      });
+      setAgentsStatus((prev) =>
+        prev ? { ...prev, agentPreferences: res.agentPreferences } : prev
+      );
+      const label =
+        THINKING_DEPTH_OPTIONS.find((opt) => opt.id === depth)?.label ?? depth;
+      setAgentFeedback({
+        type: 'ok',
+        text:
+          depth === 'auto'
+            ? `已恢复 ${agentId} 默认思考深度`
+            : `已保存 ${agentId} 思考深度：${label}`
+      });
+      onWorkbenchMutated?.();
+    } catch (err) {
+      setAgentFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : '保存思考深度失败'
       });
     }
   };
@@ -1046,6 +1081,10 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                   .map((agent) => {
                     const savedModel =
                       agentsStatus.agentPreferences?.defaultModels?.[agent.id] ?? '';
+                    const savedDepth: ThinkingDepth =
+                      agentsStatus.agentPreferences?.thinkingDepthByAgent?.[agent.id] ??
+                      agentsStatus.agentPreferences?.defaultThinkingDepth ??
+                      'auto';
                     const isLinking = linkingAgentId === agent.id;
                     return (
                       <div
@@ -1099,12 +1138,24 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                         )}
 
                         {agent.available && (
-                          <AgentModelPicker
-                            agentId={agent.id}
-                            value={savedModel}
-                            variant="settings"
-                            onChange={(value) => void handleChangeAgentModelFromHub(agent.id, value)}
-                          />
+                          <div className="cz-agent-prefs-row">
+                            <AgentModelPicker
+                              agentId={agent.id}
+                              value={savedModel}
+                              variant="settings"
+                              onChange={(value) => void handleChangeAgentModelFromHub(agent.id, value)}
+                            />
+                            <AgentThinkingDepthPicker
+                              agentId={agent.id}
+                              value={savedDepth}
+                              supported={agent.supportsThinkingDepth}
+                              supportedLevels={agent.supportedThinkingDepths}
+                              variant="settings"
+                              onChange={(depth) =>
+                                void handleChangeAgentThinkingDepthFromHub(agent.id, depth)
+                              }
+                            />
+                          </div>
                         )}
 
                         <div className="cz-cli-card-foot" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -1265,7 +1316,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                     <div className="cz-mcp-code-wrap">
                       <div className="cz-mcp-code-toolbar">
                         <span className="cz-mono-num">
-                          czero-workbench (9 MCP Tools)
+                          czero-workbench (11 MCP Tools)
                         </span>
                         <button
                           type="button"

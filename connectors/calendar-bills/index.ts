@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { redactSecretsFromText } from '../../core/connectors/secrets.js';
+import { SecurityError } from '../../core/schema/paths.js';
 import type {
   ConnectorAdapter,
   ConnectorSyncContext,
@@ -14,12 +15,22 @@ import { decodeBufferSmart } from '../local-docs/parsers.js';
 import { parseBillCsvBuffer } from './bills-parser.js';
 import { calendarEventsToDocuments, parseIcsCalendar } from './ics-parser.js';
 
+const PROTECTED_CAL_SEGMENTS = new Set(['.vault', '.secrets', '.ssh', '.gnupg', '.aws']);
+
 function resolveImportDir(settings: Record<string, unknown>, spaceDir: string): string {
   const raw = typeof settings.importDir === 'string' ? settings.importDir.trim() : '';
   if (!raw) return path.join(spaceDir, 'inbox', 'calendar-bills');
-  if (raw === '~') return os.homedir();
-  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(os.homedir(), raw.slice(2));
-  return path.resolve(raw);
+  const resolved =
+    raw === '~'
+      ? path.resolve(os.homedir())
+      : raw.startsWith('~/') || raw.startsWith('~\\')
+        ? path.resolve(os.homedir(), raw.slice(2))
+        : path.resolve(raw);
+  const segments = resolved.split(/[/\\]/).map((s) => s.toLowerCase());
+  if (segments.some((s) => PROTECTED_CAL_SEGMENTS.has(s))) {
+    throw new SecurityError('日历与账单导入目录不可指向受保护的密钥目录（.vault / .secrets / .ssh）。');
+  }
+  return resolved;
 }
 
 function parseUrls(value: unknown): string[] {
@@ -166,7 +177,7 @@ export const calendarBillsAdapter: ConnectorAdapter = {
     // 1. Local .ics and WeChat/Alipay .csv files
     const entries = await fs.readdir(importDir, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.isFile() || entry.name.startsWith('.')) continue;
+      if (entry.isSymbolicLink() || !entry.isFile() || entry.name.startsWith('.')) continue;
       if (!/\.(ics|ical|csv)$/i.test(entry.name)) continue;
 
       const fullPath = path.join(importDir, entry.name);

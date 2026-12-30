@@ -529,7 +529,10 @@ export class SqliteKbStore {
         )
         .all(...filter.params, parsedQuery.limit, parsedQuery.offset);
 
-      const hits: KbSearchHit[] = rows.map((row) => this.mapRowToHit(row, '', 1));
+      const includeRawText = parsedQuery.includeRawText !== false;
+      const hits: KbSearchHit[] = rows.map((row) =>
+        this.mapRowToHit(row, '', 1, includeRawText)
+      );
       return {
         query: parsedQuery.query,
         total,
@@ -591,10 +594,16 @@ export class SqliteKbStore {
         ORDER BY raw_bm25 ASC, d.occurred_at DESC, c.chunk_index ASC
       `;
 
+      const includeRawText = parsedQuery.includeRawText !== false;
       if (parsedQuery.maxChunksPerDoc) {
         const allRows = db.prepare(baseSelect).all(strictExpr, ...filter.params);
         const allHits = allRows.map((row) =>
-          this.mapRowToHit(row, parsedQuery.query, Math.max(1e-9, -asNumber(row.raw_bm25)))
+          this.mapRowToHit(
+            row,
+            parsedQuery.query,
+            Math.max(1e-9, -asNumber(row.raw_bm25)),
+            includeRawText
+          )
         );
         const capped = applyMaxChunksPerDoc(allHits, parsedQuery.maxChunksPerDoc);
         const paged = capped.slice(parsedQuery.offset, parsedQuery.offset + parsedQuery.limit);
@@ -610,7 +619,12 @@ export class SqliteKbStore {
         .prepare(`${baseSelect} LIMIT ? OFFSET ?`)
         .all(strictExpr, ...filter.params, parsedQuery.limit, parsedQuery.offset);
       const hits = rows.map((row) =>
-        this.mapRowToHit(row, parsedQuery.query, Math.max(1e-9, -asNumber(row.raw_bm25)))
+        this.mapRowToHit(
+          row,
+          parsedQuery.query,
+          Math.max(1e-9, -asNumber(row.raw_bm25)),
+          includeRawText
+        )
       );
       return {
         query: parsedQuery.query,
@@ -684,8 +698,9 @@ export class SqliteKbStore {
         return asString(b.row.occurred_at).localeCompare(asString(a.row.occurred_at));
       });
 
+      const includeRawText = parsedQuery.includeRawText !== false;
       const allHits = scored.map((entry) =>
-        this.mapRowToHit(entry.row, parsedQuery.query, entry.score)
+        this.mapRowToHit(entry.row, parsedQuery.query, entry.score, includeRawText)
       );
       const capped = applyMaxChunksPerDoc(allHits, parsedQuery.maxChunksPerDoc);
       const paged = capped.slice(parsedQuery.offset, parsedQuery.offset + parsedQuery.limit);
@@ -706,7 +721,12 @@ export class SqliteKbStore {
     };
   }
 
-  private mapRowToHit(row: SqlRow, query: string, score: number): KbSearchHit {
+  private mapRowToHit(
+    row: SqlRow,
+    query: string,
+    score: number,
+    includeRawText = true
+  ): KbSearchHit {
     const rawText = asString(row.raw_text);
     const title = asString(row.title);
     const author = asOptionalString(row.author);
@@ -733,7 +753,7 @@ export class SqliteKbStore {
       canonicalPath: asString(row.canonical_path),
       score,
       snippet,
-      rawText,
+      ...(includeRawText ? { rawText } : {}),
       matchedTerms
     };
 

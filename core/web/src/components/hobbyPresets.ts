@@ -1,4 +1,5 @@
 import type { AccentToken } from '../../../schema/ids.js';
+import { type PackIconId, resolvePackIconId } from '../../../schema/pack-icons.js';
 import type { CustomPackCreatePayload } from '../hooks/useWorkbench.js';
 
 export interface HobbyBlueprintOptions {
@@ -10,7 +11,7 @@ export interface HobbyOption {
   packId: string;
   label: string;
   tagline: string;
-  icon: string;
+  icon: PackIconId;
   accent: AccentToken;
   lifeTag: string;
   kind: 'official' | 'niche';
@@ -30,13 +31,13 @@ function formatOffsetDate(offsetDays: number): string {
 export const CORE_RHYTHM_OPTIONS: Array<{
   packId: string;
   label: string;
-  icon: string;
+  icon: PackIconId;
   desc: string;
 }> = [
-  { packId: 'core-focus', label: '今日主焦', icon: '🎯', desc: '今日三件要事' },
-  { packId: 'core-inbox', label: '灵感速记收件箱', icon: '📥', desc: '随手记录想法' },
-  { packId: 'core-jarvis', label: '贾维斯情报舱', icon: '✦', desc: '跨源晨报与跟进' },
-  { packId: 'core-review', label: '活跃足迹与复盘', icon: '📊', desc: '打卡与周期复盘' }
+  { packId: 'core-focus', label: '今日主焦', icon: 'calendar', desc: '今日三件要事' },
+  { packId: 'core-inbox', label: '灵感速记收件箱', icon: 'collection', desc: '随手记录想法' },
+  { packId: 'core-jarvis', label: '贾维斯情报舱', icon: 'coding', desc: '跨源晨报与跟进' },
+  { packId: 'core-review', label: '活跃足迹与复盘', icon: 'analytics', desc: '打卡与周期复盘' }
 ];
 
 // Pack labels strictly match official packs/*/manifest.json names
@@ -46,7 +47,7 @@ export const OFFICIAL_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'pack-fitness',
     label: '健身减脂活力包',
     tagline: '体重曲线、出勤热力与训练计划联动',
-    icon: '💪',
+    icon: 'fitness',
     accent: 'coral',
     lifeTag: '健身减脂',
     kind: 'official',
@@ -57,7 +58,7 @@ export const OFFICIAL_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'pack-chef',
     label: '每日私厨与清库存',
     tagline: '清冰箱食谱票与顺路买菜清单',
-    icon: '🍳',
+    icon: 'cooking',
     accent: 'sage',
     lifeTag: '每日私厨',
     kind: 'official',
@@ -68,7 +69,7 @@ export const OFFICIAL_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'pack-learning',
     label: '阅读观影与充电',
     tagline: '实体书影陈列架与阶段读书进度',
-    icon: '📚',
+    icon: 'reading',
     accent: 'plum',
     lifeTag: '深度阅读',
     kind: 'official',
@@ -79,7 +80,7 @@ export const OFFICIAL_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'pack-finance',
     label: '攒钱记账与心愿单',
     tagline: '心愿蓄力刻度仪与月度预算追踪',
-    icon: '💰',
+    icon: 'finance',
     accent: 'amber',
     lifeTag: '理性攒钱',
     kind: 'official',
@@ -90,7 +91,7 @@ export const OFFICIAL_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'pack-pet',
     label: '铲屎官养宠包',
     tagline: '驱虫疫苗翻页倒计时与口粮补货',
-    icon: '🐱',
+    icon: 'pets',
     accent: 'teal',
     lifeTag: '铲屎官',
     kind: 'official',
@@ -101,7 +102,7 @@ export const OFFICIAL_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'pack-travel',
     label: '旅行户外与周末',
     tagline: '出发翻页倒计时与轻徒步装备单',
-    icon: '🧭',
+    icon: 'travel',
     accent: 'indigo',
     lifeTag: '旅行户外',
     kind: 'official',
@@ -115,7 +116,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'hobby-pourover',
     label: '精品手冲咖啡',
     tagline: '风味豆单陈列架与晨间萃取参数卡',
-    icon: '☕',
+    icon: 'coffee',
     accent: 'amber',
     lifeTag: '手冲咖啡',
     kind: 'niche',
@@ -125,7 +126,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
       return {
         id: 'hobby-pourover',
         name: '精品手冲咖啡馆',
-        icon: '☕',
+        icon: 'coffee',
         accentToken: 'amber',
         description: '记录手冲咖啡豆风味评分、V60 萃取参数与晨间冲煮节律。',
         crossPackLinks: [{ targetPackId: 'core-focus', relation: '晨间手冲开启深度专注时段' }],
@@ -205,7 +206,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'hobby-photo',
     label: '胶片与街头摄影',
     tagline: '扫街成片陈列架与出门器材清单',
-    icon: '📷',
+    icon: 'photography',
     accent: 'slate',
     lifeTag: '街头摄影',
     kind: 'niche',
@@ -215,7 +216,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
       return {
         id: 'hobby-photo',
         name: '胶片与扫街暗房',
-        icon: '📷',
+        icon: 'photography',
         accentToken: 'slate',
         description: '管理胶卷库存、扫街选题清单与个人摄影集归档。',
         crossPackLinks: [{ targetPackId: 'pack-travel', relation: '周末徒步出行顺带拍一卷胶片' }],
@@ -289,7 +290,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'hobby-plants',
     label: '阳台绿植养护',
     tagline: '浇水施肥翻页倒计时与植物档案',
-    icon: '🪴',
+    icon: 'gardening',
     accent: 'sage',
     lifeTag: '阳台绿植',
     kind: 'niche',
@@ -299,7 +300,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
       return {
         id: 'hobby-plants',
         name: '阳台绿植研究所',
-        icon: '🪴',
+        icon: 'gardening',
         accentToken: 'sage',
         description: '追踪观叶与香草植物浇水、施肥、换盆周期与养护观察。',
         crossPackLinks: [{ targetPackId: 'pack-chef', relation: '阳台迷迭香与罗勒可直接入菜' }],
@@ -364,7 +365,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'hobby-guitar',
     label: '吉他与乐器练习',
     tagline: '每日练琴打孔板与曲目通关刻度仪',
-    icon: '🎸',
+    icon: 'music',
     accent: 'plum',
     lifeTag: '每日练琴',
     kind: 'niche',
@@ -374,7 +375,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
       return {
         id: 'hobby-guitar',
         name: '吉他每日琴房',
-        icon: '🎸',
+        icon: 'music',
         accentToken: 'plum',
         description: '记录每日爬格子与指弹曲目练习连续天数与节拍器提速进度。',
         crossPackLinks: [{ targetPackId: 'core-focus', relation: '晚间 20 分钟练琴作为下班切换仪式' }],
@@ -449,7 +450,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'hobby-gaming',
     label: '独立游戏收藏库',
     tagline: '正在通关陈列架与通关备忘灵感手记',
-    icon: '🎮',
+    icon: 'gaming',
     accent: 'indigo',
     lifeTag: '独立游戏',
     kind: 'niche',
@@ -459,7 +460,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
       return {
         id: 'hobby-gaming',
         name: '独立游戏收藏柜',
-        icon: '🎮',
+        icon: 'gaming',
         accentToken: 'indigo',
         description: '整理在玩与通关游戏短评，拒绝喜加一吃灰。',
         crossPackLinks: [{ targetPackId: 'pack-learning', relation: '与电影书单共享周末娱乐时间' }],
@@ -527,7 +528,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
     packId: 'hobby-writing',
     label: '写作与内容创作',
     tagline: '专栏进度刻度仪与选题灵感索引卡',
-    icon: '✍️',
+    icon: 'writing',
     accent: 'teal',
     lifeTag: '持续写作',
     kind: 'niche',
@@ -537,7 +538,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
       return {
         id: 'hobby-writing',
         name: '个人写作与专栏',
-        icon: '✍️',
+        icon: 'writing',
         accentToken: 'teal',
         description: '追踪年度文章输出进度、选题灵感库与每周发表节奏。',
         crossPackLinks: [{ targetPackId: 'core-inbox', relation: '从灵感速记收件箱挑选素材成稿' }],
@@ -619,10 +620,16 @@ export function buildUserCustomHobbyBlueprint(
     ? `hobby-${asciiSlug}-${(hash % 997).toString(36)}`
     : `hobby-${hash.toString(36).slice(0, 8)}`;
 
+  const resolvedIcon = resolvePackIconId({
+    icon: icon === 'module' ? '' : icon,
+    packId,
+    name: cleanName
+  });
+
   return {
     id: packId,
     name: `${cleanName}专属桌`,
-    icon: icon || '✨',
+    icon: resolvedIcon,
     accentToken: accent,
     description: `围绕「${cleanName}」定制的个人热爱打卡、计划与随记看板。`,
     crossPackLinks: [{ targetPackId: 'core-focus', relation: `把「${cleanName}」融入每周固定热爱时光` }],

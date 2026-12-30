@@ -56,9 +56,20 @@ import {
   withSpaceLock,
   writeCardDataFile
 } from '../schema/index.js';
-import { readJsonBody, sendError, sendJson } from './http-utils.js';
+import {
+  type VaultSessionManager,
+  createVaultSessionManager
+} from '../vault/index.js';
+import {
+  assertLoopbackRequest,
+  readJsonBody,
+  sendError,
+  sendJson
+} from './http-utils.js';
 import { detectLanInfo } from './lan.js';
+import { handlePackIconRequest } from './pack-icon-routes.js';
 import { resetWorkbenchSpace } from './space-reset.js';
+import { handleVaultApiRequest } from './vault-routes.js';
 import { handleVoice } from './voice.js';
 import { type V2RouteContext, handleV2ApiRequest } from './v2-routes.js';
 import {
@@ -96,6 +107,7 @@ export interface WorkbenchServerHandle {
   kb: KnowledgeBase;
   connectorManager: ConnectorManager;
   scheduler: TieredScheduler;
+  vaultManager: VaultSessionManager;
 }
 
 const ChecklistToggleRequestSchema = z.object({
@@ -152,6 +164,7 @@ export function createWorkbenchServer(
 
   const kb = createKnowledgeBase(spaceDir);
   const connectorManager = createConnectorManager(spaceDir, repoRoot);
+  const vaultManager = createVaultSessionManager(spaceDir);
 
   const ingestDocuments: IngestDocumentsFn = async (docs) => {
     const res = await kb.upsertDocuments(docs);
@@ -811,6 +824,13 @@ export function createWorkbenchServer(
     }
 
     if (method === 'POST' && pathname === '/api/space/reset') {
+      const loopback = assertLoopbackRequest(req, {
+        resolveRemoteAddress: options.resolveRemoteAddress
+      });
+      if (!loopback.ok) {
+        sendError(res, loopback.status, loopback.code, loopback.message);
+        return;
+      }
       const body = await readJsonBody(req);
       const outcome = await resetWorkbenchSpace({
         repoRoot,
@@ -852,6 +872,33 @@ export function createWorkbenchServer(
     }
 
     if (pathname.startsWith('/api/')) {
+      const handledVault = await handleVaultApiRequest({
+        req,
+        res,
+        pathname,
+        method,
+        searchParams,
+        vaultManager,
+        resolveRemoteAddress: options.resolveRemoteAddress
+      });
+      if (handledVault) {
+        return;
+      }
+      const handledPackIcon = await handlePackIconRequest({
+        req,
+        res,
+        pathname,
+        spaceDir,
+        exampleSpaceDir: path.join(repoRoot, 'my-space.example'),
+        hasInitializedSpace: hasInitializedSpace(spaceDir),
+        resolveRemoteAddress: options.resolveRemoteAddress,
+        onPackIconUpdated: (_packId, relPath) => {
+          watcher?.scheduleBroadcast('pack-icon-updated', relPath);
+        }
+      });
+      if (handledPackIcon) {
+        return;
+      }
       const handledV2 = await handleV2ApiRequest(
         v2RouteContext,
         req,
@@ -964,7 +1011,23 @@ export function createWorkbenchServer(
     watcher = createSpaceWatcher({
       spaceDir,
       debounceMs: options.debounceMs ?? 120,
-      onBroadcast: (evt) => broadcast(evt)
+      onBroadcast: (evt) => {
+        broadcast(evt);
+        const normalizedRel = evt.relPath?.replace(/\\/g, '/') ?? '';
+        if (normalizedRel.startsWith('connectors/')) {
+          broadcastEvent('connector-updated', {
+            reason: evt.reason,
+            relPath: normalizedRel,
+            timestamp: evt.timestamp
+          });
+        } else if (normalizedRel.startsWith('kb/sources/')) {
+          broadcastEvent('kb-updated', {
+            reason: evt.reason,
+            relPath: normalizedRel,
+            timestamp: evt.timestamp
+          });
+        }
+      }
     });
 
     await Promise.all([
@@ -1015,6 +1078,7 @@ export function createWorkbenchServer(
   };
 
   const close = async (): Promise<void> => {
+    vaultManager.lockAndZero('shutdown');
     scheduler.stop();
 
     for (const controller of activeChatAborts) {
@@ -1070,6 +1134,7 @@ export function createWorkbenchServer(
     broadcastEvent,
     kb,
     connectorManager,
-    scheduler
+    scheduler,
+    vaultManager
   };
 }

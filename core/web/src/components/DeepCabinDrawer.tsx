@@ -72,15 +72,18 @@ function packColor(pack: ResolvedPack) {
   return { '--cz-card-accent': `var(--cz-pack-${token})` } as React.CSSProperties;
 }
 
-function renderCabinPackMark(pack: ResolvedPack) {
-  if (pack.manifest.category === 'custom' && pack.manifest.icon?.trim()) {
-    return (
-      <span className="pack-icon is-custom-emblem" aria-hidden="true">
-        {pack.manifest.icon}
-      </span>
-    );
-  }
-  return <PackMark id={pack.manifest.id} />;
+function renderCabinPackMark(pack: ResolvedPack, size: 'md' | 'hero' = 'md') {
+  return (
+    <PackMark
+      id={pack.manifest.id}
+      icon={pack.manifest.icon}
+      iconAsset={pack.manifest.iconAsset}
+      name={pack.customTitle || pack.manifest.name}
+      description={pack.manifest.description}
+      category={pack.manifest.category}
+      size={size}
+    />
+  );
 }
 
 export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
@@ -414,7 +417,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               <div className="cabin-art" aria-hidden="true">
                 {portrait
                   ? <img src={portrait} alt="" width="420" height="250" />
-                  : renderCabinPackMark(pack)}
+                  : renderCabinPackMark(pack, 'hero')}
               </div>
             )}
           </div>
@@ -545,7 +548,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                     )}
                     <h3>
                       {fromCard && card.id === initialCardId
-                        ? <PackMark id={pack.manifest.id} />
+                        ? renderCabinPackMark(pack)
                         : <Icon size={21} aria-hidden="true" />}
                       <span className={card.id === initialCardId ? 'cabin-subject' : undefined}>{card.title}</span>
                     </h3>
@@ -583,7 +586,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                     style={target && packColor(target)}
                     onClick={() => switchTo(link.targetPackId)}
                   >
-                    <PackMark id={link.targetPackId} />
+                    {target ? renderCabinPackMark(target) : <PackMark id={link.targetPackId} />}
                     <span>
                       <strong>{target?.customTitle || target?.manifest.name || link.targetPackId}</strong>
                       {link.relation}

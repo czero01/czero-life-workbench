@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { AccentToken } from '../../../schema/ids.js';
 import type { BentoCardPlacement } from '../../../schema/layout.js';
+import {
+  CURATED_PACK_ICONS,
+  FALLBACK_PACK_ICON_ID,
+  type PackIconId
+} from '../../../schema/pack-icons.js';
 import type { Profile } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import type {
@@ -14,6 +19,7 @@ import {
   type HobbyOption,
   buildUserCustomHobbyBlueprint
 } from './hobbyPresets.js';
+import { PackMark } from './PackMark.js';
 
 export interface HobbyOnboardingModalProps {
   open: boolean;
@@ -27,13 +33,12 @@ export interface HobbyOnboardingModalProps {
   onApplyLayout: (patch: LayoutPatchPayload) => Promise<void>;
 }
 
-const CUSTOM_ICON_CHOICES = ['✨', '🎣', '🚴', '🍰', '🧩', '🎹', '🏃', '🎨', '🌿', '🏀'];
 const CUSTOM_ACCENTS: AccentToken[] = ['coral', 'sage', 'amber', 'indigo', 'plum', 'teal'];
 
 interface DraftCustomHobby {
   tempId: string;
   name: string;
-  icon: string;
+  icon: PackIconId;
   accent: AccentToken;
   packId: string;
 }
@@ -54,7 +59,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
   const [selectedNicheIds, setSelectedNicheIds] = useState<string[]>([]);
   const [customHobbies, setCustomHobbies] = useState<DraftCustomHobby[]>([]);
   const [customNameInput, setCustomNameInput] = useState('');
-  const [customIcon, setCustomIcon] = useState('✨');
+  const [customIcon, setCustomIcon] = useState<PackIconId>(FALLBACK_PACK_ICON_ID);
   const [includeStarterExamples, setIncludeStarterExamples] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -132,7 +137,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
       {
         tempId: `${previewBlueprint.id}-${Date.now()}`,
         name: trimmed,
-        icon: customIcon,
+        icon: previewBlueprint.icon as PackIconId,
         accent,
         packId: previewBlueprint.id
       }
@@ -350,7 +355,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
                   >
                     <div className="cz-hobby-card-top">
                       <span className="cz-hobby-icon" aria-hidden="true">
-                        {hobby.icon}
+                        <PackMark id={hobby.packId} icon={hobby.icon} name={hobby.label} />
                       </span>
                       <span className="cz-hobby-check" aria-hidden="true">
                         {selected ? '✓' : '+'}
@@ -397,7 +402,12 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
                   >
                     <div className="cz-hobby-card-top">
                       <span className="cz-hobby-icon" aria-hidden="true">
-                        {hobby.icon}
+                        <PackMark
+                          id={hobby.packId}
+                          icon={hobby.icon}
+                          name={hobby.label}
+                          category="custom"
+                        />
                       </span>
                       <span className="cz-hobby-check" aria-hidden="true">
                         {selected ? '✓' : '+'}
@@ -420,14 +430,17 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
             {/* Freeform Custom Hobby Creator */}
             <div className="cz-custom-hobby-adder">
               <div className="cz-custom-icon-picker" role="group" aria-label="选择爱好图标">
-                {CUSTOM_ICON_CHOICES.map((ic) => (
+                {CURATED_PACK_ICONS.map((item) => (
                   <button
-                    key={ic}
+                    key={item.id}
                     type="button"
-                    className={`cz-icon-pick-btn${customIcon === ic ? ' is-active' : ''}`}
-                    onClick={() => setCustomIcon(ic)}
+                    aria-label={item.label}
+                    aria-pressed={customIcon === item.id}
+                    title={`${item.label} · ${item.domains.slice(0, 2).join(' / ')}`}
+                    className={`cz-icon-pick-btn${customIcon === item.id ? ' is-active' : ''}`}
+                    onClick={() => setCustomIcon(item.id)}
                   >
-                    {ic}
+                    <PackMark id={`preview-${item.id}`} icon={item.id} size="sm" />
                   </button>
                 ))}
               </div>
@@ -459,8 +472,22 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
               {customHobbies.length > 0 && (
                 <div className="cz-custom-hobby-chips">
                   {customHobbies.map((item) => (
-                    <span key={item.tempId} className="cz-custom-hobby-chip">
-                      <span>{item.icon}</span>
+                    <span
+                      key={item.tempId}
+                      className="cz-custom-hobby-chip"
+                      style={
+                        {
+                          '--cz-card-accent': `var(--cz-pack-${item.accent})`
+                        } as React.CSSProperties
+                      }
+                    >
+                      <PackMark
+                        id={item.packId}
+                        icon={item.icon}
+                        name={item.name}
+                        category="custom"
+                        size="sm"
+                      />
                       <strong>{item.name}</strong>
                       <button
                         type="button"
@@ -497,7 +524,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
                         toggleItem(setSelectedCoreIds, core.packId)
                       }
                     >
-                      <span>{core.icon}</span>
+                      <PackMark id={core.packId} icon={core.icon} size="sm" />
                       <span>{core.label}</span>
                     </button>
                   );

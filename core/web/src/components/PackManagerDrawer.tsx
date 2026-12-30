@@ -1,10 +1,12 @@
-import { SheetHandle } from './SheetHandle.js';
-import { PackMark } from './PackMark.js';
-import React, { useEffect } from 'react';
+import { ImagePlus, Loader2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { BentoCardPlacement, CardSize, Layout } from '../../../schema/layout.js';
+import { PACK_ICON_MAX_BYTES } from '../../../schema/pack-icons.js';
 import type { CrossPackConstraints } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import type { LayoutPatchPayload } from '../hooks/useWorkbench.js';
+import { PackMark } from './PackMark.js';
+import { SheetHandle } from './SheetHandle.js';
 
 export interface PackManagerDrawerProps {
   open: boolean;
@@ -14,9 +16,25 @@ export interface PackManagerDrawerProps {
   profileConstraints?: Partial<CrossPackConstraints>;
   onClose: () => void;
   onUpdateLayout: (patch: LayoutPatchPayload) => Promise<void>;
+  onPackIconUploaded?: () => Promise<void> | void;
 }
 
 const SIZE_OPTIONS: CardSize[] = ['1x1', '2x1', '2x2'];
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        reject(new Error('无法读取图标文件内容'));
+        return;
+      }
+      resolve(reader.result);
+    };
+    reader.onerror = () => reject(new Error('读取图标文件失败'));
+    reader.readAsDataURL(file);
+  });
+}
 
 export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   open,
@@ -25,10 +43,23 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   isCleanStart = false,
   profileConstraints,
   onClose,
-  onUpdateLayout
+  onUpdateLayout,
+  onPackIconUploaded
 }) => {
+  const [uploadingPackId, setUploadingPackId] = useState<string | null>(null);
+  const [uploadedAssets, setUploadedAssets] = useState<
+    Record<string, { iconAsset: string; version: number }>
+  >({});
+  const [uploadNotice, setUploadNotice] = useState<{
+    packId: string;
+    kind: 'ok' | 'error';
+    text: string;
+  } | null>(null);
+  const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
   useEffect(() => {
     if (!open) return;
+    setUploadNotice(null);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -68,6 +99,74 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
           }
         : {})
     });
+  };
+
+  const handleUploadCustomIcon = async (pack: ResolvedPack, file: File) => {
+    const packId = pack.manifest.id;
+    setUploadNotice(null);
+
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    if (!['webp', 'png', 'jpg', 'jpeg'].includes(ext)) {
+      setUploadNotice({
+        packId,
+        kind: 'error',
+        text: '仅支持 .webp、.png 或 .jpg 格式图标（不支持 SVG）'
+      });
+      return;
+    }
+    if (file.size > PACK_ICON_MAX_BYTES) {
+      setUploadNotice({
+        packId,
+        kind: 'error',
+        text: '图标文件不能超过 2 MB'
+      });
+      return;
+    }
+
+    setUploadingPackId(packId);
+    try {
+      const contentBase64 = await readFileAsBase64(file);
+      const res = await fetch(`/api/pack-icons/${encodeURIComponent(packId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: `${packId}.${ext === 'jpeg' ? 'jpg' : ext}`,
+          contentBase64,
+          updateManifest: true
+        })
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        iconAsset?: string;
+        error?: { message?: string };
+      };
+
+      if (!res.ok || !data.ok || !data.iconAsset) {
+        throw new Error(data.error?.message || `上传图标失败 (${res.status})`);
+      }
+
+      setUploadedAssets((prev) => ({
+        ...prev,
+        [packId]: { iconAsset: data.iconAsset!, version: Date.now() }
+      }));
+      setUploadNotice({
+        packId,
+        kind: 'ok',
+        text: '自定义图标已更新并应用到看板'
+      });
+      await onPackIconUploaded?.();
+    } catch (err) {
+      setUploadNotice({
+        packId,
+        kind: 'error',
+        text: err instanceof Error ? err.message : '上传图标失败'
+      });
+    } finally {
+      setUploadingPackId(null);
+      const inputEl = fileInputRefs.current[packId];
+      if (inputEl) inputEl.value = '';
+    }
   };
 
   const getPlacement = (packId: string, cardId: string): BentoCardPlacement | undefined => {
@@ -147,6 +246,13 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
             const isEnabled = enabledSet.has(pack.manifest.id);
             const isLastEnabled = isEnabled && layout.enabledPacks.length <= 1;
             const accentToken = pack.accentOverride ?? pack.manifest.accentToken;
+            const packTitle = pack.customTitle || pack.manifest.name;
+            const isCustomPack = pack.manifest.category === 'custom';
+            const uploaded = uploadedAssets[pack.manifest.id];
+            const effectiveIconAsset = uploaded?.iconAsset ?? pack.manifest.iconAsset;
+            const isUploading = uploadingPackId === pack.manifest.id;
+            const packNotice =
+              uploadNotice && uploadNotice.packId === pack.manifest.id ? uploadNotice : null;
 
             return (
               <section
@@ -162,33 +268,92 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                   <div className="cz-pack-manager-info">
                     <div className="bento-card-pack-tag">
                       <span className="bento-card-icon-badge" aria-hidden="true">
-                        <PackMark id={pack.manifest.id} />
+                        <PackMark
+                          id={pack.manifest.id}
+                          icon={pack.manifest.icon}
+                          iconAsset={effectiveIconAsset}
+                          name={packTitle}
+                          description={pack.manifest.description}
+                          category={pack.manifest.category}
+                          cacheBuster={uploaded?.version}
+                        />
                       </span>
-                      <span className="bento-card-pack-name">
-                        {pack.customTitle || pack.manifest.name}
+                      <span className="bento-card-pack-name">{packTitle}</span>
+                      <span className="cz-badge">
+                        {pack.manifest.category === 'core'
+                          ? '核心'
+                          : isCustomPack
+                            ? '自定义'
+                            : '生活'}
                       </span>
-                      <span className="cz-badge">{pack.manifest.category === 'core' ? '核心' : pack.manifest.category === 'custom' ? '自定义' : '生活'}</span>
                     </div>
                     <div className="cz-muted-text">{pack.manifest.description}</div>
                   </div>
-                  <button
-                    type="button"
-                    className={`cz-btn${isEnabled ? ' is-primary' : ''}`}
-                    disabled={isLastEnabled}
-                    title={isLastEnabled ? '至少保留 1 个开启板块' : undefined}
-                    onClick={() => void handleTogglePack(pack.manifest.id)}
-                  >
-                    {isEnabled ? '已开启' : '未开启'}
-                  </button>
+                  <div className="cz-pack-manager-actions">
+                    {isCustomPack && (
+                      <>
+                        <input
+                          ref={(el) => {
+                            fileInputRefs.current[pack.manifest.id] = el;
+                          }}
+                          type="file"
+                          accept="image/webp,image/png,image/jpeg"
+                          className="cz-sr-only"
+                          aria-label={`为 ${packTitle} 上传自定义图标`}
+                          disabled={isUploading}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              void handleUploadCustomIcon(pack, file);
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact cz-pack-upload-btn"
+                          disabled={isUploading}
+                          title="上传 1:1 WebP/PNG/JPG 自定义图标（≤ 2MB）"
+                          onClick={() => fileInputRefs.current[pack.manifest.id]?.click()}
+                        >
+                          {isUploading ? (
+                            <Loader2 size={14} className="cz-spin" aria-hidden="true" />
+                          ) : (
+                            <ImagePlus size={14} aria-hidden="true" />
+                          )}
+                          <span>{isUploading ? '上传中…' : '上传图标'}</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className={`cz-btn${isEnabled ? ' is-primary' : ''}`}
+                      disabled={isLastEnabled}
+                      title={isLastEnabled ? '至少保留 1 个开启板块' : undefined}
+                      onClick={() => void handleTogglePack(pack.manifest.id)}
+                    >
+                      {isEnabled ? '已开启' : '未开启'}
+                    </button>
+                  </div>
                 </div>
+
+                {packNotice && (
+                  <div
+                    className={`cz-pack-upload-note${packNotice.kind === 'error' ? ' is-error' : ''}`}
+                    role="status"
+                  >
+                    {packNotice.text}
+                  </div>
+                )}
 
                 {isEnabled && (
                   <div className="cz-pack-cards-config">
                     {pack.cards.map((card) => {
                       const placement = getPlacement(pack.manifest.id, card.id);
-                      const isVisibleOnHome = placement ? !placement.hidden :
-                        !layout.bentoCards.some(c => c.packId === pack.manifest.id) &&
-                        (card.homeFeatured || (!pack.cards.some(c=>c.homeFeatured) && card === pack.cards[0]));
+                      const isVisibleOnHome = placement
+                        ? !placement.hidden
+                        : !layout.bentoCards.some((c) => c.packId === pack.manifest.id) &&
+                          (card.homeFeatured ||
+                            (!pack.cards.some((c) => c.homeFeatured) && card === pack.cards[0]));
                       const currentSize = placement?.size ?? card.defaultSize;
 
                       return (

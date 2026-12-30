@@ -18,6 +18,27 @@ import {
 const CHAT_SESSIONS_FILENAME = 'chat-sessions.json';
 const MAX_SESSIONS = 50;
 const MAX_MESSAGES_PER_SESSION = 200;
+const MAX_PERSISTED_SNIPPET_CHARS = 400;
+
+function sanitizeMessageForPersistence(message: ChatMessage): ChatMessage {
+  if (!message.attachedContext || message.attachedContext.length === 0) {
+    return message;
+  }
+  return {
+    ...message,
+    attachedContext: message.attachedContext.map((item) => {
+      const trimmed = item.snippet.trim();
+      const snippet =
+        trimmed.length > MAX_PERSISTED_SNIPPET_CHARS
+          ? `${trimmed.slice(0, MAX_PERSISTED_SNIPPET_CHARS - 1)}…`
+          : trimmed;
+      return {
+        ...item,
+        snippet
+      };
+    })
+  };
+}
 
 export function generateSessionId(): string {
   const stamp = Date.now().toString(36);
@@ -150,7 +171,9 @@ export async function appendChatMessages(
   }
 ): Promise<ChatSession> {
   const validId = safeIdSchema.parse(sessionId);
-  const validatedMessages = messages.map((m) => ChatMessageSchema.parse(m));
+  const validatedMessages = messages.map((m) =>
+    sanitizeMessageForPersistence(ChatMessageSchema.parse(m))
+  );
 
   return withSpaceLock(spaceDir, async () => {
     const store = await readStoreUnlocked(spaceDir);

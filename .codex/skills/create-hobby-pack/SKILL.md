@@ -28,13 +28,16 @@ Call `workbench_list_catalog({ section: "all" })` (or `{ section: "design-spec" 
 
 ### Step 2: Apply Unified Aesthetic Grammar (`moduleDesignSpec`)
 1. **Card Count & Bento Rhythm**: Compose **2–4 complementary cards**; mark ONLY **1–2 hero/core cards** with `homeFeatured: true` (keep extra detail cards in the Deep Cabin). Use a balanced `2x1` hero + `1x1` companion rhythm (`layoutPreset: "hero-first"` or `"balanced"`, `autoPlaceOnBento: true`).
-2. **Coherent Palette & Style**:
+2. **Unified Icon System & Optional Studio Image-Gen Continuation**:
+   - **Always pass a curated semantic `icon` ID** from `moduleDesignSpec.iconSystem.curatedIcons` (24 icons: `photography`, `coffee`, `music`, `reading`, `coding`, `design`, `gaming`, `cycling`, `fitness`, `gardening`, `cooking`, `travel`, `finance`, `pets`, `writing`, `cinema`, `study`, `wellness`, `craft`, `analytics`, `calendar`, `collection`, `vault`, `podcast`; or universal fallback `"module"`). **Never pass raw OS emojis** as the primary icon.
+   - **Optional Tier-1 Studio Clay Image-Gen (`iconAsset`)**: ONLY if your connected Agent natively provides an official image-generation tool (e.g., Antigravity / Codex image generation), you may generate a 1:1 (`512×512` or `1024×1024`) matte-clay miniature icon strictly following `moduleDesignSpec.iconSystem.imageGenStylePrompt`, save it as `.webp` (preferred) or `.png` (`<= 2 MiB`, raster-only; **NO `.svg`**, **NO external URL scraping**) inside `my-space/assets/pack-icons/<pack-id>.webp`, and pass **both** `icon` (curated fallback ID) and `iconAsset: "<pack-id>.webp"`. If no image-gen tool is available or generation fails, omit `iconAsset` and rely cleanly on the curated `icon` ID.
+3. **Coherent Palette & Style**:
    - Pick semantic `accentToken` (`amber` coffee/baking, `sage` fitness/plants/outdoor, `indigo` study/code, `plum` photo/vinyl/pets, `teal` fishing/travel/meditation, `coral` creator/podcast/sprint, `slate` finance/minimal/gear).
    - Provide `aesthetic`: `{ style: "editorial" | "atelier" | "minimal" | "ledger" | "studio", badgeLabel: "<2-6 char label>", headerSubtitle: "<concise Chinese subtitle>", layoutPreset: "hero-first" | "balanced" | "compact-grid" }`.
-3. **Crisp Chinese Microcopy & Tone Hierarchy**:
+4. **Crisp Chinese Microcopy & Tone Hierarchy**:
    - Pack `name`: 2–8 Chinese chars, editorial tone (no "自定义/模块/插件" jargon).
    - Each card: 2–8 char `title`, 2–6 char `eyebrow`, short `subtitle`, and balanced `tone` (at most ONE `"accent"` hero card per pack; others `"subtle"` or `"elevated"`).
-4. **Starter Data & Synergy**:
+5. **Starter Data & Synergy**:
    - Populate real user details if shared in chat; otherwise seed 1–3 realistic, domain-authentic Chinese starter entries (NEVER `"test"`, `"todo 1"`, `"示例数据"`).
    - Add meaningful `crossPackLinks` (e.g., gear spending → `pack-finance`, regular practice → `core-focus`, outdoor trip → `pack-travel`).
 
@@ -44,7 +47,7 @@ Call `workbench_list_catalog({ section: "all" })` (or `{ section: "design-spec" 
 
 ### Step 4: Register via `workbench_create_custom_pack`
 Call `workbench_create_custom_pack` with:
-- `id`, `name`, `icon` (single emoji), `accentToken`, `description`, `aesthetic`, `crossPackLinks`
+- `id`, `name`, `icon` (curated semantic ID from `moduleDesignSpec.iconSystem`, or `"module"` fallback), optional `iconAsset` (validated `.webp`/`.png`/`.jpg` filename inside `my-space/assets/pack-icons/`), `accentToken`, `description`, `aesthetic`, `crossPackLinks`
 - `cards[]`: each with `id`, `title`, `eyebrow`, `subtitle`, `tone`, `mold`, `dataFile?`, `defaultSize`, `homeFeatured`, and schema-valid `initialData`.
 - `enableImmediately: true` and `autoPlaceOnBento: true` so the new module immediately appears gracefully arranged on the Bento desk.
 
