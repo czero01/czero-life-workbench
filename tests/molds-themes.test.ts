@@ -27,7 +27,8 @@ import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.
 
 const EXPECTED_PACK_IDS = [
   'core-focus',
-  'core-inbox'
+  'core-inbox',
+  'core-obsidian'
 ] as const;
 
 const EXPECTED_THEME_IDS = ['czero-editorial'] as const;

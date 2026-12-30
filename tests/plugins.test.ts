@@ -476,7 +476,8 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     const officialAfterDel = afterDel.plugins.filter((p) => p.source === 'official');
     expect(officialAfterDel.filter((p) => p.category === 'core').map((p) => p.id)).toEqual([
       'core-focus',
-      'core-inbox'
+      'core-inbox',
+      'core-obsidian'
     ]);
     expect(officialAfterDel.length).toBeGreaterThanOrEqual(7);
     expect(afterDel.plugins.some((p) => p.id === 'creator-studio')).toBe(false);
@@ -510,7 +511,8 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     const officialInitial = initialPlugins.plugins.filter((p) => p.source === 'official');
     expect(officialInitial.filter((p) => p.category === 'core').map((p) => p.id)).toEqual([
       'core-focus',
-      'core-inbox'
+      'core-inbox',
+      'core-obsidian'
     ]);
     expect(officialInitial.filter((p) => p.category === 'official').every((p) => !p.enabled)).toBe(true);
     expect(officialInitial.length).toBeGreaterThanOrEqual(7);
@@ -590,7 +592,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     expect(stateOnDisk.states['hobby-tea']?.settings?.waterTempC).toBe(95);
 
     // 4. Built-in core plugins can be toggled off cleanly without removing their manifests
-    for (const coreId of ['core-inbox', 'core-focus']) {
+    for (const coreId of ['core-inbox', 'core-focus', 'core-obsidian']) {
       const offRes = await fetch(`${baseUrl}/api/plugins/${coreId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -653,7 +655,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
       (await (await fetch(`${baseUrl}/api/workbench`)).json()) as WorkbenchSnapshot;
 
     // Disabling all cards from the demo preview must not fall back to default-enabled plugins.
-    await patch('layout', { disablePacks: ['core-focus', 'core-inbox'] });
+    await patch('layout', { disablePacks: ['core-focus', 'core-inbox', 'core-obsidian'] });
     const empty = await readSnapshot();
     expect(empty.layout.enabledPacks).toEqual([]);
     expect(empty.plugins?.filter(p => p.cardCount && p.enabled)).toEqual([]);

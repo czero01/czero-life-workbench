@@ -19,6 +19,7 @@ import {
   Feather,
   FolderKanban,
   Gamepad2,
+  Gem,
   GraduationCap,
   HeartPulse,
   Inbox,
@@ -75,6 +76,7 @@ export const CURATED_GLYPH_MAP: Readonly<Record<PackIconId, LucideIcon>> = {
 export const packIcons: Readonly<Record<string, LucideIcon>> = {
   'core-focus': Target,
   'core-inbox': Inbox,
+  'core-obsidian': Gem,
   'core-review': ChartLine,
   'core-jarvis': Bot,
   'core-subscriptions': CreditCard,
@@ -104,6 +106,7 @@ export const BUDDY_PACK_IDS: ReadonlySet<string> = new Set([
 const OFFICIAL_CANONICAL_ICON_ID: Readonly<Record<string, PackIconId>> = {
   'core-focus': 'calendar',
   'core-inbox': 'collection',
+  'core-obsidian': 'reading',
   'core-review': 'analytics',
   'core-jarvis': 'coding',
   'core-subscriptions': 'finance',

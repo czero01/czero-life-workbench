@@ -539,6 +539,13 @@ export class PluginManager {
         { statusCode: 400 }
       );
     }
+    if (wsKind === 'builtin') {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        'Built-in native workspaces ("builtin") are reserved for official core plugins.',
+        { statusCode: 400 }
+      );
+    }
 
     if (wsKind === 'molds' && input.slots.bentoCards.length === 0) {
       throw new SpaceOperationError(
@@ -966,6 +973,18 @@ export class PluginManager {
         latencyMs: Date.now() - startedAt,
         checkedAt,
         message: '内置模具视图就绪'
+      };
+    }
+
+    if (ws.kind === 'builtin') {
+      return {
+        ok: true,
+        pluginId,
+        online: true,
+        kind: 'builtin',
+        latencyMs: Date.now() - startedAt,
+        checkedAt,
+        message: '内置核心工作区就绪'
       };
     }
 

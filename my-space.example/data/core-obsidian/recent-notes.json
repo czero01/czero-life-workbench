@@ -1,0 +1,14 @@
+{
+  "title": "Obsidian 笔记",
+  "columns": 2,
+  "items": [
+    {
+      "id": "open-vault-hint",
+      "title": "进入 Obsidian 笔记工作区",
+      "subtitle": "点击浏览和编辑本机知识库",
+      "status": "就绪",
+      "comment": "接入本地 Obsidian 仓库后，这里会自动同步展示最近修改的笔记。",
+      "tags": ["Obsidian", "双链笔记"]
+    }
+  ]
+}

@@ -210,11 +210,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         const count = id === 'knowledge' ? kbDocCount : id === 'connectors' ? connectorsConfiguredCount : undefined;
         const detail =
           plugin
-            ? plugin.effectiveWorkspace?.kind === 'local-bundle'
-              ? '本地扩展包'
-              : plugin.effectiveWorkspace?.kind === 'remote-url'
-                ? '外部服务'
-                : '独立板块舱'
+            ? plugin.effectiveWorkspace?.kind === 'builtin'
+              ? '核心工作区'
+              : plugin.effectiveWorkspace?.kind === 'local-bundle'
+                ? '本地扩展包'
+                : plugin.effectiveWorkspace?.kind === 'remote-url'
+                  ? '外部服务'
+                  : '独立板块舱'
             : id === 'vault'
               ? vaultUnlocked
                 ? '已解锁 · 本机隔离'
@@ -233,9 +235,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             {!mobile && id === 'vault' && vaultUnlocked && <small>已解锁</small>}
             {!mobile && plugin && (
               <small>
-                {plugin.effectiveWorkspace?.kind === 'molds'
-                  ? plugin.cardCount || '板块'
-                  : '外部'}
+                {plugin.effectiveWorkspace?.kind === 'builtin'
+                  ? '核心'
+                  : plugin.effectiveWorkspace?.kind === 'molds'
+                    ? plugin.cardCount || '板块'
+                    : '外部'}
               </small>
             )}
           </button>

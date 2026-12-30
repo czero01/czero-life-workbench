@@ -19,6 +19,10 @@ import {
 } from '../kb/index.js';
 import { createCustomPack, upsertCardData } from '../mcp-server/store.js';
 import {
+  type ObsidianVaultService,
+  createObsidianVaultService
+} from '../obsidian/index.js';
+import {
   type PluginManager,
   createPluginManager
 } from '../plugins/index.js';
@@ -76,6 +80,7 @@ import {
   sendJson
 } from './http-utils.js';
 import { detectLanInfo } from './lan.js';
+import { handleObsidianApiRequest } from './obsidian-routes.js';
 import { handlePackIconRequest } from './pack-icon-routes.js';
 import { handlePluginApiRequest } from './plugin-routes.js';
 import { resetWorkbenchSpace } from './space-reset.js';
@@ -130,6 +135,7 @@ export interface WorkbenchServerHandle {
   broadcastEvent: (eventName: string, data: unknown) => void;
   kb: KnowledgeBase;
   connectorManager: ConnectorManager;
+  obsidianService: ObsidianVaultService;
   pluginManager: PluginManager;
   scheduler: TieredScheduler;
   vaultManager: VaultSessionManager;
@@ -194,6 +200,13 @@ export function createWorkbenchServer(
       skipped: res.skipped
     };
   };
+
+  const obsidianService = createObsidianVaultService({
+    spaceDir,
+    connectorManager,
+    ingestDocuments,
+    hasInitializedSpace: () => hasInitializedSpace(spaceDir)
+  });
 
   const pluginManager = createPluginManager({
     repoRoot,
@@ -975,6 +988,22 @@ export function createWorkbenchServer(
       if (handledPackIcon) {
         return;
       }
+      const handledObsidian = await handleObsidianApiRequest({
+        req,
+        res,
+        method,
+        pathname,
+        searchParams,
+        obsidianService,
+        broadcastEvent,
+        broadcastWorkbenchUpdate: (reason, relPath = null) => {
+          watcher?.scheduleBroadcast(reason, relPath);
+        },
+        resolveRemoteAddress: options.resolveRemoteAddress
+      });
+      if (handledObsidian) {
+        return;
+      }
       const handledPlugin = await handlePluginApiRequest({
         req,
         res,
@@ -1264,6 +1293,7 @@ export function createWorkbenchServer(
     broadcastEvent,
     kb,
     connectorManager,
+    obsidianService,
     pluginManager,
     scheduler,
     vaultManager,

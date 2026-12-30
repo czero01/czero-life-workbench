@@ -179,7 +179,7 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       themes: Array<{ manifest: { id: string } }>;
     };
     expect(wb.packs.filter(p => p.manifest.category === 'core').map(p => p.manifest.id))
-      .toEqual(['core-focus', 'core-inbox']);
+      .toEqual(['core-focus', 'core-inbox', 'core-obsidian']);
     expect(wb.themes.some((t) => t.manifest.id === 'czero-editorial')).toBe(true);
 
     // 2. Empty KB reads preserve zero-pollution

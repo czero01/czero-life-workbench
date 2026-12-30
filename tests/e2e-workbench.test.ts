@@ -17,7 +17,8 @@ import { buildMcpConfigs, runMcpConfigCli } from '../scripts/generate-mcp-config
 
 const EXPECTED_PACK_IDS = [
   'core-focus',
-  'core-inbox'
+  'core-inbox',
+  'core-obsidian'
 ] as const;
 
 const tempDirs: string[] = [];
@@ -325,9 +326,10 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     const renderedCards = Array.from(
       appDemo.container.querySelectorAll('.bento-card')
     ).map((el) => el.getAttribute('aria-label') ?? '');
-    expect(renderedCards.length).toBe(2);
+    expect(renderedCards.length).toBe(3);
     expect(renderedCards.some((l) => l.includes('待办 - 待办'))).toBe(true);
     expect(renderedCards.some((l) => l.includes('灵感记录 - 灵感记录'))).toBe(true);
+    expect(renderedCards.some((l) => l.includes('Obsidian 笔记'))).toBe(true);
     expect(renderedCards.some((l) => l.includes('贾维斯情报舱'))).toBe(false);
     expect(screen.queryByRole('button', { name: '跨板块联动提示' })).toBeNull();
 

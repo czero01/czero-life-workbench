@@ -1,6 +1,7 @@
 import { STUDIO_THEME_ID } from '../../schema/appearance.js';
 import type { ColorMode } from '../../schema/layout.js';
 import type { ChecklistPayload } from '../../schema/molds.js';
+import { hasDedicatedPluginWorkspace } from '../../schema/plugin.js';
 import { generateSafeId, type MoldActionContext } from '../../molds/types.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThemeProvider } from '../../theme-runtime/index.js';
@@ -22,7 +23,7 @@ import {
   ProfileAppearanceModal,
   TopBar
 } from './components/TopBar.js';
-import type { FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
+import { revealFeishuSync, type FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
 import { UpdateNoticeBanner } from './components/UpdateNoticeBanner.js';
 import { VaultCabin, type VaultCabinSection } from './components/VaultCabin.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
@@ -148,7 +149,7 @@ export const App: React.FC = () => {
         if (target === 'feishu-sync') {
           // The panel follows this anchor after loading. Repeat clicks can scroll immediately.
           window.history.replaceState(window.history.state, '', '#feishu-sync');
-          document.getElementById('feishu-sync')?.scrollIntoView?.({ block: 'start' });
+          revealFeishuSync();
         } else {
           if (window.location.hash === '#feishu-sync') {
             window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
@@ -178,8 +179,7 @@ export const App: React.FC = () => {
       !selectedCabin &&
       matchedPlugin &&
       matchedPlugin.effectiveNav === 'primary' &&
-      matchedPlugin.workspaceSrc &&
-      matchedPlugin.effectiveWorkspace?.kind !== 'molds'
+      hasDedicatedPluginWorkspace(matchedPlugin)
     ) {
       navigate(`plugin:${matchedPlugin.id}`, source);
       return;
@@ -353,6 +353,7 @@ export const App: React.FC = () => {
       ) {
         setSelectedCabin(null);
         setActiveCabin('autopilot');
+        if (window.location.hash === '#feishu-sync') revealFeishuSync();
       } else if (window.location.hash.startsWith('#plugin/')) {
         const pid = window.location.hash.slice('#plugin/'.length).trim();
         if (pid) {
@@ -759,9 +760,11 @@ export const App: React.FC = () => {
     if (!activePluginId || !snapshot) return null;
     return snapshot.packs.find((p) => p.manifest.id === activePluginId) ?? null;
   }, [snapshot, activePluginId]);
-  // Full-page remote workspaces use the same layout regardless of their navigation slot.
-  const pluginToolsId = activePlugin?.enabled && activePlugin.workspaceSrc &&
-    activePlugin.effectiveWorkspace?.kind === 'remote-url'
+  // Full-page remote and builtin workspaces use the same edge-to-edge layout regardless of nav slot.
+  const pluginToolsId = activePlugin?.enabled && (
+    (activePlugin.workspaceSrc && activePlugin.effectiveWorkspace?.kind === 'remote-url') ||
+    (activePlugin.effectiveWorkspace?.kind === 'builtin' && Boolean(activePlugin.effectiveWorkspace.builtinKey))
+  )
     ? `plugin-tools-${activePlugin.id}`
     : undefined;
 
@@ -817,7 +820,7 @@ export const App: React.FC = () => {
           ? { '--cabin-gutter': selectedCabin.origin.gutter + 'px' } as React.CSSProperties
           : undefined}>
         <TopBar
-          defaultWide={Boolean(pluginToolsId || (selectedPackPlugin?.workspaceSrc && selectedPackPlugin.effectiveWorkspace?.kind !== 'molds'))}
+          defaultWide={Boolean(pluginToolsId || hasDedicatedPluginWorkspace(selectedPackPlugin))}
           profile={snapshot.profile}
           isDemoFallback={snapshot.isDemoFallback}
           liveConnected={liveConnected}
@@ -944,6 +947,7 @@ export const App: React.FC = () => {
           {activeCabin === 'autopilot' && (
             <AutopilotMcpHub
               sseTick={effectiveSchedulerTick}
+              syncSummary={feishuSyncSummary}
               syncTick={v2Events.sync ?? 0}
               vaultTick={v2Events.vault ?? 0}
               agentTick={v2Events.agents ?? 0}
@@ -980,7 +984,11 @@ export const App: React.FC = () => {
                 pack={activePluginPack}
                 variant="cabin"
                 toolsPopoverId={pluginToolsId}
+                obsidianTick={v2Events.obsidian ?? 0}
                 onOpenPluginManager={() => setPackManager({ targetId: activePlugin.id })}
+                onAskInChat={handleAttachSnippetAndOpenChat}
+                onOpenConnectors={handleOpenConnectors}
+                onDataMutated={handleV2DataMutated}
                 onToggleItem={(packId, cardId, itemId, nextChecked) =>
                   toggleChecklistItem(packId, cardId, itemId, nextChecked)
                 }

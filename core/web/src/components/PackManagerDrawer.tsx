@@ -118,6 +118,7 @@ function synthesizePluginFromPack(
 
 function resolvePluginBadgeLabel(plugin: ResolvedPlugin): string {
   const wsKind = plugin.effectiveWorkspace?.kind;
+  if (wsKind === 'builtin') return '核心插件';
   if (wsKind === 'local-bundle') return '本地扩展包';
   if (wsKind === 'remote-url') return '外部服务';
   if (plugin.category === 'core' || plugin.manifest.category === 'core') return '核心插件';
@@ -224,8 +225,10 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     for (const plugin of plugins) {
       seenIds.add(plugin.id);
       const pack = packsById.get(plugin.id) ?? null;
-      const isEnabled =
-        pack && plugin.cardCount > 0
+      const isBuiltin = plugin.effectiveWorkspace?.kind === 'builtin';
+      const isEnabled = isBuiltin
+        ? plugin.enabled
+        : pack && plugin.cardCount > 0
           ? enabledPackSet.has(plugin.id) && plugin.enabled
           : plugin.enabled;
       entries.push({
@@ -666,7 +669,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
               const wsKind = plugin.effectiveWorkspace?.kind ?? 'molds';
               const isRemote = wsKind === 'remote-url';
               const hasExternalWorkspace =
-                wsKind === 'remote-url' || wsKind === 'local-bundle';
+                wsKind === 'remote-url' || wsKind === 'local-bundle' || wsKind === 'builtin';
               const health = healthMap[plugin.id];
               const isIngestOpen = expandedIngestId === plugin.id;
               const noEntry = expanded && isEnabled && plugin.effectiveNav === 'hidden' &&

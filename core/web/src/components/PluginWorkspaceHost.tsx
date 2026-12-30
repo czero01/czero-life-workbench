@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -23,15 +23,22 @@ import type {
 } from '../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import { checkPluginHealthApi } from '../hooks/usePluginApi.js';
+import type { AttachedKbSnippet } from '../types/v2.js';
 import { PackMark } from './PackMark.js';
 import '../styles/plugins.css';
+
+const LazyObsidianWorkspace = React.lazy(() => import('./obsidian/ObsidianWorkspace.js'));
 
 export interface PluginWorkspaceHostProps {
   plugin: ResolvedPlugin;
   pack?: ResolvedPack | null;
   variant?: 'cabin' | 'drawer';
   toolsPopoverId?: string;
+  obsidianTick?: number;
   onOpenPluginManager?: () => void;
+  onAskInChat?: (snippet: AttachedKbSnippet) => void;
+  onOpenConnectors?: (connectorId?: string) => void;
+  onDataMutated?: () => void;
   onToggleItem?: MoldToggleHandler;
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
@@ -72,6 +79,9 @@ function buildSandboxAttribute(plugin: ResolvedPlugin): string {
 
 function modeBadgeLabel(plugin: ResolvedPlugin): string {
   const kind = plugin.effectiveWorkspace?.kind;
+  if (kind === 'builtin') {
+    return '核心工作区';
+  }
   if (kind === 'remote-url') {
     return plugin.effectiveWorkspace?.useProxy ? '外部服务 · 代理通道' : '外部服务';
   }
@@ -86,7 +96,11 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   pack,
   variant = 'cabin',
   toolsPopoverId,
+  obsidianTick = 0,
   onOpenPluginManager,
+  onAskInChat,
+  onOpenConnectors,
+  onDataMutated,
   onToggleItem,
   onMutateCard,
   actionContext
@@ -98,11 +112,17 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   const [forceEmbed, setForceEmbed] = useState(false);
   const [activeTab, setActiveTab] = useState<'workspace' | 'cards'>('workspace');
 
+  const isBuiltinWorkspace = Boolean(
+    plugin.effectiveWorkspace?.kind === 'builtin' &&
+      plugin.effectiveWorkspace.builtinKey
+  );
   const hasExternalWorkspace = Boolean(
-    plugin.workspaceSrc &&
+    !isBuiltinWorkspace &&
+      plugin.workspaceSrc &&
       plugin.effectiveWorkspace &&
       plugin.effectiveWorkspace.kind !== 'molds'
   );
+  const hasDedicatedWorkspace = isBuiltinWorkspace || hasExternalWorkspace;
   const hasCards = Boolean(pack && pack.cards.length > 0);
   const sandboxAttr = useMemo(() => buildSandboxAttribute(plugin), [plugin]);
 
@@ -129,9 +149,22 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   useEffect(() => {
     setForceEmbed(false);
     setIframeLoaded(false);
-    setActiveTab(hasExternalWorkspace ? 'workspace' : 'cards');
-    void runHealthCheck();
-  }, [plugin.id, plugin.workspaceSrc, hasExternalWorkspace, runHealthCheck]);
+    setActiveTab(hasDedicatedWorkspace ? 'workspace' : 'cards');
+    if (isBuiltinWorkspace) {
+      setHealth({
+        ok: true,
+        pluginId: plugin.id,
+        online: true,
+        kind: 'builtin',
+        latencyMs: 0,
+        checkedAt: new Date().toISOString(),
+        message: '内置核心工作区就绪'
+      });
+      setChecking(false);
+    } else {
+      void runHealthCheck();
+    }
+  }, [plugin.id, plugin.workspaceSrc, hasDedicatedWorkspace, isBuiltinWorkspace, runHealthCheck]);
 
   const handleReloadFrame = () => {
     setIframeLoaded(false);
@@ -232,7 +265,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
         </div>
 
         <div className="cz-plugin-host-actions">
-          {variant === 'cabin' && hasExternalWorkspace && hasCards && (
+          {variant === 'cabin' && hasDedicatedWorkspace && hasCards && (
             <div className="cz-plugin-view-switch" role="tablist" aria-label="板块视图切换">
               <button
                 type="button"
@@ -242,7 +275,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
                 className={`cz-btn cz-btn-compact${activeTab === 'workspace' ? ' is-active' : ''}`}
                 onClick={() => setActiveTab('workspace')}
               >
-                外部系统
+                {isBuiltinWorkspace ? '核心工作区' : '外部系统'}
               </button>
               <button
                 type="button"
@@ -328,6 +361,26 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
             </section>
           ))}
         </div>
+      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'obsidian-notes' ? (
+        <Suspense
+          fallback={
+            <div className="cz-plugin-stage">
+              <div className="cz-plugin-frame-loading" aria-live="polite">
+                <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                <span>正在唤醒 Obsidian 笔记工作区…</span>
+              </div>
+            </div>
+          }
+        >
+          <LazyObsidianWorkspace
+            plugin={plugin}
+            sseTick={obsidianTick}
+            onAskInChat={onAskInChat}
+            onOpenConnectors={onOpenConnectors}
+            onOpenPluginManager={onOpenPluginManager}
+            onDataMutated={onDataMutated}
+          />
+        </Suspense>
       ) : hasExternalWorkspace && plugin.workspaceSrc ? (
         <div className="cz-plugin-stage">
           {isOffline ? (

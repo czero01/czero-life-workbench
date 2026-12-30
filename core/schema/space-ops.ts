@@ -1462,11 +1462,21 @@ export async function applyLayoutUpdate(
         )
         .map((p) => p.manifest.id)
     );
+    const forcePersistIds = new Set(
+      allPluginsScan.plugins
+        .filter(
+          (p) =>
+            p.source === 'official' &&
+            p.manifest.slots.workspace?.kind === 'builtin' &&
+            explicitlyMentioned.has(p.manifest.id)
+        )
+        .map((p) => p.manifest.id)
+    );
     await syncPluginEnabledStatesWithLayout(
       spaceDir,
       nextLayout.enabledPacks,
       allKnownPacks.map((p) => p.manifest.id),
-      { preserveUnsetIds }
+      { preserveUnsetIds, forcePersistIds }
     );
 
     return {

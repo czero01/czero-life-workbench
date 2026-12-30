@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-obsidian",
+  "name": "Obsidian 笔记",
+  "version": "1.0.0",
+  "category": "core",
+  "icon": "reading",
+  "accentToken": "plum",
+  "description": "直连本机 Obsidian 知识库，支持多仓库切换、文件树管理、全量 Markdown 渲染、实时预览编辑、双向链接、大纲反链与关系图谱。",
+  "author": "C-Zero LifeOS",
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-inbox",
+      "relation": "随时把零散灵感沉淀为正式的 Obsidian 笔记"
+    },
+    {
+      "targetPackId": "core-focus",
+      "relation": "把笔记里的行动项拆解进今日待办"
+    }
+  ],
+  "connectorRefs": ["local-docs"],
+  "slots": {
+    "nav": "primary",
+    "navLabel": "Obsidian 笔记",
+    "navOrder": 3,
+    "workspace": {
+      "kind": "builtin",
+      "builtinKey": "obsidian-notes"
+    },
+    "bentoCards": [
+      {
+        "id": "recent-notes",
+        "title": "Obsidian 笔记",
+        "subtitle": "最近编辑 · 点击直达笔记库",
+        "mold": "gallery-shelf",
+        "dataFile": "recent-notes.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "展示最近修改的 Obsidian 本地笔记，点击直达完整笔记工作区。"
+      }
+    ],
+    "quickPrompts": [
+      {
+        "id": "summarize-recent-obsidian",
+        "label": "梳理我最近的笔记重点",
+        "description": "结合最近编辑的 Obsidian 笔记提炼核心结论",
+        "prompt": "帮我梳理最近在 Obsidian 笔记里记录的核心想法，并列出值得继续推进的 3 条行动建议。"
+      },
+      {
+        "id": "draft-obsidian-note",
+        "label": "帮我起草一篇结构化笔记",
+        "description": "带标题、大纲、双链和标签的 Markdown 模板",
+        "prompt": "我想在 Obsidian 里新写一篇结构化笔记，请先问我主题，再帮我生成带属性标签、大纲和小结的 Markdown 内容。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "obsidian-note",
+      "defaultTags": ["Obsidian"]
+    },
+    "settingsSchema": [
+      {
+        "key": "defaultEditorMode",
+        "label": "默认打开模式",
+        "type": "select",
+        "defaultValue": "live-preview",
+        "description": "打开 Obsidian 笔记时的默认编辑/阅读视图",
+        "options": [
+          { "value": "live-preview", "label": "实时预览（Live Preview）" },
+          { "value": "reading", "label": "阅读模式" },
+          { "value": "source", "label": "源码模式" }
+        ]
+      },
+      {
+        "key": "autoSaveDelayMs",
+        "label": "自动保存延迟（毫秒）",
+        "type": "number",
+        "defaultValue": 1200,
+        "description": "编辑停止后自动写回本机文件的等待时间（设为 0 仅手动 Cmd+S 保存）"
+      },
+      {
+        "key": "useVaultTrash",
+        "label": "删除时移入仓库废纸篓（.trash）",
+        "type": "boolean",
+        "defaultValue": true,
+        "description": "开启后删除笔记优先移动到仓库根目录的 .trash 文件夹，与 Obsidian 默认行为一致"
+      }
+    ]
+  },
+  "permissions": ["cards:write:self", "kb:write:self", "kb:read"]
+}

@@ -4,7 +4,8 @@
   "colorMode": "light",
   "enabledPacks": [
     "core-focus",
-    "core-inbox"
+    "core-inbox",
+    "core-obsidian"
   ],
   "bentoCards": [
     {
@@ -19,6 +20,13 @@
       "cardId": "quick-inbox",
       "size": "1x1",
       "order": 1,
+      "hidden": false
+    },
+    {
+      "packId": "core-obsidian",
+      "cardId": "recent-notes",
+      "size": "2x1",
+      "order": 2,
       "hidden": false
     }
   ],

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { MCP_STABLE_ENTRYPOINT_SEGMENTS } from '../mcp-server/contract.js';
 import {
   PluginManifestSchema,
+  type PluginWorkspaceKind,
   isReservedOfficialPluginPrefix
 } from '../schema/index.js';
 import {
@@ -318,7 +319,7 @@ export interface PackedOfficialPluginBundle {
   icon: string;
   accentToken: string;
   category: 'core' | 'official' | 'custom' | 'plugin';
-  workspaceKind: 'molds' | 'local-bundle' | 'remote-url';
+  workspaceKind: PluginWorkspaceKind;
   description: string;
   author: string;
   archiveBuffer: Buffer;

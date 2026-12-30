@@ -940,4 +940,5 @@ export interface V2SseCounters {
   updater?: number;
   weather?: number;
   deskPreferences?: number;
+  obsidian?: number;
 }

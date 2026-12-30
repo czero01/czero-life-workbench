@@ -62,6 +62,7 @@ export type PluginCategory = z.infer<typeof PluginCategorySchema>;
 export const PLUGIN_WORKSPACE_KINDS = [
   'remote-url',
   'local-bundle',
+  'builtin',
   'molds'
 ] as const;
 export const PluginWorkspaceKindSchema = z.enum(PLUGIN_WORKSPACE_KINDS);
@@ -175,6 +176,11 @@ export const PluginWorkspaceConfigSchema = z
     url: z.string().trim().max(1024).optional(),
     healthUrl: z.string().trim().max(512).optional(),
     bundleEntry: z.string().trim().max(240).optional(),
+    builtinKey: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'builtinKey must be lowercase letters, digits, or "-"')
+      .optional(),
     useProxy: z.boolean().default(false),
     offlineHint: z.string().trim().max(300).optional(),
     openExternalLabel: z.string().trim().max(60).optional(),
@@ -209,6 +215,15 @@ export const PluginWorkspaceConfigSchema = z
           path: ['bundleEntry'],
           message:
             'Workspace kind "local-bundle" requires a safe relative bundleEntry path (e.g. "web/index.html").'
+        });
+      }
+    } else if (ws.kind === 'builtin') {
+      if (!ws.builtinKey) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['builtinKey'],
+          message:
+            'Workspace kind "builtin" requires a valid builtinKey (e.g. "obsidian-notes").'
         });
       }
     }
@@ -532,7 +547,7 @@ export function resolvePluginWorkspaceSrc(
   pluginId: string,
   workspace: PluginWorkspaceConfig | null | undefined
 ): string | null {
-  if (!workspace || workspace.kind === 'molds') {
+  if (!workspace || workspace.kind === 'molds' || workspace.kind === 'builtin') {
     return null;
   }
   if (workspace.kind === 'local-bundle') {
@@ -546,6 +561,18 @@ export function resolvePluginWorkspaceSrc(
     return workspace.url;
   }
   return null;
+}
+
+export function hasDedicatedPluginWorkspace(plugin: ResolvedPlugin | null | undefined): boolean {
+  if (!plugin?.effectiveWorkspace) return false;
+  const kind = plugin.effectiveWorkspace.kind;
+  if (kind === 'builtin') {
+    return Boolean(plugin.effectiveWorkspace.builtinKey);
+  }
+  if (kind === 'remote-url' || kind === 'local-bundle') {
+    return Boolean(plugin.workspaceSrc);
+  }
+  return false;
 }
 
 /**

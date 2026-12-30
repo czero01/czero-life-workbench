@@ -25,6 +25,7 @@ export interface OfficialPluginCatalogSectionProps {
 }
 
 function workspaceKindLabel(kind: CatalogOfficialPluginStatus['workspaceKind']): string {
+  if (kind === 'builtin') return '核心工作区';
   if (kind === 'local-bundle') return '独立界面扩展';
   if (kind === 'remote-url') return '外部服务连接';
   return '看板卡片板块';

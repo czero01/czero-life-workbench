@@ -173,7 +173,11 @@ export async function writePluginStatesFile(
 export async function syncPluginEnabledStatesWithLayout(
   spaceDir: string,
   enabledPackIds: readonly string[],
-  knownCardPluginIds: readonly string[]
+  knownCardPluginIds: readonly string[],
+  options?: {
+    preserveUnsetIds?: ReadonlySet<string>;
+    forcePersistIds?: ReadonlySet<string>;
+  }
 ): Promise<void> {
   const statePath = resolveSafeChild(spaceDir, 'plugins', 'state.json');
   const stateExists = await pathExists(statePath);
@@ -189,6 +193,9 @@ export async function syncPluginEnabledStatesWithLayout(
   for (const pluginId of knownCardPluginIds) {
     const shouldEnable = enabledSet.has(pluginId);
     const existing = nextStates[pluginId];
+    if (!existing && !shouldEnable && options?.preserveUnsetIds?.has(pluginId)) {
+      continue;
+    }
     if (existing) {
       if (existing.enabled !== shouldEnable) {
         nextStates[pluginId] = {
@@ -198,7 +205,7 @@ export async function syncPluginEnabledStatesWithLayout(
         };
         mutated = true;
       }
-    } else if (stateExists) {
+    } else if (stateExists || options?.forcePersistIds?.has(pluginId)) {
       nextStates[pluginId] = {
         enabled: shouldEnable,
         updatedAt: now
@@ -292,6 +299,18 @@ function computePluginEnabled(
   state: PluginStateOverride | undefined,
   layoutEnabledSet: Set<string> | null
 ): boolean {
+  // Built-in core native workspaces (e.g. core-obsidian) stay enabled by default for both
+  // fresh and upgrading users unless explicitly toggled off in state.json.
+  if (
+    source === 'official' &&
+    resolvePluginCategory(manifest, source) === 'core' &&
+    manifest.slots.workspace?.kind === 'builtin'
+  ) {
+    if (state?.enabled !== undefined) {
+      return state.enabled !== false;
+    }
+    return true;
+  }
   if (manifest.slots.bentoCards.length > 0 && layoutEnabledSet) {
     return layoutEnabledSet.has(manifest.id);
   }
@@ -381,6 +400,15 @@ async function scanPluginDirectories(
       ) {
         warnings.push(
           `Plugin manifest id "${parsed.data.id}" collides with a reserved workbench ID`
+        );
+        continue;
+      }
+      if (
+        options.source !== 'official' &&
+        parsed.data.slots.workspace?.kind === 'builtin'
+      ) {
+        warnings.push(
+          `Skipped plugin "${parsed.data.id}": workspace kind "builtin" is restricted to official built-in plugins`
         );
         continue;
       }

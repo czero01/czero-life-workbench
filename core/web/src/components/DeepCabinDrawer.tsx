@@ -23,7 +23,10 @@ import {
   resolveCardAesthetic,
   resolvePackAesthetic
 } from '../../../schema/pack.js';
-import type { ResolvedPlugin } from '../../../schema/plugin.js';
+import {
+  hasDedicatedPluginWorkspace,
+  type ResolvedPlugin
+} from '../../../schema/plugin.js';
 import type { ResolvedCard, ResolvedPack } from '../../../schema/workbench.js';
 import { PluginWorkspaceHost } from './PluginWorkspaceHost.js';
 import '../styles/cabin-drawer.css';
@@ -272,8 +275,8 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   if (!pack) return null;
 
   const packTitle = pack.customTitle || pack.manifest.name;
-  const workspace = plugin?.workspaceSrc && plugin.effectiveWorkspace?.kind !== 'molds'
-    ? plugin
+  const workspace = hasDedicatedPluginWorkspace(plugin)
+    ? plugin ?? null
     : null;
   const workspaceTitle = workspace && (
     <>
