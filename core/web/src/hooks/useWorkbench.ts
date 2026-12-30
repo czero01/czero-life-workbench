@@ -27,6 +27,9 @@ export interface LanInfoResponse {
 export interface ProfileOnboardingPatch {
   completed?: boolean;
   cleanStartApplied?: boolean;
+  autoLaunchZeroBarrier?: boolean;
+  zeroBarrierCompleted?: boolean;
+  zeroBarrierDismissedAt?: string | null;
   completedSteps?: string[];
   dismissedAt?: string | null;
 }
@@ -64,6 +67,7 @@ export interface SpaceResetOptions {
   mode?: 'clean-start' | 'clear-kb';
   clearKb?: boolean;
   clearChatSessions?: boolean;
+  clearConnectors?: boolean;
   keepPacks?: string[];
   nickname?: string;
 }
@@ -75,6 +79,7 @@ export interface SpaceResetResponse {
   enabledPacks?: string[];
   clearedKb?: boolean;
   clearedChatSessions?: boolean;
+  clearedConnectors?: boolean;
 }
 
 export interface CustomPackCardCreateInput {
@@ -394,7 +399,8 @@ export function useWorkbench(): UseWorkbenchResult {
         backupDir: data.backupDir,
         enabledPacks: data.enabledPacks,
         clearedKb: data.clearedKb,
-        clearedChatSessions: data.clearedChatSessions
+        clearedChatSessions: data.clearedChatSessions,
+        clearedConnectors: data.clearedConnectors
       };
     },
     [refresh]

@@ -603,12 +603,14 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
       enabledPacks: string[];
       clearedKb: boolean;
       clearedChatSessions: boolean;
+      clearedConnectors: boolean;
     };
     expect(resetJson.ok).toBe(true);
     expect(resetJson.mode).toBe('clean-start');
     expect(resetJson.enabledPacks).toEqual(['core-focus', 'core-inbox', 'core-jarvis']);
     expect(resetJson.clearedKb).toBe(true);
     expect(resetJson.clearedChatSessions).toBe(true);
+    expect(resetJson.clearedConnectors).toBe(false);
     expect(fsSync.existsSync(resetJson.backupDir)).toBe(true);
 
     // Confirm all 3 SSE events fired
@@ -662,7 +664,14 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
         nickname: string;
         bio: string;
         todayInsight: string;
-        onboarding?: { completed: boolean; cleanStartApplied?: boolean; completedSteps: string[] };
+        onboarding?: {
+          completed: boolean;
+          cleanStartApplied?: boolean;
+          autoLaunchZeroBarrier?: boolean;
+          zeroBarrierCompleted?: boolean;
+          zeroBarrierDismissedAt?: string;
+          completedSteps: string[];
+        };
       };
       packs: Array<{
         manifest: { id: string };
@@ -675,6 +684,7 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
     expect(wb.profile.bio).toBe('');
     expect(wb.profile.todayInsight).toBe('');
     expect(wb.profile.onboarding?.cleanStartApplied).toBe(true);
+    expect(wb.profile.onboarding?.autoLaunchZeroBarrier).toBe(true);
 
     const jarvisPack = wb.packs.find((p) => p.manifest.id === 'core-jarvis');
     const briefingCard = jarvisPack?.cards.find((c) => c.id === 'daily-briefing');
@@ -754,6 +764,188 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
       profile: { nickname: string };
     };
     expect(wbAfterClearKb.profile.nickname).toBe('小徐');
+  });
+
+  it('clears connectors/configs.json, cursors.json & scheduler-state.json when clearConnectors: true while preserving .secrets/ and merging onboarding patches', async () => {
+    const repoRoot = resolveRepoRoot();
+    const spaceDir = path.join(await makeTempDir('czero-reset-conn-'), 'my-space');
+    const docsDir = await makeTempDir('czero-reset-conn-docs-');
+
+    const srv = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      spaceDir,
+      repoRoot,
+      debounceMs: 40,
+      disableScheduler: true
+    });
+    cleanups.push(() => srv.close());
+    const port = await srv.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Configure both a non-secret connector and a secret-backed connector
+    await fetch(`${baseUrl}/api/connectors/local-docs/config`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        config: { directories: [docsDir] },
+        enabled: true,
+        intervalMinutes: 15
+      })
+    });
+    await fetch(`${baseUrl}/api/connectors/email-imap/config`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        config: { preset: '163', email: 'wipe-config-keep-secret@163.com' },
+        secrets: { password: 'KEEP-THIS-SECRET-INTACT' },
+        enabled: true,
+        intervalMinutes: 30
+      })
+    });
+
+    await fs.writeFile(
+      path.join(spaceDir, 'connectors', 'cursors.json'),
+      JSON.stringify({
+        schemaVersion: '2.0.0',
+        cursors: {
+          'local-docs': {
+            connectorId: 'local-docs',
+            cursor: { lastScan: '2026-12-29' },
+            lastSyncAt: '2026-12-29T00:00:00.000Z',
+            lastSyncStatus: 'ok',
+            totalSyncedDocs: 5
+          }
+        }
+      })
+    );
+    await fs.writeFile(
+      path.join(spaceDir, 'scheduler-state.json'),
+      JSON.stringify({
+        schemaVersion: '1.0.0',
+        updatedAt: '2026-12-29T00:00:00.000Z',
+        autopilot: { enabled: false, scheduleHours: ['08:00'], maxDailyRuns: 2, onlyWhenNewDocs: true, windowGraceMinutes: 60 },
+        connectorStates: {
+          'local-docs': {
+            connectorId: 'local-docs',
+            lastSyncedAt: '2026-12-29T00:00:00.000Z',
+            lastAttemptAt: '2026-12-29T00:00:00.000Z',
+            lastStatus: 'success',
+            lastAdded: 5,
+            lastUpdated: 0,
+            nextDueAt: null
+          }
+        },
+        briefing: {
+          dateKey: '2026-12-29',
+          dailyRunCount: 1,
+          lastBriefingAt: '2026-12-29T08:00:00.000Z',
+          lastBriefingStatus: 'success',
+          triggeredWindowsToday: ['08:00']
+        },
+        recentLogs: []
+      })
+    );
+
+    const resetRes = await fetch(`${baseUrl}/api/space/reset`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'clean-start',
+        clearConnectors: true
+      })
+    });
+    expect(resetRes.status).toBe(200);
+    const resetJson = (await resetRes.json()) as {
+      ok: boolean;
+      backupDir: string;
+      clearedConnectors: boolean;
+    };
+    expect(resetJson.ok).toBe(true);
+    expect(resetJson.clearedConnectors).toBe(true);
+
+    // Backup captured pre-reset configs.json AND excluded .secrets/
+    const backupFiles = await listFilesRecursive(resetJson.backupDir);
+    expect(backupFiles).toContain('connectors/configs.json');
+    expect(backupFiles.some((f) => f.includes('.secrets'))).toBe(false);
+
+    // configs.json & cursors.json are cleanly reset, scheduler-state.json removed
+    const configsRaw = JSON.parse(
+      await fs.readFile(path.join(spaceDir, 'connectors', 'configs.json'), 'utf-8')
+    ) as { schemaVersion: string; connectors: Record<string, unknown> };
+    expect(configsRaw).toEqual({ schemaVersion: '2.0.0', connectors: {} });
+
+    const cursorsRaw = JSON.parse(
+      await fs.readFile(path.join(spaceDir, 'connectors', 'cursors.json'), 'utf-8')
+    ) as { schemaVersion: string; cursors: Record<string, unknown> };
+    expect(cursorsRaw).toEqual({ schemaVersion: '2.0.0', cursors: {} });
+
+    expect(fsSync.existsSync(path.join(spaceDir, 'scheduler-state.json'))).toBe(false);
+
+    // .secrets/ MUST STILL be 100% intact!
+    const secretRaw = await fs.readFile(
+      path.join(spaceDir, '.secrets', 'email-imap.json'),
+      'utf-8'
+    );
+    expect(secretRaw).toContain('KEEP-THIS-SECRET-INTACT');
+
+    // Connector API reflects cleared configs while retaining masked secret indicator
+    const connectorsJson = (await (await fetch(`${baseUrl}/api/connectors`)).json()) as {
+      connectors: Array<{
+        id: string;
+        configured: boolean;
+        enabled: boolean;
+        settings: Record<string, unknown>;
+        secrets: { hasSecret: boolean };
+        totalSyncedDocs: number;
+      }>;
+    };
+    const localDocsConn = connectorsJson.connectors.find((c) => c.id === 'local-docs');
+    expect(localDocsConn?.configured).toBe(false);
+    expect(localDocsConn?.enabled).toBe(false);
+    expect(localDocsConn?.totalSyncedDocs).toBe(0);
+
+    const emailConn = connectorsJson.connectors.find((c) => c.id === 'email-imap');
+    expect(emailConn?.enabled).toBe(false);
+    expect(emailConn?.settings).toEqual({});
+    expect(emailConn?.secrets.hasSecret).toBe(true);
+
+    // Verify clean-start set autoLaunchZeroBarrier: true and layout patch merges without losing existing fields
+    const dismissedAt = '2026-12-30T04:00:00.000Z';
+    const patchRes = await fetch(`${baseUrl}/api/layout`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        profilePatch: {
+          onboarding: {
+            autoLaunchZeroBarrier: false,
+            zeroBarrierCompleted: true,
+            zeroBarrierDismissedAt: dismissedAt
+          }
+        }
+      })
+    });
+    expect(patchRes.status).toBe(200);
+    const patchJson = (await patchRes.json()) as {
+      profile: {
+        onboarding?: {
+          completed: boolean;
+          cleanStartApplied?: boolean;
+          autoLaunchZeroBarrier?: boolean;
+          zeroBarrierCompleted?: boolean;
+          zeroBarrierDismissedAt?: string;
+          completedSteps: string[];
+        };
+      };
+    };
+    expect(patchJson.profile.onboarding).toEqual({
+      completed: false,
+      cleanStartApplied: true,
+      autoLaunchZeroBarrier: false,
+      zeroBarrierCompleted: true,
+      zeroBarrierDismissedAt: dismissedAt,
+      completedSteps: []
+    });
   });
 });
 

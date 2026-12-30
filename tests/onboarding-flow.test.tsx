@@ -447,7 +447,11 @@ function installOnboardingMockNetwork(
   snapshot: WorkbenchSnapshot,
   agentsStatus: AgentsStatusResponse,
   discovery: OnboardingDiscoveryResponse,
-  prompts: OnboardingPromptsResponse
+  prompts: OnboardingPromptsResponse,
+  options?: {
+    agentsStatus404?: boolean;
+    onSpaceReset?: () => void;
+  }
 ) {
   const origFetch = globalThis.fetch;
   const origWindowFetch = window.fetch;
@@ -474,11 +478,74 @@ function installOnboardingMockNetwork(
       });
 
     if (urlStr === '/api/workbench' && method === 'GET') return json(snapshot);
+    if (urlStr === '/api/layout' && method === 'POST') {
+      const patch = (body ?? {}) as {
+        profilePatch?: {
+          onboarding?: Record<string, unknown>;
+          [key: string]: unknown;
+        };
+      };
+      if (patch.profilePatch) {
+        const nextOnboarding = patch.profilePatch.onboarding
+          ? {
+              ...(snapshot.profile.onboarding ?? { completed: false, completedSteps: [] }),
+              ...patch.profilePatch.onboarding
+            }
+          : snapshot.profile.onboarding;
+        snapshot = {
+          ...snapshot,
+          profile: {
+            ...snapshot.profile,
+            ...patch.profilePatch,
+            ...(nextOnboarding ? { onboarding: nextOnboarding } : {})
+          } as WorkbenchSnapshot['profile']
+        };
+      }
+      return json({ ok: true, layout: snapshot.layout, profile: snapshot.profile });
+    }
+    if (urlStr === '/api/space/reset' && method === 'POST') {
+      options?.onSpaceReset?.();
+      snapshot = {
+        ...snapshot,
+        profile: {
+          ...snapshot.profile,
+          onboarding: {
+            completed: false,
+            cleanStartApplied: true,
+            autoLaunchZeroBarrier: true,
+            completedSteps: []
+          }
+        }
+      };
+      return json({
+        ok: true,
+        mode: 'clean-start',
+        backupDir: '/tmp/onboarding-space/.backups/20261230-033000',
+        enabledPacks: ['core-focus'],
+        clearedKb: true,
+        clearedChatSessions: true,
+        clearedConnectors: false
+      });
+    }
     if (urlStr === '/api/kb/stats' && method === 'GET') return json({ ok: true, ...discovery.kbStats, stats: discovery.kbStats });
     if (urlStr === '/api/connectors' && method === 'GET') {
       return json({ ok: true, connectors: [], healthSummary: discovery.connectorHealth });
     }
-    if (urlStr === '/api/agents/status' && method === 'GET') return json(agentsStatus);
+    if (urlStr === '/api/agents/status' && method === 'GET') {
+      if (options?.agentsStatus404) {
+        return json(
+          {
+            ok: false,
+            error: {
+              code: 'NOT_FOUND',
+              message: 'API endpoint GET /api/agents/status not found.'
+            }
+          },
+          404
+        );
+      }
+      return json(agentsStatus);
+    }
     if (urlStr.startsWith('/api/chat/clis') && method === 'GET') {
       return json({
         ok: true,
@@ -1039,5 +1106,140 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     } finally {
       window.history.replaceState(null, '', initialUrl);
     }
+  });
+
+  it('auto-opens ZeroBarrierOnboardingModal once on first clean-start visit, persists dismissal, marks completion, and re-triggers after clean-start reset', async () => {
+    const snap = await buildOnboardingSnapshot();
+    snap.profile.onboarding = {
+      completed: false,
+      cleanStartApplied: true,
+      autoLaunchZeroBarrier: true,
+      completedSteps: []
+    };
+    const agentsStatus = createMockAgentsStatus();
+    const net = installOnboardingMockNetwork(
+      snap,
+      agentsStatus,
+      createMockDiscovery(),
+      createMockPrompts()
+    );
+    restoreNet = net.restore;
+
+    const firstRender = render(<App />);
+
+    // Automatically opens ZeroBarrierOnboardingModal on first visit
+    const modal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
+    expect(modal).toBeTruthy();
+
+    // Closing via "稍后再配，先逛工作台" closes modal & persists autoLaunchZeroBarrier: false + zeroBarrierDismissedAt
+    fireEvent.click(within(modal).getByRole('button', { name: '稍后再配，先逛工作台' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'AI 零门槛开箱引导' })).toBeNull();
+    });
+
+    await waitFor(() => {
+      const dismissPatch = net.calls.find(
+        (c) =>
+          c.method === 'POST' &&
+          c.url === '/api/layout' &&
+          (c.body as { profilePatch?: { onboarding?: { autoLaunchZeroBarrier?: boolean } } })
+            ?.profilePatch?.onboarding?.autoLaunchZeroBarrier === false
+      );
+      expect(dismissPatch).toBeTruthy();
+      const onb = (
+        dismissPatch?.body as {
+          profilePatch: {
+            onboarding: {
+              cleanStartApplied?: boolean;
+              autoLaunchZeroBarrier?: boolean;
+              zeroBarrierCompleted?: boolean;
+              zeroBarrierDismissedAt?: string;
+            };
+          };
+        }
+      ).profilePatch.onboarding;
+      expect(onb.cleanStartApplied).toBe(true);
+      expect(onb.autoLaunchZeroBarrier).toBe(false);
+      expect(typeof onb.zeroBarrierDismissedAt).toBe('string');
+      expect(onb.zeroBarrierCompleted).toBeUndefined();
+    });
+
+    // Unmount and remount <App />: persisted onboarding prevents auto-opening a second time
+    firstRender.unmount();
+    render(<App />);
+    await screen.findByRole('heading', { name: /小林/ });
+    expect(screen.queryByRole('dialog', { name: 'AI 零门槛开箱引导' })).toBeNull();
+
+    // Triggering a clean-start reset from Profile Menu resets the guard and auto-opens onboarding again
+    fireEvent.click(screen.getByRole('button', { name: '个人菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: /清空示例数据 · 从零开始/ }));
+    const resetDialog = await screen.findByRole('dialog', { name: '清空示例数据并从零开始' });
+    fireEvent.click(within(resetDialog).getByRole('button', { name: '确认备份并从零开始' }));
+
+    const reopenedModal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
+    // Navigate to Step 3 and click "完成，回到我的桌面" -> persists zeroBarrierCompleted: true
+    fireEvent.click(within(reopenedModal).getByRole('tab', { name: /定制爱好/ }));
+    fireEvent.click(within(reopenedModal).getByRole('button', { name: /完成，回到我的桌面/ }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'AI 零门槛开箱引导' })).toBeNull();
+    });
+    await waitFor(() => {
+      const completePatch = net.calls.find(
+        (c) =>
+          c.method === 'POST' &&
+          c.url === '/api/layout' &&
+          (c.body as { profilePatch?: { onboarding?: { zeroBarrierCompleted?: boolean } } })
+            ?.profilePatch?.onboarding?.zeroBarrierCompleted === true
+      );
+      expect(completePatch).toBeTruthy();
+      const onb = (
+        completePatch?.body as {
+          profilePatch: {
+            onboarding: {
+              autoLaunchZeroBarrier?: boolean;
+              zeroBarrierCompleted?: boolean;
+              zeroBarrierDismissedAt?: string;
+            };
+          };
+        }
+      ).profilePatch.onboarding;
+      expect(onb.autoLaunchZeroBarrier).toBe(false);
+      expect(onb.zeroBarrierCompleted).toBe(true);
+      expect(typeof onb.zeroBarrierDismissedAt).toBe('string');
+    });
+  });
+
+  it('shows a clear stale-backend restart hint when GET /api/agents/status returns 404', async () => {
+    const snap = await buildOnboardingSnapshot();
+    const agentsStatus = createMockAgentsStatus();
+    const net = installOnboardingMockNetwork(
+      snap,
+      agentsStatus,
+      createMockDiscovery(),
+      createMockPrompts(),
+      { agentsStatus404: true }
+    );
+    restoreNet = net.restore;
+
+    render(
+      <ZeroBarrierOnboardingModal
+        open
+        initialStep={1}
+        packs={snap.packs}
+        enabledPackIds={['core-focus']}
+        kbDocCount={0}
+        connectorsConfiguredCount={0}
+        onClose={vi.fn()}
+        onWorkbenchMutated={vi.fn()}
+      />
+    );
+
+    const modal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
+    expect(
+      await within(modal).findByText(
+        '检测到后台工作台服务仍是旧版本（接口返回 404），请重启工作台服务后再点击「重试探测」。'
+      )
+    ).toBeTruthy();
   });
 });

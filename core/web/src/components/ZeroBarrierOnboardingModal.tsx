@@ -49,7 +49,7 @@ export interface ZeroBarrierOnboardingModalProps {
   enabledPackIds: string[];
   kbDocCount: number;
   connectorsConfiguredCount: number;
-  onClose: () => void;
+  onClose: (meta?: { completed?: boolean }) => void;
   onWorkbenchMutated: () => void;
   onOpenManualHobbyStudio?: () => void;
   onOpenConnectors?: () => void;
@@ -135,6 +135,20 @@ function formatKindLabel(kind: DetectedAgentInfo['kind']): string {
   if (kind === 'cli') return '命令行引擎';
   if (kind === 'hybrid') return '桌面端 + 命令行';
   return '桌面端 / IDE';
+}
+
+const STALE_BACKEND_404_HINT =
+  '检测到后台工作台服务仍是旧版本（接口返回 404），请重启工作台服务后再点击「重试探测」。';
+
+function isStaleBackendNotFoundError(reason: unknown): boolean {
+  const msg =
+    reason instanceof Error
+      ? reason.message
+      : typeof reason === 'string'
+        ? reason
+        : String(reason ?? '');
+  const lower = msg.toLowerCase();
+  return lower.includes('404') || lower.includes('not found');
 }
 
 export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProps> = ({
@@ -230,15 +244,29 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
           ...prev
         }));
       }
+    } else if (isStaleBackendNotFoundError(agentsRes.reason)) {
+      setLoadError(STALE_BACKEND_404_HINT);
     } else {
       setLoadError('无法获取本机 AI 智能体探测状态，请确认工作台服务正常运行。');
     }
 
     if (discRes.status === 'fulfilled') {
       setDiscovery(discRes.value);
+    } else if (
+      agentsRes.status === 'fulfilled' &&
+      isStaleBackendNotFoundError(discRes.reason)
+    ) {
+      setLoadError(STALE_BACKEND_404_HINT);
     }
+
     if (promptsRes.status === 'fulfilled') {
       setPrompts(promptsRes.value.prompts ?? {});
+    } else if (
+      agentsRes.status === 'fulfilled' &&
+      discRes.status === 'fulfilled' &&
+      isStaleBackendNotFoundError(promptsRes.reason)
+    ) {
+      setLoadError(STALE_BACKEND_404_HINT);
     }
     setLoading(false);
   }, []);
@@ -260,7 +288,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
         if (streamingStep !== null) {
           abortRef.current?.abort();
         } else {
-          onClose();
+          onClose({ completed: false });
         }
       }
     };
@@ -824,7 +852,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       aria-modal="true"
       aria-label="AI 零门槛开箱引导"
       onClick={() => {
-        if (streamingStep === null) onClose();
+        if (streamingStep === null) onClose({ completed: false });
       }}
     >
       <div className="cz-onboard-modal" onClick={(e) => e.stopPropagation()}>
@@ -844,7 +872,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
               type="button"
               className="cz-btn cz-btn-compact"
               aria-label="关闭 AI 零门槛开箱引导"
-              onClick={onClose}
+              onClick={() => onClose({ completed: false })}
             >
               <X size={16} aria-hidden="true" />
             </button>
@@ -1274,7 +1302,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
                           type="button"
                           className="cz-btn cz-btn-compact"
                           onClick={() => {
-                            onClose();
+                            onClose({ completed: false });
                             onOpenConnectors();
                           }}
                         >
@@ -1316,7 +1344,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
                     type="button"
                     className="cz-btn cz-btn-compact"
                     onClick={() => {
-                      onClose();
+                      onClose({ completed: false });
                       onOpenManualHobbyStudio();
                     }}
                   >
@@ -1526,7 +1554,11 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
 
         <footer className="cz-onboard-footer">
           <div className="cz-onboard-footer-group">
-            <button type="button" className="cz-btn cz-btn-compact" onClick={onClose}>
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact"
+              onClick={() => onClose({ completed: false })}
+            >
               稍后再配，先逛工作台
             </button>
           </div>
@@ -1550,7 +1582,11 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
                 <ArrowRight size={15} aria-hidden="true" />
               </button>
             ) : (
-              <button type="button" className="cz-btn is-primary" onClick={onClose}>
+              <button
+                type="button"
+                className="cz-btn is-primary"
+                onClick={() => onClose({ completed: true })}
+              >
                 <Check size={15} aria-hidden="true" />
                 <span>完成，回到我的桌面</span>
               </button>

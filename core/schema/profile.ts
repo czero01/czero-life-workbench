@@ -22,6 +22,9 @@ export const CrossPackConstraintsSchema = z.object({
 export const ProfileOnboardingSchema = z.object({
   completed: z.boolean().default(false),
   cleanStartApplied: z.boolean().optional(),
+  autoLaunchZeroBarrier: z.boolean().optional(),
+  zeroBarrierCompleted: z.boolean().optional(),
+  zeroBarrierDismissedAt: z.string().max(64).optional(),
   completedSteps: z.array(z.string().max(64)).default([]),
   dismissedAt: z.string().optional()
 });

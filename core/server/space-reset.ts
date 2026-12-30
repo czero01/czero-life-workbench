@@ -33,6 +33,7 @@ export const SpaceResetRequestSchema = z.object({
   mode: z.enum(['clean-start', 'clear-kb']).default('clean-start'),
   clearKb: z.boolean().optional(),
   clearChatSessions: z.boolean().optional(),
+  clearConnectors: z.boolean().optional(),
   keepPacks: z.array(safeIdSchema).min(1).optional(),
   nickname: z.string().max(40).optional()
 });
@@ -53,6 +54,7 @@ export interface SpaceResetResult {
   enabledPacks: string[];
   clearedKb: boolean;
   clearedChatSessions: boolean;
+  clearedConnectors: boolean;
 }
 
 function deduplicateStrings(values: readonly string[]): string[] {
@@ -136,7 +138,7 @@ export async function resetWorkbenchSpace(
       statusCode: 400,
       issues: parsed.error.issues,
       correctionHint:
-        'Provide optional { mode?: "clean-start" | "clear-kb", clearKb?: boolean, clearChatSessions?: boolean, keepPacks?: string[], nickname?: string }.'
+        'Provide optional { mode?: "clean-start" | "clear-kb", clearKb?: boolean, clearChatSessions?: boolean, clearConnectors?: boolean, keepPacks?: string[], nickname?: string }.'
     });
   }
 
@@ -194,6 +196,7 @@ export async function resetWorkbenchSpace(
       body.mode === 'clear-kb'
         ? body.clearChatSessions === true
         : body.clearChatSessions !== false;
+    const shouldClearConnectors = body.clearConnectors === true;
 
     let enabledPacks: string[];
 
@@ -230,6 +233,7 @@ export async function resetWorkbenchSpace(
         onboarding: {
           completed: false,
           cleanStartApplied: true,
+          autoLaunchZeroBarrier: true,
           completedSteps: []
         },
         updatedAt: nowIso
@@ -292,6 +296,26 @@ export async function resetWorkbenchSpace(
       await kb.reindexFromSources();
     }
 
+    if (shouldClearConnectors) {
+      // Reset saved connector configs, cursors & stale scheduler state AFTER snapshot, STILL NEVER touching .secrets/
+      const configsPath = resolveSafeChild(spaceDir, 'connectors', 'configs.json');
+      await atomicWriteJson(configsPath, {
+        schemaVersion: CONNECTOR_SCHEMA_VERSION,
+        connectors: {}
+      });
+
+      const cursorsPath = resolveSafeChild(spaceDir, 'connectors', 'cursors.json');
+      await atomicWriteJson(cursorsPath, {
+        schemaVersion: CONNECTOR_SCHEMA_VERSION,
+        cursors: {}
+      });
+
+      const schedulerStatePath = resolveSafeChild(spaceDir, 'scheduler-state.json');
+      if (fsSync.existsSync(schedulerStatePath)) {
+        await fs.rm(schedulerStatePath, { force: true });
+      }
+    }
+
     if (shouldClearChatSessions) {
       await atomicWriteJson(resolveSafeChild(spaceDir, 'chat-sessions.json'), {
         schemaVersion: '1.0.0',
@@ -306,7 +330,8 @@ export async function resetWorkbenchSpace(
       backupDir: snapshot.backupDir,
       enabledPacks,
       clearedKb: shouldClearKb,
-      clearedChatSessions: shouldClearChatSessions
+      clearedChatSessions: shouldClearChatSessions,
+      clearedConnectors: shouldClearConnectors
     };
   });
 }

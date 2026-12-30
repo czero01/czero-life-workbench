@@ -27,6 +27,7 @@ fi
 PORT="${PORT:-4310}"
 URL="http://127.0.0.1:${PORT}"
 HEALTH_URL="${URL}/api/health"
+AGENTS_STATUS_URL="${URL}/api/agents/status"
 
 pause_if_interactive() {
   if [[ -t 0 ]]; then
@@ -56,6 +57,19 @@ probe_health() {
     return $?
   fi
   return 1
+}
+
+probe_http_status() {
+  local target_url="$1"
+  if command -v curl >/dev/null 2>&1; then
+    curl -sS -o /dev/null -w "%{http_code}" --max-time 2 "$target_url" 2>/dev/null || echo "000"
+    return 0
+  fi
+  if command -v node >/dev/null 2>&1; then
+    node -e "fetch(process.argv[1]).then(r=>{console.log(r.status)}).catch(()=>{console.log('000')})" "$target_url" 2>/dev/null || echo "000"
+    return 0
+  fi
+  echo "000"
 }
 
 echo ""
@@ -88,6 +102,18 @@ fi
 
 # 2. 若端口 4310 已在运行本工作台，直接唤起浏览器不重复启动
 if probe_health; then
+  AGENTS_STATUS_CODE="$(probe_http_status "$AGENTS_STATUS_URL")"
+  if [[ "$AGENTS_STATUS_CODE" == "404" ]]; then
+    echo "⚠️  检测到端口 ${PORT} 上正在运行旧版本工作台服务（/api/health 返回 200，但 /api/agents/status 返回 404）。"
+    echo "   旧服务缺少新版 AI 零门槛开箱与智能体关联接口，建议先停止旧进程后再重新启动："
+    echo "   • 查看占用进程：lsof -i :${PORT}"
+    echo "   • 停止旧进程并重启：kill <PID> && ./start.command"
+    echo ""
+    echo "   仍将为你打开当前地址（${URL}），如需启用新功能请按上方步骤重启服务。"
+    open_browser "$URL"
+    pause_if_interactive
+    exit 0
+  fi
   echo "✅ 检测到 C-Zero 工作台已经在运行中（${URL}）"
   echo "   正在为你直接打开浏览器..."
   open_browser "$URL"

@@ -100,6 +100,7 @@ export const App: React.FC = () => {
       new URLSearchParams(window.location.search).get('onboarding') === '1'
   );
   const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3>(1);
+  const zeroBarrierAutoLaunchedRef = useRef(false);
   const [chatOpen, setChatOpen] = useState(() => window.location.hash === '#jarvis');
   const [preferredChatAdapter, setPreferredChatAdapter] = useState<CliAdapterId | null>(null);
   const [attachedSnippets, setAttachedSnippets] = useState<AttachedKbSnippet[]>([]);
@@ -175,6 +176,52 @@ export const App: React.FC = () => {
     setOnboardingStep(initialStep);
     setOnboardingOpen(true);
   }, []);
+
+  const shouldAutoLaunchZeroBarrier = Boolean(
+    snapshot &&
+      activeCabin === 'desk' &&
+      snapshot.profile.onboarding?.autoLaunchZeroBarrier === true &&
+      !snapshot.profile.onboarding?.zeroBarrierCompleted &&
+      !snapshot.profile.onboarding?.zeroBarrierDismissedAt &&
+      !snapshot.profile.onboarding?.completed &&
+      !snapshot.profile.onboarding?.dismissedAt
+  );
+
+  useEffect(() => {
+    if (!shouldAutoLaunchZeroBarrier) return;
+    if (zeroBarrierAutoLaunchedRef.current) return;
+    zeroBarrierAutoLaunchedRef.current = true;
+    setTourOpen(false);
+    setChatOpen(false);
+    setOnboardingStep(1);
+    setOnboardingOpen(true);
+  }, [shouldAutoLaunchZeroBarrier]);
+
+  const handleCloseZeroBarrierOnboarding = useCallback(
+    (meta?: { completed?: boolean }) => {
+      setOnboardingOpen(false);
+      const currentOnboarding = snapshot?.profile.onboarding;
+      const shouldPersist = Boolean(
+        meta?.completed || currentOnboarding?.autoLaunchZeroBarrier
+      );
+      if (!shouldPersist) return;
+
+      const nowIso = new Date().toISOString();
+      void updateLayout({
+        profilePatch: {
+          onboarding: {
+            ...(currentOnboarding ?? {}),
+            autoLaunchZeroBarrier: false,
+            zeroBarrierDismissedAt: nowIso,
+            ...(meta?.completed ? { zeroBarrierCompleted: true } : {})
+          }
+        }
+      }).catch(() => {
+        // Gracefully ignore persistence failures so closing the modal never blocks UI
+      });
+    },
+    [snapshot?.profile.onboarding, updateLayout]
+  );
 
   // The tour, onboarding studio, and chat are opt-in, including when opened by a direct link.
   useEffect(() => {
@@ -272,18 +319,28 @@ export const App: React.FC = () => {
 
   const handleResetSpace = useCallback(
     async (opts?: SpaceResetOptions) => {
-      const result = await resetSpace(opts);
-      setSelectedCabin(null);
-      setAttachedSnippets([]);
-      setActiveKbDocId(null);
-      setKnowledgeConnectorFilter(null);
-      setLocalV2Revision((n) => n + 1);
-      showShellToast(
-        result.backupDir
-          ? `已备份至 ${result.backupDir.split('/').slice(-2).join('/')}，空间已焕新`
-          : '已备份并清空示例数据，工作台已焕新'
-      );
-      return result;
+      const isCleanStartReset = (opts?.mode ?? 'clean-start') === 'clean-start';
+      const prevAutoLaunchGuard = zeroBarrierAutoLaunchedRef.current;
+      if (isCleanStartReset) {
+        zeroBarrierAutoLaunchedRef.current = false;
+      }
+      try {
+        const result = await resetSpace(opts);
+        setSelectedCabin(null);
+        setAttachedSnippets([]);
+        setActiveKbDocId(null);
+        setKnowledgeConnectorFilter(null);
+        setLocalV2Revision((n) => n + 1);
+        showShellToast(
+          result.backupDir
+            ? `已备份至 ${result.backupDir.split('/').slice(-2).join('/')}，空间已焕新`
+            : '已备份并清空示例数据，工作台已焕新'
+        );
+        return result;
+      } catch (err) {
+        zeroBarrierAutoLaunchedRef.current = prevAutoLaunchGuard;
+        throw err;
+      }
     },
     [resetSpace, showShellToast]
   );
@@ -774,7 +831,7 @@ export const App: React.FC = () => {
           enabledPackIds={snapshot.layout.enabledPacks}
           kbDocCount={kbDocCount ?? 0}
           connectorsConfiguredCount={connectorsConfiguredCount ?? 0}
-          onClose={() => setOnboardingOpen(false)}
+          onClose={handleCloseZeroBarrierOnboarding}
           onWorkbenchMutated={handleV2DataMutated}
           onOpenManualHobbyStudio={() => setHobbyModalOpen(true)}
           onOpenConnectors={() => handleOpenConnectors()}

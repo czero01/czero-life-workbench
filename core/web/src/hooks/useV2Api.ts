@@ -80,9 +80,30 @@ async function parseErrorMessage(res: Response, fallback: string): Promise<strin
     const text = await res.text();
     if (!text) return `${fallback} (${res.status})`;
     try {
-      const json = JSON.parse(text) as { message?: string; error?: string };
-      if (json.message) return json.message;
-      if (json.error) return json.error;
+      const json = JSON.parse(text) as {
+        message?: string;
+        error?: string | { code?: string; message?: string };
+      };
+      if (typeof json.message === 'string' && json.message) {
+        return res.status === 404 && !json.message.includes('404')
+          ? `${json.message} (404)`
+          : json.message;
+      }
+      if (typeof json.error === 'string' && json.error) {
+        return res.status === 404 && !json.error.includes('404')
+          ? `${json.error} (404)`
+          : json.error;
+      }
+      if (json.error && typeof json.error === 'object') {
+        const nestedMessage =
+          (typeof json.error.message === 'string' && json.error.message) ||
+          (typeof json.error.code === 'string' && json.error.code);
+        if (nestedMessage) {
+          return res.status === 404 && !nestedMessage.includes('404')
+            ? `${nestedMessage} (404)`
+            : nestedMessage;
+        }
+      }
     } catch {
       // plain text fallback
     }

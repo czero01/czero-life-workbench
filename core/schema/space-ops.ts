@@ -1020,6 +1020,9 @@ export async function ensureMinimalSpace(
 export const ProfileOnboardingPatchSchema = z.object({
   completed: z.boolean().optional(),
   cleanStartApplied: z.boolean().optional(),
+  autoLaunchZeroBarrier: z.boolean().optional(),
+  zeroBarrierCompleted: z.boolean().optional(),
+  zeroBarrierDismissedAt: z.string().max(64).nullable().optional(),
   completedSteps: z.array(z.string().max(64)).optional(),
   dismissedAt: z.string().nullable().optional()
 });
@@ -1342,6 +1345,12 @@ export async function applyLayoutUpdate(
           ...(patchOnb.cleanStartApplied !== undefined
             ? { cleanStartApplied: patchOnb.cleanStartApplied }
             : {}),
+          ...(patchOnb.autoLaunchZeroBarrier !== undefined
+            ? { autoLaunchZeroBarrier: patchOnb.autoLaunchZeroBarrier }
+            : {}),
+          ...(patchOnb.zeroBarrierCompleted !== undefined
+            ? { zeroBarrierCompleted: patchOnb.zeroBarrierCompleted }
+            : {}),
           ...(patchOnb.completedSteps !== undefined
             ? { completedSteps: deduplicateStrings(patchOnb.completedSteps) }
             : {})
@@ -1350,6 +1359,11 @@ export async function applyLayoutUpdate(
           delete nextOnb.dismissedAt;
         } else if (patchOnb.dismissedAt !== undefined) {
           nextOnb.dismissedAt = patchOnb.dismissedAt;
+        }
+        if (patchOnb.zeroBarrierDismissedAt === null) {
+          delete nextOnb.zeroBarrierDismissedAt;
+        } else if (patchOnb.zeroBarrierDismissedAt !== undefined) {
+          nextOnb.zeroBarrierDismissedAt = patchOnb.zeroBarrierDismissedAt;
         }
         mergedOnboarding = nextOnb as Profile['onboarding'];
       }

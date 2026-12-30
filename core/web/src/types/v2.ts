@@ -774,6 +774,7 @@ export interface SpaceResetOptions {
   mode?: 'clean-start' | 'clear-kb';
   clearKb?: boolean;
   clearChatSessions?: boolean;
+  clearConnectors?: boolean;
   keepPacks?: string[];
   nickname?: string;
 }
@@ -785,6 +786,7 @@ export interface SpaceResetResponse {
   enabledPacks?: string[];
   clearedKb?: boolean;
   clearedChatSessions?: boolean;
+  clearedConnectors?: boolean;
 }
 
 export type BriefingTriggerMode = 'auto' | 'ai' | 'local';

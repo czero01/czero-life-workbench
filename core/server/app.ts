@@ -714,6 +714,12 @@ export function createWorkbenchServer(
                 ...(patchOnb.cleanStartApplied !== undefined
                   ? { cleanStartApplied: patchOnb.cleanStartApplied }
                   : {}),
+                ...(patchOnb.autoLaunchZeroBarrier !== undefined
+                  ? { autoLaunchZeroBarrier: patchOnb.autoLaunchZeroBarrier }
+                  : {}),
+                ...(patchOnb.zeroBarrierCompleted !== undefined
+                  ? { zeroBarrierCompleted: patchOnb.zeroBarrierCompleted }
+                  : {}),
                 ...(patchOnb.completedSteps !== undefined
                   ? { completedSteps: deduplicate(patchOnb.completedSteps) }
                   : {})
@@ -722,6 +728,11 @@ export function createWorkbenchServer(
                 delete nextOnb.dismissedAt;
               } else if (patchOnb.dismissedAt !== undefined) {
                 nextOnb.dismissedAt = patchOnb.dismissedAt;
+              }
+              if (patchOnb.zeroBarrierDismissedAt === null) {
+                delete nextOnb.zeroBarrierDismissedAt;
+              } else if (patchOnb.zeroBarrierDismissedAt !== undefined) {
+                nextOnb.zeroBarrierDismissedAt = patchOnb.zeroBarrierDismissedAt;
               }
               mergedOnboarding = nextOnb as Profile['onboarding'];
             }
@@ -819,6 +830,7 @@ export function createWorkbenchServer(
         reason: 'space-reset',
         mode: outcome.mode,
         clearedKb: outcome.clearedKb,
+        clearedConnectors: outcome.clearedConnectors,
         timestamp: nowIso
       });
       sendJson(res, 200, outcome);
