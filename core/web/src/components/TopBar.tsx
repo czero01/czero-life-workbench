@@ -273,12 +273,15 @@ export const TopBar: React.FC<TopBarProps> = ({
         {menu && <div className="menu-sheet" onClick={() => setMenu(false)}>
           <strong>{profile.nickname}</strong>
           {(profile.bio || profile.todayInsight) && <p>{profile.bio || profile.todayInsight}</p>}
+          <button type="button" onClick={() => onChangeCabin?.('desk')} title="返回工作台">
+            <img src="/mark.svg" width="17" height="17" alt="" />C-Zero LifeOS
+          </button>
           {onOpenProfileAppearance && (
             <button type="button" onClick={onOpenProfileAppearance}><Palette />主题外观</button>
           )}
           {onOpenZeroBarrierOnboarding && (
             <button type="button" onClick={() => onOpenZeroBarrierOnboarding(1)}>
-              <Sparkles />AI 零门槛开箱引导
+              <Sparkles />AI 一键开箱
             </button>
           )}
           <button type="button" aria-haspopup="dialog" onClick={onOpenPackManager}><Puzzle />插件管理</button>

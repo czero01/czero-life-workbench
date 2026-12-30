@@ -1288,7 +1288,7 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
 
       // Reopen from TopBar profile menu
       fireEvent.click(screen.getByRole('button', { name: '个人菜单' }));
-      fireEvent.click(screen.getByRole('button', { name: /AI 零门槛开箱引导/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'AI 一键开箱' }));
       expect(await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' })).toBeTruthy();
     } finally {
       window.history.replaceState(null, '', initialUrl);

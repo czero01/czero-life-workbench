@@ -922,15 +922,13 @@ export const App: React.FC = () => {
             )
           )}
 
-          <footer className="studio-footer">
-            {pluginToolsId ? (
+          {pluginToolsId && (
+            <footer className="studio-footer">
               <button type="button" popoverTarget={pluginToolsId} className="cz-plugin-tools-trigger">
                 插件操作
               </button>
-            ) : <span>C-Zero LifeOS</span>}
-            <button type="button" onClick={() => openZeroBarrierOnboarding(1)}>AI 一键开箱</button>
-            <button type="button" onClick={() => setTourOpen(true)}>新手引导</button>
-          </footer>
+            </footer>
+          )}
         </div>
 
         <ZeroBarrierOnboardingModal

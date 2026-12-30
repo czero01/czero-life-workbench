@@ -1234,6 +1234,24 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     }
   });
 
+  it('keeps the former footer shortcuts in the profile menu and returns home from there', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    render(React.createElement(App));
+    const profile = await screen.findByRole('button', { name: '个人菜单' });
+    const shortcuts = ['C-Zero LifeOS', 'AI 一键开箱', '新手引导'];
+    for (const name of shortcuts) expect(screen.queryByText(name)).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: '知识库' }));
+    expect(screen.getByRole('tab', { name: '知识库', selected: true })).toBeTruthy();
+    fireEvent.click(profile);
+    const menu = within(profile.parentElement!);
+    for (const name of shortcuts) expect(menu.getByRole('button', { name })).toBeTruthy();
+    fireEvent.click(menu.getByRole('button', { name: 'C-Zero LifeOS' }));
+    expect(screen.getByRole('tab', { name: '工作台', selected: true })).toBeTruthy();
+    expect(profile.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('guides the user through real controls without changing tabs or writing data', async () => {
     const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
     restoreNetwork = installMockNetwork(state).restore;
@@ -1241,6 +1259,8 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     await screen.findByRole('heading', { name: /阿泽/ });
     expect(screen.queryByRole('dialog')).toBeNull();
 
+    const profile = screen.getByRole('button', { name: '个人菜单' });
+    fireEvent.click(profile);
     const launcher = screen.getByRole('button', { name: '新手引导' });
     launcher.focus();
     fireEvent.click(launcher);
@@ -1273,7 +1293,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.click(ui.getByRole('button', { name: '完成' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(highlighted()).toBeNull();
-    expect(document.activeElement).toBe(launcher);
+    expect(document.activeElement).toBe(profile);
     expect(screen.getByRole('tab', { name: '工作台', selected: true })).toBeTruthy();
     expect(state.calls.filter(c => c.method !== 'GET')).toHaveLength(0);
   });
@@ -1282,7 +1302,9 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
     restoreNetwork = installMockNetwork(state).restore;
     render(React.createElement(App));
-    fireEvent.click(await screen.findByRole('button', { name: '新手引导' }));
+    const profile = await screen.findByRole('button', { name: '个人菜单' });
+    fireEvent.click(profile);
+    fireEvent.click(screen.getByRole('button', { name: '新手引导' }));
     const ui = within(screen.getByRole('dialog', { name: '新手初次使用引导' }));
     for (let i = 0; i < 4; i++) fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(state.calls.some(c => c.url === '/api/demo/seed')).toBe(false);
@@ -1291,7 +1313,6 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.click(ui.getByRole('button', { name: /试搜.*报价单/ }));
     expect(await screen.findByText('华南区客户 Q1 项目报价单确认邮件')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
-    const profile = screen.getByRole('button', { name: '个人菜单' });
     fireEvent.click(profile);
     fireEvent.click(within(profile.parentElement!).getByRole('button', { name: '新手引导' }));
     fireEvent.keyDown(window, { key: 'ArrowRight' });
@@ -1327,7 +1348,8 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     try {
       render(React.createElement(App));
       const prompt = () => screen.getByRole('button', { name: /打开贾维斯对话舱/ });
-      fireEvent.click(await screen.findByRole('button', { name: '新手引导' }));
+      fireEvent.click(await screen.findByRole('button', { name: '个人菜单' }));
+      fireEvent.click(screen.getByRole('button', { name: '新手引导' }));
       expect(prompt().closest('.cz-subbar-right')).toBeTruthy();
       expect(prompt().getAttribute('aria-describedby')).toBe('tour-description');
       act(() => {
