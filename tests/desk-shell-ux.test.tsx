@@ -19,17 +19,12 @@ import {
 } from '../core/schema/index.js';
 import type { ResolvedPack, WorkbenchSnapshot } from '../core/schema/workbench.js';
 import { App } from '../core/web/src/App.js';
+import { BentoGrid } from '../core/web/src/components/BentoGrid.js';
 import { DeepCabinDrawer } from '../core/web/src/components/DeepCabinDrawer.js';
-import { HobbyOnboardingModal } from '../core/web/src/components/HobbyOnboardingModal.js';
 import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.js';
 import { ExternalAgentConnection } from '../core/web/src/components/ExternalAgentConnection.js';
 import { buildMcpConfigs } from '../scripts/generate-mcp-config.js';
 import { TopBar } from '../core/web/src/components/TopBar.js';
-import {
-  NICHE_HOBBY_OPTIONS,
-  OFFICIAL_HOBBY_OPTIONS,
-  buildUserCustomHobbyBlueprint
-} from '../core/web/src/components/hobbyPresets.js';
 
 const REPO_ROOT = resolveRepoRoot();
 
@@ -530,7 +525,7 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     expect(onOpenJarvisChat).toHaveBeenCalledTimes(1);
   });
 
-  it('passes seedMode=empty in clean-start PackManagerDrawer and keeps HobbyOnboardingModal names unified with clean empty defaults', async () => {
+  it('passes seedMode=empty in clean-start PackManagerDrawer and routes trailing board add slot to PackManagerDrawer without legacy hobby modal', async () => {
     const snap = await buildCleanStartSnapshot();
     const extraPack: ResolvedPack = {
       manifest: PackManifestSchema.parse({
@@ -578,56 +573,49 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
 
     cleanup();
 
-    // Verify slimmed core-only official hobby preset list (vertical domains added via custom packs or plugins)
-    expect(OFFICIAL_HOBBY_OPTIONS).toEqual([]);
-
-    // Verify clean empty defaults by default & opt-in starter examples
-    const emptyCoffee = NICHE_HOBBY_OPTIONS.find((h) => h.id === 'pourover')!.customBlueprint!();
-    expect((emptyCoffee.cards[0].initialData as { items: unknown[] }).items).toEqual([]);
-    const seededCoffee = NICHE_HOBBY_OPTIONS.find((h) => h.id === 'pourover')!.customBlueprint!({
-      includeStarterExamples: true
-    });
-    expect((seededCoffee.cards[0].initialData as { items: unknown[] }).items.length).toBeGreaterThan(0);
-
-    const emptyCustom = buildUserCustomHobbyBlueprint('台钓', '🎣', 'teal');
-    expect(
-      (emptyCustom.cards[0].initialData as { groups: Array<{ items: unknown[] }> }).groups[0].items
-    ).toEqual([]);
-
-    // HobbyOnboardingModal preserves core packs, does not pre-check fake packs, and does not touch nickname
-    const onCreateCustomPack = vi.fn().mockResolvedValue(undefined);
-    const onApplyLayout = vi.fn().mockResolvedValue(undefined);
+    // Verify TopBar profile menu no longer renders the removed hobby customization modal entry
+    const onOpenPackManager = vi.fn();
     render(
-      <HobbyOnboardingModal
-        open
-        isCleanStart
+      <TopBar
         profile={snap.profile}
-        enabledPacks={['core-focus', 'core-inbox']}
-        allPacks={[...snap.packs, extraPack]}
-        onClose={vi.fn()}
-        onCreateCustomPack={onCreateCustomPack}
-        onApplyLayout={onApplyLayout}
+        isDemoFallback={false}
+        liveConnected
+        packs={snap.packs}
+        enabledPackIds={snap.layout.enabledPacks}
+        onOpenLanQr={vi.fn()}
+        onOpenPackManager={onOpenPackManager}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: '个人菜单' }));
+    expect(screen.queryByRole('button', { name: /定制爱好看板/ })).toBeNull();
+    cleanup();
+
+    // Verify BentoGrid trailing slot opens PackManagerDrawer and edit mode omits legacy hobby button
+    render(
+      <BentoGrid
+        layout={{
+          ...snap.layout,
+          bentoCards: [
+            { packId: 'core-focus', cardId: 'today-top3', size: '1x1', order: 0, hidden: false },
+            { packId: 'core-inbox', cardId: 'quick-inbox', size: '1x1', order: 1, hidden: false }
+          ]
+        }}
+        packs={snap.packs}
+        synergyHints={[]}
+        onSelectPack={vi.fn()}
+        onToggleItem={vi.fn().mockResolvedValue(undefined)}
+        onUpdateLayout={vi.fn().mockResolvedValue(undefined)}
+        onOpenPackManager={onOpenPackManager}
       />
     );
 
-    expect(screen.queryByPlaceholderText('输入你的昵称')).toBeNull();
-    // Niche hobby cards are NOT pre-selected when none are enabled
-    expect(
-      screen.getByRole('button', { name: /精品手冲咖啡/ }).getAttribute('aria-pressed')
-    ).toBe('false');
-    fireEvent.click(screen.getByRole('button', { name: /精品手冲咖啡/ }));
-    fireEvent.click(screen.getByRole('button', { name: /生成我的专属看板/ }));
+    expect(screen.queryByText(/添加爱好或更多看板/)).toBeNull();
+    const trailingBtn = screen.getByRole('button', { name: /添加插件或更多看板/ });
+    fireEvent.click(trailingBtn);
+    expect(onOpenPackManager).toHaveBeenCalledTimes(1);
 
-    await waitFor(() => {
-      expect(onApplyLayout).toHaveBeenCalledTimes(1);
-    });
-    expect(onCreateCustomPack).toHaveBeenCalledTimes(1);
-    const appliedPatch = onApplyLayout.mock.calls[0][0];
-    expect(appliedPatch.enabledPacks).toContain('core-focus');
-    expect(appliedPatch.enabledPacks).toContain('core-inbox');
-    expect(appliedPatch.enabledPacks).toContain('hobby-pourover');
-    expect(appliedPatch.seedMode).toBe('empty');
-    expect(appliedPatch.profilePatch).not.toHaveProperty('nickname');
+    fireEvent.click(screen.getByRole('button', { name: '网格编排' }));
+    expect(screen.queryByRole('button', { name: /定制爱好看板/ })).toBeNull();
   });
 
   it('removes built-in core-jarvis plugin and shows unambiguous sidebar filter button', async () => {

@@ -10,7 +10,6 @@ import { cabinOrigin, transitionCabin, type CabinOrigin } from './components/cab
 import { ConnectorsHub } from './components/ConnectorsHub.js';
 import { DeepCabinDrawer } from './components/DeepCabinDrawer.js';
 import { FirstRunTourModal } from './components/FirstRunTourModal.js';
-import { HobbyOnboardingModal } from './components/HobbyOnboardingModal.js';
 import { JarvisChatDrawer } from './components/JarvisChatDrawer.js';
 import { KbDocReaderDrawer } from './components/KbDocReaderDrawer.js';
 import { KnowledgeExplorer } from './components/KnowledgeExplorer.js';
@@ -56,7 +55,6 @@ export const App: React.FC = () => {
     toggleChecklistItem,
     upsertCardData,
     updateLayout,
-    createCustomPack,
     resetSpace,
     fetchLanInfo
   } = useWorkbench();
@@ -182,7 +180,6 @@ export const App: React.FC = () => {
 
   const [lanModalOpen, setLanModalOpen] = useState(false);
   const [packManager, setPackManager] = useState<{ targetId?: string } | null>(null);
-  const [hobbyModalOpen, setHobbyModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
 
@@ -771,7 +768,6 @@ export const App: React.FC = () => {
           onChangeCabin={navigate}
           onSelectPack={openCabin}
           onSelectPlugin={(pluginId, source) => navigate(`plugin:${pluginId}`, source)}
-          onOpenHobbyStudio={() => setHobbyModalOpen(true)}
           onOpenZeroBarrierOnboarding={openZeroBarrierOnboarding}
           onOpenFirstRunTour={() => setTourOpen(true)}
           onOpenJarvisChat={() => setChatOpen(true)}
@@ -804,7 +800,6 @@ export const App: React.FC = () => {
               actionContext={moldActionContext}
               onUpdateLayout={updateLayout}
               onOpenPackManager={() => setPackManager({})}
-              onOpenHobbyStudio={() => setHobbyModalOpen(true)}
             />
           )}
 
@@ -955,7 +950,7 @@ export const App: React.FC = () => {
           connectorsConfiguredCount={connectorsConfiguredCount ?? 0}
           onClose={handleCloseZeroBarrierOnboarding}
           onWorkbenchMutated={handleV2DataMutated}
-          onOpenManualHobbyStudio={() => setHobbyModalOpen(true)}
+          onOpenPackManager={() => setPackManager({})}
           onOpenConnectors={() => handleOpenConnectors()}
         />
 
@@ -1011,18 +1006,6 @@ export const App: React.FC = () => {
         />
 
         {/* Existing v1 Modals & Drawers + Shell Profile/Reset Modals */}
-        <HobbyOnboardingModal
-          open={hobbyModalOpen}
-          isFirstVisit={false}
-          isCleanStart={isCleanStart}
-          profile={snapshot.profile}
-          enabledPacks={snapshot.layout.enabledPacks}
-          allPacks={snapshot.packs}
-          onClose={() => setHobbyModalOpen(false)}
-          onCreateCustomPack={createCustomPack}
-          onApplyLayout={updateLayout}
-        />
-
         <DeepCabinDrawer
           pack={selectedPack}
           plugin={selectedPackPlugin}

@@ -40,7 +40,6 @@ export interface TopBarProps {
   onChangeCabin?: (cabin: CabinId, source?: HTMLElement) => void;
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
   onSelectPlugin?: (pluginId: string, source?: HTMLElement) => void;
-  onOpenHobbyStudio?: () => void;
   onOpenZeroBarrierOnboarding?: (step?: 1 | 2 | 3) => void;
   onOpenFirstRunTour?: () => void;
   onOpenJarvisChat?: () => void;
@@ -62,7 +61,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   profile, mobile = false, defaultWide, isDemoFallback, liveConnected, packs = [], plugins = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
   feishuSyncSummary, onOpenFeishuSync,
-  onChangeCabin, onSelectPack, onSelectPlugin, onOpenHobbyStudio, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
+  onChangeCabin, onSelectPack, onSelectPlugin, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
   onOpenProfileAppearance, onOpenCleanStart
 }) => {
@@ -280,7 +279,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           )}
           <button type="button" aria-haspopup="dialog" onClick={onOpenPackManager}><Puzzle />插件管理</button>
-          <button type="button" onClick={onOpenHobbyStudio}><Palette />定制爱好看板</button>
           <button type="button" onClick={onOpenFirstRunTour}><CircleHelp />新手引导</button>
           {onOpenCleanStart && (
             <button type="button" className="menu-reset-btn" onClick={onOpenCleanStart}>

@@ -61,7 +61,7 @@ export interface ZeroBarrierOnboardingModalProps {
   connectorsConfiguredCount: number;
   onClose: (meta?: { completed?: boolean }) => void;
   onWorkbenchMutated: () => void;
-  onOpenManualHobbyStudio?: () => void;
+  onOpenPackManager?: () => void;
   onOpenConnectors?: () => void;
 }
 
@@ -277,7 +277,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   connectorsConfiguredCount,
   onClose,
   onWorkbenchMutated,
-  onOpenManualHobbyStudio,
+  onOpenPackManager,
   onOpenConnectors
 }) => {
   const [step, setStep] = useState<1 | 2 | 3>(initialStep);
@@ -1302,7 +1302,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     ? Boolean(knowledgeInput.trim())
     : Boolean(hobbyInput.trim() || selectedHobbies.length);
   const agentName = activeAgent?.available ? activeAgent.name : 'AI 助手';
-  const manual = isKnowledge ? onOpenConnectors : onOpenManualHobbyStudio;
+  const manual = isKnowledge ? onOpenConnectors : onOpenPackManager;
   const next = () => step === 3 ? onClose({ completed: true }) : setStep(step === 1 ? 2 : 3);
   const needsLink = activeAgent && !activeAgent.mcpLinked;
   const showAction =
@@ -1957,7 +1957,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
                       onClose({ completed: false });
                       manual();
                     }}>
-                    {isKnowledge ? '手动设置数据源' : '手动选择模块'} <ArrowRight size={13} />
+                    {isKnowledge ? '手动设置数据源' : '打开插件管理'} <ArrowRight size={13} />
                   </button>
                 )}
               </>

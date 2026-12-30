@@ -39,7 +39,6 @@ export interface BentoGridProps {
   actionContext?: MoldActionContext;
   onUpdateLayout?: (patch: LayoutPatchPayload) => Promise<void>;
   onOpenPackManager?: () => void;
-  onOpenHobbyStudio?: () => void;
   onAskJarvis?: () => void;
   attachedCount?: number;
 }
@@ -120,7 +119,6 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
   actionContext,
   onUpdateLayout,
   onOpenPackManager,
-  onOpenHobbyStudio,
   onAskJarvis,
   attachedCount
 }) => {
@@ -693,7 +691,9 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
     hiddenCabinCards.length > 0;
 
   const showTrailingSlot =
-    (editMode || Boolean(dragSession) || (!showExploreTile && exploreSpanCols >= 1)) &&
+    (Boolean(dragSession) ||
+      (Boolean(onOpenPackManager) &&
+        (editMode || (!showExploreTile && exploreSpanCols >= 1)))) &&
     categoryFilter === 'all' &&
     (exploreSpanCols >= 1 || Boolean(dragSession));
 
@@ -782,15 +782,6 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
               <div className="cz-grid-edit-banner-text">
                 <strong>网格编排模式</strong>　拖动卡片调整顺序，或用箭头移动。修改会自动保存。
               </div>
-              {onOpenHobbyStudio && (
-                <button
-                  type="button"
-                  className="cz-btn cz-btn-compact"
-                  onClick={onOpenHobbyStudio}
-                >
-                  定制爱好看板
-                </button>
-              )}
             </div>
           )}
         </div>
@@ -1132,22 +1123,19 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                   <div className="cz-trailing-drop-copy">
                     <span className="cz-drop-slot-badge">拖到此处移至末尾</span>
                   </div>
-                ) : (
+                ) : onOpenPackManager ? (
                   <button
                     type="button"
                     className="cz-trailing-add-btn"
-                    onClick={() => {
-                      if (onOpenHobbyStudio) onOpenHobbyStudio();
-                      else if (onOpenPackManager) onOpenPackManager();
-                    }}
+                    onClick={onOpenPackManager}
                   >
                     <span className="cz-trailing-add-plus" aria-hidden="true">
                       ＋
                     </span>
-                    <strong>添加爱好或更多看板</strong>
-                    <span>填充这一网格位置，或点击「网格编排」调整尺寸</span>
+                    <strong>添加插件或更多看板</strong>
+                    <span>前往「插件管理」启用卡片，或点击「网格编排」调整尺寸</span>
                   </button>
-                )}
+                ) : null}
               </div>
             )}
           </section>

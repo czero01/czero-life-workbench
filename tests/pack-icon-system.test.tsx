@@ -37,12 +37,10 @@ import {
   resolvePackIconComponent
 } from '../core/web/src/components/PackMark.js';
 import { DeepCabinDrawer } from '../core/web/src/components/DeepCabinDrawer.js';
-import { HobbyOnboardingModal } from '../core/web/src/components/HobbyOnboardingModal.js';
 import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.js';
 import { WorkbenchSidebar } from '../core/web/src/components/WorkbenchSidebar.js';
 import type { ResolvedPack } from '../core/schema/workbench.js';
 import { LayoutSchema } from '../core/schema/layout.js';
-import { ProfileSchema } from '../core/schema/profile.js';
 
 // Minimal valid raster headers for deterministic magic-byte tests
 const VALID_PNG_BYTES = Buffer.from([
@@ -476,7 +474,7 @@ describe('Track 3: 3-Tier PackMark Fallback & Unified Component Rendering', () =
     expect(buddy?.getAttribute('data-icon-tier')).toBe('buddy');
   });
 
-  it('unifies custom pack icons across PackManagerDrawer, DeepCabinDrawer, WorkbenchSidebar, and HobbyOnboardingModal', () => {
+  it('unifies custom pack icons across PackManagerDrawer, DeepCabinDrawer, and WorkbenchSidebar', () => {
     const customPack: ResolvedPack = {
       manifest: PackManifestSchema.parse({
         id: 'hobby-photo-lab',
@@ -611,27 +609,5 @@ describe('Track 3: 3-Tier PackMark Fallback & Unified Component Rendering', () =
     );
     expect(sb.container.querySelector('.rail-ring .lucide-camera')).toBeTruthy();
     sb.unmount();
-
-    // 4. HobbyOnboardingModal exposes curated 25-icon vector picker with zero raw emojis
-    const profile = ProfileSchema.parse({ nickname: '测试' });
-    const modal = render(
-      <HobbyOnboardingModal
-        open
-        profile={profile}
-        enabledPacks={['core-focus']}
-        allPacks={[customPack]}
-        onClose={vi.fn()}
-        onCreateCustomPack={vi.fn().mockResolvedValue(undefined)}
-        onApplyLayout={vi.fn().mockResolvedValue(undefined)}
-      />
-    );
-    const pickButtons = modal.container.querySelectorAll('.cz-icon-pick-btn');
-    expect(pickButtons).toHaveLength(25);
-    for (const btn of pickButtons) {
-      expect(btn.querySelector('svg')).toBeTruthy();
-      expect(btn.textContent).toBe('');
-    }
-    expect(screen.getByRole('button', { name: '摄影影像' })).toBeTruthy();
-    modal.unmount();
   });
 });

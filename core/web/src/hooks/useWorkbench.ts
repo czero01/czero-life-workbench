@@ -1,9 +1,8 @@
 import { studioLayout } from '../../../schema/appearance.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MoldMutationHandler, MoldOperation } from '../../../molds/types.js';
-import type { AccentToken } from '../../../schema/ids.js';
 import type { BentoCardPlacement, CardSize, ColorMode } from '../../../schema/layout.js';
-import { applyKanbanStatusToggle, type ChecklistPayload, type MoldId } from '../../../schema/molds.js';
+import { applyKanbanStatusToggle, type ChecklistPayload } from '../../../schema/molds.js';
 import type { WorkbenchSnapshot } from '../../../schema/workbench.js';
 import type { V2SseCounters } from '../types/v2.js';
 
@@ -82,30 +81,6 @@ export interface SpaceResetResponse {
   clearedConnectors?: boolean;
 }
 
-export interface CustomPackCardCreateInput {
-  id: string;
-  title: string;
-  subtitle?: string;
-  mold: MoldId;
-  dataFile?: string;
-  defaultSize?: CardSize;
-  homeFeatured?: boolean;
-  description?: string;
-  initialData: unknown;
-}
-
-export interface CustomPackCreatePayload {
-  id: string;
-  name: string;
-  icon: string;
-  iconAsset?: string;
-  accentToken?: AccentToken;
-  description: string;
-  crossPackLinks?: Array<{ targetPackId: string; relation: string }>;
-  cards: CustomPackCardCreateInput[];
-  enableImmediately?: boolean;
-}
-
 export interface UseWorkbenchResult {
   snapshot: WorkbenchSnapshot | null;
   loading: boolean;
@@ -121,7 +96,6 @@ export interface UseWorkbenchResult {
   ) => Promise<void>;
   upsertCardData: MoldMutationHandler;
   updateLayout: (patch: LayoutPatchPayload) => Promise<void>;
-  createCustomPack: (payload: CustomPackCreatePayload) => Promise<void>;
   resetSpace: (opts?: SpaceResetOptions) => Promise<SpaceResetResponse>;
   fetchLanInfo: () => Promise<LanInfoResponse>;
 }
@@ -517,21 +491,6 @@ export function useWorkbench(): UseWorkbenchResult {
     [refresh]
   );
 
-  const createCustomPack = useCallback(
-    async (payload: CustomPackCreatePayload) => {
-      const res = await fetch('/api/custom-packs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (!res.ok) {
-        throw new Error(await readApiError(res, '创建自定义爱好板块失败'));
-      }
-      await refresh();
-    },
-    [refresh]
-  );
-
   const resetSpace = useCallback(
     async (opts?: SpaceResetOptions): Promise<SpaceResetResponse> => {
       const res = await fetch('/api/space/reset', {
@@ -578,7 +537,6 @@ export function useWorkbench(): UseWorkbenchResult {
     toggleChecklistItem,
     upsertCardData,
     updateLayout,
-    createCustomPack,
     resetSpace,
     fetchLanInfo
   };

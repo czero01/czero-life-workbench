@@ -22,7 +22,6 @@ import { ThemeProvider } from '../core/theme-runtime/index.js';
 import { TopBar } from '../core/web/src/components/TopBar.js';
 import { BentoGrid } from '../core/web/src/components/BentoGrid.js';
 import { DeepCabinDrawer } from '../core/web/src/components/DeepCabinDrawer.js';
-import { HobbyOnboardingModal } from '../core/web/src/components/HobbyOnboardingModal.js';
 import { LanQrModal } from '../core/web/src/components/LanQrModal.js';
 import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.js';
 
@@ -593,109 +592,6 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
     expect(onUpdateLayout).toHaveBeenLastCalledWith({ enabledPacks: ['core-focus'] });
   });
 
-  it('HobbyOnboardingModal selects official/niche/custom hobbies and generates personalized board layout', async () => {
-    const profile = ProfileSchema.parse({
-      schemaVersion: '1.1.0',
-      nickname: '阿泽',
-      greeting: '早安，阿泽',
-      todayInsight: '专注当下'
-    });
-
-    const coreFocusPack: ResolvedPack = {
-      manifest: PackManifestSchema.parse({
-        id: 'core-focus',
-        name: '今日主焦',
-        category: 'core',
-        icon: '🎯',
-        accentToken: 'coral',
-        description: '核心聚焦',
-        cards: [
-          {
-            id: 'today-top3',
-            title: '今日三件要事',
-            mold: 'checklist-card',
-            dataFile: 'today-top3.json',
-            defaultSize: '2x1',
-            homeFeatured: true
-          }
-        ]
-      }),
-      source: 'core',
-      cards: []
-    };
-    const fitnessPack: ResolvedPack = {
-      manifest: PackManifestSchema.parse({
-        id: 'pack-fitness',
-        name: '健身减脂活力包',
-        category: 'official',
-        icon: '🏋️',
-        accentToken: 'sage',
-        description: '力量训练',
-        cards: [
-          {
-            id: 'workout-streak',
-            title: '训练热力图',
-            mold: 'heatmap-streak',
-            dataFile: 'workout-streak.json',
-            defaultSize: '1x1',
-            homeFeatured: true
-          }
-        ]
-      }),
-      source: 'official',
-      cards: []
-    };
-
-    const onCreateCustomPack = vi.fn().mockResolvedValue(undefined);
-    const onApplyLayout = vi.fn().mockResolvedValue(undefined);
-    const onClose = vi.fn();
-
-    render(
-      React.createElement(HobbyOnboardingModal, {
-        open: true,
-        isFirstVisit: true,
-        profile,
-        enabledPacks: ['core-focus', 'pack-fitness'],
-        allPacks: [coreFocusPack, fitnessPack],
-        onClose,
-        onCreateCustomPack,
-        onApplyLayout
-      })
-    );
-
-    expect(screen.getByRole('dialog', { name: '个人爱好与专属看板定制' })).toBeTruthy();
-
-    // Pick a niche hobby (精品手冲咖啡 -> hobby-pourover)
-    fireEvent.click(screen.getByText('精品手冲咖啡'));
-
-    // Add a freeform custom hobby
-    const input = screen.getByPlaceholderText(/没有你的爱好/);
-    fireEvent.change(input, { target: { value: '公路车骑行' } });
-    fireEvent.click(screen.getByText(/加入爱好/));
-    expect(screen.getByText('公路车骑行')).toBeTruthy();
-
-    // Submit board generation
-    fireEvent.click(screen.getByText(/生成我的专属看板/));
-
-    await vi.waitFor(() => {
-      expect(onCreateCustomPack).toHaveBeenCalledTimes(2);
-      expect(onApplyLayout).toHaveBeenCalledTimes(1);
-    });
-
-    const createdIds = onCreateCustomPack.mock.calls.map((c) => c[0].id);
-    expect(createdIds).toContain('hobby-pourover');
-    expect(createdIds.some((id: string) => id.startsWith('hobby-'))).toBe(true);
-
-    const layoutPatch = onApplyLayout.mock.calls[0][0];
-    expect(layoutPatch).not.toHaveProperty('activeTheme');
-    expect(layoutPatch.enabledPacks).toContain('core-focus');
-    expect(layoutPatch.enabledPacks).toContain('pack-fitness');
-    expect(layoutPatch.enabledPacks).toContain('hobby-pourover');
-    expect(Array.isArray(layoutPatch.bentoCards)).toBe(true);
-    expect(layoutPatch.bentoCards.length).toBeGreaterThanOrEqual(4);
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
   it('BentoGrid supports drag-and-drop card reordering and grid edit mode resize/move', async () => {
     const packA: ResolvedPack = {
       manifest: PackManifestSchema.parse({
@@ -784,8 +680,7 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
         onSelectPack: vi.fn(),
         onToggleItem: vi.fn().mockResolvedValue(undefined),
         onUpdateLayout,
-        onOpenPackManager: vi.fn(),
-        onOpenHobbyStudio: vi.fn()
+        onOpenPackManager: vi.fn()
       })
     );
 

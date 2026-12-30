@@ -418,7 +418,7 @@
     backdrop-filter: blur(4px) saturate(.88);
     -webkit-backdrop-filter: blur(4px) saturate(.88);
   }
-  .rail-popup > :is(.cz-drawer, .cz-modal, .cz-hobby-modal) {
+  .rail-popup > :is(.cz-drawer, .cz-modal) {
     min-width: 0;
     max-width: 100%;
     max-height: 100%;

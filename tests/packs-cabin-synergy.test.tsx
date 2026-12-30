@@ -27,9 +27,7 @@ import {
 import type { ResolvedPack, WorkbenchSnapshot } from '../core/schema/workbench.js';
 import { App } from '../core/web/src/App.js';
 import { DeepCabinDrawer } from '../core/web/src/components/DeepCabinDrawer.js';
-import { HobbyOnboardingModal } from '../core/web/src/components/HobbyOnboardingModal.js';
 import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.js';
-import { NICHE_HOBBY_OPTIONS } from '../core/web/src/components/hobbyPresets.js';
 
 const REPO_ROOT = resolveRepoRoot();
 
@@ -1174,75 +1172,5 @@ describe('Wave 2 Pack Cabin Action Strips & Cross-Pack Synergies', () => {
         }
       });
     });
-  });
-
-  it('HobbyOnboardingModal always passes seedMode based on includeStarterExamples (even when isCleanStart is false) and hobbyPresets copy matches real cards', async () => {
-    const snap = await buildFullSynergySnapshot();
-    const onApplyLayout = vi.fn().mockResolvedValue(undefined);
-
-    const { rerender } = render(
-      <HobbyOnboardingModal
-        open
-        isCleanStart={false}
-        profile={snap.profile}
-        enabledPacks={['core-focus']}
-        allPacks={snap.packs}
-        onClose={vi.fn()}
-        onCreateCustomPack={vi.fn().mockResolvedValue(undefined)}
-        onApplyLayout={onApplyLayout}
-      />
-    );
-
-    // Unchecked includeStarterExamples -> MUST pass seedMode: 'empty' even with isCleanStart={false}
-    fireEvent.click(screen.getByRole('button', { name: /生成我的专属看板/ }));
-    await waitFor(() => {
-      expect(onApplyLayout).toHaveBeenCalledTimes(1);
-    });
-    expect(onApplyLayout.mock.calls[0][0].seedMode).toBe('empty');
-
-    // Checked includeStarterExamples -> passes seedMode: 'defaults'
-    onApplyLayout.mockClear();
-    rerender(
-      <HobbyOnboardingModal
-        open={false}
-        isCleanStart={false}
-        profile={snap.profile}
-        enabledPacks={['core-focus']}
-        allPacks={snap.packs}
-        onClose={vi.fn()}
-        onCreateCustomPack={vi.fn().mockResolvedValue(undefined)}
-        onApplyLayout={onApplyLayout}
-      />
-    );
-    rerender(
-      <HobbyOnboardingModal
-        open
-        isCleanStart={false}
-        profile={snap.profile}
-        enabledPacks={['core-focus']}
-        allPacks={snap.packs}
-        onClose={vi.fn()}
-        onCreateCustomPack={vi.fn().mockResolvedValue(undefined)}
-        onApplyLayout={onApplyLayout}
-      />
-    );
-    fireEvent.click(screen.getByRole('checkbox'));
-    fireEvent.click(screen.getByRole('button', { name: /生成我的专属看板/ }));
-    await waitFor(() => {
-      expect(onApplyLayout).toHaveBeenCalledTimes(1);
-    });
-    expect(onApplyLayout.mock.calls[0][0].seedMode).toBe('defaults');
-
-    // hobbyPresets copy accuracy checks
-    const gaming = NICHE_HOBBY_OPTIONS.find((h) => h.id === 'gaming')!;
-    expect(gaming.tagline).not.toContain('大作发售翻页牌');
-    expect(gaming.previewBoards).toEqual(['陈列架 · 在玩清单', '灵感手记 · 通关备忘']);
-
-    const pourover = NICHE_HOBBY_OPTIONS.find((h) => h.id === 'pourover')!;
-    expect(pourover.previewBoards.join(' ')).not.toContain('书影陈列架');
-    expect(pourover.previewBoards.join(' ')).not.toContain('厨房食谱票');
-
-    const photo = NICHE_HOBBY_OPTIONS.find((h) => h.id === 'photo')!;
-    expect(photo.previewBoards.join(' ')).not.toContain('书影陈列架');
   });
 });
