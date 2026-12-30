@@ -215,7 +215,12 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
       const alreadyHasCard = list.some((i) => i.pack.manifest.id === packId);
       if (alreadyHasCard || layout.bentoCards.some(c => c.packId === packId)) continue;
       const fallbackCards = pack.cards.filter((c) => c.homeFeatured);
-      const chosen = fallbackCards.length > 0 ? fallbackCards : pack.cards.slice(0, 1);
+      const chosen =
+        fallbackCards.length > 0
+          ? fallbackCards
+          : pack.manifest.category === 'core'
+            ? []
+            : pack.cards.slice(0, 1);
       for (const card of chosen) {
         const key = `${packId}:${card.id}`;
         list.push({
@@ -727,7 +732,7 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
   return (
     <main className="cz-main">
       {/* Board filters and layout */}
-      {(hasCoreAndLife || synergyHints.length > 0 || onUpdateLayout) && (
+      {(hasCoreAndLife || onUpdateLayout || onAskJarvis || onOpenPackManager) && (
         <div className="cz-desk-subbar">
           <div className="cz-desk-subbar-row">
             <div className="cz-subbar-left">
@@ -762,13 +767,6 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                   {!!attachedCount && <b>{attachedCount}</b>}
                 </button>
               )}
-              {!editMode && synergyHints.length > 0 && (
-                <button type="button" className="board-action" aria-expanded={synergyExpanded}
-                  onClick={() => setSynergyExpanded(v => !v)} aria-label="跨板块联动提示">
-                  <Lightbulb size={16} /><span>联动提示</span>
-                  <b>{synergyHints.length}</b>
-                </button>
-              )}
               {onUpdateLayout && (
                 <button type="button" className="board-action" data-tour="layout" aria-pressed={editMode}
                   onClick={() => setEditMode(v => !v)}>
@@ -799,25 +797,6 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                 </button>
               )}
             </div>
-          )}
-
-          {synergyHints.length > 0 && synergyExpanded && !editMode && (
-            <section className="cz-synergy-grid" aria-label="跨板块 AI 联动提示">
-              {prioritizedSynergyHints.map((hint) => (
-                <button
-                  key={hint.id}
-                  type="button"
-                  className={`cz-synergy-pill${hint.severity === 'warning' ? ' is-warning' : ''}`}
-                  onClick={e => onSelectPack(hint.targetPackId, undefined, e.currentTarget)}
-                >
-                  <span className="cz-synergy-icon" aria-hidden="true">
-                    {hint.severity === 'warning' ? '⚡' : '✦'}
-                  </span>
-                  <span className="cz-synergy-text">{hint.message}</span>
-                  <span className="cz-synergy-arrow" aria-hidden="true">→</span>
-                </button>
-              ))}
-            </section>
           )}
         </div>
       )}

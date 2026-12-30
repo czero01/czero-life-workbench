@@ -9,8 +9,8 @@ import type { Studio } from './studio.js';
 
 const characters = [
   { id: 'core-jarvis', label: '贾维斯情报舱', x: 21, y: 63 },
-  { id: 'core-focus', label: '今日主焦', x: 49, y: 52 },
-  { id: 'core-inbox', label: '灵感速记收件箱', x: 76, y: 64 }
+  { id: 'core-focus', label: '待办', x: 49, y: 52 },
+  { id: 'core-inbox', label: '灵感记录', x: 76, y: 64 }
 ];
 
 export function DeskScene({ onSelect, enabled, completed, packs }: {

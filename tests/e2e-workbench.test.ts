@@ -326,36 +326,40 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     const renderedCards = Array.from(
       appDemo.container.querySelectorAll('.bento-card')
     ).map((el) => el.getAttribute('aria-label') ?? '');
-    expect(renderedCards.length).toBeGreaterThanOrEqual(4);
-    expect(renderedCards.some((l) => l.includes('今日主焦'))).toBe(true);
-    expect(renderedCards.some((l) => l.includes('灵感速记收件箱'))).toBe(true);
-    expect(renderedCards.some((l) => l.includes('贾维斯情报舱'))).toBe(true);
+    expect(renderedCards.length).toBe(2);
+    expect(renderedCards.some((l) => l.includes('待办 - 待办'))).toBe(true);
+    expect(renderedCards.some((l) => l.includes('灵感记录 - 灵感记录'))).toBe(true);
+    expect(renderedCards.some((l) => l.includes('贾维斯情报舱'))).toBe(false);
+    expect(screen.queryByRole('button', { name: '跨板块联动提示' })).toBeNull();
 
-    // Click a Bento card to open DeepCabinDrawer and verify full cards + cross-pack links
-    const jarvisCardBtn = screen.getByRole('button', {
-      name: '贾维斯情报舱 - 今日跨源晨报，点击进入深度分舱'
+    // Click the 待办 Bento card to open DeepCabinDrawer in 3-column Kanban view
+    const todoCardBtn = screen.getByRole('button', {
+      name: '待办 - 待办，点击进入深度分舱'
     });
-    fireEvent.click(jarvisCardBtn);
+    fireEvent.click(todoCardBtn);
 
-    const dialog = await screen.findByRole('dialog', { name: /贾维斯情报舱深度分舱/ });
-    expect(within(dialog).getByText('今日跨源晨报')).toBeTruthy();
-    expect(within(dialog).getByText('跨源待办与跟进')).toBeTruthy();
-    expect(within(dialog).getByText('知识库入库脉搏')).toBeTruthy();
-    expect(within(dialog).getByText('跨板块联动')).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', { name: /待办深度分舱/ });
+    expect(within(dialog).getByRole('region', { name: '待办进度看板' })).toBeTruthy();
+    expect(within(dialog).getByRole('region', { name: '待处理分栏' })).toBeTruthy();
+    expect(within(dialog).getByRole('region', { name: '进行中分栏' })).toBeTruthy();
+    expect(within(dialog).getByRole('region', { name: '已完成分栏' })).toBeTruthy();
+    expect(within(dialog).queryByText('跨板块联动')).toBeNull();
+    expect(within(dialog).getByRole('progressbar', { name: '完成进度' }).getAttribute('aria-valuenow')).toBe('25');
 
-    // Follow cross-pack link into core-inbox inside drawer
-    const inboxLink = within(dialog).getByRole('button', { name: /灵感速记收件箱/ });
-    fireEvent.click(inboxLink);
+    // Switch pack inside drawer to 灵感记录 -> 贾维斯情报舱 -> 待办
+    const switcher = within(dialog).getByRole('button', { name: '切换板块' });
+    fireEvent.click(switcher);
+    const firstMenu = within(dialog).getByRole('navigation', { name: '切换分舱' });
+    fireEvent.click(within(firstMenu).getByRole('button', { name: /灵感记录/ }));
     await waitFor(() => {
       expect(
-        screen.getByRole('dialog', { name: /灵感速记收件箱深度分舱/ })
+        screen.getByRole('dialog', { name: /灵感记录深度分舱/ })
       ).toBeTruthy();
     });
 
-    const switcher = within(dialog).getByRole('button', { name: '切换板块' });
     fireEvent.click(switcher);
     const options = within(dialog).getByRole('navigation', { name: '切换分舱' });
-    expect(options.querySelector('[aria-current]')?.textContent).toContain('灵感速记收件箱');
+    expect(options.querySelector('[aria-current]')?.textContent).toContain('灵感记录');
     fireEvent.keyDown(switcher, { key: 'Escape' });
     expect(switcher.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(switcher);
@@ -363,18 +367,17 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     fireEvent.change(search, { target: { value: '灵感' } });
     fireEvent.click(switcher);
     const menu = within(dialog).getByRole('navigation', { name: '切换分舱' });
-    fireEvent.click(within(menu).getByRole('button', { name: /今日主焦/ }));
-    expect(dialog.getAttribute('aria-label')).toBe('今日主焦深度分舱');
+    fireEvent.click(within(menu).getByRole('button', { name: /待办/ }));
+    expect(dialog.getAttribute('aria-label')).toBe('待办深度分舱');
     expect(within(dialog).queryByRole('navigation')).toBeNull();
     expect((search as HTMLInputElement).value).toBe('');
-    expect(within(dialog).getByRole('progressbar', { name: '完成进度' }).getAttribute('aria-valuenow')).toBe('25');
 
     expect(appDemo.consoleErrors).toHaveLength(0);
     appDemo.restore();
 
     // 1B. Seeded space mode via real initSpace + migrateSpace
     const initRes = await initSpace(spaceDir, { repoRoot });
-    expect(initRes.fileCount).toBeGreaterThanOrEqual(8);
+    expect(initRes.fileCount).toBeGreaterThanOrEqual(6);
     const migrateRes = await migrateSpace(spaceDir);
     expect(migrateRes.status).toBe('up-to-date');
     expect(migrateRes.backupDir).toBeTruthy();
@@ -544,7 +547,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     const desktopApp = await mountLiveApp(baseUrl);
     const expectSidebarProgress = (done: number, total: number) => {
       const rail = within(screen.getByRole('complementary', { name: '工作台侧边栏' }));
-      expect(rail.getByRole('button', { name: `今日三件要事，已完成 ${done} 项，共 ${total} 项` })).toBeTruthy();
+      expect(rail.getByRole('button', { name: `待办，已完成 ${done} 项，共 ${total} 项` })).toBeTruthy();
     };
 
     await waitFor(() => {
@@ -561,7 +564,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
         cardId: 'today-top3',
         operation: 'append',
         payload: {
-          groupId: 'top3',
+          groupId: 'todo',
           items: [
             {
               id: 'mcp-sync-task',

@@ -894,3 +894,374 @@ button.cz-gallery-status.is-clickable:hover:not(:disabled) {
     animation: none;
   }
 }
+
+/* =========================================================
+   Kanban Board View (Expanded Checklist Card)
+   ========================================================= */
+
+.cz-kanban-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 85%, transparent);
+}
+
+.cz-kanban-view-switch .cz-mold-pill-btn {
+  min-height: 24px;
+  padding: 2px 9px;
+  border: 0;
+  background: transparent;
+}
+
+.cz-kanban-view-switch .cz-mold-pill-btn.is-active {
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  box-shadow: 0 1px 3px rgba(24, 20, 14, 0.08);
+}
+
+.cz-kanban-board,
+.cz-cabin-card .cz-checklist-groups.cz-kanban-board {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(var(--cz-kanban-cols, 3), minmax(240px, 1fr));
+  gap: 14px;
+  align-items: stretch;
+  min-height: 340px;
+}
+
+.cz-kanban-board.is-scrollable-cols,
+.cz-cabin-card .cz-checklist-groups.cz-kanban-board.is-scrollable-cols {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(264px, 1fr);
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.cz-kanban-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 16px;
+  padding: 12px;
+  gap: 10px;
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 56%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 88%, transparent);
+  transition: border-color var(--cz-transition), background-color var(--cz-transition), box-shadow var(--cz-transition);
+}
+
+.cz-kanban-column.tone-doing {
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 5%, color-mix(in srgb, var(--cz-bg-surface-muted) 52%, var(--cz-bg-surface)));
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 20%, var(--cz-border-subtle));
+}
+
+.cz-kanban-column.tone-done {
+  background: color-mix(in srgb, var(--cz-pack-sage, #359463) 5%, color-mix(in srgb, var(--cz-bg-surface-muted) 52%, var(--cz-bg-surface)));
+}
+
+.cz-kanban-column.is-drop-over {
+  border-color: var(--cz-card-accent, var(--cz-accent-primary));
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 9%, var(--cz-bg-surface));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 14%, transparent);
+}
+
+.cz-kanban-col-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  padding: 2px 4px;
+}
+
+.cz-kanban-col-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cz-kanban-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--cz-text-muted);
+}
+
+.cz-kanban-dot.tone-todo {
+  background: color-mix(in srgb, var(--cz-text-secondary) 75%, var(--cz-bg-surface));
+}
+
+.cz-kanban-dot.tone-doing {
+  background: var(--cz-card-accent, var(--cz-pack-coral, #e05a3a));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cz-card-accent, #e05a3a) 18%, transparent);
+}
+
+.cz-kanban-dot.tone-done {
+  background: var(--cz-pack-sage, #359463);
+}
+
+.cz-kanban-dot.tone-custom {
+  background: var(--cz-pack-indigo, #5b66d8);
+}
+
+.cz-kanban-col-label {
+  font-size: 0.87rem;
+  font-weight: 650;
+  color: var(--cz-text-primary);
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-kanban-col-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--cz-text-secondary);
+  background: color-mix(in srgb, var(--cz-bg-surface) 86%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 80%, transparent);
+}
+
+.cz-kanban-col-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.55;
+  transition: opacity var(--cz-transition);
+}
+
+.cz-kanban-column:hover .cz-kanban-col-actions,
+.cz-kanban-column:focus-within .cz-kanban-col-actions {
+  opacity: 1;
+}
+
+.cz-kanban-col-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  flex: 1;
+  min-height: 120px;
+}
+
+.cz-kanban-col-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  flex: 1;
+  min-height: 112px;
+  padding: 16px 12px;
+  border-radius: 12px;
+  border: 1px dashed color-mix(in srgb, var(--cz-border-strong) 20%, var(--cz-border-subtle));
+  color: var(--cz-text-muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.cz-kanban-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--cz-bg-surface);
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 92%, transparent);
+  box-shadow: 0 1px 2px rgba(24, 20, 14, 0.04), 0 4px 12px -6px rgba(24, 20, 14, 0.07);
+  cursor: grab;
+  transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.cz-kanban-card:hover {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 36%, var(--cz-border-subtle));
+  box-shadow: 0 4px 14px -4px rgba(24, 20, 14, 0.1);
+}
+
+.cz-kanban-card:active {
+  cursor: grabbing;
+}
+
+.cz-kanban-card.is-editing {
+  cursor: default;
+  padding: 6px;
+}
+
+.cz-kanban-card.is-dragging {
+  opacity: 0.42;
+  transform: scale(0.98);
+}
+
+.cz-kanban-card.is-drop-before::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 4px;
+  right: 4px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--cz-card-accent, var(--cz-accent-primary));
+}
+
+.cz-kanban-card.is-priority-high {
+  border-left: 3px solid var(--cz-card-accent, var(--cz-pack-coral, #e05a3a));
+}
+
+.cz-kanban-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cz-cabin-card .cz-kanban-card .cz-kanban-check {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  gap: 9px;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.cz-cabin-card .cz-kanban-card .cz-checkbox-box {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.cz-kanban-card-text {
+  font-size: 0.9rem;
+  font-weight: 520;
+  line-height: 1.5;
+  color: var(--cz-text-primary);
+  word-break: break-word;
+}
+
+.cz-kanban-card.is-checked .cz-kanban-card-text {
+  text-decoration: line-through;
+  color: var(--cz-text-muted);
+}
+
+.cz-kanban-grip {
+  color: var(--cz-text-muted);
+  opacity: 0;
+  padding-top: 2px;
+  flex-shrink: 0;
+  transition: opacity var(--cz-transition);
+}
+
+.cz-kanban-card:hover .cz-kanban-grip {
+  opacity: 0.65;
+}
+
+.cz-kanban-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cz-kanban-card-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cz-cabin-card .cz-kanban-card .cz-meta-tag {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 80%, transparent);
+  font-size: 0.74rem;
+}
+
+.cz-kanban-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity var(--cz-transition);
+}
+
+.cz-kanban-card:hover .cz-kanban-card-actions,
+.cz-kanban-card:focus-within .cz-kanban-card-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .cz-kanban-card-actions,
+  .cz-kanban-col-actions {
+    opacity: 0.85;
+  }
+}
+
+.cz-kanban-col-footer {
+  margin-top: auto;
+  padding-top: 2px;
+}
+
+.cz-kanban-col-addbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--cz-text-muted);
+  font-size: 0.81rem;
+  font-weight: 540;
+  cursor: pointer;
+  transition: background-color var(--cz-transition), color var(--cz-transition);
+}
+
+.cz-kanban-col-addbtn:hover {
+  background: color-mix(in srgb, var(--cz-bg-surface) 78%, transparent);
+  color: var(--cz-text-primary);
+}
+
+.cz-kanban-col-addform {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border-radius: 11px;
+  background: var(--cz-bg-surface);
+  border: 1px solid color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 35%, var(--cz-border-subtle));
+}
+
+.cz-kanban-col-addactions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+@media (max-width: 860px) {
+  .cz-kanban-board,
+  .cz-cabin-card .cz-checklist-groups.cz-kanban-board {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+}

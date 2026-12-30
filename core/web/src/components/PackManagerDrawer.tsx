@@ -499,7 +499,9 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
           ? !placement.hidden
           : !layout.bentoCards.some((c) => c.packId === pack.manifest.id) &&
             (card.homeFeatured ||
-              (!pack.cards.some((c) => c.homeFeatured) && card === pack.cards[0]));
+              (pack.manifest.category !== 'core' &&
+                !pack.cards.some((c) => c.homeFeatured) &&
+                card === pack.cards[0]));
         const currentSize = placement?.size ?? card.defaultSize;
 
         return (

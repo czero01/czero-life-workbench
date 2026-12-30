@@ -159,6 +159,8 @@ export const MarkdownNotePayloadSchema = z.object({
   updatedAt: z.string().optional()
 });
 
+export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
+export type ChecklistGroup = z.infer<typeof ChecklistGroupSchema>;
 export type ChecklistPayload = z.infer<typeof ChecklistPayloadSchema>;
 export type HeatmapStreakPayload = z.infer<typeof HeatmapStreakPayloadSchema>;
 export type ProgressRingPayload = z.infer<typeof ProgressRingPayloadSchema>;
@@ -167,6 +169,104 @@ export type MetricTrendPayload = z.infer<typeof MetricTrendPayloadSchema>;
 export type GalleryShelfPayload = z.infer<typeof GalleryShelfPayloadSchema>;
 export type CountdownAlertPayload = z.infer<typeof CountdownAlertPayloadSchema>;
 export type MarkdownNotePayload = z.infer<typeof MarkdownNotePayloadSchema>;
+
+export function isDoneKanbanGroup(group: { id: string; label: string }): boolean {
+  return group.id === 'done' || group.label.trim() === '已完成';
+}
+
+export function isDoingKanbanGroup(group: { id: string; label: string }): boolean {
+  return group.id === 'doing' || group.label.trim() === '进行中';
+}
+
+export function hasKanbanStatusColumns(
+  groups: ReadonlyArray<{ id: string; label: string }>
+): boolean {
+  return (
+    groups.length >= 2 &&
+    groups.some(isDoneKanbanGroup) &&
+    groups.some((g) => !isDoneKanbanGroup(g))
+  );
+}
+
+export function applyKanbanStatusToggle(
+  groups: readonly ChecklistGroup[],
+  itemId: string,
+  explicitChecked?: boolean
+): { found: boolean; checked: boolean; groups: ChecklistGroup[] } {
+  let srcGroupIdx = -1;
+  let targetItem: ChecklistItem | undefined;
+
+  for (let gi = 0; gi < groups.length; gi += 1) {
+    const found = groups[gi].items.find((it) => it.id === itemId);
+    if (found) {
+      srcGroupIdx = gi;
+      targetItem = found;
+      break;
+    }
+  }
+
+  if (srcGroupIdx === -1 || !targetItem) {
+    return {
+      found: false,
+      checked: false,
+      groups: groups.map((g) => ({ ...g, items: [...g.items] }))
+    };
+  }
+
+  const nextChecked =
+    explicitChecked !== undefined ? explicitChecked : !targetItem.checked;
+  const updatedItem: ChecklistItem = {
+    ...targetItem,
+    checked: nextChecked
+  };
+
+  if (hasKanbanStatusColumns(groups)) {
+    const doneIdx = groups.findIndex(isDoneKanbanGroup);
+    const preferredTodoIdx = groups.findIndex(
+      (g) => g.id === 'todo' || g.label.trim() === '待处理'
+    );
+    const activeFallbackIdx =
+      preferredTodoIdx >= 0
+        ? preferredTodoIdx
+        : groups.findIndex((g) => !isDoneKanbanGroup(g));
+
+    if (nextChecked && doneIdx >= 0 && srcGroupIdx !== doneIdx) {
+      const nextGroups = groups.map((g, idx) => {
+        if (idx === srcGroupIdx) {
+          return { ...g, items: g.items.filter((it) => it.id !== itemId) };
+        }
+        if (idx === doneIdx) {
+          return { ...g, items: [...g.items, updatedItem] };
+        }
+        return { ...g, items: [...g.items] };
+      });
+      return { found: true, checked: nextChecked, groups: nextGroups };
+    }
+
+    if (!nextChecked && srcGroupIdx === doneIdx && activeFallbackIdx >= 0) {
+      const nextGroups = groups.map((g, idx) => {
+        if (idx === srcGroupIdx) {
+          return { ...g, items: g.items.filter((it) => it.id !== itemId) };
+        }
+        if (idx === activeFallbackIdx) {
+          return { ...g, items: [...g.items, updatedItem] };
+        }
+        return { ...g, items: [...g.items] };
+      });
+      return { found: true, checked: nextChecked, groups: nextGroups };
+    }
+  }
+
+  const nextGroups = groups.map((g, idx) =>
+    idx === srcGroupIdx
+      ? {
+          ...g,
+          items: g.items.map((it) => (it.id === itemId ? updatedItem : it))
+        }
+      : { ...g, items: [...g.items] }
+  );
+  return { found: true, checked: nextChecked, groups: nextGroups };
+}
 
 export type MoldPayloadMap = {
   'checklist-card': ChecklistPayload;

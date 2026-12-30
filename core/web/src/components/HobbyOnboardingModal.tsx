@@ -334,7 +334,7 @@ export const HobbyOnboardingModal: React.FC<HobbyOnboardingModalProps> = ({
           <section className="cz-hobby-section">
             <div className="cz-hobby-section-head">
               <h3>生活场景热爱</h3>
-              <span className="cz-muted-text">支持跨板块 AI 联动</span>
+              <span className="cz-muted-text">独立板块数据 · MCP 统一可读</span>
             </div>
             <div className="cz-hobby-grid">
               {OFFICIAL_HOBBY_OPTIONS.map((hobby) => {

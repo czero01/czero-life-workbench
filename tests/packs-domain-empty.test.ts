@@ -192,7 +192,7 @@ describe('Core official plugin manifests: zero demo persona leakage', () => {
     for (const packId of CORE_PACK_IDS) {
       const manifest = await loadManifest(repoRoot, packId);
       expect(manifest.id).toBe(packId);
-      expect(manifest.cards.length).toBeGreaterThanOrEqual(2);
+      expect(manifest.cards.length).toBeGreaterThanOrEqual(1);
       const raw = await fs.readFile(
         path.join(repoRoot, 'plugins', packId, 'plugin.json'),
         'utf-8'
@@ -472,7 +472,11 @@ describe('Domain-accurate buildEmptyMoldPayload() across all 21 official cards',
       points: []
     });
     expect(findCardData('core-focus', 'today-top3')).toMatchObject({
-      groups: [{ id: 'default', label: '今日待办', items: [] }]
+      groups: [
+        { id: 'todo', label: '待处理', items: [] },
+        { id: 'doing', label: '进行中', items: [] },
+        { id: 'done', label: '已完成', items: [] }
+      ]
     });
     expect(findCardData('core-inbox', 'quick-inbox')).toMatchObject({
       content: '',

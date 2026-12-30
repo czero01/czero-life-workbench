@@ -399,13 +399,24 @@ export function buildEmptyMoldPayload(
         };
       }
 
-      const defaultGroupLabel = matches('core-focus', 'today-top3')
-        ? '今日待办'
-        : matches('core-jarvis', 'cross-source-actions')
-          ? '跟进事项'
-          : matches('core-inbox', 'pending-triage')
-            ? '待整理'
-            : '待办事项';
+      if (matches('core-focus', 'today-top3')) {
+        return {
+          title: card.title,
+          subtitle: card.subtitle,
+          showProgress: true,
+          groups: [
+            { id: 'todo', label: '待处理', items: [] },
+            { id: 'doing', label: '进行中', items: [] },
+            { id: 'done', label: '已完成', items: [] }
+          ]
+        };
+      }
+
+      const defaultGroupLabel = matches('core-jarvis', 'cross-source-actions')
+        ? '跟进事项'
+        : matches('core-inbox', 'pending-triage')
+          ? '待整理'
+          : '待办事项';
       return {
         title: card.title,
         subtitle: card.subtitle,

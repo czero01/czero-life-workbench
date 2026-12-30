@@ -142,17 +142,17 @@ export function registerWorkbenchTools(
     {
       title: 'Get Workbench Context',
       description:
-        'Read profile, layout, active theme, enabled packs, compact card summaries, cross-pack synergy hints, kbStats, and connectorHealthSummary without mutating disk.',
+        'Read profile, layout, active theme, all enabled boards/packs and plugins (including external plugins and full card payload data by default), kbStats, and connectorHealthSummary without mutating disk.',
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: {
         includeCards: z
           .unknown()
           .optional()
-          .describe('boolean (default false) - Include full card payload data in addition to compact summaries.'),
+          .describe('boolean (default true) - Include full card payload data in addition to compact summaries.'),
         packIds: z
           .unknown()
           .optional()
-          .describe('string[] - Optional subset of pack IDs (safeId) to inspect.')
+          .describe('string[] - Optional subset of pack/plugin IDs (safeId) to inspect.')
       }
     },
     async (args) => {

@@ -564,7 +564,7 @@ describe('Track 3: 3-Tier PackMark Fallback & Unified Component Rendering', () =
     expect(pm.container.querySelectorAll('.cz-pack-upload-btn')).toHaveLength(2);
     pm.unmount();
 
-    // 2. DeepCabinDrawer uses curated photography/vault icons on cabin-art AND cross-pack links
+    // 2. DeepCabinDrawer uses curated photography/vault icons on cabin-art AND pack switcher
     const cabin = render(
       <DeepCabinDrawer
         pack={customPack}
@@ -575,7 +575,10 @@ describe('Track 3: 3-Tier PackMark Fallback & Unified Component Rendering', () =
       />
     );
     expect(cabin.container.querySelector('.cabin-art .pack-icon')?.getAttribute('data-icon-id')).toBe('photography');
-    expect(cabin.container.querySelector('.cabin-links .pack-icon')?.getAttribute('data-icon-id')).toBe('vault');
+    expect(cabin.container.querySelector('.cabin-links')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '切换板块' }));
+    const switcherIcons = cabin.container.querySelectorAll('.cabin-options .pack-icon');
+    expect(switcherIcons[1]?.getAttribute('data-icon-id')).toBe('vault');
     cabin.unmount();
 
     // 3. WorkbenchSidebar CompletionRing resolves custom pack icon via resolvePackIconComponent

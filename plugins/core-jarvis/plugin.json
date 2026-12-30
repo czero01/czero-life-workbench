@@ -8,16 +8,7 @@
   "accentToken": "teal",
   "description": "跨源每日晨报、关键跟进待办与知识库每日入库脉搏，让邮箱、文档、行业雷达与对话沉淀自动转化为可执行行动。",
   "author": "C-Zero LifeOS",
-  "crossPackLinks": [
-    {
-      "targetPackId": "core-focus",
-      "relation": "将跨源识别出的最高优先级跟进事项自动升格为今日主焦 Top 3"
-    },
-    {
-      "targetPackId": "core-inbox",
-      "relation": "将零散灵感与跨源线索汇总沉淀进每日晨报"
-    }
-  ],
+  "crossPackLinks": [],
   "connectorRefs": [
     "email-imap",
     "local-docs",
@@ -42,7 +33,7 @@
         "mold": "markdown-note",
         "dataFile": "daily-briefing.md",
         "defaultSize": "2x2",
-        "homeFeatured": true,
+        "homeFeatured": false,
         "description": "由本机 CLI Agent 结合本地知识库增量文档生成的跨源摘要、风险预警与今日行动建议。"
       },
       {
@@ -52,7 +43,7 @@
         "mold": "checklist-card",
         "dataFile": "cross-source-actions.json",
         "defaultSize": "2x1",
-        "homeFeatured": true,
+        "homeFeatured": false,
         "description": "按紧急程度分组的跨源跟进清单，支持桌面与手机端实时勾选同步。"
       },
       {

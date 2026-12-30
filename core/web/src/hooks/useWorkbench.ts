@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MoldMutationHandler, MoldOperation } from '../../../molds/types.js';
 import type { AccentToken } from '../../../schema/ids.js';
 import type { BentoCardPlacement, CardSize, ColorMode } from '../../../schema/layout.js';
-import type { ChecklistPayload, MoldId } from '../../../schema/molds.js';
+import { applyKanbanStatusToggle, type ChecklistPayload, type MoldId } from '../../../schema/molds.js';
 import type { WorkbenchSnapshot } from '../../../schema/workbench.js';
 import type { V2SseCounters } from '../types/v2.js';
 
@@ -265,21 +265,12 @@ export function useWorkbench(): UseWorkbenchResult {
                   return card;
                 }
                 const payload = card.data as ChecklistPayload;
+                const toggled = applyKanbanStatusToggle(payload.groups, itemId, checked);
                 return {
                   ...card,
                   data: {
                     ...payload,
-                    groups: payload.groups.map((group) => ({
-                      ...group,
-                      items: group.items.map((item) =>
-                        item.id === itemId
-                          ? {
-                              ...item,
-                              checked: checked !== undefined ? checked : !item.checked
-                            }
-                          : item
-                      )
-                    }))
+                    groups: toggled.groups
                   }
                 };
               })

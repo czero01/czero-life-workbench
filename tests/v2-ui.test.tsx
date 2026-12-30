@@ -1611,7 +1611,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(ui.queryByText('这是一条历史回复。')).toBeNull();
     expect(ui.getAllByRole('button', { name: /询问贾维斯 ·/ })).toHaveLength(4);
     const input = ui.getByLabelText('输入给贾维斯的指令或问题') as HTMLTextAreaElement;
-    fireEvent.click(ui.getByRole('button', {name:'询问贾维斯 · 今日主焦'}));
+    fireEvent.click(ui.getByRole('button', {name:'询问贾维斯 · 待办'}));
     expect(input.value).toContain('优先级');
     expect(chat.dataset.state).toBe('composing');
     fireEvent.change(input,{target:{value:'保留我的问题'}});
@@ -2234,10 +2234,10 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     };
 
     // Unit-check jarvisBrief on empty content, whitespace/headings-only, and empty kb-pulse
-    for (const emptyText of ['', '   \n\t ', '# 灵感速记\n\n- ', '灵感速记收件箱']) {
+    for (const emptyText of ['', '   \n\t ', '# 灵感记录\n\n- ', '灵感速记收件箱']) {
       emptyInboxPack.cards[0].data.content = emptyText;
       const items = jarvisBrief([emptyInboxPack, jarvisPack], 0);
-      const inboxBrief = items.find((i) => i.label === '灵感速记');
+      const inboxBrief = items.find((i) => i.label === '灵感记录');
       expect(inboxBrief?.value).toBe('0');
       expect(inboxBrief?.summary).toBe('0 条灵感');
       const jarvisItem = items.find((i) => i.label === '贾维斯情报舱');

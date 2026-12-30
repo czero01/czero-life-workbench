@@ -33,7 +33,7 @@ function packItem(pack: ResolvedPack): BriefItem {
     const pending = items.filter((item) => !item.checked);
     const next = pending.find((item) => item.priority === 'high') ?? pending[0];
     return {
-      label: pack.customTitle || '今日主焦',
+      label: pack.customTitle || '待办',
       icon: Target,
       value: String(pending.length),
       unit: '件待办',
@@ -85,13 +85,13 @@ function packItem(pack: ResolvedPack): BriefItem {
       });
     const entries = bullets.length > 0 ? bullets : meaningfulLines;
     return {
-      label: pack.customTitle || '灵感速记',
+      label: pack.customTitle || '灵感记录',
       icon: Lightbulb,
       value: String(entries.length),
       unit: '条灵感',
       summary: entries.length + ' 条灵感',
-      detail: entries[0] || '收件箱还是空的，记下第一个想法吧。',
-      prompt: '整理灵感速记收件箱，把相近的想法归类，找出最值得推进的一个。'
+      detail: entries[0] || '还没有灵感记录，记下第一个想法吧。',
+      prompt: '整理灵感记录，把相近的想法归类，找出最值得推进的一个。'
     };
   }
   const available = pack.cards.filter((c) => c.data !== null && c.data !== undefined);

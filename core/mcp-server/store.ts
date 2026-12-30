@@ -46,14 +46,18 @@ import {
   type RecipeStepsPayload,
   type ResolvedPack,
   SpaceOperationError,
+  applyKanbanStatusToggle,
   applyLayoutUpdate,
   buildCrossPackSynergyHints,
   buildDefaultMoldPayload,
   buildEmptyMoldPayload,
+  buildResolvedPlugin,
   createCustomPackInSpace,
   ensureMinimalSpace,
+  isCleanStartProfile,
   isCleanStartSpace,
   listAvailablePacks,
+  listAvailablePluginsWithWarnings,
   listCatalog,
   readCardDataFile,
   resolvePackManifest,
@@ -74,7 +78,7 @@ export type ChecklistGroup = z.infer<typeof ChecklistGroupSchema>;
 export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
 
 export const GetContextInputSchema = z.object({
-  includeCards: z.boolean().optional(),
+  includeCards: z.boolean().default(true),
   packIds: z.array(safeIdSchema).optional()
 });
 
@@ -346,6 +350,7 @@ export async function getWorkbenchContext(
       layout: null,
       activeTheme: null,
       enabledPacks: [],
+      enabledPlugins: [],
       crossPackSynergyHints: [],
       kbStats,
       connectorHealthSummary,
@@ -357,6 +362,7 @@ export async function getWorkbenchContext(
   const layoutRaw = await fs.readFile(resolveSafeChild(ctx.spaceDir, 'layout.json'), 'utf-8');
   const profile: Profile = ProfileSchema.parse(JSON.parse(profileRaw));
   const layout: Layout = studioLayout(LayoutSchema.parse(JSON.parse(layoutRaw)));
+  const cleanStart = isCleanStartProfile(profile);
 
   const targetPackIds =
     input.packIds && input.packIds.length > 0
@@ -389,6 +395,21 @@ export async function getWorkbenchContext(
           error = err instanceof Error ? err.message : String(err);
           warnings.push(`Card "${packId}/${card.id}": ${error}`);
         }
+      } else if (cleanStart) {
+        data = buildEmptyMoldPayload(card, packId);
+      } else if (lookup.packDir) {
+        const defaultPath = resolveSafeChild(lookup.packDir, 'defaults', card.dataFile);
+        if (fsSync.existsSync(defaultPath)) {
+          try {
+            data = await readCardDataFile(defaultPath, card);
+          } catch {
+            data = buildEmptyMoldPayload(card, packId);
+          }
+        } else {
+          data = buildEmptyMoldPayload(card, packId);
+        }
+      } else {
+        data = buildEmptyMoldPayload(card, packId);
       }
       cards.push({
         id: card.id,
@@ -443,6 +464,62 @@ export async function getWorkbenchContext(
     });
   }
 
+  const pluginScan = await listAvailablePluginsWithWarnings(ctx.repoRoot, ctx.spaceDir);
+  warnings.push(...pluginScan.warnings);
+  const enabledPackSet = new Set(layout.enabledPacks);
+  const requestedFilter =
+    input.packIds && input.packIds.length > 0 ? new Set(targetPackIds) : null;
+  const enabledPlugins: Array<Record<string, unknown>> = [];
+
+  for (const pluginLookup of pluginScan.plugins) {
+    const resolvedPlugin = buildResolvedPlugin(pluginLookup);
+    const isPluginActive =
+      resolvedPlugin.enabled || enabledPackSet.has(resolvedPlugin.id);
+    if (requestedFilter) {
+      if (!requestedFilter.has(resolvedPlugin.id)) continue;
+    } else if (!isPluginActive) {
+      continue;
+    }
+
+    const packData = packLookupCache.get(resolvedPlugin.id);
+    const override = layout.packOverrides[resolvedPlugin.id];
+    enabledPlugins.push({
+      id: resolvedPlugin.id,
+      name: override?.customTitle ?? resolvedPlugin.manifest.name,
+      category: resolvedPlugin.category,
+      source: resolvedPlugin.source,
+      enabled: isPluginActive,
+      description: resolvedPlugin.manifest.description,
+      nav: resolvedPlugin.effectiveNav,
+      workspace: {
+        kind: resolvedPlugin.effectiveWorkspace?.kind ?? 'molds',
+        ...(resolvedPlugin.externalUrl ? { url: resolvedPlugin.externalUrl } : {})
+      },
+      kb: {
+        enabled: Boolean(resolvedPlugin.manifest.slots.kb?.enabled),
+        connectorId: `plugin-${resolvedPlugin.id}`,
+        defaultTags: resolvedPlugin.manifest.slots.kb?.defaultTags ?? []
+      },
+      connectorRefs: resolvedPlugin.manifest.connectorRefs,
+      ...(resolvedPlugin.settings ? { settings: resolvedPlugin.settings } : {}),
+      ...(resolvedPlugin.lastIngestAt ? { lastIngestAt: resolvedPlugin.lastIngestAt } : {}),
+      ...(resolvedPlugin.lastIngestStats
+        ? { lastIngestStats: resolvedPlugin.lastIngestStats }
+        : {}),
+      cards: packData
+        ? packData.cards.map((card) => ({
+            id: card.id,
+            title: card.title,
+            mold: card.mold,
+            dataFile: card.dataFile,
+            summary: summarizeCardPayload(card, card.data),
+            ...(input.includeCards ? { data: card.data } : {}),
+            ...(card.error ? { error: card.error } : {})
+          }))
+        : []
+    });
+  }
+
   const themeLookup = await resolveThemeManifest(ctx.repoRoot, layout.activeTheme);
   const crossPackSynergyHints = buildCrossPackSynergyHints(
     profile,
@@ -462,6 +539,7 @@ export async function getWorkbenchContext(
       bentoCards: layout.bentoCards
     },
     enabledPacks: packContexts,
+    enabledPlugins,
     crossPackSynergyHints,
     kbStats,
     connectorHealthSummary,
@@ -706,22 +784,13 @@ export async function upsertCardData(
         readOptions
       )) as ChecklistPayload;
 
-      let found = false;
-      const nextGroups = existing.groups.map((group) => ({
-        ...group,
-        items: group.items.map((item) => {
-          if (item.id !== toggleCheck.data.itemId) {
-            return item;
-          }
-          found = true;
-          return {
-            ...item,
-            checked: toggleCheck.data.checked ?? !item.checked
-          };
-        })
-      }));
+      const toggled = applyKanbanStatusToggle(
+        existing.groups,
+        toggleCheck.data.itemId,
+        toggleCheck.data.checked
+      );
 
-      if (!found) {
+      if (!toggled.found) {
         const validIds = existing.groups.flatMap((g) => g.items.map((i) => i.id));
         throw new SpaceOperationError(
           'UNKNOWN_ITEM',
@@ -733,7 +802,10 @@ export async function upsertCardData(
         );
       }
 
-      const check = validateMoldPayload('checklist-card', { ...existing, groups: nextGroups });
+      const check = validateMoldPayload('checklist-card', {
+        ...existing,
+        groups: toggled.groups
+      });
       if (!check.success) {
         throw new SpaceOperationError('VALIDATION_ERROR', check.error.message, {
           issues: check.error.issues,

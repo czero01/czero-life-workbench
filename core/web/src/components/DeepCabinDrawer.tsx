@@ -302,7 +302,11 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   if (!pack) return null;
 
   const packTitle = pack.customTitle || pack.manifest.name;
-  const portrait = portraits.get(pack.manifest.id);
+  const isKanbanCabin =
+    pack.manifest.id === 'core-focus' &&
+    pack.cards.length === 1 &&
+    pack.cards[0].mold === 'checklist-card';
+  const portrait = isKanbanCabin ? undefined : portraits.get(pack.manifest.id);
   const fromCard = origin?.kind === 'card';
   const isCustomPack = pack.manifest.category === 'custom';
   const resolvedPackAesthetic = resolvePackAesthetic(pack.manifest);
@@ -332,6 +336,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
         className={`cz-drawer cz-cabin-drawer${isCustomPack ? ' is-custom-cabin' : ''}`}
         data-pack-category={pack.manifest.category}
         data-aesthetic-style={resolvedPackAesthetic.style}
+        data-kanban-cabin={isKanbanCabin ? 'true' : undefined}
         style={packColor(pack)}
         tabIndex={-1}
         onClick={event => event.stopPropagation()}
@@ -422,7 +427,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                 ? <p role="status">找到 {filteredCards.length} 张卡片</p>
                 : <p>{isCustomPack ? resolvedPackAesthetic.headerSubtitle : pack.manifest.description}</p>}
             </div>
-            {!query && (
+          {!query && !isKanbanCabin && (
               <div className="cabin-art" aria-hidden="true">
                 {portrait
                   ? <img src={portrait} alt="" width="420" height="250" />
@@ -601,31 +606,6 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               );
             })}
           </div>
-
-          {!query && pack.manifest.crossPackLinks.length > 0 && (
-            <section className="cabin-links">
-              <h3>跨板块联动</h3>
-              {pack.manifest.crossPackLinks.map(link => {
-                const target = allPacks.find(item => item.manifest.id === link.targetPackId);
-                return (
-                  <button
-                    key={link.targetPackId}
-                    type="button"
-                    disabled={!target}
-                    style={target && packColor(target)}
-                    onClick={() => switchTo(link.targetPackId)}
-                  >
-                    {target ? renderCabinPackMark(target) : <PackMark id={link.targetPackId} />}
-                    <span>
-                      <strong>{target?.customTitle || target?.manifest.name || link.targetPackId}</strong>
-                      {link.relation}
-                    </span>
-                    {target && <ArrowUpRight size={17} />}
-                  </button>
-                );
-              })}
-            </section>
-          )}
         </div>
       </aside>
     </div>

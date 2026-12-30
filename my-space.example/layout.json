@@ -21,20 +21,6 @@
       "size": "1x1",
       "order": 1,
       "hidden": false
-    },
-    {
-      "packId": "core-jarvis",
-      "cardId": "daily-briefing",
-      "size": "2x2",
-      "order": 2,
-      "hidden": false
-    },
-    {
-      "packId": "core-jarvis",
-      "cardId": "cross-source-actions",
-      "size": "2x1",
-      "order": 3,
-      "hidden": false
     }
   ],
   "packOverrides": {},

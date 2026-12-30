@@ -343,15 +343,15 @@ export async function generateLocalBriefing(
       sections.push(`- ${item.text}${suffix}`);
     }
     if (sorted.length > 6) {
-      sections.push(`- 另有 ${sorted.length - 6} 项待办，可在「今日三件要事」中查看全部。`);
+      sections.push(`- 另有 ${sorted.length - 6} 项待办，可在「待办」看板中查看全部。`);
     }
   } else if (doneTodos.length > 0) {
     sections.push(`- 今日清单中的 ${doneTodos.length} 项待办已全部完成，可以按需补充下一阶段事项。`);
   } else {
-    sections.push('- 今日清单暂无待办，可直接在「今日三件要事」卡片中输入并添加第一件事。');
+    sections.push('- 今日清单暂无待办，可直接在「待办」卡片中输入并添加第一件事。');
   }
 
-  sections.push('', '## 灵感速记与待归档');
+  sections.push('', '## 灵感记录');
   if (inboxLines.length > 0 || pendingTriage.length > 0) {
     for (const line of inboxLines.slice(0, 4)) {
       sections.push(`- **灵感**：${line.slice(0, 120)}`);
@@ -360,7 +360,7 @@ export async function generateLocalBriefing(
       sections.push(`- **待归档**：${item.text}`);
     }
   } else {
-    sections.push('- 灵感收件箱目前为空，随时在「灵感速记收件箱」记下一行想法或备忘。');
+    sections.push('- 灵感记录目前为空，随时在「灵感记录」记下一行想法或备忘。');
   }
 
   sections.push('', '## 跨源知识库动态（近 48 小时）');

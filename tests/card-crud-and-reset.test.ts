@@ -403,9 +403,10 @@ describe('POST /api/cards/upsert across all 8 molds + SSE + validation', () => {
     });
     expect(toggleRes.status).toBe(200);
     const toggleJson = (await toggleRes.json()) as {
-      data: { groups: Array<{ items: Array<{ id: string; checked: boolean }> }> };
+      data: { groups: Array<{ id: string; items: Array<{ id: string; checked: boolean }> }> };
     };
-    expect(toggleJson.data.groups[0].items[0].checked).toBe(true);
+    const doneGroup = toggleJson.data.groups.find((g) => g.id === 'done') ?? toggleJson.data.groups[0];
+    expect(doneGroup.items.find((i) => i.id === 'first-task')?.checked).toBe(true);
 
     // 2. markdown-note: append to empty -> clear back to "" via replace
     const appendNoteRes = await fetch(`${baseUrl}/api/cards/upsert`, {
@@ -1098,20 +1099,10 @@ describe('Local zero-token morning briefing + real 7d kb-pulse', () => {
         cardId: 'quick-inbox',
         operation: 'replace',
         payload: {
-          title: '灵感速记收件箱',
-          content: '- 整理新项目架构草图\n- 周末买手冲滤纸',
+          title: '灵感记录',
+          content: '- 整理新项目架构草图\n- 周末买手冲滤纸\n- 归档播客书单',
           tags: []
         }
-      })
-    });
-    await fetch(`${baseUrl}/api/cards/upsert`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        packId: 'core-inbox',
-        cardId: 'pending-triage',
-        operation: 'append',
-        payload: { items: [{ id: 'tr-1', text: '归档播客书单', checked: false }] }
       })
     });
 

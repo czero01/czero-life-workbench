@@ -492,7 +492,7 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
                   <span>一句话简介</span>
                   <input
                     type="text"
-                    placeholder="说明该板块的用途与联动内容"
+                    placeholder="说明该板块的主要用途"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                   />

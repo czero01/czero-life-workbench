@@ -191,6 +191,100 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       const afterGroupDel = ChecklistPayloadSchema.parse(onMutateCard.mock.calls[5][3]);
       expect(afterGroupDel.groups).toHaveLength(1);
     });
+
+    it('renders 3-column Kanban board on expanded core-focus/today-top3, supports drag-and-drop, column step move, per-column add, and status-synced toggle', async () => {
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+      const initialData: ChecklistPayload = {
+        title: '待办',
+        showProgress: true,
+        groups: [
+          {
+            id: 'todo',
+            label: '待处理',
+            items: [{ id: 'task-a', text: '设计看板交互', checked: false, priority: 'high' }]
+          },
+          { id: 'doing', label: '进行中', items: [] },
+          { id: 'done', label: '已完成', items: [] }
+        ]
+      };
+
+      const { rerender } = render(
+        <MoldRenderer
+          packId="core-focus"
+          card={makeCard({
+            id: 'today-top3',
+            title: '待办',
+            mold: 'checklist-card',
+            data: initialData
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      expect(screen.getByRole('region', { name: '待办进度看板' })).toBeTruthy();
+      expect(screen.getByRole('region', { name: '待处理分栏' })).toBeTruthy();
+      expect(screen.getByRole('region', { name: '进行中分栏' })).toBeTruthy();
+      expect(screen.getByRole('region', { name: '已完成分栏' })).toBeTruthy();
+
+      // 1. One-click move from 待处理 -> 进行中
+      fireEvent.click(screen.getByLabelText('移至进行中 设计看板交互'));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
+      const afterStepDoing = ChecklistPayloadSchema.parse(onMutateCard.mock.calls[0][3]);
+      expect(afterStepDoing.groups[0].items).toHaveLength(0);
+      expect(afterStepDoing.groups[1].items).toHaveLength(1);
+      expect(afterStepDoing.groups[1].items[0].checked).toBe(false);
+
+      // 2. Drag-and-drop from 进行中 -> 已完成 automatically marks checked: true
+      rerender(
+        <MoldRenderer
+          packId="core-focus"
+          card={makeCard({
+            id: 'today-top3',
+            title: '待办',
+            mold: 'checklist-card',
+            data: afterStepDoing
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+      const doneCol = screen.getByRole('region', { name: '已完成分栏' });
+      fireEvent.drop(doneCol, {
+        dataTransfer: {
+          getData: () => JSON.stringify({ groupId: 'doing', itemId: 'task-a' })
+        }
+      });
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(2));
+      const afterDropDone = ChecklistPayloadSchema.parse(onMutateCard.mock.calls[1][3]);
+      expect(afterDropDone.groups[1].items).toHaveLength(0);
+      expect(afterDropDone.groups[2].items).toHaveLength(1);
+      expect(afterDropDone.groups[2].items[0].checked).toBe(true);
+
+      // 3. Per-column quick add inside 进行中
+      rerender(
+        <MoldRenderer
+          packId="core-focus"
+          card={makeCard({
+            id: 'today-top3',
+            title: '待办',
+            mold: 'checklist-card',
+            data: afterDropDone
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+      fireEvent.click(screen.getByLabelText('在进行中添加待办'));
+      fireEvent.change(screen.getByLabelText('在进行中输入新待办'), {
+        target: { value: '联调 MCP 接口' }
+      });
+      fireEvent.click(screen.getByRole('button', { name: '添加' }));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(3));
+      const afterColAdd = ChecklistPayloadSchema.parse(onMutateCard.mock.calls[2][3]);
+      expect(afterColAdd.groups[1].items[0].text).toBe('联调 MCP 接口');
+      expect(afterColAdd.groups[1].items[0].checked).toBe(false);
+    });
   });
 
   describe('2. MarkdownNoteMold', () => {
@@ -218,7 +312,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
 
       // Must NOT render duplicated title as body paragraph
       expect(screen.queryByText('灵感速记收件箱')).toBeNull();
-      expect(screen.getByText(/灵感收件箱还是空的/)).toBeTruthy();
+      expect(screen.getByText(/还没有灵感记录/)).toBeTruthy();
 
       // Quick capture appends bullet cleanly
       fireEvent.change(screen.getByLabelText('记一条灵感'), {

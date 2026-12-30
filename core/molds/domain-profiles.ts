@@ -809,7 +809,7 @@ export function getMarkdownNoteProfile(
 ): MarkdownNoteDomainProfile {
   if (cardId === 'quick-inbox') {
     return {
-      emptyText: '灵感收件箱还是空的，随时在下面记下一条想法、书单或链接。',
+      emptyText: '还没有灵感记录，随时在下面记下一条想法、书单或链接。',
       quickPlaceholder: '+ 记一条灵感，回车保存…',
       quickAriaLabel: '记一条灵感'
     };

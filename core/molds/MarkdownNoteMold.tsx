@@ -550,7 +550,6 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
           {isEmpty ? (
             <div
               className={`cz-mold-empty${effectiveCategory === 'custom' ? ' is-custom-empty' : ''}`}
-              onClick={stopCardEvent}
             >
               {effectiveCategory === 'custom' && !isJarvisBriefing && (
                 <div className="cz-mold-empty-kicker">

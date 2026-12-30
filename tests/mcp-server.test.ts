@@ -1284,6 +1284,26 @@ describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantee
           externalUrl: 'http://127.0.0.1:5999'
         }
       });
+
+      // Default workbench_get_context({}) directly returns full card payloads & enabledPlugins
+      const defaultCtxRes = await client.callTool({
+        name: 'workbench_get_context',
+        arguments: {}
+      });
+      expect(defaultCtxRes.isError).toBeFalsy();
+      const defaultCtx = parseToolJson(defaultCtxRes);
+      const enabledPlugins = defaultCtx.enabledPlugins as Array<{
+        id: string;
+        workspace: { kind: string; url?: string };
+        cards: Array<{ id: string; data?: unknown }>;
+      }>;
+      const radarPluginCtx = enabledPlugins.find((p) => p.id === 'studio-radar');
+      expect(radarPluginCtx).toBeDefined();
+      expect(radarPluginCtx?.workspace).toMatchObject({
+        kind: 'remote-url',
+        url: 'http://127.0.0.1:5999'
+      });
+      expect(radarPluginCtx?.cards[0]?.data).toBeDefined();
     } finally {
       await client.close();
     }

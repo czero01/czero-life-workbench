@@ -276,7 +276,7 @@ export async function computeTodayActivityBreakdown(
     existingHeatmap
   ] = await Promise.all([
     readJsonCardSafe(spaceDir, 'core-focus', 'today-top3.json', ChecklistPayloadSchema),
-    readMarkdownCardSafe(spaceDir, 'core-inbox', 'quick-inbox.md', '灵感速记收件箱'),
+    readMarkdownCardSafe(spaceDir, 'core-inbox', 'quick-inbox.md', '灵感记录'),
     readJsonCardSafe(spaceDir, 'pack-fitness', 'workout-streak.json', HeatmapStreakPayloadSchema),
     readJsonCardSafe(spaceDir, 'pack-fitness', 'weight-trend.json', MetricTrendPayloadSchema),
     readJsonCardSafe(spaceDir, 'pack-finance', 'monthly-budget.json', MetricTrendPayloadSchema),
@@ -600,7 +600,7 @@ export async function generateLocalWeeklyReview(
       weekendSpots
     ] = await Promise.all([
       readJsonCardSafe(spaceDir, 'core-focus', 'today-top3.json', ChecklistPayloadSchema),
-      readMarkdownCardSafe(spaceDir, 'core-inbox', 'quick-inbox.md', '灵感速记收件箱'),
+      readMarkdownCardSafe(spaceDir, 'core-inbox', 'quick-inbox.md', '灵感记录'),
       readJsonCardSafe(spaceDir, 'core-inbox', 'pending-triage.json', ChecklistPayloadSchema),
       readJsonCardSafe(spaceDir, 'core-review', 'activity-heatmap.json', HeatmapStreakPayloadSchema),
       readMarkdownCardSafe(spaceDir, 'core-review', 'weekly-review.md', WEEKLY_REVIEW_CARD.title),

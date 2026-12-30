@@ -34,9 +34,9 @@ export const CORE_RHYTHM_OPTIONS: Array<{
   icon: PackIconId;
   desc: string;
 }> = [
-  { packId: 'core-focus', label: '今日主焦', icon: 'calendar', desc: '今日三件要事' },
-  { packId: 'core-inbox', label: '灵感速记收件箱', icon: 'collection', desc: '随手记录想法' },
-  { packId: 'core-jarvis', label: '贾维斯情报舱', icon: 'coding', desc: '跨源晨报与跟进' }
+  { packId: 'core-focus', label: '待办', icon: 'calendar', desc: '进度看板与每日待办' },
+  { packId: 'core-inbox', label: '灵感记录', icon: 'collection', desc: '随手记录想法' },
+  { packId: 'core-jarvis', label: '贾维斯情报舱', icon: 'coding', desc: '跨源晨报与动态' }
 ];
 
 // Core workbench ships with only the 3 universal packs; vertical domains are added via custom packs or plugins.
@@ -61,7 +61,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
         icon: 'coffee',
         accentToken: 'amber',
         description: '记录手冲咖啡豆风味评分、V60 萃取参数与晨间冲煮节律。',
-        crossPackLinks: [{ targetPackId: 'core-focus', relation: '晨间手冲开启深度专注时段' }],
+        crossPackLinks: [],
         enableImmediately: true,
         cards: [
           {
@@ -151,7 +151,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
         icon: 'photography',
         accentToken: 'slate',
         description: '管理胶卷库存、扫街选题清单与个人摄影集归档。',
-        crossPackLinks: [{ targetPackId: 'pack-travel', relation: '周末徒步出行顺带拍一卷胶片' }],
+        crossPackLinks: [],
         enableImmediately: true,
         cards: [
           {
@@ -235,7 +235,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
         icon: 'gardening',
         accentToken: 'sage',
         description: '追踪观叶与香草植物浇水、施肥、换盆周期与养护观察。',
-        crossPackLinks: [{ targetPackId: 'pack-chef', relation: '阳台迷迭香与罗勒可直接入菜' }],
+        crossPackLinks: [],
         enableImmediately: true,
         cards: [
           {
@@ -310,7 +310,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
         icon: 'music',
         accentToken: 'plum',
         description: '记录每日爬格子与指弹曲目练习连续天数与节拍器提速进度。',
-        crossPackLinks: [{ targetPackId: 'core-focus', relation: '晚间 20 分钟练琴作为下班切换仪式' }],
+        crossPackLinks: [],
         enableImmediately: true,
         cards: [
           {
@@ -395,7 +395,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
         icon: 'gaming',
         accentToken: 'indigo',
         description: '整理在玩与通关游戏短评，拒绝喜加一吃灰。',
-        crossPackLinks: [{ targetPackId: 'pack-learning', relation: '与电影书单共享周末娱乐时间' }],
+        crossPackLinks: [],
         enableImmediately: true,
         cards: [
           {
@@ -473,7 +473,7 @@ export const NICHE_HOBBY_OPTIONS: HobbyOption[] = [
         icon: 'writing',
         accentToken: 'teal',
         description: '追踪年度文章输出进度、选题灵感库与每周发表节奏。',
-        crossPackLinks: [{ targetPackId: 'core-inbox', relation: '从灵感速记收件箱挑选素材成稿' }],
+        crossPackLinks: [],
         enableImmediately: true,
         cards: [
           {
@@ -564,7 +564,7 @@ export function buildUserCustomHobbyBlueprint(
     icon: resolvedIcon,
     accentToken: accent,
     description: `围绕「${cleanName}」定制的个人热爱打卡、计划与随记看板。`,
-    crossPackLinks: [{ targetPackId: 'core-focus', relation: `把「${cleanName}」融入每周固定热爱时光` }],
+    crossPackLinks: [],
     enableImmediately: true,
     cards: [
       {

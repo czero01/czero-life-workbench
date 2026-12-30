@@ -42,6 +42,7 @@ import {
   ProfileSchema,
   SecurityError,
   SpaceOperationError,
+  applyKanbanStatusToggle,
   applyLayoutUpdate,
   buildDefaultLayout,
   buildDefaultMoldPayload,
@@ -582,30 +583,16 @@ export function createWorkbenchServer(
           current = previewPayload;
         }
 
-        let nextCheckedState = false;
-        let found = false;
-        const nextGroups = current.groups.map((group) => ({
-          ...group,
-          items: group.items.map((item) => {
-            if (item.id !== itemId) {
-              return item;
-            }
-            found = true;
-            nextCheckedState = checked ?? !item.checked;
-            return {
-              ...item,
-              checked: nextCheckedState
-            };
-          })
-        }));
-
-        if (!found) {
+        const toggled = applyKanbanStatusToggle(current.groups, itemId, checked);
+        if (!toggled.found) {
           throw new SpaceOperationError(
             'UNKNOWN_ITEM',
             `Checklist item "${itemId}" was not found in "${packId}/${cardId}".`,
             { statusCode: 404 }
           );
         }
+        const nextCheckedState = toggled.checked;
+        const nextGroups = toggled.groups;
 
         const validated = ChecklistPayloadSchema.parse({
           ...current,
