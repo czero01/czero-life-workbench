@@ -124,10 +124,20 @@ export const App: React.FC = () => {
   const mobile = useMobileLayout();
 
   const navigate = useCallback(
-    (cabin: CabinId, source?: HTMLElement) => {
+    (target: CabinId | 'feishu-sync', source?: HTMLElement) => {
+      const cabin = target === 'feishu-sync' ? 'autopilot' : target;
       const origin = !mobile && source && cabin !== activeCabin ? cabinOrigin(source) : undefined;
       transitionCabin(origin, 'navigate', () => {
-        if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
+        if (target === 'feishu-sync') {
+          // The panel follows this anchor after loading. Repeat clicks can scroll immediately.
+          window.history.replaceState(window.history.state, '', '#feishu-sync');
+          document.getElementById('feishu-sync')?.scrollIntoView?.({ block: 'start' });
+        } else {
+          if (window.location.hash === '#feishu-sync') {
+            window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+          }
+          if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
+        }
         setSelectedCabin(null);
         setActiveCabin(cabin);
       });
@@ -794,14 +804,7 @@ export const App: React.FC = () => {
           connectorsConfiguredCount={connectorsConfiguredCount}
           vaultUnlocked={Boolean(vaultSessionToken)}
           feishuSyncSummary={feishuSyncSummary}
-          onOpenFeishuSync={() => {
-            navigate('autopilot');
-            window.setTimeout(() => {
-              document
-                .getElementById('feishu-sync')
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 80);
-          }}
+          onOpenFeishuSync={() => navigate('feishu-sync')}
           mobile={mobile}
           onChangeCabin={navigate}
           onSelectPack={openCabin}

@@ -1021,6 +1021,44 @@ afterEach(() => {
 });
 
 describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
+  it('opens Feishu sync after settings load and scrolls again on repeat sidebar clicks', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    restoreNetwork = installMockNetwork(state).restore;
+    const fetchMock = window.fetch;
+    const gate = Promise.withResolvers<void>();
+    window.fetch = async (input, init) => {
+      if (String(input) === '/api/doctor') await gate.promise;
+      return fetchMock(input, init);
+    };
+    const original = HTMLElement.prototype.scrollIntoView;
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    const startUrl = window.location.href;
+    try {
+      render(<App />);
+      const sidebar = within(await screen.findByRole('complementary', { name: '工作台侧边栏' }));
+      const sync = sidebar.getByRole('button', { name: /飞书云空间同步/ });
+      fireEvent.click(sync);
+      expect(window.location.hash).toBe('#feishu-sync');
+      expect(sidebar.getByRole('tab', { name: '设置', selected: true })).toBeTruthy();
+      expect(document.getElementById('feishu-sync')).toBeNull();
+      gate.resolve();
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'start' }));
+      const panel = document.getElementById('feishu-sync');
+      expect(scroll.mock.contexts.at(-1)).toBe(panel);
+      scroll.mockClear();
+      fireEvent.click(sync);
+      expect(scroll.mock.contexts).toEqual([panel]);
+      fireEvent.click(sidebar.getByRole('tab', { name: '工作台' }));
+      expect(window.location.hash).toBe('');
+    } finally {
+      gate.resolve();
+      window.history.replaceState(null, '', startUrl);
+      if (original) HTMLElement.prototype.scrollIntoView = original;
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
+
   it('changes the QR with the selected LAN address and discards stale codes after a network change', async () => {
     const wifi = 'http://192.168.1.42:4310';
     const ethernet = 'http://10.0.0.5:4310';
