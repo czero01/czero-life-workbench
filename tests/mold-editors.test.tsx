@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -874,9 +874,26 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       expect(screen.getByText(/还没有倒计时提醒/)).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: '添加倒计时' }));
 
+      // Required fields are visible; optional fields are collapsed by default
+      expect(screen.getByLabelText('事项名称 *')).toBeTruthy();
+      expect(screen.getByLabelText('目标日期 *')).toBeTruthy();
+      expect(screen.queryByLabelText('循环周期（天）')).toBeNull();
+      expect(screen.queryByLabelText('重要级别')).toBeNull();
+      expect(screen.queryByLabelText('分类')).toBeNull();
+      expect(screen.queryByLabelText('备注')).toBeNull();
+
       const futureDate = addDaysToIsoDate(getTodayIsoDate(), 5);
       fireEvent.change(screen.getByLabelText('事项名称 *'), { target: { value: '体内外驱虫' } });
       fireEvent.change(screen.getByLabelText('目标日期 *'), { target: { value: futureDate } });
+
+      // Expand optional fields on demand
+      const toggleBtn = screen.getByRole('button', { name: /展开选填项/ });
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(toggleBtn);
+      expect(screen.getByRole('button', { name: /收起选填项/ }).getAttribute('aria-expanded')).toBe(
+        'true'
+      );
+
       fireEvent.change(screen.getByLabelText('循环周期（天）'), { target: { value: '30' } });
       fireEvent.change(screen.getByLabelText('重要级别'), { target: { value: 'warning' } });
       fireEvent.click(screen.getAllByRole('button', { name: '添加倒计时' }).at(-1)!);
@@ -912,8 +929,13 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       const advanced = CountdownAlertPayloadSchema.parse(onMutateCard.mock.calls[1][3]);
       expect(advanced.events[0].targetDate).toBe(addDaysToIsoDate(futureDate, 30));
 
-      // Edit & delete event
+      // Edit & delete event: optional fields stay collapsed by default and display filled count badge
       fireEvent.click(screen.getByLabelText('编辑 体内外驱虫'));
+      expect(screen.queryByLabelText('循环周期（天）')).toBeNull();
+      const editToggle = screen.getByRole('button', { name: /展开选填项/ });
+      expect(editToggle.getAttribute('aria-expanded')).toBe('false');
+      expect(within(editToggle).getByText('已填 2 项')).toBeTruthy();
+
       fireEvent.change(screen.getByLabelText('事项名称 *'), { target: { value: '猫咪体内外驱虫' } });
       fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
       await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(3));
@@ -924,6 +946,57 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       fireEvent.click(screen.getByLabelText('删除 体内外驱虫'));
       await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(4));
       expect((onMutateCard.mock.calls[3][3] as CountdownAlertPayload).events).toHaveLength(0);
+    });
+
+    it('allows saving directly with only required fields without expanding optional fields', async () => {
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+      const futureDate = addDaysToIsoDate(getTodayIsoDate(), 14);
+
+      render(
+        <MoldRenderer
+          packId="core-subscriptions"
+          card={makeCard({
+            id: 'renewal-calendar',
+            title: '订阅与到期',
+            mold: 'countdown-alert',
+            data: { events: [] }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '添加倒计时' }));
+      expect(screen.getByLabelText('事项名称 *')).toBeTruthy();
+      expect(screen.getByLabelText('目标日期 *')).toBeTruthy();
+      expect(screen.queryByLabelText('循环周期（天）')).toBeNull();
+      expect(screen.queryByLabelText('重要级别')).toBeNull();
+      expect(screen.queryByLabelText('分类')).toBeNull();
+      expect(screen.queryByLabelText('备注')).toBeNull();
+
+      // Expand and collapse cleanly
+      fireEvent.click(screen.getByRole('button', { name: /展开选填项/ }));
+      expect(screen.getByLabelText('循环周期（天）')).toBeTruthy();
+      expect(screen.getByLabelText('备注')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: /收起选填项/ }));
+      expect(screen.queryByLabelText('循环周期（天）')).toBeNull();
+
+      // Save with only required fields
+      fireEvent.change(screen.getByLabelText('事项名称 *'), { target: { value: '域名续费' } });
+      fireEvent.change(screen.getByLabelText('目标日期 *'), { target: { value: futureDate } });
+      fireEvent.click(screen.getAllByRole('button', { name: '添加倒计时' }).at(-1)!);
+
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
+      const saved = CountdownAlertPayloadSchema.parse(onMutateCard.mock.calls[0][3]);
+      expect(saved.events).toHaveLength(1);
+      expect(saved.events[0]).toMatchObject({
+        label: '域名续费',
+        targetDate: futureDate,
+        severity: 'info'
+      });
+      expect(saved.events[0].cycleDays).toBeUndefined();
+      expect(saved.events[0].category).toBeUndefined();
+      expect(saved.events[0].note).toBeUndefined();
     });
   });
 
@@ -1347,6 +1420,7 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
 
       fireEvent.click(screen.getByRole('button', { name: '添加倒计时' }));
       expect(screen.getByPlaceholderText('如：杭州周末踏青')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: /展开选填项/ }));
       fireEvent.click(screen.getByRole('button', { name: '短途高铁' }));
       expect((screen.getByLabelText('分类') as HTMLInputElement).value).toBe('短途高铁');
     });

@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { BellRing, CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  BellRing,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  Plus,
+  Trash2
+} from 'lucide-react';
 import type { CountdownAlertPayload } from '../schema/molds.js';
 import {
   getCountdownAlertProfile,
@@ -103,6 +111,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
   const events = compact ? allEvents.slice(0, 3) : allEvents;
 
   const [draft, setDraft] = useState<CountdownDraft | null>(null);
+  const [showOptionalFields, setShowOptionalFields] = useState(false);
   const [saving, setSaving] = useState(false);
   const [checkingNotify, setCheckingNotify] = useState(false);
   const [notifyFeedback, setNotifyFeedback] = useState<{
@@ -126,8 +135,15 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
     }
   };
 
+  const closeDraft = () => {
+    setDraft(null);
+    setShowOptionalFields(false);
+    setErrorMsg(null);
+  };
+
   const openCreateForm = () => {
     setErrorMsg(null);
+    setShowOptionalFields(false);
     setDraft({
       id: null,
       label: '',
@@ -141,6 +157,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
 
   const openEditForm = (evt: CountdownEvent) => {
     setErrorMsg(null);
+    setShowOptionalFields(false);
     setDraft({
       id: evt.id,
       label: evt.label,
@@ -171,6 +188,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
     if (draft.cycleDays.trim() !== '') {
       const parsed = Number.parseInt(draft.cycleDays, 10);
       if (!Number.isFinite(parsed) || parsed <= 0) {
+        setShowOptionalFields(true);
         setErrorMsg('重复周期须为正整数天数');
         return;
       }
@@ -192,12 +210,12 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
       : [...allEvents, nextEvent];
 
     const ok = await commit({ ...data, events: nextEvents });
-    if (ok) setDraft(null);
+    if (ok) closeDraft();
   };
 
   const handleDeleteEvent = async (id: string) => {
     if (saving) return;
-    if (draft?.id === id) setDraft(null);
+    if (draft?.id === id) closeDraft();
     await commit({
       ...data,
       events: allEvents.filter((ev) => ev.id !== id)
@@ -216,7 +234,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
       ...(preset.note ? { note: preset.note } : {})
     };
     const ok = await commit({ ...data, events: [...allEvents, newEvent] });
-    if (ok) setDraft(null);
+    if (ok) closeDraft();
   };
 
   const handleCompleteCycle = async (evt: CountdownEvent) => {
@@ -293,6 +311,15 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
     }
   };
 
+  const filledOptionalCount = draft
+    ? [
+        Boolean(draft.cycleDays.trim()),
+        draft.severity !== 'info',
+        Boolean(draft.category.trim()),
+        Boolean(draft.note.trim())
+      ].filter(Boolean).length
+    : 0;
+
   const renderActionBar = () => {
     if (!canEdit || (allEvents.length === 0 && !draft)) return null;
     return (
@@ -300,7 +327,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
         <button
           type="button"
           className={compact ? 'cz-add-cta is-compact is-grow' : 'cz-add-cta is-lg'}
-          onClick={() => (draft && !draft.id ? setDraft(null) : openCreateForm())}
+          onClick={() => (draft && !draft.id ? closeDraft() : openCreateForm())}
         >
           <Plus size={compact ? 16 : 17} strokeWidth={2.5} aria-hidden="true" />
           <span>添加倒计时</span>
@@ -375,7 +402,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
             )}
 
           <div className="cz-mold-form-grid">
-            <div className="cz-mold-field is-full">
+            <div className="cz-mold-field">
               <label className="cz-mold-field-label" htmlFor={`cd-label-${cardId}`}>
                 事项名称 *
               </label>
@@ -388,7 +415,7 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
                 value={draft.label}
                 autoFocus
                 onChange={(e) => setDraft({ ...draft, label: e.target.value })}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
+                onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
               />
             </div>
 
@@ -402,96 +429,122 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
                 className="cz-mold-input cz-mono-num"
                 value={draft.targetDate}
                 onChange={(e) => setDraft({ ...draft, targetDate: e.target.value })}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
-              />
-            </div>
-
-            <div className="cz-mold-field">
-              <label className="cz-mold-field-label" htmlFor={`cd-cycle-${cardId}`}>
-                循环周期（天）
-              </label>
-              <input
-                id={`cd-cycle-${cardId}`}
-                type="number"
-                className="cz-mold-input cz-mono-num"
-                min={1}
-                placeholder="可选，如 30"
-                value={draft.cycleDays}
-                onChange={(e) => setDraft({ ...draft, cycleDays: e.target.value })}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
-              />
-            </div>
-
-            <div className="cz-mold-field">
-              <label className="cz-mold-field-label" htmlFor={`cd-sev-${cardId}`}>
-                重要级别
-              </label>
-              <select
-                id={`cd-sev-${cardId}`}
-                className="cz-mold-select"
-                value={draft.severity}
-                onChange={(e) =>
-                  setDraft({ ...draft, severity: e.target.value as SeverityLevel })
-                }
-              >
-                <option value="info">提醒</option>
-                <option value="warning">临近</option>
-                <option value="urgent">紧急</option>
-              </select>
-            </div>
-
-            <div className="cz-mold-field">
-              <label className="cz-mold-field-label" htmlFor={`cd-cat-${cardId}`}>
-                分类
-              </label>
-              <input
-                id={`cd-cat-${cardId}`}
-                type="text"
-                className="cz-mold-input"
-                placeholder={profile.categoryPlaceholder}
-                maxLength={30}
-                value={draft.category}
-                onChange={(e) => setDraft({ ...draft, category: e.target.value })}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
-              />
-              {profile.categoryPresets && profile.categoryPresets.length > 0 && (
-                <div className="cz-mold-chip-row" role="group" aria-label="快捷分类选择">
-                  {profile.categoryPresets.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      className={`cz-mold-chip${draft.category === cat ? ' is-active' : ''}`}
-                      onClick={() => setDraft({ ...draft, category: cat })}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="cz-mold-field is-full">
-              <label className="cz-mold-field-label" htmlFor={`cd-note-${cardId}`}>
-                备注
-              </label>
-              <input
-                id={`cd-note-${cardId}`}
-                type="text"
-                className="cz-mold-input"
-                placeholder={profile.notePlaceholder}
-                maxLength={160}
-                value={draft.note}
-                onChange={(e) => setDraft({ ...draft, note: e.target.value })}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
+                onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
               />
             </div>
           </div>
 
+          {showOptionalFields && (
+            <div
+              id={`cd-optional-${cardId}`}
+              className="cz-mold-form-grid cz-mold-optional-fields"
+            >
+              <div className="cz-mold-field">
+                <label className="cz-mold-field-label" htmlFor={`cd-cycle-${cardId}`}>
+                  循环周期（天）
+                </label>
+                <input
+                  id={`cd-cycle-${cardId}`}
+                  type="number"
+                  className="cz-mold-input cz-mono-num"
+                  min={1}
+                  placeholder="可选，如 30"
+                  value={draft.cycleDays}
+                  onChange={(e) => setDraft({ ...draft, cycleDays: e.target.value })}
+                  onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
+                />
+              </div>
+
+              <div className="cz-mold-field">
+                <label className="cz-mold-field-label" htmlFor={`cd-sev-${cardId}`}>
+                  重要级别
+                </label>
+                <select
+                  id={`cd-sev-${cardId}`}
+                  className="cz-mold-select"
+                  value={draft.severity}
+                  onChange={(e) =>
+                    setDraft({ ...draft, severity: e.target.value as SeverityLevel })
+                  }
+                >
+                  <option value="info">提醒</option>
+                  <option value="warning">临近</option>
+                  <option value="urgent">紧急</option>
+                </select>
+              </div>
+
+              <div className="cz-mold-field">
+                <label className="cz-mold-field-label" htmlFor={`cd-cat-${cardId}`}>
+                  分类
+                </label>
+                <input
+                  id={`cd-cat-${cardId}`}
+                  type="text"
+                  className="cz-mold-input"
+                  placeholder={profile.categoryPlaceholder}
+                  maxLength={30}
+                  value={draft.category}
+                  onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+                  onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
+                />
+                {profile.categoryPresets && profile.categoryPresets.length > 0 && (
+                  <div className="cz-mold-chip-row" role="group" aria-label="快捷分类选择">
+                    {profile.categoryPresets.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        className={`cz-mold-chip${draft.category === cat ? ' is-active' : ''}`}
+                        onClick={() => setDraft({ ...draft, category: cat })}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="cz-mold-field">
+                <label className="cz-mold-field-label" htmlFor={`cd-note-${cardId}`}>
+                  备注
+                </label>
+                <input
+                  id={`cd-note-${cardId}`}
+                  type="text"
+                  className="cz-mold-input"
+                  placeholder={profile.notePlaceholder}
+                  maxLength={160}
+                  value={draft.note}
+                  onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+                  onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="cz-mold-form-actions">
             <button
               type="button"
+              className={`cz-mold-pill-btn is-ghost cz-mold-optional-toggle is-push-left${showOptionalFields ? ' is-active' : ''}`}
+              aria-expanded={showOptionalFields}
+              aria-controls={`cd-optional-${cardId}`}
+              onClick={() => setShowOptionalFields((prev) => !prev)}
+            >
+              {showOptionalFields ? (
+                <ChevronUp size={13} aria-hidden="true" />
+              ) : (
+                <ChevronDown size={13} aria-hidden="true" />
+              )}
+              <span>{showOptionalFields ? '收起选填项' : '展开选填项'}</span>
+              {!showOptionalFields && filledOptionalCount > 0 && (
+                <span className="cz-mold-optional-badge cz-mono-num">
+                  已填 {filledOptionalCount} 项
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               className="cz-mold-pill-btn"
-              onClick={() => setDraft(null)}
+              onClick={closeDraft}
             >
               取消
             </button>

@@ -2149,16 +2149,19 @@ button.cz-gallery-status.is-clickable:hover:not(:disabled) {
   background: #dc2626;
 }
 
-.cz-bm-optional-fields {
+.cz-bm-optional-fields,
+.cz-mold-optional-fields {
   padding-top: 10px;
   border-top: 1px dashed color-mix(in srgb, var(--cz-border-subtle) 92%, transparent);
 }
 
-.cz-bm-optional-toggle {
+.cz-bm-optional-toggle,
+.cz-mold-optional-toggle {
   color: var(--cz-text-muted);
 }
 
-.cz-bm-optional-badge {
+.cz-bm-optional-badge,
+.cz-mold-optional-badge {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
