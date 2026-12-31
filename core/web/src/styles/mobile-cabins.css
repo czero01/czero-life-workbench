@@ -144,9 +144,12 @@
   .cz-vault-field-head { gap: 6px; }
   .cz-vault-inline-tools .cz-btn { padding-inline: 9px; min-height: 38px; font-size: 13px; }
   .cz-vault-eye-btn { width: 40px; height: 40px; right: 2px; }
-  .cz-vault-section-tabs { gap: 8px; margin-bottom: 0; }
-  .cz-vault-section-tab { flex: 1 1 132px; flex-wrap: wrap; justify-content: center; padding: 10px 6px; gap: 6px; }
-  .cz-vault-tab-tag { flex-basis: 100%; }
+  .cz-vault-section-tabs { width: 100%; gap: 4px; margin-bottom: 0; }
+  .cz-vault-section-tab { flex: 1 1 0; flex-wrap: wrap; justify-content: center; padding: 8px 8px; gap: 5px; }
+  .cz-vault-tab-tag { flex-basis: auto; }
+  .cz-vault-ai-policy-card { padding: 12px 13px; }
+  .cz-vault-ai-policy-main { align-items: flex-start; }
+  .cz-vault-ai-policy-controls { width: 100%; justify-content: space-between; }
   .cz-vault-bills-table-wrap { max-width: 100%; }
   .cz-vault-bills-filter-controls > * { min-width: 0; max-width: 100%; }
 }

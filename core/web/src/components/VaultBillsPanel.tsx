@@ -1,17 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot,
+  Check,
+  Copy,
   FileSpreadsheet,
   FolderUp,
   Search,
   ShieldCheck,
   ShieldOff,
-  Trash2
+  Sparkles,
+  Trash2,
+  X
 } from 'lucide-react';
 import {
   CZeroChart,
   type CZeroChartPresetSpec
 } from '../../../charts/index.js';
+import {
+  buildVaultBillsJarvisPrompt,
+  buildVaultBillsLocalAgentPrompt,
+  type VaultBillsPromptFilters
+} from '../../../prompts/vault-bills-prompts.js';
+import { copyTextToClipboard } from '../hooks/useV2Api.js';
 import {
   clearAllVaultBills,
   deleteVaultBillImportBatch,
@@ -22,6 +31,8 @@ import {
   type VaultBillProvider,
   type VaultBillsOverviewResponse
 } from '../hooks/useVaultApi.js';
+import { triggerJarvis } from '../utils/jarvisTrigger.js';
+import '../styles/plugin-ai-bar.css';
 
 export interface VaultBillsPanelProps {
   sessionToken: string;
@@ -79,6 +90,8 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   const [togglingAi, setTogglingAi] = useState(false);
   const [busyBatchId, setBusyBatchId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [copyPromptState, setCopyPromptState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [copyFallbackOpen, setCopyFallbackOpen] = useState(false);
 
   // Filters
   const [monthFilter, setMonthFilter] = useState<string>('all');
@@ -89,6 +102,8 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   const [categoryChartMode, setCategoryChartMode] = useState<'donut' | 'bar'>('donut');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const promptActionRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   const loadBills = useCallback(async () => {
     setLoading(true);
@@ -168,9 +183,9 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
       });
       onToast(
         res.allowAiRead
-          ? '已开启授权：当前密钥库解锁期间，工作台 AI 对话可临时只读加密账单汇总与明细'
+          ? '已开启账单 AI 读取授权（仅当前解锁会话有效），可复制提示词或直接问问贾维斯'
           : '已关闭授权：AI 助手现已无法读取任何加密账单数据',
-        4000
+        3600
       );
     } catch (err) {
       onError(err);
@@ -209,6 +224,97 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   };
 
   const allowAiRead = Boolean(overview?.allowAiRead);
+  const hasBills = Boolean(overview && overview.totalTransactions > 0);
+
+  const activePromptFilters = useMemo<VaultBillsPromptFilters>(
+    () => ({
+      month: monthFilter,
+      provider: providerFilter,
+      direction: directionFilter,
+      category: categoryFilter,
+      query: searchQuery
+    }),
+    [monthFilter, providerFilter, directionFilter, categoryFilter, searchQuery]
+  );
+
+  const localAgentPrompt = useMemo(() => {
+    if (!allowAiRead || !overview || overview.totalTransactions === 0) return '';
+    return buildVaultBillsLocalAgentPrompt(overview, activePromptFilters);
+  }, [allowAiRead, overview, activePromptFilters]);
+
+  const jarvisPrompt = useMemo(() => {
+    if (!allowAiRead || !overview || overview.totalTransactions === 0) return '';
+    return buildVaultBillsJarvisPrompt(overview, activePromptFilters);
+  }, [allowAiRead, overview, activePromptFilters]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!allowAiRead) {
+      setCopyPromptState('idle');
+      setCopyFallbackOpen(false);
+    }
+  }, [allowAiRead]);
+
+  useEffect(() => {
+    if (!copyFallbackOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!promptActionRef.current?.contains(event.target as Node)) {
+        setCopyFallbackOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setCopyFallbackOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [copyFallbackOpen]);
+
+  const handleCopyBillsPrompt = async () => {
+    if (!localAgentPrompt) return;
+    const ok = await copyTextToClipboard(localAgentPrompt);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    if (ok) {
+      setCopyPromptState('copied');
+      setCopyFallbackOpen(false);
+      onToast('已复制收支分析提示词，可直接粘贴到本地 Agent 提问', 3400);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopyPromptState('idle');
+      }, 2200);
+    } else {
+      setCopyPromptState('failed');
+      setCopyFallbackOpen(true);
+    }
+  };
+
+  const handleAskJarvisBills = () => {
+    if (!jarvisPrompt) return;
+    setCopyFallbackOpen(false);
+    triggerJarvis({
+      prompt: jarvisPrompt,
+      label: '加密账单 · 收支分析',
+      packId: 'vault-bills',
+      packName: '加密账单',
+      promptId: 'vault-bills-analysis',
+      mode: 'prefill',
+      source: 'builtin-workspace'
+    });
+  };
+
   const topCategories = overview?.topCategories ?? [];
   const categoryChartSpec = useMemo<CZeroChartPresetSpec | null>(() => {
     if (topCategories.length === 0) return null;
@@ -259,42 +365,125 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
 
   return (
     <div className="cz-vault-bills-panel">
-      {/* AI Read Authorization Control Banner */}
+      {/* AI Read Authorization Control Strip */}
       <section
         className={`cz-vault-ai-policy-card${allowAiRead ? ' is-allowed' : ''}`}
         aria-label="加密账单 AI 读取授权控制"
       >
-        <div className="cz-vault-ai-policy-info">
-          <div className="cz-vault-ai-policy-title">
-            {allowAiRead ? (
-              <ShieldCheck size={16} aria-hidden="true" />
-            ) : (
-              <ShieldOff size={16} aria-hidden="true" />
-            )}
-            <strong>允许 AI 读取账单</strong>
+        <div className="cz-vault-ai-policy-main">
+          <div
+            className={`cz-vault-ai-policy-icon${allowAiRead ? ' is-allowed' : ''}`}
+            aria-hidden="true"
+          >
+            {allowAiRead ? <ShieldCheck size={17} /> : <ShieldOff size={17} />}
           </div>
-          <p className="cz-muted-text">
-            {allowAiRead
-              ? '已开启，仅当前解锁会话有效，锁定后自动关闭。'
-              : '默认关闭，开启后可让贾维斯帮你分析消费。'}
-          </p>
+          <div className="cz-vault-ai-policy-info">
+            <div className="cz-vault-ai-policy-title">
+              <strong>允许 AI 读取账单</strong>
+              <span className={`cz-vault-ai-state-pill${allowAiRead ? ' is-allowed' : ''}`}>
+                <span className="cz-vault-ai-state-dot" aria-hidden="true" />
+                {allowAiRead ? '已授权' : '未开启'}
+              </span>
+            </div>
+            <p className="cz-muted-text">
+              {allowAiRead
+                ? hasBills
+                  ? '仅本次解锁会话有效，锁定后自动关闭。可复制提示词给本地 Agent，或直接问问贾维斯。'
+                  : '仅本次解锁会话有效，锁定后自动关闭。导入账单后可复制提示词或问问贾维斯。'
+                : '默认关闭，开启后仅在本次解锁期间允许 AI 只读分析你的支出与收益。'}
+            </p>
+          </div>
         </div>
 
-        <label className="cz-vault-ai-switch">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="允许 AI 读取已解锁账单"
-            checked={allowAiRead}
-            disabled={togglingAi || !overview}
-            onChange={() => void handleToggleAiRead()}
-          />
-          <span className="cz-vault-ai-switch-track" aria-hidden="true" />
-          <span className="cz-vault-ai-switch-text">
-            <Bot size={14} aria-hidden="true" />
-            {allowAiRead ? '已开启' : '未开启'}
-          </span>
-        </label>
+        <div className="cz-vault-ai-policy-controls">
+          {allowAiRead && (
+            <div
+              ref={promptActionRef}
+              className="cz-ai-actions cz-vault-ai-quick-actions"
+              role="group"
+              aria-label="账单 AI 收支分析快捷操作"
+            >
+              <button
+                type="button"
+                className={`cz-ai-btn is-copy${copyPromptState === 'copied' ? ' is-copied' : ''}`}
+                disabled={!hasBills}
+                title={
+                  hasBills
+                    ? '复制含当前已授权账单汇总与流水的提示词，粘贴到本地 Agent 询问支出与收益'
+                    : '请先导入微信或支付宝账单后再复制提示词'
+                }
+                onClick={() => void handleCopyBillsPrompt()}
+              >
+                {copyPromptState === 'copied' ? (
+                  <>
+                    <Check size={13.5} strokeWidth={2.4} aria-hidden="true" />
+                    <span>已复制</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={13.5} strokeWidth={2} aria-hidden="true" />
+                    <span>复制提示词</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="cz-ai-btn is-jarvis"
+                disabled={!hasBills}
+                title={
+                  hasBills
+                    ? '打开贾维斯对话舱，直接基于已授权加密账单分析支出与收益'
+                    : '请先导入微信或支付宝账单后再向贾维斯提问'
+                }
+                onClick={handleAskJarvisBills}
+              >
+                <Sparkles size={13.5} strokeWidth={2.1} aria-hidden="true" />
+                <span>问问贾维斯</span>
+              </button>
+
+              {copyFallbackOpen && localAgentPrompt && (
+                <div
+                  className="cz-ai-copy-fallback"
+                  role="region"
+                  aria-label="手动复制账单分析提示词"
+                >
+                  <div className="cz-ai-copy-fallback-head">
+                    <span>自动复制受限，请选中下方提示词手动复制</span>
+                    <button
+                      type="button"
+                      className="cz-ai-copy-fallback-close"
+                      aria-label="关闭手动复制提示词"
+                      onClick={() => setCopyFallbackOpen(false)}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <pre className="cz-ai-copy-fallback-pre" tabIndex={0}>
+                    {localAgentPrompt}
+                  </pre>
+                </div>
+              )}
+            </div>
+          )}
+
+          {allowAiRead && <span className="cz-vault-ai-divider" aria-hidden="true" />}
+
+          <label
+            className={`cz-vault-ai-switch${allowAiRead ? ' is-checked' : ''}`}
+            title={allowAiRead ? '点击关闭 AI 读取账单授权' : '点击开启 AI 读取账单授权'}
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label="允许 AI 读取已解锁账单"
+              checked={allowAiRead}
+              disabled={togglingAi || !overview}
+              onChange={() => void handleToggleAiRead()}
+            />
+            <span className="cz-vault-ai-switch-track" aria-hidden="true" />
+          </label>
+        </div>
       </section>
 
       <input
@@ -369,7 +558,9 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
             }}
           >
             <div className="cz-vault-bills-drop-copy">
-              <FileSpreadsheet size={18} aria-hidden="true" />
+              <div className="cz-vault-bills-drop-icon" aria-hidden="true">
+                <FileSpreadsheet size={17} />
+              </div>
               <div>
                 <strong>导入微信 / 支付宝账单</strong>
                 <p className="cz-muted-text">支持 .xlsx / .csv，本地加密保存并自动去重。</p>

@@ -1,8 +1,16 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildVaultBillsJarvisPrompt,
+  buildVaultBillsLocalAgentPrompt
+} from '../core/prompts/vault-bills-prompts.js';
 import { ConnectorsHub } from '../core/web/src/components/ConnectorsHub.js';
 import { VaultCabin } from '../core/web/src/components/VaultCabin.js';
+import {
+  subscribeJarvisTrigger,
+  type NormalizedJarvisTriggerPayload
+} from '../core/web/src/utils/jarvisTrigger.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -112,19 +120,131 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
     }) as HTMLInputElement;
     expect(aiSwitch.checked).toBe(false);
 
-    // Toggle AI read ON
+    // Toggle AI read ON -> Copy Prompt & Ask Jarvis quick actions appear
+    expect(screen.queryByRole('button', { name: '复制提示词' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '问问贾维斯' })).toBeNull();
+
     fireEvent.click(aiSwitch);
     await waitFor(() => {
       expect(policyCalls).toEqual([true]);
       expect(aiSwitch.checked).toBe(true);
     });
 
-    // Toggle AI read OFF
+    const copyBtn = (await screen.findByRole('button', { name: '复制提示词' })) as HTMLButtonElement;
+    const jarvisBtn = screen.getByRole('button', { name: '问问贾维斯' }) as HTMLButtonElement;
+    expect(copyBtn.disabled).toBe(false);
+    expect(jarvisBtn.disabled).toBe(false);
+
+    // Verify copying local Agent prompt copies bill summary + privacy guardrail (never session token)
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    });
+    fireEvent.click(copyBtn);
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const copiedPrompt = String(writeText.mock.calls[0]?.[0] ?? '');
+    expect(copiedPrompt).toContain('支出与收益');
+    expect(copiedPrompt).toContain('¥211.50');
+    expect(copiedPrompt).toContain('Manner咖啡');
+    expect(copiedPrompt).toContain('my-space/.vault/');
+    expect(copiedPrompt).not.toContain('valid-token');
+
+    // Verify clicking 问问贾维斯 fires the canonical Jarvis trigger with a bills prompt
+    const triggered: NormalizedJarvisTriggerPayload[] = [];
+    const unsubscribe = subscribeJarvisTrigger((payload) => triggered.push(payload));
+    fireEvent.click(jarvisBtn);
+    unsubscribe();
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0].packId).toBe('vault-bills');
+    expect(triggered[0].mode).toBe('prefill');
+    expect(triggered[0].prompt).toContain('支出与收益');
+
+    // Toggle AI read OFF -> quick actions disappear
     fireEvent.click(aiSwitch);
     await waitFor(() => {
       expect(policyCalls).toEqual([true, false]);
       expect(aiSwitch.checked).toBe(false);
     });
+    expect(screen.queryByRole('button', { name: '复制提示词' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '问问贾维斯' })).toBeNull();
+  });
+
+  it('builds filter-aware local Agent and Jarvis prompts for authorized bills', () => {
+    const overview = {
+      totalTransactions: 18,
+      filteredTotal: 5,
+      totalExpense: 1280.5,
+      totalIncome: 3200,
+      net: 1919.5,
+      months: ['2026-03', '2026-02'],
+      monthlySummaries: [
+        {
+          month: '2026-03',
+          totalExpense: 1280.5,
+          totalIncome: 3200,
+          net: 1919.5,
+          transactionCount: 5,
+          byCategory: { 餐饮美食: 480.5, 交通出行: 800 },
+          topMerchants: [{ merchant: '高铁管家', amount: 800, count: 2 }]
+        },
+        {
+          month: '2026-02',
+          totalExpense: 900,
+          totalIncome: 0,
+          net: -900,
+          transactionCount: 13,
+          byCategory: { 商户消费: 900 },
+          topMerchants: [{ merchant: '盒马鲜生', amount: 900, count: 4 }]
+        }
+      ],
+      topCategories: [
+        { category: '交通出行', amount: 800, ratio: 800 / 1280.5 },
+        { category: '餐饮美食', amount: 480.5, ratio: 480.5 / 1280.5 }
+      ],
+      topMerchants: [{ merchant: '高铁管家', amount: 800, count: 2 }],
+      transactions: [
+        {
+          id: 'tx-inc-1',
+          provider: 'alipay' as const,
+          occurredAt: '2026-03-10T10:00:00.000Z',
+          month: '2026-03',
+          merchant: '项目回款',
+          item: '设计咨询费',
+          category: '收入',
+          direction: 'income' as const,
+          amount: 3200
+        },
+        {
+          id: 'tx-exp-1',
+          provider: 'wechat-pay' as const,
+          occurredAt: '2026-03-12T18:30:00.000Z',
+          month: '2026-03',
+          merchant: '高铁管家',
+          item: '二等座车票',
+          category: '交通出行',
+          direction: 'expense' as const,
+          amount: 800
+        }
+      ]
+    };
+
+    const filters = { month: '2026-03', provider: 'wechat-pay' as const };
+    const localPrompt = buildVaultBillsLocalAgentPrompt(overview, filters);
+    expect(localPrompt).toContain('2026-03 月 · 微信支付');
+    expect(localPrompt).toContain('¥1,280.50');
+    expect(localPrompt).toContain('¥3,200.00');
+    expect(localPrompt).toContain('+¥1,919.50');
+    expect(localPrompt).toContain('2026-03');
+    expect(localPrompt).not.toContain('- **2026-02**');
+    expect(localPrompt).toContain('项目回款 · 设计咨询费');
+    expect(localPrompt).toContain('高铁管家 · 二等座车票');
+
+    const jarvisPrompt = buildVaultBillsJarvisPrompt(overview, filters);
+    expect(jarvisPrompt).toContain('2026-03 月 · 微信支付');
+    expect(jarvisPrompt).toContain('支出与收益');
   });
 
   it('prompts for Vault master password inline when uploading a WeChat .xlsx bill in ConnectorsHub while locked', async () => {

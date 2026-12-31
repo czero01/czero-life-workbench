@@ -1047,7 +1047,11 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
             {isUnlocked ? (
               <>
                 <span className="cz-vault-live-dot" aria-hidden="true" />
-                <span>本地加密 · AI 不可读</span>
+                <span>
+                  {billsSummary.allowAiRead
+                    ? '本地加密 · 密钥 AI 不可读 · 账单临时授权 AI'
+                    : '本地加密 · AI 不可读'}
+                </span>
                 <span className="cz-vault-subline-sep" aria-hidden="true">·</span>
                 <span className="cz-mono-num">{formatCountdown(remainingSessionSeconds)} 后自动锁定</span>
               </>
