@@ -386,6 +386,13 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               <kbd aria-hidden="true">/</kbd>
             )}
           </div>
+          <PluginAiActionBar
+            plugin={plugin}
+            pack={pack}
+            variant="toolbar"
+            ariaLabel={`${packTitle} AI 快捷指令`}
+            onTriggerQuickPrompt={onTriggerQuickPrompt}
+          />
           {workspace && !query && (
             <button
               type="button"
@@ -448,16 +455,6 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                 </div>
               )}
             </div>
-          )}
-
-          {!query && !workspace && (
-            <PluginAiActionBar
-              plugin={plugin}
-              pack={pack}
-              variant="strip"
-              ariaLabel={`${packTitle} AI 快捷指令`}
-              onTriggerQuickPrompt={onTriggerQuickPrompt}
-            />
           )}
 
           {showDomainActionStrip && (

@@ -37,32 +37,19 @@
     ],
     "quickPrompts": [
       {
-        "id": "log-today-energy",
-        "label": "记一下今天的运动与状态",
-        "description": "一句话记录跑步、深蹲等运动量和今天精力",
-        "prompt": "帮我记录今天的运动打卡和精力打分，我告诉你刚才做了什么运动、数量或公里数以及身体感觉。"
-      },
-      {
-        "id": "review-energy-pattern",
-        "label": "复盘最近运动与精力规律",
-        "description": "结合近期打卡趋势，优化下一周的运动节奏",
-        "prompt": "帮我看看最近两周的运动打卡记录和精力变化，总结我的运动习惯，并给我安排一个容易坚持的下周运动建议。"
+        "id": "energy-jarvis",
+        "label": "用贾维斯记录运动与精力",
+        "description": "记一条或多条运动打卡、精力打分，或复盘近期运动规律",
+        "prompt": "帮我管理健康与精力：无论我接下来发给你 1 次还是多次运动打卡、精力与睡眠评分，或是让你复盘最近两周的运动规律和安排下周节奏，请结合当前记录帮我整理并处理好。"
       }
     ],
     "aiWritePrompts": [
       {
-        "id": "log-workout-energy-write",
-        "label": "快速写入运动打卡与精力评分",
-        "badge": "快速写入",
-        "description": "复制给本地 AI Agent，口述刚才做的运动项目、数量、时间和体感即可写入并刷新图表",
-        "prompt": "你现在是我的「C-Zero 运动打卡与精力记录助手」。我将口述或输入刚才完成的运动（如跑步公里数、深蹲个数、时长）以及今天的精力打分，请你帮我准确记录到工作台「健康与精力」。\n\n【处理流程】\n1. 若下方还没写具体内容，请先简短回复「请说一下你刚才做了什么运动、数量/时长，以及今天精力打几分（1–10）」。\n2. 优先检查本机工作台运动打卡接口（可从 `my-space/.runtime/server.json` 读取 `baseUrl`，默认 `http://127.0.0.1:4310`）：\n   - 先请求 `GET /api/energy/workouts` 查看已有运动项目 `exercises[]`（获取准确 `exerciseId`）；若提到新运动可先 `POST /api/energy/exercises` 创建；\n   - 写入单次运动打卡：`POST /api/energy/logs`，Body：`{ exerciseId, amount, date: \"YYYY-MM-DD\", time: \"HH:mm\", durationMinutes?, note? }`（自动同步刷新饼图、趋势图、每日日历和首页摘要卡）；\n   - 记录当日精力评分与睡眠：`POST /api/energy/daily-energy`，Body：`{ date: \"YYYY-MM-DD\", score: 1..10, sleepHours?, note? }`。\n3. 若当前环境仅挂载了 MCP 且无法访问本地 HTTP，则调用 `workbench_upsert_data`：\n   - `packId: \"core-energy-lab\"`、`cardId: \"energy-trend\"`、`operation: \"append\"`\n   - `payload: { points: [{ date: \"MM-DD\", value: 数值, note: \"运动与精力备注\" }] }`。\n4. 写入后用 2–3 行简短中文回报已记录的运动量、时间点或精力分。\n\n---\n本次运动与精力记录如下："
-      },
-      {
-        "id": "backfill-workout-history",
-        "label": "批量补录运动历史与周期复盘",
-        "badge": "批量补录",
-        "description": "粘贴运动 App 导出数据、训练日记或周期计划，批量入库并生成复盘建议",
-        "prompt": "请帮我把下面提供的近期运动记录或体能日记批量补录到 C-Zero 工作台「健康与精力（`core-energy-lab`）」，并在补录后总结我的运动规律。\n\n【执行步骤】\n1. 先查询 `GET /api/energy/workouts`（或调用 `workbench_get_context({ includeCards: true, packIds: [\"core-energy-lab\"] })`）核对已有日期与项目，避免重复录入。\n2. 逐条补齐 `exerciseId`、`amount`、`date (YYYY-MM-DD)`、`time (HH:mm)` 与备注，按接口写入；若含精力打分则同步写入 `/api/energy/daily-energy`。\n3. 完成后输出一份简明的周期活跃天数、各项目占比与下周可执行小目标。\n\n---\n待补录的历史运动数据如下："
+        "id": "energy-unified-write",
+        "label": "健康与精力通用 AI 提示词",
+        "badge": "通用",
+        "description": "单次/多次运动打卡、批量历史补录、精力评分与周期复盘全兼容",
+        "prompt": "你现在是我的「C-Zero 运动打卡与精力助手」。无论我发给你的是 1 次运动、多组/多天运动记录、运动 App 导出清单、今日精力与睡眠打分，还是周期复盘要求，都请统一按规范处理并写入工作台「健康与精力」。\n\n【执行流程（单条 / 多条 / 批量补录 / 复盘全兼容）】\n1. 若下方还没写具体内容，请先简短回复「请说或粘贴你的运动项目、数量/时长或精力打分（1 次或多次历史记录都可以），我来帮你记进健康与精力」。\n2. 优先检查本机工作台运动打卡接口（可从 `my-space/.runtime/server.json` 读取 `baseUrl`，默认 `http://127.0.0.1:4310`）：\n   - 先请求 `GET /api/energy/workouts` 查看已有运动项目 `exercises[]` 与已有打卡记录（查重避免重复录入）；若提到新运动可先 `POST /api/energy/exercises` 创建；\n   - 写入 1 次或循环写入多次运动打卡：`POST /api/energy/logs`，Body：`{ exerciseId, amount, date: \"YYYY-MM-DD\", time: \"HH:mm\", durationMinutes?, note? }`（自动同步刷新饼图、趋势图、每日日历和首页摘要卡）；\n   - 记录当日或多日精力评分与睡眠：`POST /api/energy/daily-energy`，Body：`{ date: \"YYYY-MM-DD\", score: 1..10, sleepHours?, note? }`。\n3. 若当前环境仅挂载了 MCP 且无法访问本地 HTTP，则调用 `workbench_upsert_data`：\n   - `packId: \"core-energy-lab\"`、`cardId: \"energy-trend\"`、`operation: \"append\"`\n   - `payload: { points: [{ date: \"MM-DD\", value: 数值, note: \"运动与精力备注\" }, ...] }`（单条放 1 个，多条放多个）。\n4. 严禁编造日期或运动量；写入后用 2–3 行简短中文回报已记录的条数、运动量或精力分（若为批量补录，顺便附一条下周节奏建议）。\n\n---\n本次运动与精力记录如下："
       }
     ],
     "kb": {

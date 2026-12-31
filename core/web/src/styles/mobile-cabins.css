@@ -298,23 +298,6 @@
   .cz-kanban-col-actions .cz-mold-icon-btn, .cz-kanban-card-actions .cz-mold-icon-btn { height: 34px; width: 32px; }
   .cz-kanban-col-header { flex-wrap: wrap; }
   .cabin-intro p { font-size: 13px; line-height: 1.6; }
-  .cabin-quick-prompts-kicker { font-size: 13px; }
-  .cabin-quick-prompts-hint { font-size: 12px; }
-  .cabin-quick-prompts-list {
-    grid-template-columns: none;
-    grid-auto-flow: column;
-    grid-auto-columns: min(88%, 290px);
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    overscroll-behavior-inline: contain;
-    scrollbar-width: none;
-    padding: 3px;
-    margin: -3px;
-  }
-  .cabin-quick-prompt-btn { scroll-snap-align: start; }
-  .cabin-quick-prompt-label { font-size: 14px; }
-  .cabin-quick-prompt-desc { font-size: 13px; line-height: 1.5; -webkit-line-clamp: unset; }
-  .cabin-quick-prompts-list:has(> :only-child) { grid-auto-columns: 100%; }
   .pm-drawer .pm-icon, .pm-heading .pm-add { min-height: 40px; }
   .pm-drawer .pm-segments button { min-height: 36px; }
   .pm-drawer .pm-footer { font-size: 12px; }

@@ -36,32 +36,19 @@
     ],
     "quickPrompts": [
       {
-        "id": "save-bookmark",
-        "label": "帮我收一条链接或图文",
-        "description": "发网址、文章或摘录，自动整理标题和标签",
-        "prompt": "我有一条网页链接或图文摘录想放进收藏夹，待会发给你，帮我提炼标题、一句话简介和合适标签并保存进去。"
-      },
-      {
-        "id": "organize-bookmarks",
-        "label": "帮我梳理收藏夹重点",
-        "description": "按主题归类已有收藏，挑出最值得回看的几条",
-        "prompt": "帮我看看收藏夹里保存的网址和图文摘录，按主题归类并挑出最近最值得回看的 3 条。"
+        "id": "bookmarks-jarvis",
+        "label": "用贾维斯管理收藏夹",
+        "description": "收一条或多条链接/图文/摘录，或按主题梳理收藏夹重点",
+        "prompt": "帮我管理收藏夹：无论我接下来发给你 1 条还是多条网页链接、图文或文字摘录，或是让你帮我按主题归类梳理已有收藏，请直接帮我整理并保存好。"
       }
     ],
     "aiWritePrompts": [
       {
-        "id": "save-bookmark-write",
-        "label": "快速写入网页收藏或摘录",
-        "badge": "快速写入",
-        "description": "复制给本地 AI Agent，发网址、文章片段或书摘即可自动整理标题、简介与标签入库",
-        "prompt": "你现在是我的「C-Zero 收藏夹录入助手」。我将发给你一个或多个网页链接、文章摘录或灵感图文，请帮我提炼要点并存入工作台「收藏夹」。\n\n【处理流程】\n1. 若下方未提供具体网址或文字，请先简短回复「请发给我要收藏的链接或文字摘录，我帮你整理入库」。\n2. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-reading-digest\"] })` 查重，避免重复收藏同一链接。\n3. 自动提炼简洁标题、来源域名或作者（`subtitle`）、2–4 句为什么值得收藏的摘要/摘录（`comment`）及 1–4 个中文标签（`tags`）。\n4. 写入后用 2 行中文回报已收藏的标题、分类与标签。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-reading-digest/daily-picks.json`）\n- 固定参数：`packId: \"core-reading-digest\"`、`cardId: \"daily-picks\"`、`operation: \"append\"`\n- 写入结构：`payload: { items: [ ... ] }`，每条对象字段：\n  - `id`（必填）：小写字母/数字/短横线，如 `bm-20261231-01`\n  - `kind`（可选）：`\"link\"`（网页链接）| `\"note\"`（文字摘录）| `\"image\"`（图文参考）\n  - `title`（必填）：简洁标题（最多 160 字）\n  - `subtitle`（可选）：域名、作者或来源（最多 160 字）\n  - `url`（网页必填）：完整 `http://` 或 `https://` 网址\n  - `status`（必填）：分类，如 `\"常用\"`、`\"灵感参考\"`、`\"精选\"`、`\"工具\"`、`\"待读\"`\n  - `comment`（可选）：推荐理由或摘录正文\n  - `tags`（必填数组）：1–4 个简短标签\n  - `savedAt`（可选）：日期字符串 `YYYY-MM-DD`\n\n---\n我要收藏的链接或摘录如下："
-      },
-      {
-        "id": "batch-import-bookmarks",
-        "label": "批量整理导入书签与资料",
-        "badge": "批量导入",
-        "description": "粘贴浏览器书签、Readwise/微信读书摘录或资料清单，自动清洗归类写入收藏夹",
-        "prompt": "请帮我把下面的一组书签、链接清单或读书摘录去重清洗后批量写入 C-Zero 工作台「收藏夹（`core-reading-digest` / `daily-picks`）」。\n\n【执行步骤】\n1. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-reading-digest\"] })` 核对已有收藏并去重。\n2. 逐条补齐 `kind`（`link` / `note`）、`title`、`subtitle`、`url`（如有）、`status`、`comment`、`tags` 与 `savedAt`。\n3. 通过 `workbench_upsert_data`（`operation: \"append\"`）一次性追加，并按主题汇总导入清单。\n\n---\n待批量导入的链接或摘录如下："
+        "id": "bookmarks-unified-write",
+        "label": "收藏夹通用 AI 提示词",
+        "badge": "通用",
+        "description": "单条/多条网页链接、图文参考、文字摘录与批量导入整理全兼容",
+        "prompt": "你现在是我的「C-Zero 收藏夹助手」。无论我发给你的是 1 条还是多条网页链接、浏览器书签清单、图文参考、书摘片段，还是归类整理已有收藏的要求，都请统一清洗去重并存入工作台「收藏夹」。\n\n【执行流程（单条 / 多条 / 批量导入 / 整理全兼容）】\n1. 若下方未提供具体网址或文字，请先简短回复「请发给我要收藏的链接、图文或文字摘录（1 条或多条都可以），我帮你整理入库」。\n2. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-reading-digest\"] })` 查重，避免重复收藏同一链接；已有条目补充标签或分类时复用原 `id` 更新。\n3. 单条与多条自动适配：每条自动提炼简洁标题、来源域名或作者（`subtitle`）、2–4 句推荐理由或摘录正文（`comment`）及 1–4 个简短标签（`tags`），1 条放 1 个元素、多条拆成多个元素放入同一 `items` 数组一次性追加。\n4. 写入完成后用 2–3 行简洁中文回报本次收藏的条数、标题与标签。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-reading-digest/daily-picks.json`）\n- 固定参数：`packId: \"core-reading-digest\"`、`cardId: \"daily-picks\"`、`operation: \"append\"`（整理替换时用 `replace`）\n- 写入结构：`payload: { items: [ ... ] }`，每条对象字段：\n  - `id`（必填）：小写字母/数字/短横线，如 `bm-20261231-01`\n  - `kind`（可选）：`\"link\"`（网页链接）| `\"note\"`（文字摘录）| `\"image\"`（图文参考）\n  - `title`（必填）：简洁标题（最多 160 字）\n  - `subtitle`（可选）：域名、作者或来源（最多 160 字）\n  - `url`（网页必填）：完整 `http://` 或 `https://` 网址\n  - `status`（必填）：分类，如 `\"常用\"`、`\"稍后看\"`、`\"灵感参考\"`、`\"精选\"`、`\"已归档\"`\n  - `comment`（可选）：推荐理由或摘录正文\n  - `tags`（必填数组）：1–4 个简短标签\n  - `savedAt`（可选）：日期字符串 `YYYY-MM-DD`\n\n---\n我要收藏或整理的链接、图文或摘录如下："
       }
     ],
     "kb": {

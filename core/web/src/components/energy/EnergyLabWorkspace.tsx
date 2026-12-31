@@ -59,6 +59,7 @@ export interface EnergyLabWorkspaceProps {
 export const EnergyLabWorkspace: React.FC<EnergyLabWorkspaceProps> = ({
   plugin,
   pack,
+  variant = 'cabin',
   energyTick = 0,
   onDataMutated,
   onTriggerQuickPrompt
@@ -467,16 +468,17 @@ export const EnergyLabWorkspace: React.FC<EnergyLabWorkspaceProps> = ({
             <Settings2 size={14} aria-hidden="true" />
             <span>运动项目设置</span>
           </button>
+
+          {variant !== 'drawer' && (
+            <PluginAiActionBar
+              plugin={plugin}
+              pack={pack}
+              variant="toolbar"
+              onTriggerQuickPrompt={onTriggerQuickPrompt}
+            />
+          )}
         </div>
       </header>
-
-      {/* Unified AI Write Prompt Copy + Jarvis Quick Trigger Bar */}
-      <PluginAiActionBar
-        plugin={plugin}
-        pack={pack}
-        variant="strip"
-        onTriggerQuickPrompt={onTriggerQuickPrompt}
-      />
 
       {/* KPI Overview Strip */}
       <section className="cz-energy-kpi-grid" aria-label="运动与精力关键指标">

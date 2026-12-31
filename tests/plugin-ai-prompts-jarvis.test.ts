@@ -84,7 +84,7 @@ describe('All 8 core plugins — AI write prompts & Jarvis quick triggers', () =
       if (!parsed.success) continue;
 
       const manifest = parsed.data;
-      expect(manifest.slots.quickPrompts.length, `${pluginId} quickPrompts`).toBeGreaterThanOrEqual(2);
+      expect(manifest.slots.quickPrompts, `${pluginId} quickPrompts`).toHaveLength(1);
       for (const qp of manifest.slots.quickPrompts) {
         expect(PluginQuickPromptSchema.safeParse(qp).success).toBe(true);
         for (const jargon of TECHNICAL_JARGON_IN_QUICK_PROMPTS) {
@@ -96,10 +96,13 @@ describe('All 8 core plugins — AI write prompts & Jarvis quick triggers', () =
       }
 
       const aiWritePrompts = manifest.slots.aiWritePrompts ?? [];
-      expect(aiWritePrompts.length, `${pluginId} aiWritePrompts`).toBeGreaterThanOrEqual(2);
+      expect(aiWritePrompts, `${pluginId} aiWritePrompts`).toHaveLength(1);
       for (const wp of aiWritePrompts) {
         expect(PluginAiWritePromptSchema.safeParse(wp).success).toBe(true);
         expect(wp.prompt.length).toBeGreaterThan(80);
+        // Single unified prompt must explicitly handle both single-item and multi-item inputs
+        expect(wp.prompt).toMatch(/单条|1 条|单篇|1 篇|单次|1 轮/);
+        expect(wp.prompt).toMatch(/多条|批量|多篇|多次|多轮/);
       }
 
       // Projection into PackManifest & round-trip preserves both quickPrompts and aiWritePrompts
@@ -247,13 +250,15 @@ describe('MCP custom pack creation & default fallback prompt synthesis', () => {
     const quickPrompts = resolvePluginQuickPrompts({ pack });
     const aiWritePrompts = resolvePluginAiWritePrompts({ pack });
 
-    expect(quickPrompts.length).toBeGreaterThanOrEqual(2);
+    expect(quickPrompts).toHaveLength(1);
     expect(quickPrompts[0].prompt).toContain('阳台绿植志');
-    expect(aiWritePrompts.length).toBeGreaterThanOrEqual(2);
+    expect(aiWritePrompts).toHaveLength(1);
     expect(aiWritePrompts[0].prompt).toContain('workbench_upsert_data');
     expect(aiWritePrompts[0].prompt).toContain('packId: "hobby-plant-care"');
     expect(aiWritePrompts[0].prompt).toContain('cardId: "water-cycle"');
     expect(aiWritePrompts[0].prompt).toContain('countdown-alert');
+    expect(aiWritePrompts[0].prompt).toMatch(/1 条|单条/);
+    expect(aiWritePrompts[0].prompt).toMatch(/多条|批量/);
   });
 });
 

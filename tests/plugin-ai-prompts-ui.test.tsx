@@ -17,6 +17,7 @@ import { EnergyLabWorkspace } from '../core/web/src/components/energy/EnergyLabW
 import { JarvisChatDrawer } from '../core/web/src/components/JarvisChatDrawer.js';
 import { MemoWorkspace } from '../core/web/src/components/memo/MemoWorkspace.js';
 import { ObsidianWorkspace } from '../core/web/src/components/obsidian/ObsidianWorkspace.js';
+import { PluginWorkspaceHost } from '../core/web/src/components/PluginWorkspaceHost.js';
 import { PomodoroWorkspace } from '../core/web/src/components/pomodoro/PomodoroWorkspace.js';
 import { parseHashRoute } from '../core/web/src/utils/hashRoute.js';
 import {
@@ -222,26 +223,24 @@ describe('All 8 core plugins UI — AI write prompt copy & unified Jarvis trigge
         name: `${pack.manifest.name} AI 快捷指令`
       });
 
-      // 1-click copy AI write prompt
-      const copyBtn = within(bar).getByRole('button', { name: '复制 AI 写入提示词' });
+      // Exactly 2 top-right buttons: "复制提示词" and "贾维斯" (no dropdown carets or bulky strip)
+      const buttons = within(bar).getAllByRole('button');
+      expect(buttons).toHaveLength(2);
+      expect(bar.closest('header.cabin-tools')).toBeTruthy();
+
+      // 1-click copy single unified AI prompt
+      const copyBtn = within(bar).getByRole('button', { name: '复制提示词' });
       fireEvent.click(copyBtn);
       await waitFor(() => {
         expect(writeText).toHaveBeenLastCalledWith(
           plugin.manifest.slots.aiWritePrompts![0].prompt
         );
+        expect(within(bar).getByRole('button', { name: '已复制' })).toBeTruthy();
       });
 
-      // Expand preview and switch to 2nd write scenario
-      fireEvent.click(
-        within(bar).getByRole('button', { name: '预览或切换 AI 写入提示词' })
-      );
-      expect(
-        screen.getByRole('region', { name: `${pack.manifest.name} AI 写入提示词预览` })
-      ).toBeTruthy();
-
-      // Trigger Jarvis via quickPrompt button
+      // Trigger Jarvis directly via the single "贾维斯" button
       const firstQp = plugin.manifest.slots.quickPrompts[0];
-      fireEvent.click(within(bar).getByRole('button', { name: new RegExp(firstQp.label) }));
+      fireEvent.click(within(bar).getByRole('button', { name: '贾维斯' }));
       expect(onTriggerQuickPrompt).toHaveBeenCalledWith({
         packId: id,
         packName: pack.manifest.name,
@@ -261,7 +260,7 @@ describe('All 8 core plugins UI — AI write prompt copy & unified Jarvis trigge
       configurable: true
     });
 
-    // 1. EnergyLabWorkspace
+    // 1. EnergyLabWorkspace (full-page cabin renders top-right 2-button duo; drawer mode delegates to DeepCabinDrawer)
     {
       const { plugin, pack } = await loadCorePluginFixture('core-energy-lab');
       globalThis.fetch = vi.fn(async () =>
@@ -275,19 +274,21 @@ describe('All 8 core plugins UI — AI write prompt copy & unified Jarvis trigge
         <EnergyLabWorkspace
           plugin={plugin}
           pack={pack}
+          variant="cabin"
           onTriggerQuickPrompt={onTriggerQuickPrompt}
         />
       );
-      const copyBtn = await screen.findByRole('button', { name: '复制 AI 写入提示词' });
-      fireEvent.click(copyBtn);
+      const bar = await screen.findByRole('region', { name: '健康与精力 AI 快捷指令' });
+      expect(within(bar).getAllByRole('button')).toHaveLength(2);
+      fireEvent.click(within(bar).getByRole('button', { name: '复制提示词' }));
       await waitFor(() => {
         expect(writeText).toHaveBeenLastCalledWith(
           plugin.manifest.slots.aiWritePrompts![0].prompt
         );
       });
-      fireEvent.click(screen.getByRole('button', { name: /记一下今天的运动与状态/ }));
+      fireEvent.click(within(bar).getByRole('button', { name: '贾维斯' }));
       expect(onTriggerQuickPrompt).toHaveBeenCalledWith(
-        expect.objectContaining({ packId: 'core-energy-lab', promptId: 'log-today-energy' })
+        expect.objectContaining({ packId: 'core-energy-lab', promptId: 'energy-jarvis' })
       );
       unmount();
     }
@@ -306,23 +307,26 @@ describe('All 8 core plugins UI — AI write prompt copy & unified Jarvis trigge
         <PomodoroWorkspace
           plugin={plugin}
           pack={pack}
+          variant="cabin"
           onTriggerQuickPrompt={onTriggerQuickPrompt}
         />
       );
-      fireEvent.click(screen.getByRole('button', { name: '复制 AI 写入提示词' }));
+      const bar = screen.getByRole('region', { name: '番茄专注 AI 快捷指令' });
+      expect(within(bar).getAllByRole('button')).toHaveLength(2);
+      fireEvent.click(within(bar).getByRole('button', { name: '复制提示词' }));
       await waitFor(() => {
         expect(writeText).toHaveBeenLastCalledWith(
           plugin.manifest.slots.aiWritePrompts![0].prompt
         );
       });
-      fireEvent.click(screen.getByRole('button', { name: /帮我挑一件最适合现在专注的事/ }));
+      fireEvent.click(within(bar).getByRole('button', { name: '贾维斯' }));
       expect(onTriggerQuickPrompt).toHaveBeenCalledWith(
-        expect.objectContaining({ packId: 'core-pomodoro', promptId: 'pick-next-pomodoro' })
+        expect.objectContaining({ packId: 'core-pomodoro', promptId: 'pomodoro-jarvis' })
       );
       unmount();
     }
 
-    // 3. ObsidianWorkspace (empty vault onboarding state still exposes both actions)
+    // 3. ObsidianWorkspace (empty vault onboarding state still exposes top-right 2-button duo)
     {
       const { plugin } = await loadCorePluginFixture('core-obsidian');
       globalThis.fetch = vi.fn(async () =>
@@ -335,19 +339,23 @@ describe('All 8 core plugins UI — AI write prompt copy & unified Jarvis trigge
       const { unmount } = render(
         <ObsidianWorkspace
           plugin={plugin}
+          variant="cabin"
           onTriggerQuickPrompt={onTriggerQuickPrompt}
         />
       );
-      const copyBtn = await screen.findByRole('button', { name: '复制 AI 写入提示词' });
-      fireEvent.click(copyBtn);
+      // Wait for empty vault onboarding view to settle before interacting with its top-right bar
+      await screen.findByText('接入你的本机 Obsidian 知识库');
+      const bar = screen.getByRole('region', { name: 'Obsidian 笔记 AI 快捷指令' });
+      expect(within(bar).getAllByRole('button')).toHaveLength(2);
+      fireEvent.click(within(bar).getByRole('button', { name: '复制提示词' }));
       await waitFor(() => {
         expect(writeText).toHaveBeenLastCalledWith(
           plugin.manifest.slots.aiWritePrompts![0].prompt
         );
       });
-      fireEvent.click(screen.getByRole('button', { name: /梳理我最近的笔记重点/ }));
+      fireEvent.click(within(bar).getByRole('button', { name: '贾维斯' }));
       expect(onTriggerQuickPrompt).toHaveBeenCalledWith(
-        expect.objectContaining({ packId: 'core-obsidian', promptId: 'summarize-recent-obsidian' })
+        expect.objectContaining({ packId: 'core-obsidian', promptId: 'obsidian-jarvis' })
       );
       unmount();
     }
@@ -360,18 +368,107 @@ describe('All 8 core plugins UI — AI write prompt copy & unified Jarvis trigge
         <MemoWorkspace
           plugin={plugin}
           pack={pack}
+          variant="cabin"
           onTriggerQuickPrompt={onTriggerQuickPrompt}
         />
       );
-      fireEvent.click(screen.getByRole('button', { name: /复制写入提示词/ }));
+      const bar = screen.getByRole('region', { name: '备忘录 AI 快捷指令' });
+      expect(within(bar).getAllByRole('button')).toHaveLength(2);
+      fireEvent.click(within(bar).getByRole('button', { name: '复制提示词' }));
       await waitFor(() => {
         expect(writeText).toHaveBeenLastCalledWith(
-          expect.stringContaining('packId: "core-memo"')
+          plugin.manifest.slots.aiWritePrompts![0].prompt
         );
       });
-      fireEvent.click(screen.getByRole('button', { name: /问贾维斯/ }));
+      fireEvent.click(within(bar).getByRole('button', { name: '贾维斯' }));
       expect(onTriggerQuickPrompt).toHaveBeenCalledWith(
-        expect.objectContaining({ packId: 'core-memo', promptId: 'dictate-memo' })
+        expect.objectContaining({ packId: 'core-memo', promptId: 'memo-jarvis' })
+      );
+      unmount();
+    }
+
+    // 5. Builtin workspace inside DeepCabinDrawer renders exactly ONE top-right AI bar (no duplication)
+    {
+      const { plugin, pack } = await loadCorePluginFixture('core-memo');
+      const { unmount } = render(
+        <DeepCabinDrawer
+          pack={pack}
+          plugin={plugin}
+          allPacks={[pack]}
+          onClose={vi.fn()}
+          onSwitchPack={vi.fn()}
+          onToggleItem={vi.fn()}
+          onTriggerQuickPrompt={vi.fn()}
+        />
+      );
+      const bars = screen.getAllByRole('region', { name: '备忘录 AI 快捷指令' });
+      expect(bars).toHaveLength(1);
+      expect(bars[0].closest('header.cabin-tools')).toBeTruthy();
+      expect(within(bars[0]).getAllByRole('button')).toHaveLength(2);
+      unmount();
+    }
+
+    // 6. External remote-url plugin in full-page cabin mode renders top-right 2-button duo visibly above stage
+    {
+      const externalManifest = PluginManifestSchema.parse({
+        id: 'ext-demo-app',
+        name: '外部演示系统',
+        description: '验证外部插件在全屏分舱右上角同样显示双按钮',
+        slots: {
+          nav: 'primary',
+          workspace: {
+            kind: 'remote-url',
+            url: 'http://127.0.0.1:9999/'
+          },
+          bentoCards: []
+        }
+      });
+      const externalPlugin: ResolvedPlugin = {
+        id: externalManifest.id,
+        source: 'registered',
+        category: 'custom',
+        enabled: true,
+        manifest: externalManifest,
+        effectiveNav: 'primary',
+        effectiveNavLabel: externalManifest.name,
+        effectiveWorkspace: externalManifest.slots.workspace ?? null,
+        workspaceSrc: 'http://127.0.0.1:9999/',
+        externalUrl: 'http://127.0.0.1:9999/',
+        ingestEndpoint: '/api/plugins/ext-demo-app/ingest',
+        healthEndpoint: '/api/plugins/ext-demo-app/health',
+        hasIngestToken: false,
+        cardCount: 0,
+        editable: true
+      };
+      globalThis.fetch = vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            pluginId: 'ext-demo-app',
+            online: true,
+            kind: 'remote-url',
+            latencyMs: 12,
+            checkedAt: new Date().toISOString()
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      ) as typeof fetch;
+      const onTriggerQuickPrompt = vi.fn();
+      const { unmount } = render(
+        <PluginWorkspaceHost
+          plugin={externalPlugin}
+          variant="cabin"
+          toolsPopoverId="ext-tools-pop"
+          onTriggerQuickPrompt={onTriggerQuickPrompt}
+        />
+      );
+      const bars = screen.getAllByRole('region', { name: '外部演示系统 AI 快捷指令' });
+      expect(bars).toHaveLength(1);
+      expect(bars[0].closest('.cz-plugin-cabin-topbar')).toBeTruthy();
+      expect(within(bars[0]).getAllByRole('button')).toHaveLength(2);
+      fireEvent.click(within(bars[0]).getByRole('button', { name: '贾维斯' }));
+      expect(onTriggerQuickPrompt).toHaveBeenCalledWith(
+        expect.objectContaining({ packId: 'ext-demo-app' })
       );
       unmount();
     }

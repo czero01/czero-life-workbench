@@ -204,6 +204,18 @@
   }
 }
 
+.cz-plugin-cabin-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+
+.cz-plugin-cabin-topbar .cz-plugin-back {
+  margin-right: auto;
+}
+
 .cz-plugin-back { align-self: flex-start; }
 .cz-plugin-tools .cz-plugin-host-identity { align-items: flex-start; }
 .cz-plugin-tools .cz-plugin-host-title-row h2 { width: 100%; font-size: 16px; }

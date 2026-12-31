@@ -41,32 +41,19 @@
     ],
     "quickPrompts": [
       {
-        "id": "pick-next-pomodoro",
-        "label": "帮我挑一件最适合现在专注的事",
-        "description": "从今日待办里挑一件 25 分钟内能推进的关键任务",
-        "prompt": "结合我今天的待办事项，帮我挑选一件最适合立刻开一个 25 分钟番茄钟推进的任务，并把这一轮的具体完成标准说清楚。"
-      },
-      {
-        "id": "review-focus-rhythm",
-        "label": "复盘我最近的专注节奏",
-        "description": "根据番茄打卡记录给出明天的时间块建议",
-        "prompt": "看看我最近的番茄专注打卡记录，帮我总结专注节奏，并给出明天合理安排 3 到 4 个专注时间块的建议。"
+        "id": "pomodoro-jarvis",
+        "label": "用贾维斯规划与复盘番茄专注",
+        "description": "挑出当下最该专注的事、补录专注记录或复盘专注节奏",
+        "prompt": "帮我处理番茄专注：结合我今天的待办事项和最近番茄记录，无论是挑出当下最值得开一轮 25 分钟番茄钟的任务、补录完成记录，还是复盘我的专注节奏，请直接帮我安排好。"
       }
     ],
     "aiWritePrompts": [
       {
-        "id": "log-pomodoro-streak",
-        "label": "补录番茄专注打卡记录",
-        "badge": "快速写入",
-        "description": "复制给本地 AI Agent，口述今天或最近完成的专注番茄数与任务，自动更新打卡热力图",
-        "prompt": "你现在是我的「C-Zero 番茄专注记录助手」。请把我口述的专注轮次、日期和完成事项记录到工作台「番茄专注」热力图中。\n\n【处理流程】\n1. 若下方尚未提供具体记录，请先简短回复「请告诉我完成了几个番茄、专注了什么任务，我帮你记进专注记录」。\n2. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-pomodoro\"] })` 查看当日已有次数，若有同日记录请累加 `count` 并按 `targetPerDay`（默认 4）换算 `level`（0–4），同时维护连续天数 `currentStreak` / `bestStreak`。\n3. 写入后用 2 行中文简短汇报最新今日番茄数与连续专注天数。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-pomodoro/pomodoro-log.json`）\n- 固定参数：`packId: \"core-pomodoro\"`、`cardId: \"pomodoro-log\"`、`operation: \"append\"`\n- 写入结构：`payload: { entries: [{ date: \"YYYY-MM-DD\", count: 次数, level: 0|1|2|3|4, note: \"最近完成：任务摘要\" }], currentStreak?: 连续天数, bestStreak?: 最佳连续 }`\n\n---\n本次要记录的番茄专注如下："
-      },
-      {
-        "id": "plan-pomodoro-blocks",
-        "label": "结合待办规划专注时间块",
-        "badge": "专注排程",
-        "description": "让 AI 同时读取待办与番茄记录，规划今日 25 分钟专注节奏并同步待办",
-        "prompt": "请结合我的「待办（`core-focus`）」和「番茄专注（`core-pomodoro`）」记录，帮我规划今天接下来 3–4 个 25 分钟专注时间块。\n\n【执行步骤】\n1. 调用 `workbench_get_context({ includeCards: true, packIds: [\"core-focus\", \"core-pomodoro\"] })` 读取今日待办与最近专注热力图。\n2. 挑出最适合用 25 分钟专注推进的任务，为每一轮写清楚「专注主题」「预期产出」和「建议休息方式」。\n3. 经我确认后，如需要拆分子任务或更新优先级，通过 `workbench_upsert_data` 同步到 `core-focus/today-top3`。\n\n我今天可用的专注时段或补充要求如下："
+        "id": "pomodoro-unified-write",
+        "label": "番茄专注通用 AI 提示词",
+        "badge": "通用",
+        "description": "单次/多次专注补录、历史汇总与结合待办规划时间块全兼容",
+        "prompt": "你现在是我的「C-Zero 番茄专注助手」。无论我发给你的是 1 轮还是多轮/多天的番茄专注补录，或是让你结合待办规划接下来的 25 分钟专注时间块，都请统一按规范处理工作台「番茄专注」。\n\n【执行流程（单次 / 多次补录 / 规划排程全兼容）】\n1. 若下方尚未提供具体内容，请先简短回复「请告诉我完成了几个番茄或要专注的任务（单次、多天补录或排程规划都可以），我来帮你处理」。\n2. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-pomodoro\", \"core-focus\"] })` 查看当日与历史次数及待办状态：\n   - **记录 1 次或批量补录多次番茄**：同日已有记录请累加 `count` 并按 `targetPerDay`（默认 4）换算 `level`（0–4），维护 `currentStreak` / `bestStreak`，1 天放 1 条、多天放多条进同一 `entries` 数组一次性写入。\n   - **规划专注时间块**：从待办挑出最适合 25 分钟推进的任务，明确每轮目标与产出；经我确认后可同步拆条到 `core-focus/today-top3`。\n3. 完成后用 2–3 行中文简短汇报最新今日番茄数、连续天数或排程建议。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-pomodoro/pomodoro-log.json`）\n- 固定参数：`packId: \"core-pomodoro\"`、`cardId: \"pomodoro-log\"`、`operation: \"append\"`\n- 写入结构：`payload: { entries: [{ date: \"YYYY-MM-DD\", count: 次数, level: 0|1|2|3|4, note: \"最近完成：任务摘要\" }, ...], currentStreak?: 连续天数, bestStreak?: 最佳连续 }`\n\n---\n本次要记录或规划的番茄专注如下："
       }
     ],
     "kb": {

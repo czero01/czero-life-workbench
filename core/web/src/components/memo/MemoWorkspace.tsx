@@ -1,10 +1,7 @@
 import {
   Archive,
   ArchiveRestore,
-  ArrowUpRight,
   Check,
-  ChevronDown,
-  ChevronUp,
   Copy,
   Download,
   Eye,
@@ -15,8 +12,6 @@ import {
   PinOff,
   Plus,
   Search,
-  Send,
-  Sparkles,
   Tag,
   Trash2,
   X
@@ -38,16 +33,9 @@ import type { GalleryShelfPayload } from '../../../../schema/molds.js';
 import type { ResolvedPlugin } from '../../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../../schema/workbench.js';
 import { copyTextToClipboard } from '../../hooks/useV2Api.js';
-import { triggerJarvis } from '../../utils/jarvisTrigger.js';
-import { resolvePluginQuickPrompts } from '../../../../prompts/plugin-ai-prompts.js';
+import { resolvePrimaryPluginAiWritePrompt } from '../../../../prompts/plugin-ai-prompts.js';
+import { PluginAiActionBar } from '../PluginAiActionBar.js';
 import type { PluginQuickPromptPayload } from '../PluginWorkspaceHost.js';
-import {
-  MEMO_IMPORT_PLATFORMS,
-  MEMO_PROMPT_SCENARIOS,
-  buildMemoAgentPrompt,
-  type MemoImportPlatformId,
-  type MemoPromptScenarioId
-} from './memoPrompts.js';
 import '../../styles/memo.css';
 
 export interface MemoWorkspaceProps {
@@ -301,11 +289,8 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     text: string;
   } | null>(null);
 
-  // Agent one-click copy prompt studio state
-  const [promptPanelOpen, setPromptPanelOpen] = useState(false);
-  const [promptScenario, setPromptScenario] = useState<MemoPromptScenarioId>('dictate-quick');
-  const [importPlatform, setImportPlatform] = useState<MemoImportPlatformId>('feishu');
-  const [copiedPromptKey, setCopiedPromptKey] = useState<string | null>(null);
+  // Unified single-prompt copy state for empty-state helper buttons
+  const [copiedUnifiedPrompt, setCopiedUnifiedPrompt] = useState(false);
   const [copiedMemoId, setCopiedMemoId] = useState<string | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -483,6 +468,22 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     setEditorMode('edit');
     window.setTimeout(() => titleInputRef.current?.focus(), 0);
   }, [categoryFilter, defaultCategory]);
+
+  const cancelCreateMemo = useCallback(() => {
+    setDirty(false);
+    setConfirmDeleteId(null);
+    const firstActive = sortMemoItems(
+      allItems.filter((it) => !it.archived),
+      sortMode
+    )[0];
+    if (firstActive) {
+      setSelectedId(firstActive.id);
+      setDraft(itemToDraft(firstActive));
+    } else {
+      setSelectedId(null);
+      setDraft(null);
+    }
+  }, [allItems, sortMode]);
 
   const handleQuickAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -721,70 +722,22 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     flashNotice('ok', `已导出 ${exportList.length} 条备忘为 Markdown`);
   };
 
-  const activePromptText = useMemo(
-    () =>
-      buildMemoAgentPrompt(promptScenario, {
-        platformId: importPlatform,
-        defaultCategory
-      }),
-    [defaultCategory, importPlatform, promptScenario]
-  );
-
-  const activeScenarioMeta = useMemo(
-    () =>
-      MEMO_PROMPT_SCENARIOS.find((s) => s.id === promptScenario) ?? MEMO_PROMPT_SCENARIOS[0],
-    [promptScenario]
-  );
-
-  const quickPrompts = useMemo(
-    () => resolvePluginQuickPrompts({ plugin, pack }),
+  const primaryWritePrompt = useMemo(
+    () => resolvePrimaryPluginAiWritePrompt({ plugin, pack }),
     [plugin, pack]
   );
 
-  const dispatchJarvisPrompt = useCallback(
-    (payload: { promptId: string; label: string; prompt: string }) => {
-      const fullPayload: PluginQuickPromptPayload = {
-        packId,
-        packName: pack?.customTitle?.trim() || pack?.manifest.name || plugin.manifest.name,
-        promptId: payload.promptId,
-        label: payload.label,
-        prompt: payload.prompt
-      };
-      if (onTriggerQuickPrompt) {
-        onTriggerQuickPrompt(fullPayload);
-      } else {
-        triggerJarvis({
-          ...fullPayload,
-          mode: 'prefill',
-          source: 'builtin-workspace'
-        });
-      }
-    },
-    [onTriggerQuickPrompt, pack?.customTitle, pack?.manifest.name, packId, plugin.manifest.name]
-  );
-
-  const handleCopyPrompt = async (
-    scenarioId: MemoPromptScenarioId = promptScenario,
-    platformId: MemoImportPlatformId = importPlatform
-  ) => {
-    const text = buildMemoAgentPrompt(scenarioId, {
-      platformId,
-      defaultCategory
-    });
-    const key = `${scenarioId}:${platformId}`;
-    const ok = await copyTextToClipboard(text);
+  const handleCopyUnifiedPrompt = async () => {
+    if (!primaryWritePrompt) return;
+    const ok = await copyTextToClipboard(primaryWritePrompt.prompt);
     if (ok) {
-      setCopiedPromptKey(key);
-      flashNotice('ok', '提示词已复制，粘贴给 AI Agent 后直接口述或粘贴原文即可录入');
-      window.setTimeout(() => {
-        setCopiedPromptKey((prev) => (prev === key ? null : prev));
-      }, 2400);
+      setCopiedUnifiedPrompt(true);
+      flashNotice('ok', '提示词已复制，单条、多条或批量导入粘贴给 AI 均可自动录入');
+      window.setTimeout(() => setCopiedUnifiedPrompt(false), 2200);
     } else {
-      flashNotice('error', '剪贴板复制失败，请选中下方提示词手动复制');
+      flashNotice('error', '剪贴板复制失败，请检查浏览器剪贴板权限');
     }
   };
-
-  const isCurrentPromptCopied = copiedPromptKey === `${promptScenario}:${importPlatform}`;
 
   return (
     <div
@@ -818,59 +771,6 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
           <button
             type="button"
             className="cz-memo-icon-btn"
-            title="一键复制当前场景的 AI 写入提示词给外部 Agent"
-            onClick={() => void handleCopyPrompt()}
-          >
-            {isCurrentPromptCopied ? (
-              <>
-                <Check size={14} aria-hidden="true" />
-                <span>已复制写入提示词</span>
-              </>
-            ) : (
-              <>
-                <Copy size={14} aria-hidden="true" />
-                <span>复制写入提示词</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className={`cz-memo-prompt-toggle${promptPanelOpen ? ' is-open' : ''}`}
-            aria-expanded={promptPanelOpen}
-            onClick={() => setPromptPanelOpen((v) => !v)}
-          >
-            <Sparkles size={14} aria-hidden="true" />
-            <span>AI 快捷录入提示词</span>
-            {promptPanelOpen ? (
-              <ChevronUp size={13} aria-hidden="true" />
-            ) : (
-              <ChevronDown size={13} aria-hidden="true" />
-            )}
-          </button>
-
-          {quickPrompts.length > 0 && (
-            <button
-              type="button"
-              className="cz-memo-icon-btn"
-              title={quickPrompts[0].description || quickPrompts[0].prompt}
-              onClick={() =>
-                dispatchJarvisPrompt({
-                  promptId: quickPrompts[0].id,
-                  label: quickPrompts[0].label,
-                  prompt: quickPrompts[0].prompt
-                })
-              }
-            >
-              <Sparkles size={14} aria-hidden="true" />
-              <span>问贾维斯</span>
-              <ArrowUpRight size={13} aria-hidden="true" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            className="cz-memo-icon-btn"
             title="导出当前备忘为 Markdown"
             onClick={handleExportMarkdown}
           >
@@ -888,6 +788,15 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
               <span>新建备忘</span>
             </button>
           )}
+
+          {variant !== 'drawer' && (
+            <PluginAiActionBar
+              plugin={plugin}
+              pack={pack}
+              variant="toolbar"
+              onTriggerQuickPrompt={onTriggerQuickPrompt}
+            />
+          )}
         </div>
       </header>
 
@@ -900,175 +809,70 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         </div>
       )}
 
-      {/* One-Click Copy AI Agent Prompt Studio */}
-      {promptPanelOpen && (
-        <section
-          className="cz-memo-prompt-studio"
-          aria-label="AI Agent 快捷录入与多平台导入提示词"
-        >
-          <div className="cz-memo-prompt-head">
-            <div>
-              <h3>
-                <Sparkles size={15} aria-hidden="true" />
-                <span>复制提示词给 AI Agent · 口述或跨平台导入</span>
-              </h3>
-              <p>
-                复制后粘贴到任意已接入工作台 MCP 的 AI（Antigravity、Codex、Claude Code、Cursor 等），口述内容或粘贴飞书、苹果备忘录原文，AI 会按固定格式自动存入并实时刷新。
-              </p>
-            </div>
+      {/* Category & Tag Filters — hidden when the entire memo board is empty */}
+      {allItems.length > 0 && (
+        <div className="cz-memo-filter-bar">
+          <div className="cz-memo-cat-pills" role="group" aria-label="备忘分类筛选">
             <button
               type="button"
-              className="cz-memo-close-x"
-              aria-label="收起提示词面板"
-              onClick={() => setPromptPanelOpen(false)}
+              className={`cz-memo-filter-pill${categoryFilter === '__all__' ? ' is-active' : ''}`}
+              aria-pressed={categoryFilter === '__all__'}
+              onClick={() => setCategoryFilter('__all__')}
             >
-              <X size={15} aria-hidden="true" />
+              <span>全部</span>
+              <em className="cz-mono-num">{activeItems.length}</em>
             </button>
-          </div>
+            <button
+              type="button"
+              className={`cz-memo-filter-pill${categoryFilter === '__pinned__' ? ' is-active' : ''}`}
+              aria-pressed={categoryFilter === '__pinned__'}
+              onClick={() => setCategoryFilter('__pinned__')}
+            >
+              <Pin size={11} aria-hidden="true" />
+              <span>置顶</span>
+              <em className="cz-mono-num">{pinnedItems.length}</em>
+            </button>
 
-          <div className="cz-memo-prompt-tabs" role="tablist" aria-label="提示词场景">
-            {MEMO_PROMPT_SCENARIOS.map((sc) => (
+            {allCategories.map((cat) => (
               <button
-                key={sc.id}
+                key={cat}
                 type="button"
-                role="tab"
-                aria-selected={promptScenario === sc.id}
-                className={`cz-memo-prompt-tab${promptScenario === sc.id ? ' is-active' : ''}`}
-                onClick={() => setPromptScenario(sc.id)}
+                className={`cz-memo-filter-pill${categoryFilter === cat ? ' is-active' : ''}`}
+                aria-pressed={categoryFilter === cat}
+                onClick={() => setCategoryFilter(cat)}
               >
-                <span>{sc.shortLabel}</span>
-                {sc.badge && <em className="cz-memo-prompt-tab-badge">{sc.badge}</em>}
+                <span>{cat}</span>
+                <em className="cz-mono-num">{categoryCounts.get(cat) ?? 0}</em>
               </button>
             ))}
+
+            <button
+              type="button"
+              className={`cz-memo-filter-pill is-archive${categoryFilter === '__archived__' ? ' is-active' : ''}`}
+              aria-pressed={categoryFilter === '__archived__'}
+              onClick={() => setCategoryFilter('__archived__')}
+            >
+              <Archive size={11} aria-hidden="true" />
+              <span>已归档</span>
+              <em className="cz-mono-num">{archivedItems.length}</em>
+            </button>
           </div>
 
-          <div className="cz-memo-prompt-body">
-            <div className="cz-memo-prompt-meta-row">
-              <div>
-                <strong>{activeScenarioMeta.title}</strong>
-                <p>{activeScenarioMeta.summary}</p>
-              </div>
-              <div style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8 }}>
-                <button
-                  type="button"
-                  className={`cz-memo-copy-prompt-btn${isCurrentPromptCopied ? ' is-copied' : ''}`}
-                  onClick={() => void handleCopyPrompt()}
-                >
-                  {isCurrentPromptCopied ? (
-                    <>
-                      <Check size={14} aria-hidden="true" />
-                      <span>已复制提示词</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={14} aria-hidden="true" />
-                      <span>一键复制提示词</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="cz-memo-icon-btn"
-                  onClick={() =>
-                    dispatchJarvisPrompt({
-                      promptId: `memo-${promptScenario}`,
-                      label: activeScenarioMeta.shortLabel,
-                      prompt: activePromptText
-                    })
-                  }
-                >
-                  <Send size={13} aria-hidden="true" />
-                  <span>直接带入贾维斯</span>
-                </button>
-              </div>
-            </div>
-
-            {promptScenario === 'platform-import' && (
-              <div className="cz-memo-platform-row" role="group" aria-label="选择要导入的外部平台">
-                <span className="cz-memo-platform-label">目标来源：</span>
-                {MEMO_IMPORT_PLATFORMS.map((plat) => (
-                  <button
-                    key={plat.id}
-                    type="button"
-                    aria-pressed={importPlatform === plat.id}
-                    className={`cz-memo-platform-chip${importPlatform === plat.id ? ' is-active' : ''}`}
-                    onClick={() => setImportPlatform(plat.id)}
-                  >
-                    {plat.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <pre className="cz-memo-prompt-preview" tabIndex={0}>
-              {activePromptText}
-            </pre>
+          <div className="cz-memo-sort-select-wrap">
+            <select
+              aria-label="备忘排序方式"
+              className="cz-memo-sort-select"
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as 'pinned-updated' | 'created')}
+            >
+              <option value="pinned-updated">置顶优先 · 最近更新</option>
+              <option value="created">按创建时间</option>
+            </select>
           </div>
-        </section>
+        </div>
       )}
 
-      {/* Category & Tag Filters */}
-      <div className="cz-memo-filter-bar">
-        <div className="cz-memo-cat-pills" role="group" aria-label="备忘分类筛选">
-          <button
-            type="button"
-            className={`cz-memo-filter-pill${categoryFilter === '__all__' ? ' is-active' : ''}`}
-            aria-pressed={categoryFilter === '__all__'}
-            onClick={() => setCategoryFilter('__all__')}
-          >
-            <span>全部</span>
-            <em className="cz-mono-num">{activeItems.length}</em>
-          </button>
-          <button
-            type="button"
-            className={`cz-memo-filter-pill${categoryFilter === '__pinned__' ? ' is-active' : ''}`}
-            aria-pressed={categoryFilter === '__pinned__'}
-            onClick={() => setCategoryFilter('__pinned__')}
-          >
-            <Pin size={11} aria-hidden="true" />
-            <span>置顶</span>
-            <em className="cz-mono-num">{pinnedItems.length}</em>
-          </button>
-
-          {allCategories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              className={`cz-memo-filter-pill${categoryFilter === cat ? ' is-active' : ''}`}
-              aria-pressed={categoryFilter === cat}
-              onClick={() => setCategoryFilter(cat)}
-            >
-              <span>{cat}</span>
-              <em className="cz-mono-num">{categoryCounts.get(cat) ?? 0}</em>
-            </button>
-          ))}
-
-          <button
-            type="button"
-            className={`cz-memo-filter-pill is-archive${categoryFilter === '__archived__' ? ' is-active' : ''}`}
-            aria-pressed={categoryFilter === '__archived__'}
-            onClick={() => setCategoryFilter('__archived__')}
-          >
-            <Archive size={11} aria-hidden="true" />
-            <span>已归档</span>
-            <em className="cz-mono-num">{archivedItems.length}</em>
-          </button>
-        </div>
-
-        <div className="cz-memo-sort-select-wrap">
-          <select
-            aria-label="备忘排序方式"
-            className="cz-memo-sort-select"
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as 'pinned-updated' | 'created')}
-          >
-            <option value="pinned-updated">置顶优先 · 最近更新</option>
-            <option value="created">按创建时间</option>
-          </select>
-        </div>
-      </div>
-
-      {allTags.length > 0 && (
+      {allItems.length > 0 && allTags.length > 0 && (
         <div className="cz-memo-tag-bar" aria-label="按标签筛选">
           <Tag size={12} aria-hidden="true" className="cz-memo-tag-icon" />
           {allTags.map(([tag, count]) => (
@@ -1095,18 +899,28 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Main Split Workspace */}
-      <div className="cz-memo-split">
-        {/* Left List Pane */}
-        <section className="cz-memo-list-pane" aria-label="备忘列表">
-          {canEdit && categoryFilter !== '__archived__' && (
-            <form className="cz-memo-inline-add" onSubmit={(e) => void handleQuickAdd(e)}>
+      {/* Main Content: single unified empty stage when board has 0 memos & no active draft */}
+      {allItems.length === 0 && !draft ? (
+        <section className="cz-memo-empty-stage" aria-label="备忘录空状态">
+          <div className="cz-memo-empty-emblem" aria-hidden="true">
+            <NotebookPen size={26} />
+          </div>
+          <h3>备忘录还是空的</h3>
+          <p>
+            支持 Markdown 正文、分类置顶与一键转入今日待办；也可复制 AI 提示词口述记录，或批量导入飞书、苹果备忘录、Flomo 的内容。
+          </p>
+
+          {canEdit && (
+            <form
+              className="cz-memo-empty-quick"
+              onSubmit={(e) => void handleQuickAdd(e)}
+            >
               <input
                 ref={quickTitleInputRef}
                 type="text"
                 value={quickTitle}
                 onChange={(e) => setQuickTitle(e.target.value)}
-                placeholder="快速记一条标题，回车保存…"
+                placeholder="快速记一条标题，回车立即保存…"
                 aria-label="工作区快速新建备忘"
                 maxLength={160}
                 disabled={saving}
@@ -1122,154 +936,194 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
             </form>
           )}
 
-          {filteredItems.length === 0 ? (
-            <div className="cz-memo-list-empty">
-              <NotebookPen size={24} aria-hidden="true" />
-              <strong>
-                {searchQuery || tagFilter || categoryFilter !== '__all__'
-                  ? '没有符合条件的备忘'
-                  : '备忘录还是空的'}
-              </strong>
-              <p>
-                {searchQuery || tagFilter || categoryFilter !== '__all__'
-                  ? '试试切换分类、清空搜索词，或新建一条备忘。'
-                  : '你可以直接点「新建备忘」，或复制 AI 快捷提示词口述/导入飞书等平台记录。'}
-              </p>
-              <div className="cz-memo-list-empty-actions">
-                {(searchQuery || tagFilter || categoryFilter !== '__all__') && (
-                  <button
-                    type="button"
-                    className="cz-memo-icon-btn"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setTagFilter(null);
-                      setCategoryFilter('__all__');
-                    }}
-                  >
-                    查看全部
-                  </button>
+          <div className="cz-memo-empty-links">
+            {canEdit && (
+              <button
+                type="button"
+                className="cz-memo-icon-btn"
+                onClick={startCreateMemo}
+              >
+                <FileEdit size={14} aria-hidden="true" />
+                <span>写完整 Markdown 备忘</span>
+              </button>
+            )}
+            {primaryWritePrompt && (
+              <button
+                type="button"
+                className="cz-memo-icon-btn"
+                onClick={() => void handleCopyUnifiedPrompt()}
+              >
+                {copiedUnifiedPrompt ? (
+                  <Check size={14} aria-hidden="true" />
+                ) : (
+                  <Copy size={14} aria-hidden="true" />
                 )}
-                <button
-                  type="button"
-                  className="cz-memo-icon-btn"
-                  onClick={() => setPromptPanelOpen(true)}
-                >
-                  <Sparkles size={13} aria-hidden="true" />
-                  <span>打开 AI 提示词</span>
-                </button>
+                <span>{copiedUnifiedPrompt ? '已复制提示词' : '复制 AI 口述/导入提示词'}</span>
+              </button>
+            )}
+          </div>
+        </section>
+      ) : (
+        <div
+          className={`cz-memo-split${allItems.length === 0 ? ' is-single-editor' : ''}`}
+        >
+          {/* Left List Pane — only shown once at least one memo exists */}
+          {allItems.length > 0 && (
+            <section className="cz-memo-list-pane" aria-label="备忘列表">
+              {canEdit && categoryFilter !== '__archived__' && (
+                <form className="cz-memo-inline-add" onSubmit={(e) => void handleQuickAdd(e)}>
+                  <input
+                    ref={quickTitleInputRef}
+                    type="text"
+                    value={quickTitle}
+                    onChange={(e) => setQuickTitle(e.target.value)}
+                    placeholder="快速记一条标题，回车保存…"
+                    aria-label="工作区快速新建备忘"
+                    maxLength={160}
+                    disabled={saving}
+                  />
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    aria-label="快速添加"
+                  >
+                    <Plus size={15} strokeWidth={2.5} aria-hidden="true" />
+                    <span>添加</span>
+                  </button>
+                </form>
+              )}
+
+              {filteredItems.length === 0 ? (
+                <div className="cz-memo-list-empty is-compact">
+                  <p>
+                    {categoryFilter === '__archived__'
+                      ? '暂无已归档备忘'
+                      : searchQuery || tagFilter || categoryFilter !== '__all__'
+                        ? '没有符合条件的备忘'
+                        : '当前没有活跃备忘'}
+                  </p>
+                  <div className="cz-memo-list-empty-actions">
+                    {(searchQuery || tagFilter || categoryFilter !== '__all__') && (
+                      <button
+                        type="button"
+                        className="cz-memo-icon-btn"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setTagFilter(null);
+                          setCategoryFilter('__all__');
+                        }}
+                      >
+                        查看全部
+                      </button>
+                    )}
+                    {categoryFilter === '__all__' &&
+                      !searchQuery &&
+                      !tagFilter &&
+                      archivedItems.length > 0 && (
+                        <button
+                          type="button"
+                          className="cz-memo-icon-btn"
+                          onClick={() => setCategoryFilter('__archived__')}
+                        >
+                          查看已归档 ({archivedItems.length})
+                        </button>
+                      )}
+                  </div>
+                </div>
+              ) : (
+                <ul className="cz-memo-items">
+                  {filteredItems.map((item) => {
+                    const isSelected = selectedId === item.id && draft?.id === item.id;
+                    const preview = item.subtitle?.trim() || stripMarkdownPreview(item.comment, 96);
+                    const timeText = formatMemoDateShort(item.updatedAt ?? item.createdAt);
+                    const tone = getMemoCategoryTone(item.status);
+                    return (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          className={`cz-memo-item-btn${isSelected ? ' is-selected' : ''}${
+                            item.pinned ? ' is-pinned' : ''
+                          }`}
+                          onClick={() => selectMemo(item)}
+                        >
+                          <div className="cz-memo-item-head">
+                            <span className="cz-memo-cat-badge" data-tone={tone}>
+                              {item.status}
+                            </span>
+                            {item.pinned && (
+                              <span className="cz-memo-pin-tag" title="已置顶">
+                                <Pin size={11} aria-hidden="true" />
+                              </span>
+                            )}
+                            {item.source && (
+                              <span className="cz-memo-source-pill">{item.source}</span>
+                            )}
+                            {timeText && (
+                              <span className="cz-memo-item-time cz-mono-num">{timeText}</span>
+                            )}
+                          </div>
+                          <strong className="cz-memo-item-title">{item.title}</strong>
+                          {preview && <p className="cz-memo-item-preview">{preview}</p>}
+                          {item.tags && item.tags.length > 0 && (
+                            <div className="cz-memo-item-tags">
+                              {item.tags.slice(0, 3).map((t) => (
+                                <span key={t}>#{t}</span>
+                              ))}
+                            </div>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+
+          {/* Right Detail / Editor Pane */}
+          <section className="cz-memo-editor-pane" aria-label="备忘详情编辑">
+            {!draft ? (
+              <div className="cz-memo-editor-empty is-quiet">
+                <NotebookPen size={22} aria-hidden="true" />
+                <p>从左侧选择一条备忘查看，或点击右上角「新建备忘」。</p>
               </div>
-            </div>
-          ) : (
-            <ul className="cz-memo-items">
-              {filteredItems.map((item) => {
-                const isSelected = selectedId === item.id && draft?.id === item.id;
-                const preview = item.subtitle?.trim() || stripMarkdownPreview(item.comment, 96);
-                const timeText = formatMemoDateShort(item.updatedAt ?? item.createdAt);
-                const tone = getMemoCategoryTone(item.status);
-                return (
-                  <li key={item.id}>
+            ) : (
+              <div className="cz-memo-editor-inner">
+                <div className="cz-memo-editor-toolbar">
+                  <div className="cz-memo-editor-mode-tabs" role="tablist">
                     <button
                       type="button"
-                      className={`cz-memo-item-btn${isSelected ? ' is-selected' : ''}${
-                        item.pinned ? ' is-pinned' : ''
-                      }`}
-                      onClick={() => selectMemo(item)}
+                      role="tab"
+                      aria-selected={editorMode === 'edit'}
+                      className={`cz-memo-mode-btn${editorMode === 'edit' ? ' is-active' : ''}`}
+                      onClick={() => setEditorMode('edit')}
                     >
-                      <div className="cz-memo-item-head">
-                        <span className="cz-memo-cat-badge" data-tone={tone}>
-                          {item.status}
-                        </span>
-                        {item.pinned && (
-                          <span className="cz-memo-pin-tag" title="已置顶">
-                            <Pin size={11} aria-hidden="true" />
-                          </span>
-                        )}
-                        {item.source && (
-                          <span className="cz-memo-source-pill">{item.source}</span>
-                        )}
-                        {timeText && (
-                          <span className="cz-memo-item-time cz-mono-num">{timeText}</span>
-                        )}
-                      </div>
-                      <strong className="cz-memo-item-title">{item.title}</strong>
-                      {preview && <p className="cz-memo-item-preview">{preview}</p>}
-                      {item.tags && item.tags.length > 0 && (
-                        <div className="cz-memo-item-tags">
-                          {item.tags.slice(0, 3).map((t) => (
-                            <span key={t}>#{t}</span>
-                          ))}
-                        </div>
-                      )}
+                      <FileEdit size={13} aria-hidden="true" />
+                      <span>编辑</span>
                     </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={editorMode === 'preview'}
+                      className={`cz-memo-mode-btn${editorMode === 'preview' ? ' is-active' : ''}`}
+                      onClick={() => setEditorMode('preview')}
+                    >
+                      <Eye size={13} aria-hidden="true" />
+                      <span>预览</span>
+                    </button>
+                  </div>
 
-        {/* Right Detail / Editor Pane */}
-        <section className="cz-memo-editor-pane" aria-label="备忘详情编辑">
-          {!draft ? (
-            <div className="cz-memo-editor-empty">
-              <div className="cz-memo-empty-emblem" aria-hidden="true">
-                <NotebookPen size={26} />
-              </div>
-              <h3>选择一条备忘查看，或开启新记录</h3>
-              <p>
-                支持 Markdown 正文、分类整理、置顶与一键转入今日待办；也支持一键复制提示词给 AI Agent，口述或导入飞书、苹果备忘录、Flomo 的内容。
-              </p>
-              <div className="cz-memo-editor-empty-actions">
-                {canEdit && (
-                  <button
-                    type="button"
-                    className="cz-memo-primary-btn is-hero"
-                    onClick={startCreateMemo}
-                  >
-                    <Plus size={17} strokeWidth={2.5} aria-hidden="true" />
-                    <span>新建第一条备忘</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="cz-memo-icon-btn is-tall"
-                  onClick={() => {
-                    setPromptScenario('dictate-quick');
-                    setPromptPanelOpen(true);
-                  }}
-                >
-                  <Sparkles size={15} aria-hidden="true" />
-                  <span>复制 AI 口述/导入提示词</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="cz-memo-editor-inner">
-              <div className="cz-memo-editor-toolbar">
-                <div className="cz-memo-editor-mode-tabs" role="tablist">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={editorMode === 'edit'}
-                    className={`cz-memo-mode-btn${editorMode === 'edit' ? ' is-active' : ''}`}
-                    onClick={() => setEditorMode('edit')}
-                  >
-                    <FileEdit size={13} aria-hidden="true" />
-                    <span>编辑</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={editorMode === 'preview'}
-                    className={`cz-memo-mode-btn${editorMode === 'preview' ? ' is-active' : ''}`}
-                    onClick={() => setEditorMode('preview')}
-                  >
-                    <Eye size={13} aria-hidden="true" />
-                    <span>预览</span>
-                  </button>
-                </div>
-
-                <div className="cz-memo-editor-actions">
+                  <div className="cz-memo-editor-actions">
+                    {!draft.id && (
+                      <button
+                        type="button"
+                        className="cz-memo-tool-btn"
+                        onClick={cancelCreateMemo}
+                      >
+                        <X size={13} aria-hidden="true" />
+                        <span>取消</span>
+                      </button>
+                    )}
                   {canEdit && (
                     <button
                       type="button"
@@ -1513,6 +1367,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
           )}
         </section>
       </div>
+      )}
     </div>
   );
 };

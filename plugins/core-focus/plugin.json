@@ -30,32 +30,19 @@
     ],
     "quickPrompts": [
       {
-        "id": "plan-today-top3",
-        "label": "梳理今天最关键的 3 件事",
-        "description": "按紧急与重要程度重排待办，挑出当下最值得先推进的要事",
-        "prompt": "帮我看看今天的待办列表，按优先级帮我挑出今天最关键的 3 件事并排好执行顺序。"
-      },
-      {
-        "id": "add-todo-quickly",
-        "label": "口述几件事帮我记进待办",
-        "description": "随口说出待办事项、时间和优先级，自动拆条写入",
-        "prompt": "我口述几件接下来要办的事，帮我拆成清晰的待办事项，分好优先级后直接写进我的待办列表。"
+        "id": "focus-jarvis",
+        "label": "用贾维斯管理待办",
+        "description": "记一条或多条待办、梳理优先级或更新进度",
+        "prompt": "帮我管理待办：无论我接下来口述一件事还是多件事、或者让你帮我梳理今天最关键的 3 件事和更新已完成状态，请结合当前待办列表直接帮我整理并处理好。"
       }
     ],
     "aiWritePrompts": [
       {
-        "id": "write-todo-items",
-        "label": "快速写入待办事项",
-        "badge": "快速写入",
-        "description": "复制给本地 AI Agent，口述或粘贴会议纪要即可自动拆条写入待办看板",
-        "prompt": "你现在是我的「C-Zero 待办速记助手」。请把我口述或粘贴的事项整理成清晰可执行的待办条目写入工作台。\n\n【处理流程】\n1. 若下方尚未提供具体事项，请先简短回复「请说或粘贴要记进待办的事，我来帮你整理写入」。\n2. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-focus\"] })` 检查已有待办，避免重复添加。\n3. 严禁编造我没有提到的日期或承诺；将笼统想法拆解为动词开头的短行动项。\n4. 写入完成后，用 2–3 行简洁中文汇报新增了哪些待办及优先级。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-focus/today-top3.json`）\n- 固定参数：`packId: \"core-focus\"`、`cardId: \"today-top3\"`、`operation: \"append\"`\n- 写入结构：`payload: { groupId: \"todo\", items: [ ... ] }`（可选分组 `todo` 待处理 / `doing` 进行中 / `done` 已完成），每条对象字段：\n  - `id`（必填）：小写字母/数字/短横线，如 `todo-20261231-01`\n  - `text`（必填）：具体待办文案（最多 200 字）\n  - `checked`（必填）：新建设为 `false`\n  - `priority`（可选）：`\"high\"` | `\"normal\"` | `\"low\"`\n  - `meta`（可选）：简短时间点或场景标签（如 `\"下午 3 点\"`、`\"25 分钟\"`，最多 60 字）\n  - `due`（可选）：截止日期提示（最多 40 字）\n\n---\n我要加入待办的事项如下："
-      },
-      {
-        "id": "organize-todos",
-        "label": "勾选完成与重排待办",
-        "badge": "进度更新",
-        "description": "让 AI 读取当前待办列表，批量勾选已完成项或调整栏位与优先级",
-        "prompt": "请帮我更新 C-Zero 工作台里的「待办（`core-focus` / `today-top3`）」。\n\n【执行步骤】\n1. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-focus\"] })` 获取所有分组与真实的 `itemId`。\n2. 勾选或取消完成某一项时，使用 `workbench_upsert_data({ packId: \"core-focus\", cardId: \"today-top3\", operation: \"toggle\", payload: { itemId: \"<真实id>\", checked: true } })`（会自动流转到「已完成」栏）。\n3. 调整多个任务排序、优先级或清理重复项时，先向我简要确认变更，再调用 `workbench_upsert_data`（`operation: \"replace\"`）保留未变更条目落盘。\n\n我的待办更新说明如下："
+        "id": "focus-unified-write",
+        "label": "待办通用 AI 提示词",
+        "badge": "通用",
+        "description": "单条/多条新增、勾选完成、移动状态栏与重排待办全兼容",
+        "prompt": "你现在是我的「C-Zero 待办助手」。无论我接下来发给你的是 1 件事、多件事、口述想法、会议纪要，还是勾选完成、修改优先级或整理重排待办的需求，都请用同一套规则自动判断并精准更新工作台「待办」。\n\n【执行流程（单条 / 多条 / 更新整理全兼容）】\n1. 若下方尚未附带具体内容，请先简短回复「请说或粘贴待办内容（1 件或多件事、或要修改/勾选的项都可以），我来帮你处理」。\n2. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-focus\"] })` 读取已有分组和真实 `itemId`，自动查重避免重复添加。\n3. 按我提供的内容自动选择对应操作：\n   - **新增 1 条或多条待办**：将笼统想法拆解为动词开头的清晰行动项（1 件放 1 个元素，多件拆成多个元素放进同一 `items` 数组），用 `operation: \"append\"` 一次性写入对应分栏（默认 `groupId: \"todo\"` 待处理，也可指定 `doing` 进行中 / `done` 已完成）。\n   - **勾选完成或取消完成**：针对已有项调用 `operation: \"toggle\"`，`payload: { itemId: \"<真实id>\", checked: true | false }`（会自动流转到对应分栏）。\n   - **批量重排、改优先级、移动分栏或清理重复**：保留未变更条目，用 `operation: \"replace\"` 写回完整 `groups`（涉及删除多项时先列出变更让我确认）。\n4. 严禁编造我没有提到的日期或承诺；完成后用 2–3 行简洁中文回报本次新增/更新了哪些待办及优先级。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-focus/today-top3.json`）\n- 固定参数：`packId: \"core-focus\"`、`cardId: \"today-top3\"`\n- 新增结构：`operation: \"append\"`、`payload: { groupId: \"todo\", items: [ ... ] }`，每条对象字段：\n  - `id`（必填）：小写字母/数字/短横线，如 `todo-20261231-01`\n  - `text`（必填）：具体待办文案（最多 200 字）\n  - `checked`（必填）：新建设为 `false`（写入 `done` 栏时为 `true`）\n  - `priority`（可选）：`\"high\"` | `\"normal\"` | `\"low\"`\n  - `meta`（可选）：简短时间点或场景标签（如 `\"下午 3 点\"`、`\"25 分钟\"`，最多 60 字）\n  - `due`（可选）：截止日期提示（最多 40 字）\n\n---\n我要在「待办」记录或处理的内容如下："
       }
     ],
     "kb": {

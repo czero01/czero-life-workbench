@@ -331,37 +331,81 @@ describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () =>
     expect(lastPayload.items[0].comment).toContain('转换插头');
   });
 
-  it('opens AI prompt studio, customizes platform import prompt (Feishu / Apple Notes / Flomo), and copies in one click', async () => {
+  it('exposes the unified top-right 2-button AI bar in cabin mode and copies single+multi+platform-import prompt in one click', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
       configurable: true
     });
 
+    const onTriggerQuickPrompt = vi.fn();
     const { plugin, pack } = await buildResolvedMemoFixture(buildSampleMemoData());
-    render(<MemoWorkspace plugin={plugin} pack={pack} variant="drawer" />);
+    render(
+      <MemoWorkspace
+        plugin={plugin}
+        pack={pack}
+        variant="cabin"
+        onTriggerQuickPrompt={onTriggerQuickPrompt}
+      />
+    );
 
-    fireEvent.click(screen.getByRole('button', { name: /AI 快捷录入提示词/ }));
-    expect(screen.getByText(/复制提示词给 AI Agent/)).toBeTruthy();
-
-    // Switch to platform import scenario and select 飞书文档 / 妙记
-    fireEvent.click(screen.getByRole('tab', { name: /平台备忘导入/ }));
-    fireEvent.click(screen.getByRole('button', { name: '苹果备忘录' }));
-    fireEvent.click(screen.getByRole('button', { name: '一键复制提示词' }));
+    const bar = screen.getByRole('region', { name: '备忘录 AI 快捷指令' });
+    expect(within(bar).getAllByRole('button')).toHaveLength(2);
+    fireEvent.click(within(bar).getByRole('button', { name: '复制提示词' }));
 
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledTimes(1);
     });
     const copiedText = writeText.mock.calls[0][0] as string;
     expect(copiedText).toContain('苹果备忘录');
+    expect(copiedText).toContain('飞书');
     expect(copiedText).toContain('workbench_upsert_data');
     expect(copiedText).toContain('packId: "core-memo"');
     expect(copiedText).toContain('cardId: "memo-list"');
     expect(copiedText).toContain('operation: "append"');
 
+    fireEvent.click(within(bar).getByRole('button', { name: '贾维斯' }));
+    expect(onTriggerQuickPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({ packId: 'core-memo', promptId: 'memo-jarvis' })
+    );
+
     // Verify Feishu prompt helper directly as well
     const feishuPrompt = buildMemoAgentPrompt('platform-import', { platformId: 'feishu' });
     expect(feishuPrompt).toContain('飞书文档 / 妙记');
     expect(feishuPrompt).toContain('飞书导入');
+  });
+
+  it('renders a single unified empty stage without duplicate left/right empty panes when there are 0 memos', async () => {
+    const onMutateCard = vi.fn().mockResolvedValue(undefined);
+    const { plugin, pack } = await buildResolvedMemoFixture({
+      title: '备忘录',
+      columns: 2,
+      items: []
+    });
+
+    render(
+      <MemoWorkspace
+        plugin={plugin}
+        pack={pack}
+        variant="cabin"
+        onMutateCard={onMutateCard}
+      />
+    );
+
+    // Single unified empty stage — no split list/editor duplicate empty states, no 0-count filter bar
+    expect(screen.getByLabelText('备忘录空状态')).toBeTruthy();
+    expect(screen.getByText('备忘录还是空的')).toBeTruthy();
+    expect(screen.queryByText(/选择一条备忘查看/)).toBeNull();
+    expect(screen.queryByLabelText('备忘列表')).toBeNull();
+    expect(screen.queryByRole('group', { name: '备忘分类筛选' })).toBeNull();
+
+    // Clicking "写完整 Markdown 备忘" opens a single-column editor without empty list pane beside it
+    fireEvent.click(screen.getByRole('button', { name: /写完整 Markdown 备忘/ }));
+    expect(screen.getByLabelText('备忘标题')).toBeTruthy();
+    expect(screen.queryByLabelText('备忘列表')).toBeNull();
+
+    // Canceling returns to the single unified empty stage
+    fireEvent.click(screen.getByRole('button', { name: /取消/ }));
+    expect(screen.getByLabelText('备忘录空状态')).toBeTruthy();
   });
 });

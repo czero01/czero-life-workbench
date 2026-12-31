@@ -1,369 +1,200 @@
 /* =========================================================
-   Unified Plugin AI Action Bar (Quick Copy Write Prompt + Jarvis Trigger)
+   Unified Top-Right Plugin AI Actions ("复制提示词" + "贾维斯")
    ========================================================= */
 
-.cz-plugin-ai-bar {
-  --ai-accent: var(--cz-card-accent, var(--cz-plugin-accent, var(--cz-accent-primary, #f46532)));
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 13px 15px;
-  border-radius: 16px;
-  border: 1px solid color-mix(in srgb, var(--ai-accent) 20%, var(--cz-border-subtle, #e7e5e0));
-  background: color-mix(in srgb, var(--ai-accent) 4.5%, var(--cz-bg-surface, #ffffff));
-}
-
-.cz-plugin-ai-bar-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-
-.cz-plugin-ai-bar-title {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  min-width: 0;
-}
-
-.cz-plugin-ai-bar .cabin-quick-prompts-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-  color: var(--ai-accent);
-}
-
-.cz-plugin-ai-bar .cabin-quick-prompts-hint {
-  font-size: 11.5px;
-  color: var(--cz-text-muted, #686d76);
-}
-
-.cz-plugin-ai-bar .cabin-quick-prompts-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-  gap: 8px;
-}
-
-.cz-plugin-ai-bar .cabin-quick-prompt-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--ai-accent) 16%, var(--cz-border-subtle, #e7e5e0));
-  background: var(--cz-bg-surface, #ffffff);
-  color: var(--cz-text-primary, #1f2328);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 160ms ease,
-    background-color 160ms ease,
-    transform 160ms ease,
-    box-shadow 160ms ease;
-}
-
-.cz-plugin-ai-bar .cabin-quick-prompt-btn:hover {
-  border-color: color-mix(in srgb, var(--ai-accent) 44%, var(--cz-border-subtle, #e7e5e0));
-  background: color-mix(in srgb, var(--ai-accent) 5%, var(--cz-bg-surface, #ffffff));
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px -8px color-mix(in srgb, var(--ai-accent) 34%, transparent);
-}
-
-.cz-plugin-ai-bar .cabin-quick-prompt-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.cz-plugin-ai-bar .cabin-quick-prompt-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--cz-text-primary, #1f2328);
-  line-height: 1.3;
-}
-
-.cz-plugin-ai-bar .cabin-quick-prompt-desc {
-  font-size: 11.5px;
-  color: var(--cz-text-muted, #686d76);
-  line-height: 1.35;
-}
-
-.cz-plugin-ai-bar .cabin-quick-prompt-arrow {
-  flex: none;
-  color: var(--cz-text-muted, #686d76);
-  transition: color 160ms ease, transform 160ms ease;
-}
-
-.cz-plugin-ai-bar .cabin-quick-prompt-btn:hover .cabin-quick-prompt-arrow {
-  color: var(--ai-accent);
-  transform: translate(1px, -1px);
-}
-
-.cz-plugin-ai-bar-controls {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-/* Split pill buttons for instant copy / Jarvis trigger + optional dropdown */
-.cz-ai-split-btn {
-  display: inline-flex;
-  align-items: stretch;
-  border-radius: 999px;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 26%, var(--cz-border-subtle, #e2dfd8));
-  background: var(--cz-bg-surface, #ffffff);
-  box-shadow: 0 1px 2px rgba(24, 20, 16, 0.04);
-}
-
-.cz-ai-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 29px;
-  padding: 0 11px;
-  border: 0;
-  background: transparent;
-  color: var(--cz-text-primary, #1f2328);
-  font-size: 12px;
-  font-weight: 580;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-.cz-ai-pill:hover {
-  background: color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 9%, transparent);
-  color: var(--ai-accent, var(--cz-accent-primary, #f46532));
-}
-
-.cz-ai-pill.is-copy.is-copied {
-  background: color-mix(in srgb, #219766 13%, var(--cz-bg-surface, #ffffff));
-  color: #16794f;
-}
-
-.cz-ai-pill.is-jarvis {
-  background: color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 11%, var(--cz-bg-surface, #ffffff));
-  color: var(--ai-accent, var(--cz-accent-primary, #f46532));
-}
-
-.cz-ai-pill.is-jarvis:hover {
-  background: color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 18%, var(--cz-bg-surface, #ffffff));
-}
-
-.cz-ai-pill.is-caret,
-.cz-ai-pill.is-jarvis-caret {
-  padding: 0 7px;
-  border-left: 1px solid color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 18%, var(--cz-border-subtle, #e2dfd8));
-  color: var(--cz-text-muted, #686d76);
-}
-
-.cz-ai-pill.is-open {
-  background: color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 10%, transparent);
-  color: var(--ai-accent, var(--cz-accent-primary, #f46532));
-}
-
-/* Toolbar compact variant (Obsidian / Memo / Host Header) */
-.cz-ai-toolbar {
+.cz-ai-actions {
   --ai-accent: var(--cz-card-accent, var(--cz-plugin-accent, var(--cz-accent-primary, #f46532)));
   position: relative;
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 7px;
+  flex-shrink: 0;
 }
 
-.cz-ai-jarvis-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-  width: min(320px, calc(100vw - 32px));
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px;
-  border-radius: 14px;
-  border: 1px solid var(--cz-border-subtle, #e5e2dc);
-  background: var(--cz-bg-surface, #ffffff);
-  box-shadow: 0 14px 36px rgba(24, 20, 16, 0.16), 0 2px 8px rgba(24, 20, 16, 0.06);
-}
-
-.cz-ai-jarvis-menu-head {
-  display: flex;
+.cz-ai-actions .cz-ai-btn,
+.cabin-tools .cz-ai-actions .cz-ai-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ai-accent);
-  border-bottom: 1px solid var(--cz-border-subtle, #eae7e1);
-}
-
-.cz-ai-jarvis-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 9px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--cz-text-primary, #1f2328);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-
-.cz-ai-jarvis-menu-item:hover {
-  background: color-mix(in srgb, var(--ai-accent) 9%, transparent);
-}
-
-.cz-ai-jarvis-menu-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.cz-ai-jarvis-menu-copy strong {
+  justify-content: center;
+  gap: 5.5px;
+  height: 34px;
+  padding: 0 12.5px;
+  border-radius: 999px;
+  font-family: inherit;
   font-size: 12.5px;
   font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease;
 }
 
-.cz-ai-jarvis-menu-copy small {
-  font-size: 11px;
-  color: var(--cz-text-muted, #686d76);
-  line-height: 1.35;
+.cz-ai-actions .cz-ai-btn:active,
+.cabin-tools .cz-ai-actions .cz-ai-btn:active {
+  transform: translateY(0.5px) scale(0.975);
 }
 
-/* Expandable AI Write Prompt Drawer */
-.cz-ai-write-drawer {
+.cz-ai-actions .cz-ai-btn:focus-visible,
+.cabin-tools .cz-ai-actions .cz-ai-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ai-accent) 70%, var(--cz-text-primary));
+  outline-offset: 2px;
+}
+
+/* 1. Copy Prompt Pill — crisp frosted surface */
+.cz-ai-actions .cz-ai-btn.is-copy,
+.cabin-tools .cz-ai-actions .cz-ai-btn.is-copy {
+  border: 1px solid color-mix(in srgb, var(--ai-accent) 20%, var(--cz-border-subtle, #e2dfd8));
+  background: color-mix(in srgb, var(--cz-bg-surface, #ffffff) 92%, transparent);
+  color: var(--cz-text-primary, #1f2328);
+  box-shadow:
+    0 1px 3px rgba(24, 20, 16, 0.055),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.cz-ai-actions .cz-ai-btn.is-copy svg,
+.cabin-tools .cz-ai-actions .cz-ai-btn.is-copy svg {
+  color: color-mix(in srgb, var(--ai-accent) 68%, var(--cz-text-secondary, #5a6069));
+  transition: color 160ms ease;
+}
+
+.cz-ai-actions .cz-ai-btn.is-copy:hover,
+.cabin-tools .cz-ai-actions .cz-ai-btn.is-copy:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--ai-accent) 44%, var(--cz-border-subtle, #e2dfd8));
+  background: var(--cz-bg-surface, #ffffff);
+  color: color-mix(in srgb, var(--ai-accent) 82%, var(--cz-text-primary, #1f2328));
+  box-shadow:
+    0 6px 14px -8px color-mix(in srgb, var(--ai-accent) 36%, rgba(24, 20, 16, 0.16)),
+    0 1px 2px rgba(24, 20, 16, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.cz-ai-actions .cz-ai-btn.is-copy:hover svg,
+.cabin-tools .cz-ai-actions .cz-ai-btn.is-copy:hover svg {
+  color: var(--ai-accent);
+}
+
+.cz-ai-actions .cz-ai-btn.is-copy.is-copied,
+.cabin-tools .cz-ai-actions .cz-ai-btn.is-copy.is-copied {
+  border-color: rgba(24, 152, 98, 0.4);
+  background: color-mix(in srgb, #189862 12%, var(--cz-bg-surface, #ffffff));
+  color: #14764c;
+  box-shadow: 0 3px 10px -6px rgba(24, 152, 98, 0.35);
+}
+
+.cz-ai-actions .cz-ai-btn.is-copy.is-copied svg,
+.cabin-tools .cz-ai-actions .cz-ai-btn.is-copy.is-copied svg {
+  color: #14764c;
+}
+
+/* 2. Jarvis Pill — luminous jewel-tinted glass */
+.cz-ai-actions .cz-ai-btn.is-jarvis,
+.cabin-tools .cz-ai-actions .cz-ai-btn.is-jarvis {
+  border: 1px solid color-mix(in srgb, var(--ai-accent) 36%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ai-accent) 12%, var(--cz-bg-surface, #ffffff)) 0%,
+    color-mix(in srgb, var(--ai-accent) 19%, var(--cz-bg-surface, #ffffff)) 100%
+  );
+  color: color-mix(in srgb, var(--ai-accent) 88%, var(--cz-text-primary, #1f2328));
+  box-shadow:
+    0 3px 10px -5px color-mix(in srgb, var(--ai-accent) 44%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.cz-ai-actions .cz-ai-btn.is-jarvis svg,
+.cabin-tools .cz-ai-actions .cz-ai-btn.is-jarvis svg {
+  color: var(--ai-accent);
+}
+
+.cz-ai-actions .cz-ai-btn.is-jarvis:hover,
+.cabin-tools .cz-ai-actions .cz-ai-btn.is-jarvis:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--ai-accent) 56%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ai-accent) 18%, var(--cz-bg-surface, #ffffff)) 0%,
+    color-mix(in srgb, var(--ai-accent) 26%, var(--cz-bg-surface, #ffffff)) 100%
+  );
+  color: color-mix(in srgb, var(--ai-accent) 94%, var(--cz-text-primary, #1f2328));
+  box-shadow:
+    0 7px 16px -7px color-mix(in srgb, var(--ai-accent) 54%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+/* Compact density inside tight tabbars (Obsidian) */
+.obs-tabbar-right .cz-ai-actions {
+  gap: 5px;
+  margin-right: 4px;
+}
+
+.obs-tabbar-right .cz-ai-actions .cz-ai-btn {
+  height: 29px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+/* Manual copy fallback popover (only shown if clipboard API fails) */
+.cz-ai-copy-fallback {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 50;
+  width: min(460px, calc(100vw - 28px));
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 2px;
+  gap: 8px;
   padding: 12px 13px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--ai-accent) 22%, var(--cz-border-subtle, #e4e1db));
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--ai-accent) 24%, var(--cz-border-subtle, #e4e1db));
   background: var(--cz-bg-surface, #ffffff);
+  box-shadow:
+    0 18px 46px rgba(24, 20, 16, 0.2),
+    0 3px 10px rgba(24, 20, 16, 0.08);
 }
 
-.cz-ai-write-drawer.is-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 42;
-  width: min(540px, calc(100vw - 28px));
-  margin-top: 0;
-  box-shadow: 0 18px 48px rgba(24, 20, 16, 0.2), 0 3px 10px rgba(24, 20, 16, 0.08);
-}
-
-.cz-ai-write-drawer-head {
+.cz-ai-copy-fallback-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
-}
-
-.cz-ai-write-drawer-titles {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.cz-ai-write-drawer-titles strong {
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--cz-text-primary, #1f2328);
-}
-
-.cz-ai-write-drawer-titles p {
-  margin: 0;
   font-size: 12px;
-  color: var(--cz-text-muted, #686d76);
-  line-height: 1.45;
+  font-weight: 600;
+  color: #b53a28;
 }
 
-.cz-ai-write-close {
+.cz-ai-copy-fallback-close,
+.cabin-tools .cz-ai-copy-fallback-close {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--cz-text-muted, #686d76);
   cursor: pointer;
 }
 
-.cz-ai-write-close:hover {
+.cz-ai-copy-fallback-close:hover,
+.cabin-tools .cz-ai-copy-fallback-close:hover {
   background: var(--cz-bg-surface-muted, #f3f1ec);
   color: var(--cz-text-primary, #1f2328);
 }
 
-.cz-ai-write-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.cz-ai-write-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--cz-border-subtle, #e5e2dc);
-  background: var(--cz-bg-surface-muted, #f5f3ef);
-  color: var(--cz-text-secondary, #495059);
-  font-size: 12px;
-  font-weight: 560;
-  cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
-}
-
-.cz-ai-write-tab.is-active {
-  border-color: color-mix(in srgb, var(--ai-accent) 46%, transparent);
-  background: color-mix(in srgb, var(--ai-accent) 11%, var(--cz-bg-surface, #ffffff));
-  color: var(--ai-accent);
-}
-
-.cz-ai-write-badge {
-  font-style: normal;
-  font-size: 10.5px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ai-accent) 14%, transparent);
-  color: var(--ai-accent);
-}
-
-.cz-ai-write-copy-error {
+.cz-ai-copy-fallback-pre {
   margin: 0;
-  font-size: 12px;
-  color: #b53a28;
-}
-
-.cz-ai-write-preview {
-  margin: 0;
-  max-height: 220px;
+  max-height: 200px;
   overflow: auto;
   padding: 10px 12px;
   border-radius: 10px;
@@ -375,80 +206,91 @@
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
+  user-select: all;
 }
 
-.cz-ai-write-drawer-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+/* Dark mode harmony */
+:root[data-color-mode="dark"] .cz-ai-actions .cz-ai-btn.is-copy,
+:root[data-color-mode="dark"] .cabin-tools .cz-ai-actions .cz-ai-btn.is-copy {
+  border-color: color-mix(in srgb, var(--ai-accent) 26%, rgba(255, 255, 255, 0.14));
+  background: color-mix(in srgb, var(--cz-bg-surface) 92%, rgba(255, 255, 255, 0.04));
+  color: var(--cz-text-primary);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
-.cz-ai-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 31px;
-  padding: 0 12px;
-  border-radius: 10px;
-  border: 1px solid var(--cz-border-subtle, #e2dfd8);
-  background: var(--cz-bg-surface, #ffffff);
-  color: var(--cz-text-primary, #1f2328);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+:root[data-color-mode="dark"] .cz-ai-actions .cz-ai-btn.is-copy:hover,
+:root[data-color-mode="dark"] .cabin-tools .cz-ai-actions .cz-ai-btn.is-copy:hover {
+  border-color: color-mix(in srgb, var(--ai-accent) 52%, rgba(255, 255, 255, 0.18));
+  background: color-mix(in srgb, var(--ai-accent) 12%, var(--cz-bg-surface));
+  color: color-mix(in srgb, var(--ai-accent) 72%, #ffffff);
 }
 
-.cz-ai-action-btn.is-copy {
-  border-color: color-mix(in srgb, var(--ai-accent) 36%, transparent);
-  background: var(--ai-accent);
+:root[data-color-mode="dark"] .cz-ai-actions .cz-ai-btn.is-copy.is-copied,
+:root[data-color-mode="dark"] .cabin-tools .cz-ai-actions .cz-ai-btn.is-copy.is-copied {
+  border-color: rgba(52, 211, 153, 0.44);
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+
+:root[data-color-mode="dark"] .cz-ai-actions .cz-ai-btn.is-copy.is-copied svg,
+:root[data-color-mode="dark"] .cabin-tools .cz-ai-actions .cz-ai-btn.is-copy.is-copied svg {
+  color: #6ee7b7;
+}
+
+:root[data-color-mode="dark"] .cz-ai-actions .cz-ai-btn.is-jarvis,
+:root[data-color-mode="dark"] .cabin-tools .cz-ai-actions .cz-ai-btn.is-jarvis {
+  border-color: color-mix(in srgb, var(--ai-accent) 48%, rgba(255, 255, 255, 0.1));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ai-accent) 26%, var(--cz-bg-surface)) 0%,
+    color-mix(in srgb, var(--ai-accent) 18%, var(--cz-bg-surface)) 100%
+  );
+  color: color-mix(in srgb, var(--ai-accent) 74%, #ffffff);
+  box-shadow:
+    0 4px 14px -6px color-mix(in srgb, var(--ai-accent) 52%, rgba(0, 0, 0, 0.6)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+:root[data-color-mode="dark"] .cz-ai-actions .cz-ai-btn.is-jarvis svg,
+:root[data-color-mode="dark"] .cabin-tools .cz-ai-actions .cz-ai-btn.is-jarvis svg {
+  color: color-mix(in srgb, var(--ai-accent) 82%, #ffffff);
+}
+
+:root[data-color-mode="dark"] .cz-ai-actions .cz-ai-btn.is-jarvis:hover,
+:root[data-color-mode="dark"] .cabin-tools .cz-ai-actions .cz-ai-btn.is-jarvis:hover {
+  border-color: color-mix(in srgb, var(--ai-accent) 68%, rgba(255, 255, 255, 0.16));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ai-accent) 34%, var(--cz-bg-surface)) 0%,
+    color-mix(in srgb, var(--ai-accent) 24%, var(--cz-bg-surface)) 100%
+  );
   color: #ffffff;
 }
 
-.cz-ai-action-btn.is-copy:hover {
-  filter: brightness(0.95);
+:root[data-color-mode="dark"] .cz-ai-copy-fallback {
+  background: color-mix(in srgb, var(--cz-bg-surface) 95%, var(--cz-bg-canvas));
 }
 
-.cz-ai-action-btn.is-copy.is-copied {
-  border-color: #1c8559;
-  background: #1c8559;
-  color: #ffffff;
-}
-
-.cz-ai-action-btn.is-jarvis:hover {
-  border-color: color-mix(in srgb, var(--ai-accent) 44%, transparent);
-  color: var(--ai-accent);
-  background: color-mix(in srgb, var(--ai-accent) 7%, var(--cz-bg-surface, #ffffff));
-}
-
-:root[data-color-mode="dark"] .cz-plugin-ai-bar {
-  background: color-mix(in srgb, var(--ai-accent) 9%, var(--cz-bg-surface));
-  border-color: color-mix(in srgb, var(--ai-accent) 28%, var(--cz-border-subtle));
-}
-
-:root[data-color-mode="dark"] .cz-plugin-ai-bar .cabin-quick-prompt-btn,
-:root[data-color-mode="dark"] .cz-ai-write-drawer,
-:root[data-color-mode="dark"] .cz-ai-jarvis-menu {
-  background: color-mix(in srgb, var(--cz-bg-surface) 94%, var(--cz-bg-canvas));
-}
-
-:root[data-color-mode="dark"] .cz-ai-pill.is-copy.is-copied {
-  color: #6ce0ad;
-  background: rgba(34, 165, 110, 0.18);
+:root[data-color-mode="dark"] .cz-ai-copy-fallback-head {
+  color: #fda4af;
 }
 
 @media (max-width: 720px) {
-  .cz-plugin-ai-bar {
-    padding: 11px 12px;
-    border-radius: 14px;
+  .cz-ai-actions {
+    gap: 5px;
   }
-  .cz-plugin-ai-bar .cabin-quick-prompts-list {
-    grid-template-columns: minmax(0, 1fr);
+  .cz-ai-actions .cz-ai-btn,
+  .cabin-tools .cz-ai-actions .cz-ai-btn {
+    height: 32px;
+    padding: 0 9.5px;
+    font-size: 11.5px;
+    gap: 4px;
   }
-  .cz-ai-write-drawer.is-popover {
-    left: 0;
+  .cz-ai-copy-fallback {
+    left: auto;
     right: 0;
-    width: auto;
+    width: min(360px, calc(100vw - 24px));
   }
 }

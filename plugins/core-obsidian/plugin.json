@@ -41,32 +41,19 @@
     ],
     "quickPrompts": [
       {
-        "id": "summarize-recent-obsidian",
-        "label": "梳理我最近的笔记重点",
-        "description": "结合最近编辑的 Obsidian 笔记提炼核心结论",
-        "prompt": "帮我梳理最近在 Obsidian 笔记里记录的核心想法，并列出值得继续推进的 3 条行动建议。"
-      },
-      {
-        "id": "draft-obsidian-note",
-        "label": "帮我起草一篇结构化笔记",
-        "description": "带标题、大纲、双链和标签的 Markdown 模板",
-        "prompt": "我想在 Obsidian 里新写一篇结构化笔记，请先问我主题，再帮我生成带属性标签、大纲和小结的 Markdown 内容。"
+        "id": "obsidian-jarvis",
+        "label": "用贾维斯写与梳理 Obsidian 笔记",
+        "description": "起草/沉淀一篇或多篇结构化双链笔记，或梳理近期笔记重点",
+        "prompt": "帮我处理 Obsidian 笔记：无论我接下来发给你主题、素材、外部摘录让你整理成结构化双链笔记，还是让你梳理我最近的笔记重点与下一步行动，请直接帮我做好。"
       }
     ],
     "aiWritePrompts": [
       {
-        "id": "write-obsidian-note",
-        "label": "生成并写入 Obsidian 笔记",
-        "badge": "写入笔记",
-        "description": "复制给本地 AI Agent，按主题生成带 Frontmatter、标签与双链的标准笔记并落盘到本机仓库",
-        "prompt": "你现在是我的「C-Zero Obsidian 笔记写作助手」。请把我给你的主题、口述要点或参考资料整理成一篇结构清晰的 Obsidian Markdown 笔记并保存到我的本机 Obsidian 仓库。\n\n【处理流程】\n1. 若下方尚未提供主题或素材，请先简短回复「请告诉我笔记主题或贴入素材，我帮你整理并写入 Obsidian」。\n2. 先调用 `connector_discover()`（或读取 `GET http://127.0.0.1:4310/api/obsidian/vaults`）确认我已连接的本机 Obsidian 仓库路径；若存在多个仓库，先确认要存入哪一个。\n3. 笔记采用标准 Obsidian Markdown 格式：\n   - 顶部 YAML Frontmatter 包含 `title`、`tags`（数组）、`created`（日期）与可选 `aliases`；\n   - 正文使用清晰二级/三级标题、要点列表、必要时补充 `[[双向链接]]` 与文末「核心结论 / 下一步行动」。\n4. 写入方式：优先调用本机工作台接口 `POST /api/obsidian/note`（`{ vaultId?, path: \"目录/笔记名.md\", content }`；更新已有笔记用 `PUT /api/obsidian/note`），或直接写入已确认的本地仓库目录，严禁覆盖已有同名笔记（若已存在先提醒我或另起文件名）。\n5. 写入完成后，回报保存的仓库、相对路径与标签，工作台 Obsidian 视图会自动刷新。\n\n---\n本次要写入 Obsidian 的主题或素材如下："
-      },
-      {
-        "id": "clip-to-obsidian",
-        "label": "外部摘录沉淀为双链笔记",
-        "badge": "知识归档",
-        "description": "把长文章、会议记录或聊天精华清洗为可检索的 Obsidian 卡片笔记",
-        "prompt": "请帮我把下面这段外部文章、会议记录或摘录清洗沉淀为 Obsidian 双链笔记：\n\n【整理与入库要求】\n1. 去除无关噪音，提炼「一句话核心观点」「结构化要点」「可复用金句 / 案例」和「延伸关联词（用 `[[概念]]` 表示）」。\n2. 先调用 `kb_search` 或检查我的本机 Obsidian 仓库目录，找出已有相关笔记名以复用准确双链，避免重复建档。\n3. 经本机 `POST /api/obsidian/note` 或写入目标 Obsidian Vault 目录落盘，并回报文件路径与关联标签。\n\n---\n待沉淀的原始内容如下："
+        "id": "obsidian-unified-write",
+        "label": "Obsidian 笔记通用 AI 提示词",
+        "badge": "通用",
+        "description": "新建单篇/多篇笔记、外部摘录沉淀与双链整理更新全兼容",
+        "prompt": "你现在是我的「C-Zero Obsidian 笔记助手」。无论我发给你的是 1 个主题、多个主题、口述要点、外部长文/会议记录摘录，还是整理/补充已有笔记的要求，都请统一按 Obsidian 双链规范整理并落盘到我的本机仓库。\n\n【执行流程（单篇 / 多篇 / 外部摘录 / 更新整理全兼容）】\n1. 若下方尚未提供主题或素材，请先简短回复「请告诉我笔记主题或贴入素材（1 篇或多篇都可以），我帮你整理并写入 Obsidian」。\n2. 先调用 `connector_discover()`（或请求 `GET http://127.0.0.1:4310/api/obsidian/vaults`）确认我已连接的本机 Obsidian 仓库路径；若存在多个仓库先确认目标仓库；必要时调用 `kb_search` 查找已有相关笔记以复用准确 `[[双向链接]]`。\n3. 每篇笔记采用标准 Obsidian Markdown 格式：\n   - 顶部 YAML Frontmatter 包含 `title`、`tags`（数组）、`created`（日期）与可选 `aliases`；\n   - 正文包含清晰层级标题、核心观点/要点、必要 `[[双向链接]]` 与「核心结论 / 下一步行动」。\n4. 写入方式：优先调用本机接口 `POST /api/obsidian/note`（`{ vaultId?, path: \"目录/笔记名.md\", content }`；更新已有笔记用 `PUT /api/obsidian/note`），或写入已确认的本地仓库目录；多篇素材按主题拆分分别落盘，严禁静默覆盖已有同名笔记。\n5. 完成后回报保存的仓库、相对路径列表与标签，工作台 Obsidian 视图会自动刷新。\n\n---\n本次要写入或整理的 Obsidian 主题/素材如下："
       }
     ],
     "kb": {

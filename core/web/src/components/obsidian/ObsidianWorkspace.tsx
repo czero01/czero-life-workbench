@@ -92,6 +92,7 @@ import '../../styles/obsidian.css';
 
 export interface ObsidianWorkspaceProps {
   plugin: ResolvedPlugin;
+  variant?: 'cabin' | 'drawer';
   sseTick?: number;
   onAskInChat?: (snippet: AttachedKbSnippet) => void;
   onTriggerQuickPrompt?: (payload: PluginQuickPromptPayload) => void;
@@ -280,6 +281,7 @@ function collectAllFolderPaths(nodes: readonly ObsidianTreeNode[]): string[] {
 
 export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   plugin,
+  variant = 'cabin',
   sseTick = 0,
   onAskInChat,
   onTriggerQuickPrompt,
@@ -1315,6 +1317,16 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   if (!vaultLoading && vaults.length === 0) {
     return (
       <section className="obs-empty-onboarding" aria-label="接入 Obsidian 知识库">
+        {variant !== 'drawer' && (
+          <div className="obs-empty-topbar">
+            <PluginAiActionBar
+              plugin={plugin}
+              variant="toolbar"
+              onTriggerQuickPrompt={onTriggerQuickPrompt}
+            />
+          </div>
+        )}
+        <div className="obs-empty-stage">
         <div className="obs-empty-card">
           <div className="obs-empty-icon">
             <Gem size={28} />
@@ -1373,14 +1385,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
               </button>
             )}
           </div>
-
-          <div style={{ width: '100%', textAlign: 'left', marginTop: 12 }}>
-            <PluginAiActionBar
-              plugin={plugin}
-              variant="strip"
-              onTriggerQuickPrompt={onTriggerQuickPrompt}
-            />
-          </div>
+        </div>
         </div>
 
         {dialog && dialog.kind === 'connect-vault' && (
@@ -1817,11 +1822,13 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
           </div>
 
           <div className="obs-tabbar-right">
-            <PluginAiActionBar
-              plugin={plugin}
-              variant="toolbar"
-              onTriggerQuickPrompt={onTriggerQuickPrompt}
-            />
+            {variant !== 'drawer' && (
+              <PluginAiActionBar
+                plugin={plugin}
+                variant="toolbar"
+                onTriggerQuickPrompt={onTriggerQuickPrompt}
+              />
+            )}
             <button
               type="button"
               className={`obs-icon-btn${activeTab?.kind === 'graph' ? ' is-active' : ''}`}

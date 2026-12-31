@@ -2072,9 +2072,24 @@ details.obs-callout > summary.obs-callout-head {
 /* ---------- Empty States, Quick Switcher & Modals ---------- */
 .obs-empty-onboarding {
   min-height: calc(100dvh - 110px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 4px 24px;
+}
+
+.obs-empty-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.obs-empty-stage {
+  flex: 1;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: 12px 16px;
 }
 
 .obs-empty-card {

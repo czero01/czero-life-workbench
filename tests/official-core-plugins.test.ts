@@ -120,8 +120,9 @@ describe('4 curated single-card official plugins — manifests, defaults, plain-
       expect(manifest.slots.bentoCards).toHaveLength(1);
       expect(manifest.slots.bentoCards[0].homeFeatured).toBe(true);
 
-      // 2 short plain-Chinese quickPrompts with ZERO programmer/MCP jargon
-      expect(manifest.slots.quickPrompts).toHaveLength(2);
+      // 1 unified plain-Chinese quickPrompt + 1 all-in-one aiWritePrompt
+      expect(manifest.slots.quickPrompts).toHaveLength(1);
+      expect(manifest.slots.aiWritePrompts).toHaveLength(1);
       for (const qp of manifest.slots.quickPrompts) {
         expect(PluginQuickPromptSchema.safeParse(qp).success).toBe(true);
         for (const jargon of TECHNICAL_JARGON_PATTERNS) {
@@ -255,7 +256,8 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
       const pack = allEnabledSnap.packs.find((p) => p.manifest.id === pluginId);
       expect(pack, `Pack ${pluginId} missing from snapshot`).toBeTruthy();
       expect(pack!.cards).toHaveLength(1);
-      expect(pack!.manifest.quickPrompts).toHaveLength(2);
+      expect(pack!.manifest.quickPrompts).toHaveLength(1);
+      expect(pack!.manifest.aiWritePrompts).toHaveLength(1);
       expect(pack!.cards[0].error).toBeUndefined();
       expect(pack!.cards[0].data).not.toBeNull();
     }
@@ -325,8 +327,9 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
         const pluginItem = catalog.plugins?.find((p) => p.id === pluginId);
         expect(packItem, `Catalog pack missing ${pluginId}`).toBeTruthy();
         expect(pluginItem, `Catalog plugin missing ${pluginId}`).toBeTruthy();
-        expect(packItem!.quickPrompts).toHaveLength(2);
-        expect(pluginItem!.slots.quickPrompts).toHaveLength(2);
+        expect(packItem!.quickPrompts).toHaveLength(1);
+        expect(pluginItem!.slots.quickPrompts).toHaveLength(1);
+        expect(pluginItem!.slots.aiWritePrompts).toHaveLength(1);
         expect(packItem!.connectorRefs.length).toBeGreaterThanOrEqual(1);
       }
 

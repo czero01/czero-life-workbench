@@ -467,15 +467,6 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         </div>
 
         <div className="cz-plugin-host-actions">
-          {hasExternalWorkspace && (
-            <PluginAiActionBar
-              plugin={plugin}
-              pack={pack}
-              variant="toolbar"
-              onTriggerQuickPrompt={onTriggerQuickPrompt}
-            />
-          )}
-
           {variant === 'cabin' && hasDedicatedWorkspace && hasCards && (
             <div className="cz-plugin-view-switch" role="tablist" aria-label="板块视图切换">
               <button
@@ -544,19 +535,40 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
               <span>板块设置</span>
             </button>
           )}
+
+          {!toolsPopoverId && variant !== 'drawer' && (hasExternalWorkspace || activeTab === 'cards') && (
+            <PluginAiActionBar
+              plugin={plugin}
+              pack={pack}
+              variant="toolbar"
+              onTriggerQuickPrompt={onTriggerQuickPrompt}
+            />
+          )}
         </div>
       </div>
 
-      {activeTab === 'cards' && toolsPopoverId && (
-        <button
-          type="button"
-          className="cz-btn cz-btn-compact cz-plugin-back"
-          onClick={() => setActiveTab('workspace')}
-        >
-          <ArrowLeft size={14} aria-hidden="true" />
-          返回{plugin.effectiveNavLabel}
-        </button>
-      )}
+      {variant === 'cabin' &&
+        toolsPopoverId &&
+        (hasExternalWorkspace || activeTab === 'cards' || !hasDedicatedWorkspace) && (
+          <div className="cz-plugin-cabin-topbar">
+            {activeTab === 'cards' && hasDedicatedWorkspace && (
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact cz-plugin-back"
+                onClick={() => setActiveTab('workspace')}
+              >
+                <ArrowLeft size={14} aria-hidden="true" />
+                返回{plugin.effectiveNavLabel}
+              </button>
+            )}
+            <PluginAiActionBar
+              plugin={plugin}
+              pack={pack}
+              variant="toolbar"
+              onTriggerQuickPrompt={onTriggerQuickPrompt}
+            />
+          </div>
+        )}
       {activeTab === 'cards' && pack ? (
         <div className="cz-plugin-cards-view">
           {pack.cards.map((card) => (
@@ -589,6 +601,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         >
           <LazyObsidianWorkspace
             plugin={plugin}
+            variant={variant}
             sseTick={obsidianTick}
             onAskInChat={onAskInChat}
             onTriggerQuickPrompt={onTriggerQuickPrompt}
@@ -611,6 +624,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
           <LazyPomodoroWorkspace
             plugin={plugin}
             pack={pack}
+            variant={variant}
             onMutateCard={onMutateCard}
             onOpenNotifications={onOpenNotifications}
             onTriggerQuickPrompt={onTriggerQuickPrompt}

@@ -1025,9 +1025,8 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
 
     const strip = screen.getByRole('region', { name: '订阅管理 AI 快捷指令' });
     const firstQuickPrompt = packManifest.quickPrompts![0];
-    const btn = within(strip).getByRole('button', {
-      name: new RegExp(firstQuickPrompt.label)
-    });
+    expect(within(strip).getByRole('button', { name: '复制提示词' })).toBeInTheDocument();
+    const btn = within(strip).getByRole('button', { name: '贾维斯' });
     fireEvent.click(btn);
 
     expect(onTriggerQuickPrompt).toHaveBeenCalledTimes(1);

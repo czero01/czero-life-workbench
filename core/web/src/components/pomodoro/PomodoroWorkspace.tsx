@@ -29,6 +29,7 @@ import '../../styles/pomodoro.css';
 export interface PomodoroWorkspaceProps {
   plugin: ResolvedPlugin;
   pack?: ResolvedPack | null;
+  variant?: 'cabin' | 'drawer';
   onMutateCard?: MoldMutationHandler;
   onOpenNotifications?: () => void;
   onTriggerQuickPrompt?: (payload: PluginQuickPromptPayload) => void;
@@ -105,6 +106,7 @@ function readNumericSetting(plugin: ResolvedPlugin, key: string, fallback: numbe
 export const PomodoroWorkspace: React.FC<PomodoroWorkspaceProps> = ({
   plugin,
   pack,
+  variant = 'cabin',
   onMutateCard,
   onOpenNotifications,
   onTriggerQuickPrompt
@@ -463,14 +465,16 @@ export const PomodoroWorkspace: React.FC<PomodoroWorkspaceProps> = ({
 
   return (
     <div className="cz-pomo-wrap" aria-label="番茄专注工作区">
-      <div className="cz-pomo-ai-row">
-        <PluginAiActionBar
-          plugin={plugin}
-          pack={pack}
-          variant="strip"
-          onTriggerQuickPrompt={onTriggerQuickPrompt}
-        />
-      </div>
+      {variant !== 'drawer' && (
+        <div className="cz-pomo-ai-row">
+          <PluginAiActionBar
+            plugin={plugin}
+            pack={pack}
+            variant="toolbar"
+            onTriggerQuickPrompt={onTriggerQuickPrompt}
+          />
+        </div>
+      )}
 
       {/* Main Timer Card */}
       <section className="cz-pomo-main-card">

@@ -142,16 +142,10 @@ export function buildDefaultQuickPrompts(
   if (!subject) return [];
   return [
     {
-      id: 'quick-record',
-      label: `往「${subject.name}」记一条`,
-      description: `口述或发一句内容，让贾维斯整理后直接写入`,
-      prompt: `帮我往「${subject.name}」里新记一条内容，我告诉你具体信息，你整理清楚后帮我保存进去。`
-    },
-    {
-      id: 'quick-review',
-      label: `梳理「${subject.name}」重点`,
-      description: `盘点当前记录并给出下一步建议`,
-      prompt: `帮我看看「${subject.name}」里目前已经记录的内容，总结一下重点并给我 2–3 条实用建议。`
+      id: 'jarvis-assist',
+      label: `用贾维斯处理「${subject.name}」`,
+      description: `记一条或多条内容，或让贾维斯梳理与更新「${subject.name}」`,
+      prompt: `帮我处理「${subject.name}」的内容：无论我接下来发给你 1 条还是多条记录，或是让你帮我梳理、更新现有内容，请先结合当前记录整理清楚并按需写入。`
     }
   ];
 }
@@ -165,21 +159,22 @@ export function buildDefaultAiWritePrompts(
   if (subject.cards.length === 0) {
     return [
       {
-        id: 'ai-write-ingest',
-        label: '快速写入与归档内容',
-        badge: '快速写入',
-        description: `复制给外部 AI Agent，把整理好的内容写入「${subject.name}」或同步到知识库`,
+        id: 'ai-unified-write',
+        label: `「${subject.name}」通用 AI 写入提示词`,
+        badge: '通用',
+        description: `单条速记、多条批量导入、更新整理全兼容`,
         prompt: [
-          `你现在是我的「C-Zero ${subject.name} 写入助手」。请帮我把我发给你的内容结构化整理后写入工作台板块「${subject.name}」（\`${subject.id}\`）。`,
+          `你现在是我的「C-Zero ${subject.name} 助手」。无论我接下来发给你的是 1 件事、多件事、口述片段、批量清单，还是修改/整理已有记录的要求，都请统一按规范处理并写入工作台「${subject.name}」（\`${subject.id}\`）。`,
           '',
-          '【固定写入规则】',
-          `1. 先调用 \`workbench_get_context({ includeCards: true, packIds: ["${subject.id}"] })\` 核对当前插件状态与可用卡片。`,
-          `2. 若该插件通过外部服务推送数据，请遵循 \`POST /api/plugins/${subject.id}/ingest\` 契约（不索要或输出 Token 明文）；若有对应卡片，优先使用 \`workbench_upsert_data\` 写入。`,
-          '3. 如果我尚未提供具体内容，先简短回复「请发给我要录入的内容，我来整理并写入」。',
-          '4. 写入完成后，用 2–3 行简洁中文回报本次写入摘要。',
+          '【通用兼容原则】',
+          `1. 若下方尚未附带具体内容，请先简短回复「请发给我要记录、导入或整理的内容（1 条或多条都可以），我来帮你写入「${subject.name}」」。`,
+          `2. 先调用 \`workbench_get_context({ includeCards: true, packIds: ["${subject.id}"] })\` 核对当前状态与已有内容，自动去重、避免误覆盖历史记录。`,
+          '3. 单条与多条自动适配：识别出 1 条就写入 1 条，识别出多条或整段清单就自动拆条一次性批量写入；涉及修改/删除已有项时先核对 ID 并保留未变更内容。',
+          `4. 若该插件通过外部服务推送数据，遵循 \`POST /api/plugins/${subject.id}/ingest\` 契约（不索要或输出 Token 明文）；若有对应卡片，优先使用 \`workbench_upsert_data\` 写入。`,
+          '5. 严禁编造我没有提到的事实、日期或数字；完成后用 2–3 行简洁中文回报本次处理摘要。',
           '',
           '---',
-          '我要录入的内容如下：'
+          `我要在「${subject.name}」记录或处理的内容如下：`
         ].join('\n')
       }
     ];
@@ -194,41 +189,28 @@ export function buildDefaultAiWritePrompts(
 
   return [
     {
-      id: 'ai-quick-write',
-      label: `快速写入到「${subject.name}」`,
-      badge: '快速写入',
-      description: `复制给外部 AI Agent，口述或粘贴原文即可按标准结构写入`,
+      id: 'ai-unified-write',
+      label: `「${subject.name}」通用 AI 写入提示词`,
+      badge: '通用',
+      description: `单条速记、多条批量导入、修改与整理全兼容`,
       prompt: [
-        `你现在是我的「C-Zero ${subject.name} 快速写入助手」。我将通过口述、随手打字或粘贴资料的方式提供内容，请你清洗整理后写入工作台。`,
+        `你现在是我的「C-Zero ${subject.name} 助手」。无论我发给你的是 1 条内容、多条内容、口述记录、批量粘贴的清单，还是更新/整理已有记录的需求，都请你自动判断并统一处理到工作台「${subject.name}」。`,
         '',
-        '【执行流程】',
-        `1. 如果下方还没附带具体内容，请先简短回复「请说或粘贴内容，我整理后写入「${subject.name}」」。`,
-        `2. 先调用 \`workbench_get_context({ includeCards: true, packIds: ["${subject.id}"] })\` 核对现有内容，避免重复写入或覆盖旧记录。`,
-        '3. 严禁编造我没有提到的事实、日期或数字；所有新增 `id` 必须使用小写字母/数字/短横线（`^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$`）。',
-        '4. 写入完成后，用 2–3 行简短中文回报已写入的条目和归属卡片（工作台会自动实时热更新）。',
+        '【执行流程（单条 / 多条 / 更新整理全兼容）】',
+        `1. 如果下方还没附带具体内容，请先简短回复「请说或粘贴内容（1 条或多条都可以），我整理后写入「${subject.name}」」。`,
+        `2. 先调用 \`workbench_get_context({ includeCards: true, packIds: ["${subject.id}"] })\` 读取现有内容，自动查重，避免重复写入或丢失历史记录。`,
+        '3. 智能适配操作：',
+        '   - **新增 1 条或多条**：自动拆条清洗，单条放 1 个元素、多条放多个元素进同一数组，一次性批量追加（`append`）；',
+        '   - **修改 / 状态变更 / 整理去重**：先核对真实 `id` 再按需局部更新（`toggle` / `merge` / `replace`），批量删除或整体覆写前先向我确认。',
+        '4. 严禁编造我没有提到的事实、日期或数字；所有新增 `id` 必须使用小写字母/数字/短横线（`^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$`）。',
+        '5. 完成后用 2–3 行简短中文回报已写入/更新的条数与要点（工作台会自动实时热更新）。',
         '',
         '【固定写入规则（MCP 优先）】',
         `- 目标工具：\`workbench_upsert_data\`（固定 \`packId: "${subject.id}"\`；默认主卡 \`cardId: "${primaryCard.id}"\`）`,
         cardContracts,
         '',
         '---',
-        `我要写入「${subject.name}」的内容如下：`
-      ].join('\n')
-    },
-    {
-      id: 'ai-organize-update',
-      label: `整理与更新「${subject.name}」`,
-      badge: '盘点整理',
-      description: `让 AI 读取现有记录，完成去重、归类、状态更新或总结`,
-      prompt: [
-        `请你帮我盘点并整理 C-Zero 工作台里的「${subject.name}」（\`packId: "${subject.id}"\`）。`,
-        '',
-        '【执行步骤】',
-        `1. 先调用 \`workbench_get_context({ includeCards: true, packIds: ["${subject.id}"] })\` 读取当前全部卡片数据。`,
-        '2. 根据我接下来的说明帮我查重、补全分类/标签、调整状态或合并重复项；若涉及批量覆盖或删除，先列出修改清单等我确认后再调用 `workbench_upsert_data` 落盘。',
-        '3. 严禁丢失我已有的重要历史记录。',
-        '',
-        '我的整理需求是（留空则先做一次整体盘点并给出优化建议）：'
+        `我要在「${subject.name}」记录或处理的内容如下：`
       ].join('\n')
     }
   ];
@@ -254,4 +236,16 @@ export function resolvePluginAiWritePrompts(
     return [...subject.declaredAiWritePrompts];
   }
   return buildDefaultAiWritePrompts(input);
+}
+
+export function resolvePrimaryPluginQuickPrompt(
+  input: PluginPromptSourceInput
+): PackQuickPrompt | null {
+  return resolvePluginQuickPrompts(input)[0] ?? null;
+}
+
+export function resolvePrimaryPluginAiWritePrompt(
+  input: PluginPromptSourceInput
+): PackAiWritePrompt | null {
+  return resolvePluginAiWritePrompts(input)[0] ?? null;
 }
