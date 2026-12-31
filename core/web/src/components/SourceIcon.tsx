@@ -1,5 +1,6 @@
 import React from 'react';
-import { BookOpen, Bot, BriefcaseBusiness, CalendarDays, Clapperboard, Mail, MessagesSquare, Plug, Radar } from 'lucide-react';
+import { BookOpen, Bot, BriefcaseBusiness, CalendarDays, Clapperboard, Mail, MessagesSquare, Plug, Radar, ReceiptText } from 'lucide-react';
+import { CALENDAR_FEATURES_TEMPORARILY_DELISTED } from './connectorVisibility.js';
 
 const sources = {
   'email-imap': [Mail, '#397ad4'],
@@ -9,7 +10,7 @@ const sources = {
   'creator-accounts': [Clapperboard, '#e26932'],
   'work-collab': [BriefcaseBusiness, '#465073'],
   'chat-stream': [MessagesSquare, '#359e5d'],
-  'calendar-bills': [CalendarDays, '#d45757']
+  'calendar-bills': [CALENDAR_FEATURES_TEMPORARILY_DELISTED ? ReceiptText : CalendarDays, '#d45757']
 } as const;
 
 export function SourceIcon({ id, small = false }: { id: string; small?: boolean }) {

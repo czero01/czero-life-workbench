@@ -9,6 +9,7 @@ import { AutopilotMcpHub } from './components/AutopilotMcpHub.js';
 import { BentoGrid } from './components/BentoGrid.js';
 import { cabinOrigin, transitionCabin, type CabinOrigin } from './components/cabinMotion.js';
 import { ConnectorsHub } from './components/ConnectorsHub.js';
+import { isConnectorTemporarilyDelisted } from './components/connectorVisibility.js';
 import { DeepCabinDrawer } from './components/DeepCabinDrawer.js';
 import { FirstRunTourModal } from './components/FirstRunTourModal.js';
 import { JarvisChatDrawer } from './components/JarvisChatDrawer.js';
@@ -358,7 +359,12 @@ export const App: React.FC = () => {
           setKbDocCount(kbRes.value.totalDocuments);
         }
         if (connRes.status === 'fulfilled') {
-          setConnectorsConfiguredCount(connRes.value.healthSummary.configuredCount);
+          const list = connRes.value.connectors;
+          const visibleConfigured =
+            Array.isArray(list) && list.length > 0
+              ? list.filter((c) => !isConnectorTemporarilyDelisted(c.id) && c.configured).length
+              : connRes.value.healthSummary.configuredCount;
+          setConnectorsConfiguredCount(visibleConfigured);
         }
       })
       .finally(() => {

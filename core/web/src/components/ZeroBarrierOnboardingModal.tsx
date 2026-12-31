@@ -54,6 +54,10 @@ import type {
 } from '../types/v2.js';
 import { OnboardingAgentIcon } from './OnboardingAgentIcon.js';
 import { OnboardingSemanticSearch, type SearchChoice } from './OnboardingSemanticSearch.js';
+import {
+  CALENDAR_FEATURES_TEMPORARILY_DELISTED,
+  isConnectorTemporarilyDelisted
+} from './connectorVisibility.js';
 import '../styles/onboarding.css';
 
 export interface ZeroBarrierOnboardingModalProps {
@@ -197,6 +201,8 @@ function buildSavedKnowledgeSnapshot(
   };
 }
 
+const INDUSTRY_RADAR_DELISTED = isConnectorTemporarilyDelisted('industry-radar');
+
 const KNOWLEDGE_QUICK_INTENTS: Array<{ id: string; label: string; prompt: string }> = [
   {
     id: 'obsidian',
@@ -208,15 +214,21 @@ const KNOWLEDGE_QUICK_INTENTS: Array<{ id: string; label: string; prompt: string
     label: '接入 AI 对话记录',
     prompt: '请查找本机 AI 助手的历史对话记录，并同步到知识库。'
   },
-  {
-    id: 'external-feeds',
-    label: '订阅 AI 与行业资讯',
-    prompt: '请帮我订阅推荐的 AI 与行业资讯，完成首次同步。'
-  },
+  ...(INDUSTRY_RADAR_DELISTED
+    ? []
+    : [
+        {
+          id: 'external-feeds',
+          label: '订阅 AI 与行业资讯',
+          prompt: '请帮我订阅推荐的 AI 与行业资讯，完成首次同步。'
+        }
+      ]),
   {
     id: 'auto-all',
     label: '帮我全自动扫描并接入',
-    prompt: '请全自动帮我扫描本机可安全接入的知识源（Obsidian 笔记、常用文档目录、本地 Agent 对话记录和精选外部信息源），逐一配置非密钥数据源并执行首次同步，最后汇报入库结果。'
+    prompt: INDUSTRY_RADAR_DELISTED
+      ? '请全自动帮我扫描本机可安全接入的知识源（Obsidian 笔记、常用文档目录和本地 Agent 对话记录），逐一配置非密钥数据源并执行首次同步，最后汇报入库结果。'
+      : '请全自动帮我扫描本机可安全接入的知识源（Obsidian 笔记、常用文档目录、本地 Agent 对话记录和精选外部信息源），逐一配置非密钥数据源并执行首次同步，最后汇报入库结果。'
   }
 ];
 
@@ -814,10 +826,12 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       const src = agentMap.get(agentId);
       labels.push(src ? `Agent日志:${src.agentName} (${src.displayPath})` : `Agent日志:${agentId}`);
     }
-    const presetMap = new Map((discovered?.externalFeedPresets ?? []).map((f) => [f.id, f]));
-    for (const presetId of selectedRadarPresetIds) {
-      const preset = presetMap.get(presetId);
-      labels.push(preset ? `外部资讯:${preset.name}[${preset.id}]` : `外部资讯:${presetId}`);
+    if (!INDUSTRY_RADAR_DELISTED) {
+      const presetMap = new Map((discovered?.externalFeedPresets ?? []).map((f) => [f.id, f]));
+      for (const presetId of selectedRadarPresetIds) {
+        const preset = presetMap.get(presetId);
+        labels.push(preset ? `外部资讯:${preset.name}[${preset.id}]` : `外部资讯:${presetId}`);
+      }
     }
     return labels;
   }, [discovery, addedCustomFolders, selectedLocalDirs, selectedAgentIds, selectedRadarPresetIds]);
@@ -835,13 +849,16 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   }, [selectedAgentIds, syncIntervals, savedKnowledge]);
 
   const radarDirty = useMemo(() => {
+    if (INDUSTRY_RADAR_DELISTED) return false;
     if (!areStringSetsEqual(selectedRadarPresetIds, savedKnowledge.radarPresetIds)) return true;
     const active = savedKnowledge.radarConfigured || selectedRadarPresetIds.length > 0;
     return active && (syncIntervals['industry-radar'] ?? 120) !== (savedKnowledge.intervals['industry-radar'] ?? 120);
   }, [selectedRadarPresetIds, syncIntervals, savedKnowledge]);
 
   const dirtyOtherConnectorIds = useMemo(() => {
-    const others = discovery?.configuredSources?.otherConnectors ?? [];
+    const others = (discovery?.configuredSources?.otherConnectors ?? []).filter(
+      (conn) => !isConnectorTemporarilyDelisted(conn.id)
+    );
     return others
       .filter((conn) => conn.configured)
       .filter((conn) => {
@@ -1277,7 +1294,13 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     : 'auto';
   const sources = discovery?.discovery;
   const configuredExtraFolders = discovery?.configuredSources?.localDocs.extraFolders ?? [];
-  const otherConnectors = discovery?.configuredSources?.otherConnectors ?? [];
+  const otherConnectors = (discovery?.configuredSources?.otherConnectors ?? [])
+    .filter((c) => !isConnectorTemporarilyDelisted(c.id))
+    .map((c) =>
+      CALENDAR_FEATURES_TEMPORARILY_DELISTED && c.id === 'calendar-bills'
+        ? { ...c, name: '个人账单' }
+        : c
+    );
   const configuredOtherConnectors = otherConnectors.filter((c) => c.configured);
   const unconfiguredOtherConnectors = otherConnectors.filter((c) => !c.configured);
 
@@ -1328,13 +1351,13 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   const totalSelectedCount =
     selectedLocalDirs.length +
     selectedAgentIds.length +
-    selectedRadarPresetIds.length +
+    (INDUSTRY_RADAR_DELISTED ? 0 : selectedRadarPresetIds.length) +
     configuredOtherConnectors.filter((c) => otherEnabledMap[c.id] ?? c.enabled).length;
 
   const totalSavedActiveCount =
     savedKnowledge.localDirs.length +
     savedKnowledge.agentIds.length +
-    savedKnowledge.radarPresetIds.length +
+    (INDUSTRY_RADAR_DELISTED ? 0 : savedKnowledge.radarPresetIds.length) +
     configuredOtherConnectors.filter((c) => savedKnowledge.otherEnabled[c.id] ?? c.enabled).length;
 
   const isKnowledge = step === 2;
@@ -1598,17 +1621,21 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
         syncLabel: '新会话自动同步',
         defaultInterval: 60
       },
-      {
-        id: 'industry-radar',
-        label: '资讯订阅',
-        icon: Rss,
-        items: radarItems,
-        selectedKeys: selectedRadarPresetIds,
-        savedKeys: savedKnowledge.radarPresetIds,
-        onToggle: toggleRadarPreset,
-        syncLabel: '资讯定时拉取',
-        defaultInterval: 120
-      }
+      ...(INDUSTRY_RADAR_DELISTED
+        ? []
+        : [
+            {
+              id: 'industry-radar' as const,
+              label: '资讯订阅',
+              icon: Rss,
+              items: radarItems,
+              selectedKeys: selectedRadarPresetIds,
+              savedKeys: savedKnowledge.radarPresetIds,
+              onToggle: toggleRadarPreset,
+              syncLabel: '资讯定时拉取',
+              defaultInterval: 120
+            }
+          ])
     ];
 
     const summaryLeftText = hasKnowledgeChanges

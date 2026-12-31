@@ -30,6 +30,10 @@ import {
   getConnectorEntrySpec,
   type ConnectorQuickAction
 } from './connectorEntries.js';
+import {
+  CALENDAR_FEATURES_TEMPORARILY_DELISTED,
+  isConnectorTemporarilyDelisted
+} from './connectorVisibility.js';
 import { ConnectorWizardModal } from './ConnectorWizardModal.js';
 
 export interface ConnectorsHubProps {
@@ -50,7 +54,9 @@ export interface ConnectorsHubProps {
 const SOURCE_COPY: Record<string, [string, string]> = {
   'agent-logs': ['AI 会话', '查找 Codex、Claude Code、Cursor 等工具的本地会话。'],
   'local-docs': ['文档与笔记', '查找 Obsidian、Logseq、微信读书等笔记和本地文档。'],
-  'calendar-bills': ['日历与账单', '查找日历文件、微信支付和支付宝账单。'],
+  'calendar-bills': CALENDAR_FEATURES_TEMPORARILY_DELISTED
+    ? ['个人账单', '查找微信支付和支付宝账单。']
+    : ['日历与账单', '查找日历文件、微信支付和支付宝账单。'],
   'email-imap': ['邮箱', '连接 QQ、网易、Gmail 等邮箱，读取收件箱。'],
   'industry-radar': ['资讯订阅', '选择推荐资讯源，或追踪自己关心的关键词。'],
   'work-collab': ['办公协同', '授权飞书、钉钉或企业微信，读取文档和日程。']
@@ -160,11 +166,21 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     void loadConnectors();
   }, [loadConnectors, sseTick]);
 
+  const visibleConnectors = useMemo(
+    () => connectors.filter((c) => !isConnectorTemporarilyDelisted(c.id)),
+    [connectors]
+  );
+
   // Honor deep-link wizard launch from FirstRunTourModal or Desk/Jarvis shortcuts
   const effectiveInitialConnectorId = initialConnectorId ?? initialWizardConnectorId ?? null;
   useEffect(() => {
     if (!effectiveInitialConnectorId || connectors.length === 0) return;
-    const match = connectors.find((c) => c.id === effectiveInitialConnectorId);
+    if (isConnectorTemporarilyDelisted(effectiveInitialConnectorId)) {
+      onClearInitialConnector?.();
+      onClearInitialWizard?.();
+      return;
+    }
+    const match = visibleConnectors.find((c) => c.id === effectiveInitialConnectorId);
     if (match) {
       setWizardState({ connectorId: match.id, entryId: null });
       onClearInitialConnector?.();
@@ -172,7 +188,8 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     }
   }, [
     effectiveInitialConnectorId,
-    connectors,
+    connectors.length,
+    visibleConnectors,
     onClearInitialConnector,
     onClearInitialWizard
   ]);
@@ -194,16 +211,16 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   }, [importTarget, importBusy, billVaultSubmitting]);
 
   const activeWizardConnector = useMemo(
-    () => (wizardState ? connectors.find((c) => c.id === wizardState.connectorId) ?? null : null),
-    [connectors, wizardState]
+    () => (wizardState ? visibleConnectors.find((c) => c.id === wizardState.connectorId) ?? null : null),
+    [visibleConnectors, wizardState]
   );
 
   const defaultFileImportConnector = useMemo(
     () =>
-      connectors.find((c) => c.id === 'local-docs') ??
-      connectors.find((c) => c.manifest.supportsFileImport) ??
+      visibleConnectors.find((c) => c.id === 'local-docs') ??
+      visibleConnectors.find((c) => c.manifest.supportsFileImport) ??
       null,
-    [connectors]
+    [visibleConnectors]
   );
 
   const openKnowledgeForConnector = useCallback(
@@ -240,9 +257,20 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   );
 
   const groups = [
-    { name: '本机资料', items: connectors.filter((c) => LOCAL_SOURCES[c.id]) },
-    { name: '在线服务', items: connectors.filter((c) => !LOCAL_SOURCES[c.id]) }
+    { name: '本机资料', items: visibleConnectors.filter((c) => LOCAL_SOURCES[c.id]) },
+    { name: '在线服务', items: visibleConnectors.filter((c) => !LOCAL_SOURCES[c.id]) }
   ];
+
+  const visibleHealth = useMemo(() => {
+    if (!health) return null;
+    const configuredCount = visibleConnectors.filter((c) => c.configured).length;
+    const errorCount = visibleConnectors.filter((c) => c.status === 'error').length;
+    const totalSyncedDocs = visibleConnectors.reduce(
+      (sum, c) => sum + (c.totalSyncedDocs ?? 0),
+      0
+    );
+    return { configuredCount, errorCount, totalSyncedDocs };
+  }, [health, visibleConnectors]);
 
   const showToast = (
     type: 'ok' | 'error',
@@ -447,11 +475,16 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         }
       }
 
+      if (isCalendarBills && CALENDAR_FEATURES_TEMPORARILY_DELISTED && billFiles.length === 0) {
+        showToast('error', '个人账单目前仅支持导入微信支付或支付宝账单（.xlsx / .csv）。');
+        return;
+      }
+
       // 1. Handle non-bill files (e.g. .ics calendar files or other connectors)
       let regularImportedDocs = 0;
       let regularAdded = 0;
       let regularUpdated = 0;
-      if (regularFiles.length > 0) {
+      if (regularFiles.length > 0 && !(isCalendarBills && CALENDAR_FEATURES_TEMPORARILY_DELISTED)) {
         const payloads: Array<{ name: string; contentText?: string; contentBase64?: string }> = [];
         for (const file of regularFiles) {
           const lower = file.name.toLowerCase();
@@ -544,10 +577,10 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         </div>
       </div>
 
-      {health && health.configuredCount > 0 && (
+      {visibleHealth && visibleHealth.configuredCount > 0 && (
         <div className="cz-sync-summary">
-          <span>已连接 {health.configuredCount} 个数据源 · 已同步 {health.totalSyncedDocs.toLocaleString()} 份文档</span>
-          {health.errorCount > 0 && <span className="cz-connector-error-note">{health.errorCount} 个同步异常</span>}
+          <span>已连接 {visibleHealth.configuredCount} 个数据源 · 已同步 {visibleHealth.totalSyncedDocs.toLocaleString()} 份文档</span>
+          {visibleHealth.errorCount > 0 && <span className="cz-connector-error-note">{visibleHealth.errorCount} 个同步异常</span>}
           {(onOpenKnowledge || onGoToKnowledge) && (
             <button type="button" className="cz-btn cz-btn-ghost cz-btn-compact" onClick={() => openKnowledgeForConnector()}>
               打开知识库 →
@@ -874,12 +907,17 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
       />
 
       {/* Quick File Drag/Pick Import Modal */}
-      {importTarget && (
+      {importTarget && (() => {
+        const importTargetTitle =
+          CALENDAR_FEATURES_TEMPORARILY_DELISTED && importTarget.id === 'calendar-bills'
+            ? SOURCE_COPY['calendar-bills']?.[0] ?? '个人账单'
+            : importTarget.manifest.name;
+        return (
         <div
           className="cz-backdrop is-center"
           role="dialog"
           aria-modal="true"
-          aria-label={`向 ${importTarget.manifest.name} 导入文件`}
+          aria-label={`向 ${importTargetTitle} 导入文件`}
           onClick={() => {
             if (!importBusy && !billVaultSubmitting) closeImportModal();
           }}
@@ -891,7 +929,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                   {importTarget.id === 'calendar-bills' ? '本地加密导入' : '本地导入'}
                 </div>
                 <h3 className="cz-modal-title">
-                  向「{importTarget.manifest.name}」导入文件
+                  向「{importTargetTitle}」导入文件
                 </h3>
               </div>
               <button
@@ -926,7 +964,9 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                 <strong>拖拽文件到此处，或点击选择本地文件</strong>
                 <p className="cz-muted-text">
                   {importTarget.id === 'calendar-bills'
-                    ? '支持微信新版 .xlsx、微信/支付宝 .csv 账单（将使用密钥库主密码加密保存到 bills.enc.json）以及 .ics 日历文件'
+                    ? CALENDAR_FEATURES_TEMPORARILY_DELISTED
+                      ? '支持微信新版 .xlsx、微信/支付宝 .csv 账单（将使用密钥库主密码加密保存到 bills.enc.json）'
+                      : '支持微信新版 .xlsx、微信/支付宝 .csv 账单（将使用密钥库主密码加密保存到 bills.enc.json）以及 .ics 日历文件'
                     : '支持 .md / .txt / .csv / .xlsx / .json / .jsonl / .html / .ics / .docx / .pdf（单次总大小上限 10MB）'}
                 </p>
                 <input
@@ -935,7 +975,9 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                   multiple
                   accept={
                     importTarget.id === 'calendar-bills'
-                      ? '.xlsx,.csv,.ics,.ical'
+                      ? CALENDAR_FEATURES_TEMPORARILY_DELISTED
+                        ? '.xlsx,.csv'
+                        : '.xlsx,.csv,.ics,.ical'
                       : undefined
                   }
                   className="cz-sr-only"
@@ -1024,7 +1066,8 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </main>
   );
 };

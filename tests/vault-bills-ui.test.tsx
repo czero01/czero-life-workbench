@@ -335,7 +335,7 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
       />
     );
 
-    await screen.findByText(/日历与/);
+    await screen.findByText('个人账单');
     const moreBtn = screen.queryByRole('button', { name: /更多/ });
     if (moreBtn) {
       fireEvent.click(moreBtn);

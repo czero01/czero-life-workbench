@@ -14,6 +14,10 @@ import {
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fetchDoctorReport, fetchLocalClis, seedDemoSandbox } from '../hooks/useV2Api.js';
 import type { CabinId } from '../types/v2.js';
+import {
+  CALENDAR_FEATURES_TEMPORARILY_DELISTED,
+  isConnectorTemporarilyDelisted
+} from './connectorVisibility.js';
 import '../styles/tour.css';
 
 export interface FirstRunTourModalProps {
@@ -51,7 +55,9 @@ const steps = {
   connectors: {
     icon: Cable,
     title: '在左侧「数据源」接入资料',
-    text: '接入本地文档、邮箱或行业雷达后，资料会自动 0 额度同步到本地知识库，也可以随时跳过稍后再配。'
+    text: isConnectorTemporarilyDelisted('industry-radar')
+      ? '接入本地文档、AI 会话、个人账单或邮箱后，资料会自动同步到本地知识库，也可以随时跳过稍后再配。'
+      : '接入本地文档、邮箱或行业雷达后，资料会自动 0 额度同步到本地知识库，也可以随时跳过稍后再配。'
   },
   knowledge: {
     icon: BookOpen,
@@ -70,11 +76,17 @@ const steps = {
   }
 };
 
-const sources = [
-  ['local-docs', '本地文件'],
-  ['email-imap', '邮箱'],
-  ['industry-radar', '行业雷达']
-] as const;
+const sources = isConnectorTemporarilyDelisted('industry-radar')
+  ? ([
+      ['local-docs', '本地文件'],
+      ['email-imap', '邮箱'],
+      ['calendar-bills', CALENDAR_FEATURES_TEMPORARILY_DELISTED ? '个人账单' : '日历与账单']
+    ] as const)
+  : ([
+      ['local-docs', '本地文件'],
+      ['email-imap', '邮箱'],
+      ['industry-radar', '行业雷达']
+    ] as const);
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 

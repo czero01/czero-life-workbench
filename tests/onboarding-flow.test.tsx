@@ -986,7 +986,8 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
 
     // Step 2: selecting a folder + sync interval directly persists to connector config and triggers incremental sync.
     expect(ui.getByText('Codex 对话记录')).toBeTruthy();
-    expect(ui.getByText('AI 与科技前沿')).toBeTruthy();
+    expect(ui.queryByText('AI 与科技前沿')).toBeNull();
+    expect(ui.queryByText('资讯订阅')).toBeNull();
     fireEvent.click(ui.getByText('笔记与文档'));
     fireEvent.click(ui.getByRole('checkbox', { name: /SecondBrain 笔记库/ }));
     fireEvent.change(ui.getByLabelText('笔记与文档自动同步频率'), { target: { value: '15' } });

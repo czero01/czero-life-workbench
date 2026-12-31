@@ -22,6 +22,7 @@ import type { WorkbenchSnapshot } from '../core/schema/workbench.js';
 import { App } from '../core/web/src/App.js';
 import { AutopilotMcpHub } from '../core/web/src/components/AutopilotMcpHub.js';
 import { ConnectorsHub } from '../core/web/src/components/ConnectorsHub.js';
+import { ConnectorWizardModal } from '../core/web/src/components/ConnectorWizardModal.js';
 import { JarvisReply } from '../core/web/src/components/JarvisReply.js';
 import { JarvisChatDrawer } from '../core/web/src/components/JarvisChatDrawer.js';
 import { KnowledgeExplorer } from '../core/web/src/components/KnowledgeExplorer.js';
@@ -1555,7 +1556,9 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: '数据源' })).toBeTruthy();
       expect(screen.getByRole('heading', { name: '邮箱' })).toBeTruthy();
-      expect(screen.getByRole('heading', { name: '日历与账单' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: '个人账单' })).toBeTruthy();
+      expect(screen.queryByRole('heading', { name: '资讯订阅' })).toBeNull();
+      expect(screen.queryByRole('heading', { name: '办公协同' })).toBeNull();
     });
 
     // Click email-imap card -> opens fine-grained provider picker first (no next-step spoilers)
@@ -1611,18 +1614,19 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(savedSettings?.provider).toBe('qq');
     expect(savedSettings?.host).toBe('');
 
-    // Close wizard, verify fine-grained sub-entry chip on work-collab jumps straight to Feishu with 1 link
+    // Close wizard, verify fine-grained sub-entry chips on 个人账单 omit delisted ICS/CalDAV options
     fireEvent.click(within(wizard).getByRole('button', { name: '关闭' }));
-    const collabCard = screen.getByRole('button', { name: /配置连接器 办公协同/ });
-    fireEvent.click(within(collabCard).getByRole('button', { name: '更多' }));
-    fireEvent.click(within(collabCard).getByRole('button', { name: '飞书' }));
-    const feishuWizard = await screen.findByRole('dialog', {
-      name: /办公协同.*飞书.*接入引导向导/
-    });
-    fireEvent.click(within(feishuWizard).getByText('创建飞书只读应用'));
-    expect(within(feishuWizard).getAllByRole('link')).toHaveLength(1);
-    expect(within(feishuWizard).getByRole('link', { name: /打开飞书开放平台/ })).toBeTruthy();
-    fireEvent.click(within(feishuWizard).getByRole('button', { name: '关闭' }));
+    const billsCard = screen.getByRole('button', { name: /配置连接器 日历与个人账单/ });
+    fireEvent.click(within(billsCard).getByRole('button', { name: '更多' }));
+    expect(within(billsCard).getByRole('button', { name: '微信账单' })).toBeTruthy();
+    expect(within(billsCard).getByRole('button', { name: '支付宝账单' })).toBeTruthy();
+    expect(within(billsCard).getByRole('button', { name: '上传账单' })).toBeTruthy();
+    expect(within(billsCard).queryByRole('button', { name: 'ICS 日历' })).toBeNull();
+    expect(within(billsCard).queryByRole('button', { name: 'CalDAV' })).toBeNull();
+    fireEvent.click(within(billsCard).getByRole('button', { name: '支付宝账单' }));
+    const alipayWizard = await screen.findByRole('dialog', { name: '同步个人账单' });
+    expect(within(alipayWizard).getByRole('tab', { name: /支付宝账单/ }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(within(alipayWizard).getByRole('button', { name: '关闭' }));
 
     // Verify live SSE kb-updated refreshes badge count automatically
     state.kbStats = { ...state.kbStats, totalDocuments: 25 };
@@ -2249,20 +2253,21 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
   });
 
   it.each(['calendar-bills'])(
-    'previews %s locally without saving, going online or showing configuration', async (id) => {
+    'previews %s locally without saving, going online or showing delisted calendar options', async (id) => {
       const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
       restoreNetwork = installMockNetwork(state).restore;
       render(<ConnectorsHub sseTick={0} initialConnectorId={id} />);
-      const dialog = await screen.findByRole('dialog');
-      expect(await within(dialog).findByText('12')).toBeTruthy();
+      const dialog = await screen.findByRole('dialog', { name: '同步个人账单' });
+      expect(await within(dialog).findByText(/本机暂未自动检测到微信或支付宝账单文件/)).toBeTruthy();
       expect(within(dialog).queryByRole('textbox')).toBeNull();
-      expect(within(dialog).getByRole('button', { name: '一键导入' })).toBeTruthy();
+      expect(within(dialog).queryByRole('button', { name: '一键导入' })).toBeNull();
+      expect(within(dialog).getByRole('button', { name: '选择账单文件' })).toBeTruthy();
       const calls = state.calls.filter((c) => c.url.startsWith(`/api/connectors/${id}/`));
       expect(calls.map((c) => c.url)).toEqual([`/api/connectors/${id}/test`]);
       const { settings } = calls[0].body as { settings: Record<string, unknown> };
       expect(settings.discoverExports).toBe(true);
       if (id === 'calendar-bills') expect(settings.icsUrls).toBe('');
-      // Supported calendar & bill platforms and step-by-step guides are immediately visible
+      // Only bill platforms are shown while ICS & CalDAV calendar options are temporarily delisted
       expect(within(dialog).getByRole('tab', { name: /微信支付账单/ }).getAttribute('aria-selected')).toBe('true');
       expect(within(dialog).getByText(/导入微信支付账单/)).toBeTruthy();
       expect(within(dialog).getByText(/用于个人对账/)).toBeTruthy();
@@ -2270,11 +2275,13 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       fireEvent.click(within(dialog).getByRole('tab', { name: /支付宝账单/ }));
       expect(within(dialog).getByText(/导入支付宝账单/)).toBeTruthy();
       expect(within(dialog).getByText(/开具交易流水证明/)).toBeTruthy();
-      fireEvent.click(within(dialog).getByRole('tab', { name: /CalDAV 日历/ }));
-      expect(within(dialog).getByText(/连接 CalDAV 只读日历/)).toBeTruthy();
-      expect(within(dialog).getByRole('button', { name: '填写 CalDAV 配置' })).toBeTruthy();
+      expect(within(dialog).queryByRole('tab', { name: /ICS 日历/ })).toBeNull();
+      expect(within(dialog).queryByRole('tab', { name: /CalDAV 日历/ })).toBeNull();
       fireEvent.click(within(dialog).getByRole('button', { name: '高级选项' }));
-      expect(within(dialog).getByLabelText('后台增量拉取频率')).toBeTruthy();
+      expect(within(dialog).getByLabelText(/本地账单扫描目录/)).toBeTruthy();
+      expect(within(dialog).queryByLabelText(/ICS/)).toBeNull();
+      expect(within(dialog).queryByLabelText(/CalDAV/)).toBeNull();
+      expect(within(dialog).queryByLabelText('后台增量拉取频率')).toBeNull();
     }
   );
 
@@ -2307,7 +2314,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     restoreNetwork = net.restore;
 
     render(<ConnectorsHub sseTick={0} initialConnectorId="calendar-bills" />);
-    const dialog = await screen.findByRole('dialog', { name: '同步日历与账单' });
+    const dialog = await screen.findByRole('dialog', { name: '同步个人账单' });
     const detectedList = await within(dialog).findByRole('list', { name: '本机检测到的账单文件' });
     expect(detectedList.textContent).toContain('微信支付');
     expect(detectedList.textContent).toContain('微信支付账单(202612).xlsx');
@@ -2817,7 +2824,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(removePayload?.secrets?.[secondSecretKey]).toBeNull();
   });
 
-  it('14. opens industry-radar subscription list first, copies Agent MCP import prompt, merges presets & OPML feeds without overwriting, and removes a feed', async () => {
+  it('14. preserves industry-radar subscription manager when mounted directly (temporarily delisted from ConnectorsHub)', async () => {
     const connectors = await buildMockConnectors();
     const radarConn = connectors.find((c) => c.id === 'industry-radar')!;
     radarConn.configured = true;
@@ -2835,15 +2842,23 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     const net = installMockNetwork(state);
     restoreNetwork = net.restore;
 
-    render(React.createElement(App));
-    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
-    fireEvent.click(within(nav).getByRole('tab', { name: /连接器/ }));
+    function DirectWizardHarness({ initial }: { initial: ConnectorSummary }) {
+      const [current, setCurrent] = React.useState(initial);
+      return (
+        <ConnectorWizardModal
+          open
+          connector={current}
+          onClose={() => {}}
+          onSaved={(updated) => {
+            if (updated) setCurrent(updated);
+          }}
+        />
+      );
+    }
 
-    const radarCard = await screen.findByRole('button', { name: /配置连接器 行业资讯雷达/ });
-    expect(within(radarCard).getByText(/已订阅 1 个源/)).toBeTruthy();
+    render(<DirectWizardHarness initial={radarConn} />);
 
     // Opens existing subscriptions manager list first with formats & Agent prompt copy button
-    fireEvent.click(radarCard);
     const dialog = await screen.findByRole('dialog', { name: /行业资讯雷达.*管理已订阅资讯/ });
     expect(within(dialog).getByText('已订阅资讯')).toBeTruthy();
     expect(within(dialog).getByText('已订阅 1 个资讯源')).toBeTruthy();
@@ -2896,19 +2911,30 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(within(dialog).queryByText('blog.example.com')).toBeNull();
   });
 
-  it('15. manages multiple work-collab accounts (multiple Feishu, DingTalk, WeCom) with linked-list-first view, isolated secrets, duplicate check, and removal', async () => {
+  it('15. preserves work-collab multi-account manager when mounted directly (temporarily delisted from ConnectorsHub)', async () => {
+    const connectors = await buildMockConnectors();
+    const collabConn = connectors.find((c) => c.id === 'work-collab')!;
     const state = createDefaultMockState(
       await buildMockSnapshot(),
-      await buildMockConnectors()
+      connectors
     );
     restoreNetwork = installMockNetwork(state).restore;
 
-    render(React.createElement(App));
-    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
-    fireEvent.click(within(nav).getByRole('tab', { name: /连接器/ }));
+    function DirectCollabWizardHarness({ initial }: { initial: ConnectorSummary }) {
+      const [current, setCurrent] = React.useState(initial);
+      return (
+        <ConnectorWizardModal
+          open
+          connector={current}
+          onClose={() => {}}
+          onSaved={(updated) => {
+            if (updated) setCurrent(updated);
+          }}
+        />
+      );
+    }
 
-    const collabCard = await screen.findByRole('button', { name: /配置连接器 办公协同/ });
-    fireEvent.click(collabCard);
+    render(<DirectCollabWizardHarness initial={collabConn} />);
 
     // Opens linked list view first even when 0 accounts configured
     const dialog = await screen.findByRole('dialog', { name: /办公协同.*管理已关联办公协同/ });

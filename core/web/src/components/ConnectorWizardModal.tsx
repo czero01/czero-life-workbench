@@ -35,6 +35,10 @@ import type {
 } from '../types/v2.js';
 import { isSafeHttpUrl } from '../utils/safeHighlight.js';
 import {
+  CALENDAR_FEATURES_TEMPORARILY_DELISTED,
+  TEMPORARILY_DELISTED_CALENDAR_FIELD_KEYS
+} from './connectorVisibility.js';
+import {
   detectConfiguredSubEntry,
   findConnectorSubEntry,
   getConnectorEntrySpec,
@@ -1933,7 +1937,11 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
             onSaved={onSaved}
             sourceNames={AGENT_LOG_SOURCE_PRESETS}
             onToggleSource={handleToggleAgentLogSource}
-            initialAdvanced={['custom-dir', 'ics-calendar', 'caldav'].includes(initialEntryId ?? '')}
+            initialAdvanced={
+              CALENDAR_FEATURES_TEMPORARILY_DELISTED
+                ? initialEntryId === 'custom-dir'
+                : ['custom-dir', 'ics-calendar', 'caldav'].includes(initialEntryId ?? '')
+            }
             hasDraft={Object.values(tagDrafts).some((draft) => draft.trim().length > 0)}
           >
             {typeof settingsValues.discoverExports === 'boolean' && (
@@ -1943,10 +1951,22 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
                 同时查找下载、文档和桌面中的匹配文件
               </label>
             )}
-            {[...manifestFieldMap.values()].filter((field) => field.key !== 'emitPerTransaction').map((field) =>
-              renderField(field, activeEntry.configStep?.fieldOverrides?.[field.key])
-            )}
-            {schedule}
+            {[...manifestFieldMap.values()]
+              .filter((field) => {
+                if (field.key === 'emitPerTransaction') return false;
+                if (
+                  CALENDAR_FEATURES_TEMPORARILY_DELISTED &&
+                  connector.id === 'calendar-bills' &&
+                  TEMPORARILY_DELISTED_CALENDAR_FIELD_KEYS.has(field.key)
+                ) {
+                  return false;
+                }
+                return true;
+              })
+              .map((field) =>
+                renderField(field, activeEntry.configStep?.fieldOverrides?.[field.key])
+              )}
+            {!(CALENDAR_FEATURES_TEMPORARILY_DELISTED && connector.id === 'calendar-bills') && schedule}
             {connector.id !== 'calendar-bills' &&
               entrySpec?.entries.filter((entry) => entry.guideStep).map((entry) => (
                 <React.Fragment key={entry.id}>{renderGuide(entry)}</React.Fragment>

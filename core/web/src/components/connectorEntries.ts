@@ -1,3 +1,8 @@
+import {
+  CALENDAR_FEATURES_TEMPORARILY_DELISTED,
+  TEMPORARILY_DELISTED_CALENDAR_ENTRY_IDS
+} from './connectorVisibility.js';
+
 export type ConnectorQuickAction = 'import-file';
 
 export interface EntryGuideStep {
@@ -1050,10 +1055,13 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
 
   'calendar-bills': {
     connectorId: 'calendar-bills',
-    cardSummary: '加密解析微信新版 .xlsx / 支付宝 .csv 账单（同密钥库主密码），并支持 ICS / CalDAV 日程。',
-    pickerTitle: '选择日历或账单来源',
+    cardSummary: CALENDAR_FEATURES_TEMPORARILY_DELISTED
+      ? '加密解析微信新版 .xlsx / 支付宝 .csv 账单（同密钥库主密码）。'
+      : '加密解析微信新版 .xlsx / 支付宝 .csv 账单（同密钥库主密码），并支持 ICS / CalDAV 日程。',
+    pickerTitle: CALENDAR_FEATURES_TEMPORARILY_DELISTED ? '选择个人账单来源' : '选择日历或账单来源',
     pickerSubtitle: '个人账单使用密钥库主密码本地 AES-256-GCM 加密存储，支持自主开关 AI 读取授权。',
     detectActiveEntryId: (settings) => {
+      if (CALENDAR_FEATURES_TEMPORARILY_DELISTED) return null;
       if (typeof settings.caldavUrl === 'string' && settings.caldavUrl.trim()) return 'caldav';
       if (typeof settings.icsUrls === 'string' && settings.icsUrls.trim()) return 'ics-calendar';
       return null;
@@ -1082,7 +1090,9 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
           primaryFields: ['importDir', 'emitPerTransaction'],
           fieldOverrides: {
             importDir: {
-              label: '本地日历目录（可选，账单推荐直接下方加密上传）',
+              label: CALENDAR_FEATURES_TEMPORARILY_DELISTED
+                ? '本地账单扫描目录（可选，推荐直接点击下方上传）'
+                : '本地日历目录（可选，账单推荐直接下方加密上传）',
               placeholder: '留空默认 my-space/inbox/calendar-bills',
               helpText: ''
             }
@@ -1115,7 +1125,9 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
           primaryFields: ['importDir', 'emitPerTransaction'],
           fieldOverrides: {
             importDir: {
-              label: '本地日历目录（可选，账单推荐直接下方加密上传）',
+              label: CALENDAR_FEATURES_TEMPORARILY_DELISTED
+                ? '本地账单扫描目录（可选，推荐直接点击下方上传）'
+                : '本地日历目录（可选，账单推荐直接下方加密上传）',
               placeholder: '留空默认 my-space/inbox/calendar-bills',
               helpText: ''
             }
@@ -1170,10 +1182,14 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
       },
       {
         id: 'direct-import',
-        shortLabel: '上传账单/日历',
-        name: '直接上传 .xlsx / .csv / .ics 文件',
-        hint: '账单同密钥库主密码加密入库，日历免配目录',
-        group: '日程与快捷上传',
+        shortLabel: CALENDAR_FEATURES_TEMPORARILY_DELISTED ? '上传账单' : '上传账单/日历',
+        name: CALENDAR_FEATURES_TEMPORARILY_DELISTED
+          ? '直接上传 .xlsx / .csv 账单文件'
+          : '直接上传 .xlsx / .csv / .ics 文件',
+        hint: CALENDAR_FEATURES_TEMPORARILY_DELISTED
+          ? '使用密钥库主密码本机加密入库'
+          : '账单同密钥库主密码加密入库，日历免配目录',
+        group: CALENDAR_FEATURES_TEMPORARILY_DELISTED ? '快捷上传' : '日程与快捷上传',
         badge: '推荐',
         quickAction: 'import-file'
       }
@@ -1182,7 +1198,15 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
 };
 
 export function getConnectorEntrySpec(connectorId: string): ConnectorEntrySpec | null {
-  return CONNECTOR_ENTRY_SPECS[connectorId] ?? null;
+  const spec = CONNECTOR_ENTRY_SPECS[connectorId] ?? null;
+  if (!spec) return null;
+  if (CALENDAR_FEATURES_TEMPORARILY_DELISTED && connectorId === 'calendar-bills') {
+    return {
+      ...spec,
+      entries: spec.entries.filter((e) => !TEMPORARILY_DELISTED_CALENDAR_ENTRY_IDS.has(e.id))
+    };
+  }
+  return spec;
 }
 
 export function findConnectorSubEntry(
@@ -1190,7 +1214,7 @@ export function findConnectorSubEntry(
   entryId: string | null | undefined
 ): ConnectorSubEntry | null {
   if (!entryId) return null;
-  const spec = CONNECTOR_ENTRY_SPECS[connectorId];
+  const spec = getConnectorEntrySpec(connectorId);
   if (!spec) return null;
   return spec.entries.find((e) => e.id === entryId) ?? null;
 }
@@ -1201,7 +1225,7 @@ export function detectConfiguredSubEntry(
   settings: Record<string, unknown>
 ): ConnectorSubEntry | null {
   if (!configured) return null;
-  const spec = CONNECTOR_ENTRY_SPECS[connectorId];
+  const spec = getConnectorEntrySpec(connectorId);
   if (!spec?.detectActiveEntryId) return null;
   const id = spec.detectActiveEntryId(settings);
   return id ? spec.entries.find((e) => e.id === id) ?? null : null;

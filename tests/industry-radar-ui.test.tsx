@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConnectorsHub } from '../core/web/src/components/ConnectorsHub.js';
+import { ConnectorWizardModal } from '../core/web/src/components/ConnectorWizardModal.js';
 import { resetV2ApiCache } from '../core/web/src/hooks/useV2Api.js';
 import type { ConnectorSummary } from '../core/web/src/types/v2.js';
 import radarManifest from '../connectors/industry-radar/connector.json';
@@ -117,6 +118,20 @@ function installRadarMockFetch(initialConnector: ConnectorSummary) {
   };
 }
 
+function RadarWizardHarness({ initial }: { initial: ConnectorSummary }) {
+  const [connector, setConnector] = React.useState<ConnectorSummary>(initial);
+  return (
+    <ConnectorWizardModal
+      open
+      connector={connector}
+      onClose={() => {}}
+      onSaved={(next) => {
+        if (next) setConnector(next);
+      }}
+    />
+  );
+}
+
 describe('IndustryRadarManager UI (Subscriptions List, Presets Merge, OPML/JSON Feed & Agent Prompt)', () => {
   let restoreFetch: (() => void) | null = null;
 
@@ -127,8 +142,19 @@ describe('IndustryRadarManager UI (Subscriptions List, Presets Merge, OPML/JSON 
     restoreFetch = null;
   });
 
-  it('shows empty subscriptions list, supported formats, and Agent import prompt copy when unconfigured', async () => {
+  it('hides industry-radar from ConnectorsHub while temporarily delisted', async () => {
     const mock = installRadarMockFetch(makeRadarConnector());
+    restoreFetch = mock.restore;
+
+    render(<ConnectorsHub sseTick={0} />);
+    await screen.findByRole('heading', { name: '数据源' });
+    expect(screen.queryByRole('button', { name: /配置连接器 行业资讯雷达/ })).toBeNull();
+    expect(screen.queryByRole('heading', { name: '资讯订阅' })).toBeNull();
+  });
+
+  it('shows empty subscriptions list, supported formats, and Agent import prompt copy when unconfigured', async () => {
+    const initial = makeRadarConnector();
+    const mock = installRadarMockFetch(initial);
     restoreFetch = mock.restore;
 
     const copiedTexts: string[] = [];
@@ -143,9 +169,7 @@ describe('IndustryRadarManager UI (Subscriptions List, Presets Merge, OPML/JSON 
     });
 
     try {
-      render(<ConnectorsHub sseTick={0} />);
-      const radarCard = await screen.findByRole('button', { name: /配置连接器 行业资讯雷达/ });
-      fireEvent.click(radarCard);
+      render(<RadarWizardHarness initial={initial} />);
 
       const dialog = await screen.findByRole('dialog', { name: /行业资讯雷达.*管理已订阅资讯/ });
       expect(within(dialog).getByText('已订阅资讯')).toBeTruthy();
@@ -182,27 +206,22 @@ describe('IndustryRadarManager UI (Subscriptions List, Presets Merge, OPML/JSON 
   });
 
   it('displays existing feeds & keywords, merges presets and OPML feeds without overwriting, and removes feeds cleanly', async () => {
-    const mock = installRadarMockFetch(
-      makeRadarConnector({
-        configured: true,
-        enabled: true,
-        status: 'ok',
-        totalSyncedDocs: 12,
-        settings: {
-          rssUrls: 'https://www.ruanyifeng.com/blog/atom.xml',
-          keywords: ['AI Agent'],
-          matchMode: 'all',
-          enablePublicSearchFeeds: false
-        }
-      })
-    );
+    const initial = makeRadarConnector({
+      configured: true,
+      enabled: true,
+      status: 'ok',
+      totalSyncedDocs: 12,
+      settings: {
+        rssUrls: 'https://www.ruanyifeng.com/blog/atom.xml',
+        keywords: ['AI Agent'],
+        matchMode: 'all',
+        enablePublicSearchFeeds: false
+      }
+    });
+    const mock = installRadarMockFetch(initial);
     restoreFetch = mock.restore;
 
-    render(<ConnectorsHub sseTick={0} />);
-    const radarCard = await screen.findByRole('button', { name: /配置连接器 行业资讯雷达/ });
-    expect(within(radarCard).getByText(/已订阅 1 个源/)).toBeTruthy();
-
-    fireEvent.click(radarCard);
+    render(<RadarWizardHarness initial={initial} />);
     const dialog = await screen.findByRole('dialog', { name: /行业资讯雷达.*管理已订阅资讯/ });
     expect(within(dialog).getByText('已订阅 1 个资讯源')).toBeTruthy();
     expect(within(dialog).getByText('阮一峰的网络日志')).toBeTruthy();
