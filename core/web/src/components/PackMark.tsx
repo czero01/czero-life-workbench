@@ -17,7 +17,6 @@ import {
   CreditCard,
   Dumbbell,
   Feather,
-  FolderKanban,
   Gamepad2,
   Gem,
   GraduationCap,
@@ -84,7 +83,6 @@ export const packIcons: Readonly<Record<string, LucideIcon>> = {
   'core-people-crm': BookUser,
   'core-reading-digest': BookMarked,
   'core-energy-lab': HeartPulse,
-  'core-projects': FolderKanban,
   'core-pomodoro': Timer,
   'pack-chef': ChefHat,
   'pack-fitness': Dumbbell,
@@ -101,8 +99,7 @@ export const BUDDY_PACK_IDS: ReadonlySet<string> = new Set([
   'core-subscriptions',
   'core-people-crm',
   'core-reading-digest',
-  'core-energy-lab',
-  'core-projects'
+  'core-energy-lab'
 ]);
 
 const OFFICIAL_CANONICAL_ICON_ID: Readonly<Record<string, PackIconId>> = {
@@ -115,7 +112,6 @@ const OFFICIAL_CANONICAL_ICON_ID: Readonly<Record<string, PackIconId>> = {
   'core-people-crm': 'writing',
   'core-reading-digest': 'reading',
   'core-energy-lab': 'wellness',
-  'core-projects': 'craft',
   'core-pomodoro': 'calendar',
   'pack-chef': 'cooking',
   'pack-fitness': 'fitness',

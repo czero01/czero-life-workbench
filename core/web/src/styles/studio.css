@@ -389,49 +389,6 @@ button svg { flex-shrink: 0; }
   transform:rotate(-10deg);
 }
 
-/* 9. core-projects — slate-graphite builder capsule + bright golden-amber helmet visor */
-.buddy.core-projects { transform:rotate(-5deg); }
-.buddy.core-projects i {
-  inset:6px 2px 1px;
-  border-radius:11px 11px 9px 9px;
-  background:radial-gradient(ellipse at 34% 22%,#cbd5e1,#64748b 54%,#334155 98%);
-  box-shadow:inset 0px 1px 2px #ffffff82;
-}
-.buddy.core-projects i:before,
-.buddy.core-projects i:after { top:45%; }
-.buddy.core-projects b {
-  width:24px;
-  height:9.5px;
-  left:3px;
-  top:1.8px;
-  border-radius:13px 13px 4px 4px;
-  background:radial-gradient(ellipse at 34% 24%,#fde68a,#f59e0b 58%,#b45309 100%);
-  box-shadow:inset 0 1.5px 2px #ffffffad,0 1.5px 2px #1e293b42;
-  z-index:2;
-}
-.buddy.core-projects b:before {
-  content:'';
-  position:absolute;
-  left:-1.5px;
-  right:-1.5px;
-  bottom:-1px;
-  height:2.8px;
-  border-radius:3px;
-  background:linear-gradient(180deg,#fbbf24,#d97706);
-  box-shadow:inset 0 0.8px 0 #fef3c7aa,0 1px 1.5px #0f172a36;
-}
-.buddy.core-projects b:after {
-  content:'';
-  position:absolute;
-  width:4.4px;
-  height:4.6px;
-  left:9.8px;
-  top:-1.8px;
-  border-radius:3px 3px 1.5px 1.5px;
-  background:linear-gradient(180deg,#fef3c7,#f59e0b);
-  box-shadow:inset 0 1px 0 #ffffffdd,0 0 0 0.5px #d9770644;
-}
-
 :is(.bento-card,.cz-explore-link,.cabin-options button,.pm-row):hover .buddy { transform: translateY(-3px) rotate(9deg) scale(1.08); }
 .buddy i:before,.buddy i:after { animation:blink 6s infinite; }
 .buddy.core-review i:before,.buddy.core-review i:after { animation-delay:2s; }
@@ -440,7 +397,6 @@ button svg { flex-shrink: 0; }
 .buddy.core-people-crm i:before,.buddy.core-people-crm i:after { animation-delay:2.7s; }
 .buddy.core-reading-digest i:before,.buddy.core-reading-digest i:after { animation-delay:3.4s; }
 .buddy.core-energy-lab i:before,.buddy.core-energy-lab i:after { animation-delay:4.8s; }
-.buddy.core-projects i:before,.buddy.core-projects i:after { animation-delay:5.5s; }
 @keyframes blink { 0%, 96%, 100% {transform:scaleY(1);} 98% {transform:scaleY(.1);} }
 
 /* Compact molds share their data with the full views in the drawer. */
@@ -1253,10 +1209,6 @@ button svg { flex-shrink: 0; }
 
 :root[data-color-mode="dark"] .buddy {
   filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.52));
-}
-
-:root[data-color-mode="dark"] .buddy.core-projects i {
-  box-shadow: inset 0px 1.5px 2px #ffffff94, 0 0 0 0.65px #94a3b859;
 }
 
 :root[data-color-mode="dark"] .bento-card.is-custom-module .bento-card-mold-pill {

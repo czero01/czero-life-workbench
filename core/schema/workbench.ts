@@ -166,7 +166,6 @@ export function buildCrossPackSynergyHints(
   const hasPeopleCrm = enabledSet.has('core-people-crm');
   const hasReadingDigest = enabledSet.has('core-reading-digest');
   const hasEnergyLab = enabledSet.has('core-energy-lab');
-  const hasProjects = enabledSet.has('core-projects');
 
   if (hasSubscriptions) {
     const subPack = packById.get('core-subscriptions');
@@ -220,17 +219,6 @@ export function buildCrossPackSynergyHints(
       severity: 'info',
       message:
         '健康与精力联动：结合近两周精力评分趋势安排 core-focus 高负荷任务时段，状态偏低时优先处理轻松事务。'
-    });
-  }
-
-  if (hasProjects) {
-    hints.push({
-      id: 'projects-focus-synergy',
-      sourcePackId: 'core-projects',
-      targetPackId: hasFocus ? 'core-focus' : 'core-projects',
-      severity: 'info',
-      message:
-        '项目管理联动：结合 local-docs 与 work-collab 更新项目阶段与下一步重点，并把关键行动项拆解进 core-focus/today-top3。'
     });
   }
 

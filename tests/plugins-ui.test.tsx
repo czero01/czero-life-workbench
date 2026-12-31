@@ -1005,7 +1005,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     ).toBe(false);
   });
 
-  it('renders all 7 official plugins cleanly in PackManagerDrawer with search & status filtering', async () => {
+  it('renders all 6 official plugins cleanly in PackManagerDrawer with search & status filtering', async () => {
     const repoRoot = resolveRepoRoot();
     const officialIds = [
       'core-focus',
@@ -1013,8 +1013,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
       'core-subscriptions',
       'core-people-crm',
       'core-reading-digest',
-      'core-energy-lab',
-      'core-projects'
+      'core-energy-lab'
     ] as const;
 
     const plugins: ResolvedPlugin[] = [];
@@ -1070,16 +1069,16 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
       />
     );
 
-    expect(screen.getByText('已开启 2 / 7 个插件')).toBeInTheDocument();
+    expect(screen.getByText('已开启 2 / 6 个插件')).toBeInTheDocument();
     const searchInput = screen.getByRole('searchbox', { name: '搜索插件' });
     const filterGroup = screen.getByRole('group', { name: '按开启状态筛选' });
 
-    expect(screen.getAllByRole('switch')).toHaveLength(7);
+    expect(screen.getAllByRole('switch')).toHaveLength(6);
 
     fireEvent.click(within(filterGroup).getByRole('button', { name: /未开启/ }));
-    expect(screen.getAllByRole('switch')).toHaveLength(5);
+    expect(screen.getAllByRole('switch')).toHaveLength(4);
     expect(screen.getByRole('switch', { name: '订阅管理' })).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByRole('switch', { name: '项目管理' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('switch', { name: '健康与精力' })).toHaveAttribute('aria-checked', 'false');
 
     fireEvent.click(within(filterGroup).getByRole('button', { name: /已开启/ }));
     expect(screen.getAllByRole('switch')).toHaveLength(2);
@@ -1092,7 +1091,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     fireEvent.change(searchInput, { target: { value: '不存在的关键词xyz' } });
     expect(screen.getByText('没有找到匹配的插件')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '显示全部插件' }));
-    expect(screen.getAllByRole('switch')).toHaveLength(7);
+    expect(screen.getAllByRole('switch')).toHaveLength(6);
   });
 
   it('detects LAN-to-loopback mismatch with 1-click proxy enable, shows offline startCommandHint, and mediates local-bundle Host Bridge safely', async () => {

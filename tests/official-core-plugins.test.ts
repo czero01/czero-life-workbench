@@ -34,11 +34,10 @@ const NEW_OFFICIAL_PLUGIN_IDS = [
   'core-subscriptions',
   'core-people-crm',
   'core-reading-digest',
-  'core-energy-lab',
-  'core-projects'
+  'core-energy-lab'
 ] as const;
 
-const ALL_7_OFFICIAL_PLUGIN_IDS = [
+const ALL_6_OFFICIAL_PLUGIN_IDS = [
   ...CORE_DEFAULT_ENABLED_IDS,
   ...NEW_OFFICIAL_PLUGIN_IDS
 ] as const;
@@ -83,8 +82,8 @@ afterEach(async () => {
   }
 });
 
-describe('5 curated single-card official plugins — manifests, defaults, plain-language quickPrompts & copy hygiene', () => {
-  it('validates all 5 official plugin manifests as single-card boards with plain-Chinese quickPrompts and clean seed data', async () => {
+describe('4 curated single-card official plugins — manifests, defaults, plain-language quickPrompts & copy hygiene', () => {
+  it('validates all 4 official plugin manifests as single-card boards with plain-Chinese quickPrompts and clean seed data', async () => {
     const seenNavOrders = new Set<number>();
 
     for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
@@ -199,21 +198,21 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
     const port = await server.start();
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // 1. Fresh boot: core defaults enabled; all 5 official plugins discoverable & disabled by default
+    // 1. Fresh boot: core defaults enabled; all 4 official plugins discoverable & disabled by default
     const initialSnap = (await (await fetch(`${baseUrl}/api/workbench`)).json()) as WorkbenchSnapshot;
     expect(initialSnap.layout.enabledPacks).toEqual(
       expect.arrayContaining([...CORE_DEFAULT_ENABLED_IDS])
     );
     const officialList = (initialSnap.plugins ?? []).filter((p) => p.source === 'official');
     expect(officialList.map((p) => p.id)).toEqual(
-      expect.arrayContaining([...ALL_7_OFFICIAL_PLUGIN_IDS])
+      expect.arrayContaining([...ALL_6_OFFICIAL_PLUGIN_IDS])
     );
     for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
       expect(initialSnap.layout.enabledPacks).not.toContain(pluginId);
       expect(officialList.find((p) => p.id === pluginId)?.enabled).toBe(false);
     }
 
-    // 2. Enable ALL 5 official plugins via PATCH /api/plugins/:id and verify defaults/* are copied into my-space/data/<id>/
+    // 2. Enable ALL 4 official plugins via PATCH /api/plugins/:id and verify defaults/* are copied into my-space/data/<id>/
     for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
       const res = await fetch(`${baseUrl}/api/plugins/${pluginId}`, {
         method: 'PATCH',
@@ -241,7 +240,7 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
     const allEnabledSnap = (await (await fetch(`${baseUrl}/api/workbench`)).json()) as WorkbenchSnapshot;
     expect(allEnabledSnap.warnings).toEqual([]);
     expect(allEnabledSnap.layout.enabledPacks).toEqual(
-      expect.arrayContaining([...ALL_7_OFFICIAL_PLUGIN_IDS])
+      expect.arrayContaining([...ALL_6_OFFICIAL_PLUGIN_IDS])
     );
 
     for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
@@ -310,7 +309,7 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
       });
       expect(managed.ok).toBe(true);
       const seededFiles = managed.seededFiles as string[];
-      expect(seededFiles).toHaveLength(5);
+      expect(seededFiles).toHaveLength(4);
 
       const catalog = await getCatalogInfo(ctx, { section: 'all' });
       for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
@@ -337,8 +336,7 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
           'subscriptions-bills-synergy',
           'people-crm-comms-synergy',
           'reading-digest-kb-synergy',
-          'energy-lab-focus-synergy',
-          'projects-focus-synergy'
+          'energy-lab-focus-synergy'
         ])
       );
 
