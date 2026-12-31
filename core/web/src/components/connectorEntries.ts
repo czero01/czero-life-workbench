@@ -895,11 +895,20 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
     pickerTitle: '选择协同办公平台',
     pickerSubtitle: '选择办公平台，按提示填写授权信息。',
     detectActiveEntryId: (settings) => {
-      const platform = typeof settings.platform === 'string' ? settings.platform.trim().toLowerCase() : '';
+      let platform = typeof settings.platform === 'string' ? settings.platform.trim().toLowerCase() : '';
+      let wecomMode = settings.wecomMode;
+      if (!platform && Array.isArray(settings.accounts) && settings.accounts.length > 0) {
+        const first = settings.accounts[0];
+        if (first && typeof first === 'object' && !Array.isArray(first)) {
+          const rec = first as Record<string, unknown>;
+          platform = typeof rec.platform === 'string' ? rec.platform.trim().toLowerCase() : '';
+          wecomMode = rec.wecomMode;
+        }
+      }
       if (platform === 'feishu') return 'feishu';
       if (platform === 'dingtalk') return 'dingtalk';
       if (platform === 'wecom') {
-        return settings.wecomMode === 'enterprise-archive' ? 'wecom-archive' : 'wecom-office';
+        return wecomMode === 'enterprise-archive' ? 'wecom-archive' : 'wecom-office';
       }
       return null;
     },

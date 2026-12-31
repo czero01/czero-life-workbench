@@ -258,7 +258,10 @@ export function splitConfigAndSecrets(
           if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
           const sanitized: Record<string, unknown> = {};
           for (const [accKey, accVal] of Object.entries(item as Record<string, unknown>)) {
-            if (secretKeys.has(accKey) || /^(?:authCode|password|appSecret|webhookToken)/i.test(accKey)) {
+            if (
+              secretKeys.has(accKey) ||
+              /^(?:authCode|password|appSecret|archivePrivateKey|webhookToken)/i.test(accKey)
+            ) {
               continue;
             }
             sanitized[accKey] = accVal;

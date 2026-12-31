@@ -573,6 +573,62 @@ function installMockNetwork(state: MockServerState) {
       return jsonRes({ ok: true, connector: target, healthSummary: {} });
     }
 
+    if (urlStr === '/api/connectors/work-collab/config' && method === 'POST') {
+      const body = (parsedBody ?? {}) as {
+        settings?: Record<string, unknown>;
+        secrets?: Record<string, string | null | undefined>;
+        enabled?: boolean;
+        intervalMinutes?: number;
+      };
+      const target = state.connectors.find((c) => c.id === 'work-collab');
+      if (target) {
+        target.configured = true;
+        target.enabled = body.enabled ?? true;
+        target.intervalMinutes = body.intervalMinutes ?? 60;
+        target.settings = body.settings ?? {};
+        target.status = 'idle';
+        const nextKeys = { ...(target.secrets?.keys ?? {}) };
+        if (body.secrets) {
+          for (const [k, v] of Object.entries(body.secrets)) {
+            if (v === null) {
+              delete nextKeys[k];
+            } else if (typeof v === 'string' && v.trim()) {
+              const suffix = v.trim().slice(-4);
+              nextKeys[k] = { hasSecret: true, maskedPreview: `••••${suffix}` };
+            }
+          }
+        }
+        const previews = Object.values(nextKeys).map((m) => m.maskedPreview);
+        target.secrets = {
+          hasSecret: previews.length > 0,
+          maskedPreview:
+            previews.length <= 1 ? (previews[0] ?? '') : `${previews[0]} (+${previews.length - 1})`,
+          keys: nextKeys
+        };
+      }
+      return jsonRes({ ok: true, connector: target, healthSummary: {} });
+    }
+
+    if (urlStr === '/api/connectors/work-collab/sync' && method === 'POST') {
+      const target = state.connectors.find((c) => c.id === 'work-collab');
+      if (target) {
+        target.status = 'ok';
+        target.totalSyncedDocs = (target.totalSyncedDocs ?? 0) + 4;
+        target.lastSyncAt = new Date().toISOString();
+      }
+      state.kbStats = { ...state.kbStats, totalDocuments: state.kbStats.totalDocuments + 4 };
+      return jsonRes({
+        ok: true,
+        connectorId: 'work-collab',
+        mode: 'incremental',
+        syncedAt: new Date().toISOString(),
+        stats: { fetched: 4, added: 4, updated: 0, skipped: 0 },
+        summary: '已同步办公协同账号，获取 4 条记录',
+        connector: target,
+        kbStats: state.kbStats
+      });
+    }
+
     if (urlStr === '/api/connectors/industry-radar/config' && method === 'POST') {
       const body = (parsedBody ?? {}) as {
         settings?: Record<string, unknown>;
@@ -2836,5 +2892,111 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     );
     expect(await within(dialog).findByText('已订阅 3 个资讯源')).toBeTruthy();
     expect(within(dialog).queryByText('blog.example.com')).toBeNull();
+  });
+
+  it('15. manages multiple work-collab accounts (multiple Feishu, DingTalk, WeCom) with linked-list-first view, isolated secrets, duplicate check, and removal', async () => {
+    const state = createDefaultMockState(
+      await buildMockSnapshot(),
+      await buildMockConnectors()
+    );
+    restoreNetwork = installMockNetwork(state).restore;
+
+    render(React.createElement(App));
+    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    fireEvent.click(within(nav).getByRole('tab', { name: /连接器/ }));
+
+    const collabCard = await screen.findByRole('button', { name: /配置连接器 办公协同/ });
+    fireEvent.click(collabCard);
+
+    // Opens linked list view first even when 0 accounts configured
+    const dialog = await screen.findByRole('dialog', { name: /办公协同.*管理已关联办公协同/ });
+    expect(within(dialog).getByText('已关联办公协同')).toBeTruthy();
+    expect(within(dialog).getByText('当前暂无关联账号')).toBeTruthy();
+
+    // Add 1st Feishu account
+    fireEvent.click(within(dialog).getByRole('button', { name: /新增办公协同/ }));
+    expect(within(dialog).getByText('新增办公协同')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: /飞书 \/ Lark/ }));
+    fireEvent.change(within(dialog).getByLabelText(/账号备注名称/), {
+      target: { value: '主公司飞书' }
+    });
+    fireEvent.change(within(dialog).getByLabelText(/飞书 App ID/), {
+      target: { value: 'cli_company_a' }
+    });
+    fireEvent.change(within(dialog).getByLabelText(/飞书 App Secret/), {
+      target: { value: 'FS_SECRET_AAA1' }
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加并同步' }));
+
+    expect(await within(dialog).findByText('已关联 1 个办公协同')).toBeTruthy();
+    expect(within(dialog).getByText('主公司飞书')).toBeTruthy();
+    expect(within(dialog).getByText('cli_company_a')).toBeTruthy();
+    expect(within(dialog).getByText(/已保存 ••••AAA1/)).toBeTruthy();
+
+    // Add 2nd Feishu account -> picker shows "已关联 1 个", form does NOT leak 1st secret, blocks duplicate appId
+    fireEvent.click(within(dialog).getByRole('button', { name: /新增办公协同/ }));
+    expect(within(dialog).getByText('已关联 1 个')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: /飞书 \/ Lark/ }));
+    expect(within(dialog).queryByText(/已保存 ••••AAA1/)).toBeNull();
+
+    fireEvent.change(within(dialog).getByLabelText(/飞书 App ID/), {
+      target: { value: 'cli_company_a' }
+    });
+    fireEvent.change(within(dialog).getByLabelText(/飞书 App Secret/), {
+      target: { value: 'FS_SECRET_BBB2' }
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加并同步' }));
+    expect(await within(dialog).findByText(/该应用凭据已在关联列表中/)).toBeTruthy();
+
+    fireEvent.change(within(dialog).getByLabelText(/账号备注名称/), {
+      target: { value: '客户项目飞书' }
+    });
+    fireEvent.change(within(dialog).getByLabelText(/飞书 App ID/), {
+      target: { value: 'cli_client_b' }
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加并同步' }));
+    expect(await within(dialog).findByText('已关联 2 个办公协同')).toBeTruthy();
+    expect(within(dialog).getByText('客户项目飞书')).toBeTruthy();
+    expect(within(dialog).getByText(/已保存 ••••BBB2/)).toBeTruthy();
+
+    // Add a DingTalk account alongside the 2 Feishu accounts
+    fireEvent.click(within(dialog).getByRole('button', { name: /新增办公协同/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /钉钉 DingTalk/ }));
+    fireEvent.change(within(dialog).getByLabelText(/账号备注名称/), {
+      target: { value: '研发部钉钉' }
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Client ID/), {
+      target: { value: 'ding_dev_1' }
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Client Secret/), {
+      target: { value: 'DT_SECRET_CCC3' }
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加并同步' }));
+    expect(await within(dialog).findByText('已关联 3 个办公协同')).toBeTruthy();
+    expect(within(dialog).getByText('研发部钉钉')).toBeTruthy();
+
+    // Remove the 2nd Feishu account -> deletes its isolated secret key, keeps the remaining 2 accounts
+    fireEvent.click(within(dialog).getByRole('button', { name: '移除 客户项目飞书' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认移除' }));
+    expect(await within(dialog).findByText('已关联 2 个办公协同')).toBeTruthy();
+    expect(within(dialog).queryByText('客户项目飞书')).toBeNull();
+    expect(within(dialog).getByText('主公司飞书')).toBeTruthy();
+    expect(within(dialog).getByText('研发部钉钉')).toBeTruthy();
+
+    const saveCalls = state.calls.filter(
+      (c) => c.method === 'POST' && c.url === '/api/connectors/work-collab/config'
+    );
+    const removeBody = saveCalls[saveCalls.length - 1]?.body as {
+      settings?: { accounts?: Array<{ appId: string }> };
+      secrets?: Record<string, string | null>;
+    };
+    expect(removeBody?.settings?.accounts?.map((a) => a.appId)).toEqual([
+      'cli_company_a',
+      'ding_dev_1'
+    ]);
+    const nulledKeys = Object.entries(removeBody?.secrets ?? {})
+      .filter(([, v]) => v === null)
+      .map(([k]) => k);
+    expect(nulledKeys.some((k) => k.startsWith('appSecret_acc_'))).toBe(true);
   });
 });

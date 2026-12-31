@@ -19,11 +19,34 @@ const DEFAULT_BASE_URLS: Record<WorkCollabPlatform, string> = {
   wecom: 'https://qyapi.weixin.qq.com'
 };
 
-interface ResolvedCollabConfig {
+export interface WorkCollabAccountConfig {
+  id: string;
+  label?: string;
+  platform: WorkCollabPlatform;
+  wecomMode?: WecomMode;
+  appId: string;
+  secretKey: string;
+  archiveKeySecretKey?: string;
+  agentId?: string;
+  archiveEndpoint?: string;
+  apiBaseUrl?: string;
+  enableDocs?: boolean;
+  enableCalendar?: boolean;
+  enableMessages?: boolean;
+  chatIds?: string[];
+  lookbackDays?: number;
+  enabled?: boolean;
+}
+
+export interface ResolvedCollabConfig {
+  id: string;
+  label?: string;
   platform: WorkCollabPlatform;
   wecomMode: WecomMode;
   apiBaseUrl: string;
   appId: string;
+  secretKey: string;
+  archiveKeySecretKey: string;
   appSecret: string;
   agentId?: string;
   archiveEndpoint?: string;
@@ -33,6 +56,7 @@ interface ResolvedCollabConfig {
   enableMessages: boolean;
   chatIds: string[];
   lookbackDays: number;
+  enabled: boolean;
 }
 
 function parseTags(value: unknown): string[] {
@@ -46,11 +70,19 @@ function parseTags(value: unknown): string[] {
   return [];
 }
 
-function resolveCollabConfig(
+function formatPlatformName(platform: WorkCollabPlatform, wecomMode: WecomMode): string {
+  if (platform === 'feishu') return '飞书';
+  if (platform === 'dingtalk') return '钉钉';
+  return wecomMode === 'enterprise-archive' ? '企业微信（会话存档）' : '企业微信';
+}
+
+export function resolveCollabConfig(
   settings: Record<string, unknown>,
-  secrets: Record<string, string>
+  secrets: Record<string, string>,
+  overrides?: { id?: string; secretKey?: string; archiveKeySecretKey?: string }
 ): ResolvedCollabConfig {
-  const rawPlatform = typeof settings.platform === 'string' ? settings.platform.trim().toLowerCase() : 'feishu';
+  const rawPlatform =
+    typeof settings.platform === 'string' ? settings.platform.trim().toLowerCase() : 'feishu';
   const platform: WorkCollabPlatform =
     rawPlatform === 'dingtalk' || rawPlatform === 'wecom' ? rawPlatform : 'feishu';
   const wecomMode: WecomMode =
@@ -65,24 +97,98 @@ function resolveCollabConfig(
   const lookbackDays =
     Number.isFinite(lookbackRaw) && lookbackRaw > 0 ? Math.min(Math.floor(lookbackRaw), 180) : 14;
 
+  const id =
+    overrides?.id ??
+    (typeof settings.id === 'string' && settings.id.trim() ? settings.id.trim() : 'legacy');
+  const secretKey =
+    overrides?.secretKey ??
+    (typeof settings.secretKey === 'string' && settings.secretKey.trim()
+      ? settings.secretKey.trim()
+      : 'appSecret');
+  const archiveKeySecretKey =
+    overrides?.archiveKeySecretKey ??
+    (typeof settings.archiveKeySecretKey === 'string' && settings.archiveKeySecretKey.trim()
+      ? settings.archiveKeySecretKey.trim()
+      : id === 'legacy' || secretKey === 'appSecret'
+        ? 'archivePrivateKey'
+        : `archivePrivateKey_${id}`);
+
+  const label =
+    typeof settings.label === 'string' && settings.label.trim() ? settings.label.trim() : undefined;
+
   return {
+    id,
+    label,
     platform,
     wecomMode,
     apiBaseUrl: customBase,
     appId: typeof settings.appId === 'string' ? settings.appId.trim() : '',
-    appSecret: secrets.appSecret ?? '',
-    agentId: typeof settings.agentId === 'string' && settings.agentId.trim() ? settings.agentId.trim() : undefined,
+    secretKey,
+    archiveKeySecretKey,
+    appSecret: secrets[secretKey] ?? '',
+    agentId:
+      typeof settings.agentId === 'string' && settings.agentId.trim()
+        ? settings.agentId.trim()
+        : undefined,
     archiveEndpoint:
-      typeof settings.archiveEndpoint === 'string' && /^https?:\/\//i.test(settings.archiveEndpoint.trim())
+      typeof settings.archiveEndpoint === 'string' &&
+      /^https?:\/\//i.test(settings.archiveEndpoint.trim())
         ? settings.archiveEndpoint.trim()
         : undefined,
-    archivePrivateKey: secrets.archivePrivateKey || undefined,
+    archivePrivateKey: secrets[archiveKeySecretKey] || undefined,
     enableDocs: settings.enableDocs !== false,
     enableCalendar: settings.enableCalendar !== false,
     enableMessages: settings.enableMessages !== false,
     chatIds: parseTags(settings.chatIds),
-    lookbackDays
+    lookbackDays,
+    enabled: settings.enabled !== false
   };
+}
+
+export function resolveWorkCollabAccounts(
+  settings: Record<string, unknown>,
+  secrets: Record<string, string>
+): ResolvedCollabConfig[] {
+  if (Array.isArray(settings.accounts)) {
+    const accounts: ResolvedCollabConfig[] = [];
+    for (let i = 0; i < settings.accounts.length; i += 1) {
+      const raw = settings.accounts[i];
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const rec = raw as Record<string, unknown>;
+      const id =
+        typeof rec.id === 'string' && rec.id.trim().length > 0 ? rec.id.trim() : `acc-${i + 1}`;
+      const secretKey =
+        typeof rec.secretKey === 'string' && rec.secretKey.trim().length > 0
+          ? rec.secretKey.trim()
+          : 'appSecret';
+      const archiveKeySecretKey =
+        typeof rec.archiveKeySecretKey === 'string' && rec.archiveKeySecretKey.trim().length > 0
+          ? rec.archiveKeySecretKey.trim()
+          : secretKey === 'appSecret'
+            ? 'archivePrivateKey'
+            : `archivePrivateKey_${id}`;
+
+      const merged: Record<string, unknown> = {
+        enableDocs: settings.enableDocs,
+        enableCalendar: settings.enableCalendar,
+        enableMessages: settings.enableMessages,
+        lookbackDays: settings.lookbackDays,
+        ...rec
+      };
+      accounts.push(
+        resolveCollabConfig(merged, secrets, { id, secretKey, archiveKeySecretKey })
+      );
+    }
+    return accounts;
+  }
+
+  return [
+    resolveCollabConfig(settings, secrets, {
+      id: 'legacy',
+      secretKey: 'appSecret',
+      archiveKeySecretKey: 'archivePrivateKey'
+    })
+  ];
 }
 
 async function fetchJson(
@@ -152,7 +258,12 @@ async function getWecomToken(cfg: ResolvedCollabConfig, fetchFn: typeof fetch): 
   return res.access_token;
 }
 
-async function readLocalBotInbox(spaceDir: string, platform: string, nowIso: string): Promise<IngestedDocument[]> {
+async function readLocalBotInbox(
+  spaceDir: string,
+  platform: string,
+  nowIso: string,
+  idPrefix = ''
+): Promise<IngestedDocument[]> {
   const inboxDir = path.join(spaceDir, 'inbox', 'work-collab-bot');
   const docs: IngestedDocument[] = [];
   let entries;
@@ -171,7 +282,7 @@ async function readLocalBotInbox(spaceDir: string, platform: string, nowIso: str
       docs.push({
         connectorId: 'work-collab',
         sourceType: 'collab-bot-inbox',
-        externalId: `collab-bot:${platform}:${hash}`,
+        externalId: `${idPrefix}collab-bot:${platform}:${hash}`,
         title: `办公机器人收件箱：${entry.name}`,
         content: raw.trim(),
         author: `${platform}-bot`,
@@ -186,21 +297,97 @@ async function readLocalBotInbox(spaceDir: string, platform: string, nowIso: str
   return docs;
 }
 
-export async function syncWorkCollab(
-  settings: Record<string, unknown>,
+async function testSingleCollabAccount(
+  cfg: ResolvedCollabConfig,
   secrets: Record<string, string>,
-  cursor: Record<string, unknown>,
-  context: ConnectorSyncContext,
   fetchFn: typeof fetch = globalThis.fetch
-): Promise<ConnectorSyncOutput> {
-  const cfg = resolveCollabConfig(settings, secrets);
+): Promise<ConnectorTestResult> {
   if (!cfg.appId || !cfg.appSecret) {
-    throw new Error('办公协同凭据不完整（缺少 App ID / CorpID 或 Secret）');
+    return {
+      ok: false,
+      summary: '缺少应用凭据（App ID / CorpID 或 Secret）',
+      hint: '请先在对应开放平台创建只读企业自建应用并填写凭据。'
+    };
   }
 
+  if (cfg.platform === 'wecom' && cfg.wecomMode === 'enterprise-archive' && !cfg.archivePrivateKey) {
+    return {
+      ok: false,
+      summary: '企业微信「企业会话存档模式」缺少超管私钥',
+      hint: '该模式仅限已向腾讯官方付费开通会话存档的企业使用；如为日常办公请切换为「常规办公模式（文档/日程/机器人收件箱）」。'
+    };
+  }
+
+  try {
+    if (cfg.platform === 'feishu') {
+      await getFeishuToken(cfg, fetchFn);
+      return {
+        ok: true,
+        summary: '飞书开放平台只读鉴权成功（tenant_access_token 获取正常）。',
+        details: { id: cfg.id, label: cfg.label, appId: cfg.appId, platform: 'feishu', apiBaseUrl: cfg.apiBaseUrl }
+      };
+    }
+    if (cfg.platform === 'dingtalk') {
+      await getDingtalkToken(cfg, fetchFn);
+      return {
+        ok: true,
+        summary: '钉钉开放平台只读鉴权成功（accessToken 获取正常）。',
+        details: { id: cfg.id, label: cfg.label, appId: cfg.appId, platform: 'dingtalk', apiBaseUrl: cfg.apiBaseUrl }
+      };
+    }
+
+    await getWecomToken(cfg, fetchFn);
+    const modeDesc =
+      cfg.wecomMode === 'standard-office'
+        ? '常规办公模式（仅同步文档、日程与机器人收件箱，不拉取员工私聊）'
+        : '企业会话存档模式（需企业已官方付费开通并对接企业内部存档只读端点）';
+    return {
+      ok: true,
+      summary: `企业微信只读鉴权成功！当前模式：${modeDesc}。`,
+      details: {
+        id: cfg.id,
+        label: cfg.label,
+        appId: cfg.appId,
+        platform: 'wecom',
+        wecomMode: cfg.wecomMode,
+        apiBaseUrl: cfg.apiBaseUrl
+      }
+    };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      summary: `鉴权失败：${redactSecretsFromText(rawMsg, secrets)}`,
+      hint: '请核对 App ID / CorpID、Secret 是否匹配，以及应用是否已启用并开通只读权限。'
+    };
+  }
+}
+
+async function syncSingleCollabAccount(
+  cfg: ResolvedCollabConfig,
+  secrets: Record<string, string>,
+  prevAccountCursor: Record<string, unknown>,
+  context: ConnectorSyncContext,
+  fetchFn: typeof fetch,
+  namespaceExternalId: boolean
+): Promise<{
+  documents: IngestedDocument[];
+  nextAccountCursor: Record<string, unknown>;
+}> {
+  if (!cfg.appId || !cfg.appSecret) {
+    throw new Error(`办公协同账号 ${cfg.label || cfg.appId || cfg.id} 凭据不完整（缺少 App ID / CorpID 或 Secret）`);
+  }
+
+  const idPrefix = namespaceExternalId && cfg.id !== 'legacy' ? `${cfg.id}:` : '';
+  const accountMeta = {
+    accountId: cfg.id,
+    accountLabel: cfg.label,
+    appId: cfg.appId
+  };
+
   const documents: IngestedDocument[] = [];
-  const nextCursor: Record<string, unknown> = {
-    ...(context.mode === 'full' ? {} : cursor),
+  const nextAccountCursor: Record<string, unknown> = {
+    ...(context.mode === 'full' ? {} : prevAccountCursor),
     platform: cfg.platform
   };
   const sinceSec = Math.floor((context.now.getTime() - cfg.lookbackDays * 86_400_000) / 1000);
@@ -224,13 +411,15 @@ export async function syncWorkCollab(
             const name = String(file.name ?? '未命名飞书文档');
             if (!fileToken) continue;
             const modTs = Number(file.modified_time);
-            const occurredAt = Number.isFinite(modTs) && modTs > 0 ? new Date(modTs * 1000).toISOString() : nowIso;
+            const occurredAt =
+              Number.isFinite(modTs) && modTs > 0 ? new Date(modTs * 1000).toISOString() : nowIso;
             documents.push({
               connectorId: 'work-collab',
               sourceType: 'collab-doc',
-              externalId: `feishu:doc:${fileToken}`,
+              externalId: `${idPrefix}feishu:doc:${fileToken}`,
               title: `【飞书云文档】${name}`,
               content: [
+                cfg.label ? `所属飞书：${cfg.label}` : '',
                 `文档名称：${name}`,
                 `类型：${String(file.type ?? 'doc')}`,
                 file.url ? `链接：${String(file.url)}` : '',
@@ -242,7 +431,7 @@ export async function syncWorkCollab(
               occurredAt,
               tags: ['work-collab', 'feishu', 'doc'],
               sourceUrl: typeof file.url === 'string' ? file.url : undefined,
-              meta: { platform: 'feishu', fileToken, docType: file.type }
+              meta: { ...accountMeta, platform: 'feishu', fileToken, docType: file.type }
             });
           }
         } catch {
@@ -265,13 +454,17 @@ export async function syncWorkCollab(
             if (!eventId) continue;
             const startObj = (ev.start_time ?? {}) as { timestamp?: string };
             const startSec = Number(startObj.timestamp);
-            const occurredAt = Number.isFinite(startSec) && startSec > 0 ? new Date(startSec * 1000).toISOString() : nowIso;
+            const occurredAt =
+              Number.isFinite(startSec) && startSec > 0
+                ? new Date(startSec * 1000).toISOString()
+                : nowIso;
             documents.push({
               connectorId: 'work-collab',
               sourceType: 'collab-calendar',
-              externalId: `feishu:event:${eventId}`,
+              externalId: `${idPrefix}feishu:event:${eventId}`,
               title: `【飞书日程】${summary}`,
               content: [
+                cfg.label ? `所属飞书：${cfg.label}` : '',
                 `日程：${summary}`,
                 `时间：${occurredAt}`,
                 typeof ev.description === 'string' && ev.description ? `\n${ev.description}` : ''
@@ -281,7 +474,7 @@ export async function syncWorkCollab(
               author: '飞书日历',
               occurredAt,
               tags: ['work-collab', 'feishu', 'calendar'],
-              meta: { platform: 'feishu', eventId }
+              meta: { ...accountMeta, platform: 'feishu', eventId }
             });
           }
         } catch {
@@ -315,13 +508,13 @@ export async function syncWorkCollab(
             documents.push({
               connectorId: 'work-collab',
               sourceType: 'collab-chat',
-              externalId: `feishu:chat:${chatId}:${nowIso.slice(0, 10)}`,
+              externalId: `${idPrefix}feishu:chat:${chatId}:${nowIso.slice(0, 10)}`,
               title: `【飞书群聊只读摘录】${chatId}`,
               content: lines.join('\n'),
               author: '飞书群聊',
               occurredAt: nowIso,
               tags: ['work-collab', 'feishu', 'chat'],
-              meta: { platform: 'feishu', chatId, messageCount: items.length }
+              meta: { ...accountMeta, platform: 'feishu', chatId, messageCount: items.length }
             });
           } catch {
             // Continue next chat
@@ -351,9 +544,10 @@ export async function syncWorkCollab(
             documents.push({
               connectorId: 'work-collab',
               sourceType: 'collab-calendar',
-              externalId: `dingtalk:event:${id}`,
+              externalId: `${idPrefix}dingtalk:event:${id}`,
               title: `【钉钉日程】${summary}`,
               content: [
+                cfg.label ? `所属钉钉：${cfg.label}` : '',
                 `日程：${summary}`,
                 `开始时间：${occurredAt}`,
                 typeof ev.description === 'string' && ev.description ? `\n${ev.description}` : ''
@@ -363,7 +557,7 @@ export async function syncWorkCollab(
               author: '钉钉日历',
               occurredAt,
               tags: ['work-collab', 'dingtalk', 'calendar'],
-              meta: { platform: 'dingtalk', eventId: id }
+              meta: { ...accountMeta, platform: 'dingtalk', eventId: id }
             });
           }
         } catch {
@@ -386,14 +580,20 @@ export async function syncWorkCollab(
             documents.push({
               connectorId: 'work-collab',
               sourceType: 'collab-doc',
-              externalId: `dingtalk:ws:${id}`,
+              externalId: `${idPrefix}dingtalk:ws:${id}`,
               title: `【钉钉知识库】${name}`,
-              content: `钉钉文档空间：${name}\n描述：${String(ws.description ?? '无')}`,
+              content: [
+                cfg.label ? `所属钉钉：${cfg.label}` : '',
+                `钉钉文档空间：${name}`,
+                `描述：${String(ws.description ?? '无')}`
+              ]
+                .filter(Boolean)
+                .join('\n'),
               author: '钉钉文档',
               occurredAt: nowIso,
               tags: ['work-collab', 'dingtalk', 'doc'],
               sourceUrl: typeof ws.url === 'string' ? ws.url : undefined,
-              meta: { platform: 'dingtalk', workspaceId: id }
+              meta: { ...accountMeta, platform: 'dingtalk', workspaceId: id }
             });
           }
         } catch {
@@ -422,17 +622,24 @@ export async function syncWorkCollab(
               const name = String(f.file_name ?? '企微微盘文件');
               if (!fileId) continue;
               const mtime = Number(f.mtime);
-              const occurredAt = Number.isFinite(mtime) && mtime > 0 ? new Date(mtime * 1000).toISOString() : nowIso;
+              const occurredAt =
+                Number.isFinite(mtime) && mtime > 0 ? new Date(mtime * 1000).toISOString() : nowIso;
               documents.push({
                 connectorId: 'work-collab',
                 sourceType: 'collab-doc',
-                externalId: `wecom:wedrive:${fileId}`,
+                externalId: `${idPrefix}wecom:wedrive:${fileId}`,
                 title: `【企业微信微盘】${name}`,
-                content: `企微微盘文档：${name}\n更新时间：${occurredAt}`,
+                content: [
+                  cfg.label ? `所属企微：${cfg.label}` : '',
+                  `企微微盘文档：${name}`,
+                  `更新时间：${occurredAt}`
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
                 author: '企业微信微盘',
                 occurredAt,
                 tags: ['work-collab', 'wecom', 'standard-office', 'doc'],
-                meta: { platform: 'wecom', mode: 'standard-office', fileId }
+                meta: { ...accountMeta, platform: 'wecom', mode: 'standard-office', fileId }
               });
             }
           } catch {
@@ -441,18 +648,21 @@ export async function syncWorkCollab(
         }
 
         if (cfg.enableMessages) {
-          const botDocs = await readLocalBotInbox(context.spaceDir, 'wecom', nowIso);
+          const botDocs = await readLocalBotInbox(context.spaceDir, 'wecom', nowIso, idPrefix);
+          for (const doc of botDocs) {
+            doc.meta = { ...accountMeta, ...(doc.meta ?? {}) };
+          }
           documents.push(...botDocs);
         }
       } else {
-        // enterprise-archive mode: requires official enterprise paid archive & admin private key
         if (!cfg.archivePrivateKey) {
           throw new Error(
             '企业微信「企业会话存档模式」缺少超管私钥：该模式仅限已向腾讯官方付费开通会话内容存档的企业，普通个人账号请切换回「常规办公模式」。'
           );
         }
         if (cfg.archiveEndpoint) {
-          const lastSeq = typeof nextCursor.archiveSeq === 'number' ? nextCursor.archiveSeq : 0;
+          const lastSeq =
+            typeof nextAccountCursor.archiveSeq === 'number' ? nextAccountCursor.archiveSeq : 0;
           const res = await fetchJson(
             `${cfg.archiveEndpoint}?seq=${lastSeq}&limit=50`,
             {
@@ -474,30 +684,103 @@ export async function syncWorkCollab(
             documents.push({
               connectorId: 'work-collab',
               sourceType: 'wecom-enterprise-archive',
-              externalId: `wecom-archive:seq-${seq}`,
+              externalId: `${idPrefix}wecom-archive:seq-${seq}`,
               title: `【企微企业存档】${String(rec.roomName ?? rec.from ?? '企业会话')} #${seq}`,
               content: `${String(rec.from ?? '成员')}：${text}`,
               author: typeof rec.from === 'string' ? rec.from : undefined,
               occurredAt: typeof rec.occurredAt === 'string' ? rec.occurredAt : nowIso,
               tags: ['work-collab', 'wecom', 'enterprise-archive'],
-              meta: { platform: 'wecom', mode: 'enterprise-archive', seq }
+              meta: { ...accountMeta, platform: 'wecom', mode: 'enterprise-archive', seq }
             });
           }
-          nextCursor.archiveSeq = maxSeq;
+          nextAccountCursor.archiveSeq = maxSeq;
         }
       }
     }
 
-    return {
-      documents,
-      nextCursor,
-      fetchedCount: documents.length,
-      summary: `办公协同（${cfg.platform}${cfg.platform === 'wecom' ? ` · ${cfg.wecomMode}` : ''}）同步完成：获取 ${documents.length} 条记录`
-    };
+    return { documents, nextAccountCursor };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     throw new Error(redactSecretsFromText(rawMsg, secrets));
   }
+}
+
+export async function syncWorkCollab(
+  settings: Record<string, unknown>,
+  secrets: Record<string, string>,
+  cursor: Record<string, unknown>,
+  context: ConnectorSyncContext,
+  fetchFn: typeof fetch = globalThis.fetch
+): Promise<ConnectorSyncOutput> {
+  const accounts = resolveWorkCollabAccounts(settings, secrets).filter((acc) => acc.enabled);
+  if (accounts.length === 0) {
+    throw new Error('办公协同配置不完整（请至少配置一个办公协同账号）');
+  }
+
+  const prevAccountsCursor: Record<string, Record<string, unknown>> =
+    context.mode === 'full' || !cursor.accounts || typeof cursor.accounts !== 'object'
+      ? {}
+      : (cursor.accounts as Record<string, Record<string, unknown>>);
+
+  // Single-account path preserves exact v2.0 cursor & externalId semantics
+  if (accounts.length === 1) {
+    const acc = accounts[0];
+    const prevAccCursor = prevAccountsCursor[acc.id] ?? (acc.id === 'legacy' ? cursor : {});
+    const out = await syncSingleCollabAccount(acc, secrets, prevAccCursor, context, fetchFn, false);
+    return {
+      documents: out.documents,
+      nextCursor: {
+        ...out.nextAccountCursor,
+        accounts: {
+          ...prevAccountsCursor,
+          [acc.id]: out.nextAccountCursor
+        }
+      },
+      fetchedCount: out.documents.length,
+      summary: `办公协同（${acc.platform}${acc.platform === 'wecom' ? ` · ${acc.wecomMode}` : ''}）同步完成：获取 ${out.documents.length} 条记录`
+    };
+  }
+
+  // Multi-account path: isolate per-account cursors and per-account failures
+  const nextAccountsCursor: Record<string, Record<string, unknown>> = { ...prevAccountsCursor };
+  const allDocuments: IngestedDocument[] = [];
+  let syncedCount = 0;
+  const errors: string[] = [];
+
+  for (const acc of accounts) {
+    const prevAccCursor = prevAccountsCursor[acc.id] ?? (acc.id === 'legacy' ? cursor : {});
+    try {
+      const out = await syncSingleCollabAccount(
+        acc,
+        secrets,
+        prevAccCursor,
+        context,
+        fetchFn,
+        true
+      );
+      allDocuments.push(...out.documents);
+      nextAccountsCursor[acc.id] = out.nextAccountCursor;
+      syncedCount += 1;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const display = acc.label || `${formatPlatformName(acc.platform, acc.wecomMode)} (${acc.appId || acc.id})`;
+      errors.push(`${display}：${msg}`);
+    }
+  }
+
+  if (syncedCount === 0 && errors.length > 0) {
+    throw new Error(errors.join('；'));
+  }
+
+  const partialNote = errors.length > 0 ? `（另有 ${errors.length} 个账号异常：${errors.join('；')}）` : '';
+  return {
+    documents: allDocuments,
+    nextCursor: {
+      accounts: nextAccountsCursor
+    },
+    fetchedCount: allDocuments.length,
+    summary: `已同步 ${syncedCount}/${accounts.length} 个办公协同账号，获取 ${allDocuments.length} 条记录${partialNote}`
+  };
 }
 
 export const workCollabAdapter: ConnectorAdapter = {
@@ -507,59 +790,90 @@ export const workCollabAdapter: ConnectorAdapter = {
     settings: Record<string, unknown>,
     secrets: Record<string, string>
   ): Promise<ConnectorTestResult> {
-    const cfg = resolveCollabConfig(settings, secrets);
-    if (!cfg.appId || !cfg.appSecret) {
-      return {
-        ok: false,
-        summary: '缺少应用凭据（App ID / CorpID 或 Secret）',
-        hint: '请先在对应开放平台创建只读企业自建应用并填写凭据。'
-      };
+    // 1. Targeted single-account test from add/edit modal (strictly isolated secret lookup)
+    if (
+      settings.testAccount &&
+      typeof settings.testAccount === 'object' &&
+      !Array.isArray(settings.testAccount)
+    ) {
+      const target = settings.testAccount as Record<string, unknown>;
+      const id =
+        typeof target.id === 'string' && target.id.trim().length > 0 ? target.id.trim() : 'legacy';
+      const secretKey =
+        typeof target.secretKey === 'string' && target.secretKey.trim().length > 0
+          ? target.secretKey.trim()
+          : 'appSecret';
+      const archiveKeySecretKey =
+        typeof target.archiveKeySecretKey === 'string' &&
+        target.archiveKeySecretKey.trim().length > 0
+          ? target.archiveKeySecretKey.trim()
+          : secretKey === 'appSecret'
+            ? 'archivePrivateKey'
+            : `archivePrivateKey_${id}`;
+      const cfg = resolveCollabConfig(target, secrets, { id, secretKey, archiveKeySecretKey });
+      return testSingleCollabAccount(cfg, secrets);
     }
 
-    if (cfg.platform === 'wecom' && cfg.wecomMode === 'enterprise-archive' && !cfg.archivePrivateKey) {
-      return {
-        ok: false,
-        summary: '企业微信「企业会话存档模式」缺少超管私钥',
-        hint: '该模式仅限已向腾讯官方付费开通会话存档的企业使用；如为日常办公请切换为「常规办公模式（文档/日程/机器人收件箱）」。'
-      };
+    // 2. Legacy single-account test
+    if (!Array.isArray(settings.accounts)) {
+      const cfg = resolveCollabConfig(settings, secrets, {
+        id: 'legacy',
+        secretKey: 'appSecret',
+        archiveKeySecretKey: 'archivePrivateKey'
+      });
+      return testSingleCollabAccount(cfg, secrets);
     }
 
-    try {
-      if (cfg.platform === 'feishu') {
-        await getFeishuToken(cfg, globalThis.fetch);
-        return {
-          ok: true,
-          summary: '飞书开放平台只读鉴权成功（tenant_access_token 获取正常）。',
-          details: { platform: 'feishu', apiBaseUrl: cfg.apiBaseUrl }
-        };
-      }
-      if (cfg.platform === 'dingtalk') {
-        await getDingtalkToken(cfg, globalThis.fetch);
-        return {
-          ok: true,
-          summary: '钉钉开放平台只读鉴权成功（accessToken 获取正常）。',
-          details: { platform: 'dingtalk', apiBaseUrl: cfg.apiBaseUrl }
-        };
-      }
+    // 3. Multi-account test across all enabled accounts
+    const accounts = resolveWorkCollabAccounts(settings, secrets).filter((acc) => acc.enabled);
+    if (accounts.length === 0) {
+      return { ok: false, summary: '请至少添加一个已启用的办公协同账号' };
+    }
+    if (accounts.length === 1) {
+      return testSingleCollabAccount(accounts[0], secrets);
+    }
 
-      await getWecomToken(cfg, globalThis.fetch);
-      const modeDesc =
-        cfg.wecomMode === 'standard-office'
-          ? '常规办公模式（仅同步文档、日程与机器人收件箱，不拉取员工私聊）'
-          : '企业会话存档模式（需企业已官方付费开通并对接企业内部存档只读端点）';
+    const accountResults: Array<{
+      id: string;
+      label?: string;
+      appId: string;
+      platform: WorkCollabPlatform;
+      ok: boolean;
+      summary: string;
+      hint?: string;
+    }> = [];
+
+    for (const acc of accounts) {
+      const res = await testSingleCollabAccount(acc, secrets);
+      accountResults.push({
+        id: acc.id,
+        label: acc.label,
+        appId: acc.appId,
+        platform: acc.platform,
+        ok: res.ok,
+        summary: res.summary,
+        hint: res.hint
+      });
+    }
+
+    const okList = accountResults.filter((r) => r.ok);
+    const failedList = accountResults.filter((r) => !r.ok);
+    if (failedList.length === 0) {
+      const labels = okList.map((r) => r.label || r.appId || r.platform).join('、');
       return {
         ok: true,
-        summary: `企业微信只读鉴权成功！当前模式：${modeDesc}。`,
-        details: { platform: 'wecom', wecomMode: cfg.wecomMode, apiBaseUrl: cfg.apiBaseUrl }
-      };
-    } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      return {
-        ok: false,
-        summary: `鉴权失败：${redactSecretsFromText(rawMsg, secrets)}`,
-        hint: '请核对 App ID / CorpID、Secret 是否匹配，以及应用是否已启用并开通只读权限。'
+        summary: `全部 ${okList.length} 个办公协同账号鉴权成功（${labels}）。`,
+        details: { accounts: accountResults }
       };
     }
+
+    const firstFail = failedList[0];
+    return {
+      ok: false,
+      summary: `${okList.length}/${accountResults.length} 个账号鉴权成功；${firstFail.label || firstFail.appId || firstFail.platform} ${firstFail.summary}`,
+      hint: firstFail.hint,
+      details: { accounts: accountResults }
+    };
   },
 
   async sync(

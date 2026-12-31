@@ -1,6 +1,7 @@
 import { parseFeedUrlsInput } from './IndustryRadarManager.js';
 import { LOCAL_SOURCES } from './LocalSourceImport.js';
 import { SourceIcon } from './SourceIcon.js';
+import { getCollabEntryIdForAccount, parseWorkCollabAccounts } from './WorkCollabManager.js';
 import { FolderUp, BookOpen, ChevronDown, LockKeyhole } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -645,6 +646,11 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
               conn.id === 'industry-radar' && conn.configured && Array.isArray(conn.settings.keywords)
                 ? conn.settings.keywords.filter((k) => String(k).trim().length > 0).length
                 : 0;
+            const linkedCollabAccounts =
+              conn.id === 'work-collab' ? parseWorkCollabAccounts(conn) : [];
+            const linkedCollabEntryIds = new Set<string>(
+              linkedCollabAccounts.map((acc) => getCollabEntryIdForAccount(acc))
+            );
 
             return (
               <article
@@ -682,7 +688,9 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                           ? `已订阅 ${radarFeedCount} 个源 · `
                           : conn.id === 'industry-radar' && conn.settings.enablePublicSearchFeeds === true && radarKeywordCount > 0
                             ? `已追踪 ${radarKeywordCount} 个关键词 · `
-                            : ''}
+                            : conn.id === 'work-collab' && linkedCollabAccounts.length > 0
+                              ? `已关联 ${linkedCollabAccounts.length} 个账号 · `
+                              : ''}
                     已同步 {conn.totalSyncedDocs.toLocaleString()} 份 · {formatRelativeTime(conn.lastSyncAt)}
                   </span>
                 )}
@@ -714,7 +722,9 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                       const isActive =
                         conn.id === 'email-imap'
                           ? linkedEmailProviders.has(entry.id)
-                          : activeSub?.id === entry.id;
+                          : conn.id === 'work-collab'
+                            ? linkedCollabEntryIds.has(entry.id)
+                            : activeSub?.id === entry.id;
                       return (
                         <button
                           key={entry.id}

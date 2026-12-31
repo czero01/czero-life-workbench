@@ -46,6 +46,7 @@ import {
 import { IndustryRadarManager } from './IndustryRadarManager.js';
 import { LocalSourceImport, LOCAL_SOURCES } from './LocalSourceImport.js';
 import { SourceIcon } from './SourceIcon.js';
+import { WorkCollabManager } from './WorkCollabManager.js';
 
 export interface ConnectorWizardModalProps {
   open: boolean;
@@ -1751,15 +1752,22 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
 
   const localPayload = localSource ? buildSanitizedPayload(settingsValues) : null;
   const isIndustryRadar = connector.id === 'industry-radar';
+  const isWorkCollab = connector.id === 'work-collab';
+  const initialWorkCollabEntry =
+    isWorkCollab && initialEntryId ? findConnectorSubEntry('work-collab', initialEntryId) : null;
   const dialogAriaLabel = localSource
     ? localSource.title
     : isIndustryRadar
       ? `${manifest.name} · 管理已订阅资讯`
-      : isEmailListMode
-        ? `${manifest.name} · 管理已关联邮箱`
-        : activeEntry
-          ? `${manifest.name} · ${activeEntry.name} 接入引导向导`
-          : `${manifest.name} 接入引导向导`;
+      : isWorkCollab
+        ? initialWorkCollabEntry
+          ? `${manifest.name} · ${initialWorkCollabEntry.name} 接入引导向导`
+          : `${manifest.name} · 管理已关联办公协同`
+        : isEmailListMode
+          ? `${manifest.name} · 管理已关联邮箱`
+          : activeEntry
+            ? `${manifest.name} · ${activeEntry.name} 接入引导向导`
+            : `${manifest.name} 接入引导向导`;
 
   return (
     <div
@@ -1774,6 +1782,18 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       <div className="cz-wizard-modal cz-wizard-compact" onClick={(e) => e.stopPropagation()}>
         {isIndustryRadar ? (
           <IndustryRadarManager
+            connector={connector}
+            initialEntryId={initialEntryId}
+            enabled={enabled}
+            intervalMinutes={intervalMinutes}
+            schedule={schedule}
+            saving={saving}
+            setSaving={setSaving}
+            onClose={onClose}
+            onSaved={onSaved}
+          />
+        ) : isWorkCollab ? (
+          <WorkCollabManager
             connector={connector}
             initialEntryId={initialEntryId}
             enabled={enabled}

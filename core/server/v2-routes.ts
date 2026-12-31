@@ -422,6 +422,24 @@ function extractSafeConnectorAccountHint(connector: ConnectorSummary): string | 
     return provider || undefined;
   }
   if (connector.id === 'work-collab') {
+    const platformLabel = (p: string) =>
+      p === 'feishu' ? '飞书' : p === 'dingtalk' ? '钉钉' : p === 'wecom' ? '企业微信' : p;
+    if (Array.isArray(settings.accounts) && settings.accounts.length > 0) {
+      const names = settings.accounts
+        .map((acc) => {
+          if (!acc || typeof acc !== 'object') return '';
+          const rec = acc as Record<string, unknown>;
+          const label = typeof rec.label === 'string' ? rec.label.trim() : '';
+          const appId = typeof rec.appId === 'string' ? rec.appId.trim() : '';
+          const platform = typeof rec.platform === 'string' ? rec.platform.trim().toLowerCase() : '';
+          return label || (platform ? platformLabel(platform) : appId);
+        })
+        .filter(Boolean);
+      if (names.length > 1) return `${names[0]} 等 ${names.length} 个账号`;
+      if (names.length === 1) return names[0];
+    }
+    const platform = typeof settings.platform === 'string' ? settings.platform.trim().toLowerCase() : '';
+    if (platform) return platformLabel(platform);
     const provider = typeof settings.provider === 'string' ? settings.provider.trim() : '';
     return provider || undefined;
   }

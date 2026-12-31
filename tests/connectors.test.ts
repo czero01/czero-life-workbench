@@ -1190,6 +1190,208 @@ describe('7. work-collab Connector (Feishu Open API & WeCom Mode Separation)', (
     expect(wecomStandardTest.ok).toBe(true);
     expect(wecomStandardTest.summary).toContain('常规办公模式');
   });
+
+  it('supports multiple work-collab accounts (two Feishu apps + DingTalk + WeCom) with isolated secrets and targeted testAccount checks', async () => {
+    const mockApi = await startLocalHttpServer((req, res, body) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url === '/open-apis/auth/v3/tenant_access_token/internal') {
+        const parsed = JSON.parse(body || '{}') as { app_id?: string; app_secret?: string };
+        if (parsed.app_id === 'cli_fs_a' && parsed.app_secret === 'FS_SEC_AAA1') {
+          res.end(JSON.stringify({ code: 0, tenant_access_token: 'tok_fs_a' }));
+        } else if (parsed.app_id === 'cli_fs_b' && parsed.app_secret === 'FS_SEC_BBB2') {
+          res.end(JSON.stringify({ code: 0, tenant_access_token: 'tok_fs_b' }));
+        } else {
+          res.end(JSON.stringify({ code: 10003, msg: 'invalid app credentials' }));
+        }
+      } else if (req.url?.startsWith('/open-apis/drive/v1/files')) {
+        const auth = String(req.headers.authorization ?? '');
+        const file = auth.includes('tok_fs_b')
+          ? { token: 'doc_same_id', name: '客户空间方案书', type: 'docx', modified_time: '1773100800' }
+          : { token: 'doc_same_id', name: '主公司季度规划', type: 'docx', modified_time: '1773100800' };
+        res.end(JSON.stringify({ code: 0, data: { files: [file] } }));
+      } else if (req.url?.startsWith('/open-apis/calendar/v4/calendars/primary/events')) {
+        res.end(JSON.stringify({ code: 0, data: { items: [] } }));
+      } else if (req.url === '/v1.0/oauth2/accessToken') {
+        const parsed = JSON.parse(body || '{}') as { appKey?: string; appSecret?: string };
+        if (parsed.appKey === 'ding_corp_1' && parsed.appSecret === 'DT_SEC_CCC3') {
+          res.end(JSON.stringify({ accessToken: 'tok_dt_1' }));
+        } else {
+          res.end(JSON.stringify({ message: 'bad dingtalk secret' }));
+        }
+      } else if (req.url?.startsWith('/v1.0/calendar/users/me/calendars/primary/events')) {
+        res.end(
+          JSON.stringify({
+            events: [{ id: 'dt_evt_1', summary: '钉钉研发周会', start: { dateTime: '2026-03-11T09:00:00Z' } }]
+          })
+        );
+      } else if (req.url?.startsWith('/v1.0/doc/workspaces')) {
+        res.end(JSON.stringify({ workspaces: [] }));
+      } else if (req.url?.startsWith('/cgi-bin/gettoken')) {
+        if (req.url.includes('corpid=ww_corp_1') && req.url.includes('corpsecret=WC_SEC_DDD4')) {
+          res.end(JSON.stringify({ errcode: 0, access_token: 'tok_wc_1' }));
+        } else {
+          res.end(JSON.stringify({ errcode: 40001, errmsg: 'invalid corpsecret' }));
+        }
+      } else if (req.url?.startsWith('/cgi-bin/wedrive/file_list')) {
+        res.end(
+          JSON.stringify({
+            errcode: 0,
+            file_list: { item: [{ fileid: 'wc_f_1', file_name: '企微财务制度.pdf', mtime: 1773100800 }] }
+          })
+        );
+      } else {
+        res.end(JSON.stringify({ code: 0, data: {} }));
+      }
+    });
+
+    const spaceDir = await makeTempDir();
+    const manager = new ConnectorManager({ spaceDir });
+
+    // 1. Save initial legacy Feishu #1
+    await manager.saveConnectorConfig('work-collab', {
+      enabled: true,
+      settings: {
+        platform: 'feishu',
+        label: '主公司飞书',
+        apiBaseUrl: mockApi.baseUrl,
+        appId: 'cli_fs_a'
+      },
+      secrets: { appSecret: 'FS_SEC_AAA1' }
+    });
+
+    // 2. Targeted testAccount for Feishu #2 must NOT borrow Feishu #1's appSecret
+    const missingSecret = await manager.testConnector('work-collab', {
+      settings: {
+        testAccount: {
+          id: 'acc_fs2',
+          label: '客户飞书',
+          platform: 'feishu',
+          apiBaseUrl: mockApi.baseUrl,
+          appId: 'cli_fs_b',
+          secretKey: 'appSecret_acc_fs2'
+        }
+      }
+    });
+    expect(missingSecret.ok).toBe(false);
+    expect(missingSecret.summary).toContain('缺少应用凭据');
+
+    const okTarget = await manager.testConnector('work-collab', {
+      settings: {
+        testAccount: {
+          id: 'acc_fs2',
+          label: '客户飞书',
+          platform: 'feishu',
+          apiBaseUrl: mockApi.baseUrl,
+          appId: 'cli_fs_b',
+          secretKey: 'appSecret_acc_fs2'
+        }
+      },
+      secrets: { appSecret_acc_fs2: 'FS_SEC_BBB2' }
+    });
+    expect(okTarget.ok).toBe(true);
+
+    // 3. Save all 4 accounts simultaneously (2 Feishu + 1 DingTalk + 1 WeCom) and verify secret stripping
+    const saved = await manager.saveConnectorConfig('work-collab', {
+      enabled: true,
+      settings: {
+        platform: 'feishu',
+        appId: 'cli_fs_a',
+        accounts: [
+          {
+            id: 'legacy',
+            label: '主公司飞书',
+            platform: 'feishu',
+            apiBaseUrl: mockApi.baseUrl,
+            appId: 'cli_fs_a',
+            secretKey: 'appSecret'
+          },
+          {
+            id: 'acc_fs2',
+            label: '客户飞书',
+            platform: 'feishu',
+            apiBaseUrl: mockApi.baseUrl,
+            appId: 'cli_fs_b',
+            secretKey: 'appSecret_acc_fs2',
+            appSecret: 'INLINE_LEAK_SHOULD_STRIP'
+          },
+          {
+            id: 'acc_dt1',
+            label: '研发钉钉',
+            platform: 'dingtalk',
+            apiBaseUrl: mockApi.baseUrl,
+            appId: 'ding_corp_1',
+            secretKey: 'appSecret_acc_dt1'
+          },
+          {
+            id: 'acc_wc1',
+            label: '集团企微',
+            platform: 'wecom',
+            wecomMode: 'standard-office',
+            apiBaseUrl: mockApi.baseUrl,
+            appId: 'ww_corp_1',
+            secretKey: 'appSecret_acc_wc1'
+          }
+        ]
+      },
+      secrets: {
+        appSecret_acc_fs2: 'FS_SEC_BBB2',
+        appSecret_acc_dt1: 'DT_SEC_CCC3',
+        appSecret_acc_wc1: 'WC_SEC_DDD4'
+      }
+    });
+
+    const configsRaw = await fs.readFile(path.join(spaceDir, 'connectors', 'configs.json'), 'utf-8');
+    expect(configsRaw).not.toContain('FS_SEC_AAA1');
+    expect(configsRaw).not.toContain('FS_SEC_BBB2');
+    expect(configsRaw).not.toContain('DT_SEC_CCC3');
+    expect(configsRaw).not.toContain('WC_SEC_DDD4');
+    expect(configsRaw).not.toContain('INLINE_LEAK_SHOULD_STRIP');
+    expect(Object.keys(saved.secrets.keys).sort()).toEqual([
+      'appSecret',
+      'appSecret_acc_dt1',
+      'appSecret_acc_fs2',
+      'appSecret_acc_wc1'
+    ]);
+
+    // 4. Multi-account test succeeds across all 4 accounts
+    const multiTest = await manager.testConnector('work-collab');
+    expect(multiTest.ok).toBe(true);
+    expect(multiTest.summary).toContain('全部 4 个办公协同账号鉴权成功');
+
+    // 5. Multi-account sync ingests all 4 accounts without externalId collisions
+    const { docs, ingest } = createMemoryIngestor();
+    const syncRes = await manager.syncConnector('work-collab', { ingestDocuments: ingest });
+    expect(syncRes.ok).toBe(true);
+    expect(syncRes.summary).toContain('已同步 4/4 个办公协同账号');
+    expect(syncRes.stats.added).toBe(4);
+    expect(docs.get('work-collab::feishu:doc:doc_same_id')?.title).toContain('主公司季度规划');
+    expect(docs.get('work-collab::acc_fs2:feishu:doc:doc_same_id')?.title).toContain('客户空间方案书');
+    expect(docs.get('work-collab::acc_dt1:dingtalk:event:dt_evt_1')?.title).toContain('钉钉研发周会');
+    expect(docs.get('work-collab::acc_wc1:wecom:wedrive:wc_f_1')?.title).toContain('企微财务制度.pdf');
+
+    // 6. Removing Feishu #2 deletes only its secret key
+    await manager.saveConnectorConfig('work-collab', {
+      enabled: true,
+      settings: {
+        platform: 'feishu',
+        appId: 'cli_fs_a',
+        accounts: [
+          {
+            id: 'legacy',
+            label: '主公司飞书',
+            platform: 'feishu',
+            apiBaseUrl: mockApi.baseUrl,
+            appId: 'cli_fs_a',
+            secretKey: 'appSecret'
+          }
+        ]
+      },
+      secrets: { appSecret_acc_fs2: null }
+    });
+    const remainingSecrets = await readConnectorSecrets(spaceDir, 'work-collab');
+    expect(remainingSecrets.appSecret).toBe('FS_SEC_AAA1');
+    expect(remainingSecrets.appSecret_acc_fs2).toBeUndefined();
+  });
 });
 
 describe('9. calendar-bills Connector (ICS Calendar + WeChat UTF-8 BOM & Alipay GB18030 CSV)', () => {
