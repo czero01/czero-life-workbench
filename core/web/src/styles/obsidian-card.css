@@ -1,0 +1,267 @@
+/* =========================================================
+   Core Obsidian Plugin — Homepage Recent Notes List Card
+   ========================================================= */
+
+.cz-obs-card {
+  --obs-card-accent: var(--cz-card-accent, var(--cz-pack-plum, #7a4170));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+}
+
+.cz-obs-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cz-obs-card-meta-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cz-obs-card-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 620;
+  line-height: 1.45;
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--obs-card-accent) 88%, var(--cz-text-primary));
+  background: color-mix(in srgb, var(--obs-card-accent) 11%, var(--cz-bg-surface));
+}
+
+.cz-obs-card-vault {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--cz-text-muted);
+}
+
+.cz-obs-card-vault span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-obs-card-count {
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-obs-card-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-height: 0;
+}
+
+.cz-obs-card-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 11px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 82%, transparent);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 46%, var(--cz-bg-surface));
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.cz-obs-card-row:hover {
+  border-color: color-mix(in srgb, var(--obs-card-accent) 34%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--obs-card-accent) 5%, var(--cz-bg-surface));
+}
+
+.cz-obs-card-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cz-obs-card-row-icon {
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--obs-card-accent) 72%, var(--cz-text-muted));
+  display: inline-flex;
+  align-items: center;
+}
+
+.cz-obs-card-row-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+
+.cz-obs-card-row-folder {
+  font-size: 0.75rem;
+  color: var(--cz-text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 80px;
+}
+
+.cz-obs-card-row-folder::before {
+  content: '·';
+  margin-right: 6px;
+  opacity: 0.55;
+}
+
+.cz-obs-card-row-spacer {
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+.cz-obs-card-row-date {
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  color: var(--cz-text-muted);
+  margin-left: auto;
+  padding-left: 6px;
+}
+
+.cz-obs-card-row-excerpt {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 0.78rem;
+  line-height: 1.48;
+  color: var(--cz-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cz-obs-card-row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-left: 22px;
+}
+
+.cz-obs-card-row-tag {
+  font-size: 0.7rem;
+  line-height: 1.35;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: color-mix(in srgb, var(--obs-card-accent) 84%, var(--cz-text-secondary));
+  background: color-mix(in srgb, var(--obs-card-accent) 10%, var(--cz-bg-surface));
+}
+
+.cz-obs-card-empty {
+  flex: 1;
+  border: 1px dashed color-mix(in srgb, var(--obs-card-accent) 26%, var(--cz-border-subtle));
+  border-radius: 14px;
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--obs-card-accent) 5.5%, var(--cz-bg-surface-muted)) 0%,
+    color-mix(in srgb, var(--cz-bg-surface-muted) 42%, var(--cz-bg-surface)) 100%
+  );
+}
+
+.cz-obs-card-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  margin-bottom: 2px;
+  background: color-mix(in srgb, var(--obs-card-accent) 13%, var(--cz-bg-surface));
+  color: var(--obs-card-accent);
+}
+
+.cz-obs-card-empty-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 660;
+  color: var(--cz-text-primary);
+}
+
+.cz-obs-card-empty-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: var(--cz-text-secondary);
+}
+
+.cz-obs-card-footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  font-size: 0.74rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-obs-card-footer-hint {
+  color: color-mix(in srgb, var(--obs-card-accent) 82%, var(--cz-text-secondary));
+  font-weight: 550;
+}
+
+/* Narrow 1x1 card or mobile layout: stack folder neatly beneath title */
+@container (max-width: 420px) {
+  .cz-obs-card-row-main {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .cz-obs-card-row-title {
+    flex: 1 1 calc(100% - 76px);
+  }
+
+  .cz-obs-card-row-folder {
+    order: 3;
+    flex: 1 0 100%;
+    padding-left: 22px;
+  }
+
+  .cz-obs-card-row-folder::before {
+    display: none;
+  }
+
+  .cz-obs-card-row-spacer {
+    display: none;
+  }
+
+  .cz-obs-card-row-date {
+    order: 2;
+  }
+}
+
+:root[data-color-mode="dark"] .cz-obs-card-row {
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 56%, var(--cz-bg-surface));
+}
+
+:root[data-color-mode="dark"] .cz-obs-card-row:hover {
+  background: color-mix(in srgb, var(--obs-card-accent) 12%, var(--cz-bg-surface));
+}

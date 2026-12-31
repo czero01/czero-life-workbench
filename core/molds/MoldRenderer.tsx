@@ -20,6 +20,7 @@ import { HeatmapStreakMold } from './HeatmapStreakMold.js';
 import { MarkdownNoteMold } from './MarkdownNoteMold.js';
 import { MemoCardMold } from './MemoCardMold.js';
 import { MetricTrendMold } from './MetricTrendMold.js';
+import { ObsidianNotesCardMold } from './ObsidianNotesCardMold.js';
 import { ProgressRingMold } from './ProgressRingMold.js';
 import { RecipeStepsMold } from './RecipeStepsMold.js';
 import {
@@ -174,6 +175,18 @@ const MoldContent: React.FC<MoldRendererProps> = ({
             compact={compact}
             aestheticContext={effectiveAesthetic}
             onMutateCard={onMutateCard}
+          />
+        );
+      }
+      if (effectivePackId === 'core-obsidian' || card.id === 'recent-notes') {
+        return (
+          <ObsidianNotesCardMold
+            packId={effectivePackId}
+            cardId={card.id}
+            data={card.data as GalleryShelfPayload}
+            compact={compact}
+            cardSize={cardSize}
+            aestheticContext={effectiveAesthetic}
           />
         );
       }

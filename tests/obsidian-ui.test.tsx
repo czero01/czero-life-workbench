@@ -4,6 +4,8 @@ import React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ObsidianMarkdownRenderer } from '../core/web/src/components/obsidian/ObsidianMarkdownRenderer.js';
 import { ObsidianWorkspace } from '../core/web/src/components/obsidian/ObsidianWorkspace.js';
+import { MoldRenderer, ObsidianNotesCardMold } from '../core/molds/index.js';
+import type { GalleryShelfPayload } from '../core/schema/molds.js';
 import type { ResolvedPlugin } from '../core/schema/plugin.js';
 
 beforeAll(() => {
@@ -330,5 +332,123 @@ describe('ObsidianWorkspace 3-pane integration & Jarvis handoff', () => {
     });
 
     expect(fetchMock).toHaveBeenCalled();
+  });
+});
+
+describe('ObsidianNotesCardMold homepage recent-notes list', () => {
+  const sampleRecentNotes: GalleryShelfPayload = {
+    title: 'Obsidian · personal-notes',
+    columns: 2,
+    items: [
+      {
+        id: 'note-1',
+        title: '目标任务',
+        subtitle: 'personal-notes',
+        status: '12/31',
+        comment: '正文摘录不应出现在首页精简列表中',
+        tags: ['计划']
+      },
+      {
+        id: 'note-2',
+        title: 'solutionmall - 3个skill开发',
+        subtitle: 'personal-notes · 01-项目/外包项目',
+        status: '12/31',
+        comment: '业务系统的账号密码 https://example.com',
+        tags: ['项目', 'Skill']
+      },
+      {
+        id: 'note-3',
+        title: 'infini 虚拟卡',
+        subtitle: 'personal-notes · 03-资源与账号/账号与身份',
+        status: '12/25',
+        comment: '敏感摘要文本不应直接暴露',
+        tags: []
+      }
+    ]
+  };
+
+  it('routes core-obsidian recent-notes via MoldRenderer as an image-free vertical list with clear recent-modified metadata', () => {
+    const { container } = render(
+      <MoldRenderer
+        packId="core-obsidian"
+        compact
+        cardSize="2x1"
+        card={{
+          id: 'recent-notes',
+          title: 'Obsidian 笔记',
+          mold: 'gallery-shelf',
+          dataFile: 'recent-notes.json',
+          defaultSize: '2x1',
+          homeFeatured: true,
+          data: sampleRecentNotes
+        }}
+        onMutateCard={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    // No cover images, no gallery showcase buttons, no sparkle placeholder
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('.cz-gallery-cover')).toBeNull();
+    expect(document.body.textContent).not.toContain('添加收藏');
+    expect(document.body.textContent).not.toContain('切换 3 列');
+    expect(document.body.textContent).not.toContain('✨');
+
+    // Clear metadata showing what is listed
+    expect(screen.getByText('最近修改')).toBeInTheDocument();
+    expect(screen.getByText('personal-notes')).toBeInTheDocument();
+    expect(screen.getByText('共 3 篇')).toBeInTheDocument();
+
+    // Lists notes one by one with stripped vault prefix and dates
+    const rows = screen.getAllByRole('listitem');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toContain('目标任务');
+    expect(rows[0].textContent).toContain('12/31');
+    expect(rows[0].textContent).not.toContain('personal-notes');
+    expect(rows[1].textContent).toContain('solutionmall - 3个skill开发');
+    expect(rows[1].textContent).toContain('01-项目/外包项目');
+    expect(rows[1].textContent).not.toContain('personal-notes ·');
+
+    // Compact homepage list does not expose raw note body snippets
+    expect(document.body.textContent).not.toContain('正文摘录不应出现在首页精简列表中');
+    expect(document.body.textContent).not.toContain('敏感摘要文本不应直接暴露');
+  });
+
+  it('shows excerpt and tags in expanded (non-compact) mode and renders clean empty onboarding state', () => {
+    const { rerender } = render(
+      <ObsidianNotesCardMold
+        packId="core-obsidian"
+        cardId="recent-notes"
+        compact={false}
+        data={sampleRecentNotes}
+      />
+    );
+
+    expect(screen.getByText('正文摘录不应出现在首页精简列表中')).toBeInTheDocument();
+    expect(screen.getByText('#计划')).toBeInTheDocument();
+
+    rerender(
+      <ObsidianNotesCardMold
+        packId="core-obsidian"
+        cardId="recent-notes"
+        compact
+        data={{
+          title: 'Obsidian 笔记',
+          columns: 2,
+          items: [
+            {
+              id: 'open-vault-hint',
+              title: '进入 Obsidian 笔记工作区',
+              subtitle: '点击浏览和编辑本机知识库',
+              status: '就绪',
+              comment: '接入本地 Obsidian 仓库后，这里会自动同步展示最近修改的笔记。',
+              tags: ['Obsidian']
+            }
+          ]
+        }}
+      />
+    );
+
+    expect(screen.getByText('进入 Obsidian 笔记工作区')).toBeInTheDocument();
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
   });
 });

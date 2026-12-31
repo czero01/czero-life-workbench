@@ -494,6 +494,21 @@ export function getGalleryShelfProfile(
     };
   }
 
+  if (cardId === 'recent-notes' || packId === 'core-obsidian') {
+    return {
+      titlePlaceholder: '笔记标题',
+      subtitleLabel: '仓库 / 目录',
+      subtitlePlaceholder: '自动同步自本机 Obsidian 仓库',
+      tagsPlaceholder: '空格或逗号分隔，如 Obsidian 双链笔记',
+      defaultEmoji: '📄',
+      defaultStatus: '最近修改',
+      statusOptions: ['最近修改'],
+      emptyText: '接入本地 Obsidian 仓库后，这里会自动按修改时间列出最近编辑的笔记。',
+      addToolbarLabel: '进入笔记库',
+      enableSplitToFocus: false
+    };
+  }
+
   if (isCustomDomainContext(packId, context)) {
     const label = context?.cardTitle?.trim() || context?.packName?.trim();
     return {

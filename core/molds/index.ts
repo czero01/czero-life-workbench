@@ -17,6 +17,10 @@ export { CountdownAlertMold, type CountdownAlertMoldProps } from './CountdownAle
 export { MarkdownNoteMold, type MarkdownNoteMoldProps } from './MarkdownNoteMold.js';
 export { MemoCardMold, type MemoCardMoldProps } from './MemoCardMold.js';
 export {
+  ObsidianNotesCardMold,
+  type ObsidianNotesCardMoldProps
+} from './ObsidianNotesCardMold.js';
+export {
   MEMO_PRESET_CATEGORIES,
   getMemoCategoryTone,
   sortMemoItems,
