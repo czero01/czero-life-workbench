@@ -163,7 +163,7 @@ export function buildCrossPackSynergyHints(
   const packById = new Map(packs.map((p) => [p.manifest.id, p]));
   const hasFocus = enabledSet.has('core-focus');
   const hasSubscriptions = enabledSet.has('core-subscriptions');
-  const hasPeopleCrm = enabledSet.has('core-people-crm');
+  const hasMemo = enabledSet.has('core-memo');
   const hasReadingDigest = enabledSet.has('core-reading-digest');
   const hasEnergyLab = enabledSet.has('core-energy-lab');
 
@@ -189,14 +189,14 @@ export function buildCrossPackSynergyHints(
     });
   }
 
-  if (hasPeopleCrm) {
+  if (hasMemo) {
     hints.push({
-      id: 'people-crm-comms-synergy',
-      sourcePackId: 'core-people-crm',
-      targetPackId: hasFocus ? 'core-focus' : 'core-people-crm',
+      id: 'memo-focus-synergy',
+      sourcePackId: 'core-memo',
+      targetPackId: hasFocus ? 'core-focus' : 'core-memo',
       severity: 'info',
       message:
-        '人脉备忘联动：会前准备或更新联系人记录时，可按需检索 email-imap 与 local-docs 中的过往往来，并将约定的跟进事项加入待办。'
+        '备忘录联动：可结合 local-docs 与 work-collab 中的记录整理多分类备忘，也可将备忘录中待跟进的事项同步拆解到 core-focus 今日待办。'
     });
   }
 

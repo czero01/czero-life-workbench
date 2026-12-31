@@ -479,6 +479,21 @@ export function getGalleryShelfProfile(
     };
   }
 
+  if (cardId === 'memo-list' || packId === 'core-memo') {
+    return {
+      titlePlaceholder: '备忘标题或一句话主题',
+      subtitleLabel: '一句话摘要',
+      subtitlePlaceholder: '可选，提炼最核心的要点或背景',
+      tagsPlaceholder: '空格或逗号分隔，如 重要 跟进 会议',
+      defaultEmoji: '📝',
+      defaultStatus: '日常',
+      statusOptions: ['日常', '人脉', '会议', '灵感', '事项'],
+      emptyText: '还没有备忘记录，添加第一条备忘或用 AI 提示词快速录入吧。',
+      addToolbarLabel: '新建备忘',
+      enableSplitToFocus: true
+    };
+  }
+
   if (isCustomDomainContext(packId, context)) {
     const label = context?.cardTitle?.trim() || context?.packName?.trim();
     return {
