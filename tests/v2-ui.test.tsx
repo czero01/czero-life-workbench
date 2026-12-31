@@ -628,8 +628,8 @@ function installMockNetwork(state: MockServerState) {
 
     if (urlStr === '/api/system/document-folders') {
       return jsonRes({ folders: [
-        { name: 'Notes', path: '/demo/Documents/Notes', kind: 'notes' },
-        { name: 'Desktop', path: '/demo/Desktop', kind: 'desktop' }
+        { name: 'Notes', path: '/demo/Documents/Notes', displayPath: '~/Documents/Notes', kind: 'notes', estimatedFiles: 12 },
+        { name: 'Desktop', path: '/demo/Desktop', displayPath: '~/Desktop', kind: 'desktop', estimatedFiles: 4 }
       ] });
     }
     if (urlStr.endsWith('/test') && urlStr.startsWith('/api/connectors/')) {
@@ -2164,8 +2164,10 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     const wizard = await screen.findByRole('dialog', { name: '同步文档与笔记' });
     expect(await within(wizard).findByText('12')).toBeTruthy();
     expect(within(wizard).queryByLabelText(/文档目录路径/)).toBeNull();
-    expect(within(wizard).getByRole('button', { name: /Notes/ }).getAttribute('aria-pressed')).toBe('true');
-    expect(within(wizard).getByRole('button', { name: '桌面' }).getAttribute('aria-pressed')).toBe('false');
+    expect(within(wizard).getByRole('checkbox', { name: /Notes/ })).toHaveProperty('checked', true);
+    expect(within(wizard).getByRole('checkbox', { name: /桌面/ })).toHaveProperty('checked', false);
+    expect(within(wizard).getByText('待导入')).toBeTruthy();
+    expect(within(wizard).getByText('可导入')).toBeTruthy();
     expect(within(wizard).getByRole('button', { name: '一键导入' })).toBeTruthy();
     expect(within(wizard).queryByText('下一步')).toBeNull();
     fireEvent.click(within(wizard).getByRole('button', { name: '高级选项' }));
@@ -2188,6 +2190,77 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: /同步文档与笔记/ })).toBeNull();
     });
+  });
+
+  it('8b. distinguishes linked vs available local-docs folders, supports inline multi-folder addition, and saves removals cleanly', async () => {
+    const connectors = await buildMockConnectors();
+    const localDocs = connectors.find((c) => c.id === 'local-docs')!;
+    localDocs.configured = true;
+    localDocs.enabled = true;
+    localDocs.status = 'ok';
+    localDocs.totalSyncedDocs = 363;
+    localDocs.settings = {
+      directories: ['/demo/Documents/Notes', '/Users/demo/CustomSpecs']
+    };
+
+    const state = createDefaultMockState(await buildMockSnapshot(), connectors);
+    const origFetch = installMockNetwork(state);
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr === '/api/connectors/local-docs/test') {
+        const body = init?.body ? JSON.parse(String(init.body)) as { settings?: { directories?: string[] } } : {};
+        const selectedDirs = body.settings?.directories ?? [];
+        const directories: Record<string, number> = {};
+        for (const d of selectedDirs) directories[d] = d.includes('Desktop') ? 4 : 180;
+        const hasNewDir = selectedDirs.some((d) => d.includes('Desktop') || d.includes('ValidDir'));
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            details: {
+              totalMatched: selectedDirs.length * 180,
+              pendingCount: hasNewDir ? 4 : 0,
+              directories
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return baseFetch(input, init);
+    }) as typeof fetch;
+    restoreNetwork = origFetch.restore;
+
+    render(<ConnectorsHub sseTick={0} />);
+    const localCard = await screen.findByRole('button', { name: /配置连接器 本地文档与笔记/ });
+    expect(within(localCard).getByText(/已关联 2 个文件夹/)).toBeTruthy();
+
+    fireEvent.click(within(localCard).getByRole('button', { name: '自动检测' }));
+    const wizard = await screen.findByRole('dialog', { name: '同步文档与笔记' });
+
+    // Both linked folders (including custom folder not returned by auto-discovery) appear in linked section
+    expect(await within(wizard).findByText('已关联 · 正在同步')).toBeTruthy();
+    expect(within(wizard).getByText('可导入的本机文件夹')).toBeTruthy();
+    expect(within(wizard).getByRole('checkbox', { name: /Notes/ })).toHaveProperty('checked', true);
+    expect(within(wizard).getByRole('checkbox', { name: /CustomSpecs/ })).toHaveProperty('checked', true);
+    expect(within(wizard).getByRole('checkbox', { name: /桌面/ })).toHaveProperty('checked', false);
+    expect(within(wizard).getByText(/~\/Desktop · 约 4 份/)).toBeTruthy();
+
+    // Unchecking a linked folder marks it as 将移除 and switches primary button to 保存更改
+    fireEvent.click(within(wizard).getByRole('checkbox', { name: /CustomSpecs/ }));
+    expect(within(wizard).getByText('将移除')).toBeTruthy();
+    expect(await within(wizard).findByRole('button', { name: '保存更改' })).toBeTruthy();
+
+    // Inline add custom folder validates path and appends it checked as 待导入
+    const addInput = within(wizard).getByLabelText('添加其他文件夹路径');
+    fireEvent.change(addInput, { target: { value: '~/MissingDir' } });
+    fireEvent.click(within(wizard).getByRole('button', { name: '添加文件夹' }));
+    expect(await within(wizard).findByText(/未找到该文件夹/)).toBeTruthy();
+
+    fireEvent.change(addInput, { target: { value: '~/Documents/ValidDir' } });
+    fireEvent.click(within(wizard).getByRole('button', { name: '添加文件夹' }));
+    expect(await within(wizard).findByRole('checkbox', { name: /ValidDir/ })).toHaveProperty('checked', true);
+    expect(within(wizard).getByText('待导入')).toBeTruthy();
+    expect(await within(wizard).findByRole('button', { name: '一键导入' })).toBeTruthy();
   });
 
   it('9. renders clean zero-state in KnowledgeExplorer and honors externalConnectorId filter with clear pill', async () => {

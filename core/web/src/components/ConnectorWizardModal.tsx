@@ -297,7 +297,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
     const mergedSettings = reuseSettings || (localSource && !explicitEntry && !isAgentLog)
       ? baseSettings
       : applyEntryPresets(baseSettings, chosenEntry);
-    if (connector.id === 'local-docs' && explicitEntry && !reuseSettings) {
+    if (connector.id === 'local-docs' && explicitEntry && !reuseSettings && !connector.configured) {
       mergedSettings.directories = [];
     }
     if (localSource && !isAgentLog && connector.id !== 'local-docs') {
@@ -1278,6 +1278,11 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
             entryId={initialEntryId}
             settings={localPayload.settings}
             secrets={localPayload.secrets}
+            savedDirectories={
+              connector.configured && Array.isArray(connector.settings.directories)
+                ? connector.settings.directories.map(String)
+                : []
+            }
             setDirectories={(directories) => setSettingsValues((prev) => ({ ...prev, directories }))}
             onImportBills={connector.id === 'calendar-bills' ? onImportBills : undefined}
             onUpload={manifest.supportsFileImport && onQuickAction ? () => {

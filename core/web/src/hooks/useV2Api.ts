@@ -190,6 +190,7 @@ export interface DocumentFolder {
   path: string;
   name: string;
   kind: string;
+  estimatedFiles?: number;
 }
 
 export function fetchDocumentFolders(): Promise<{ folders: DocumentFolder[] }> {

@@ -78,6 +78,7 @@ describe('core/connectors/discovery — Safe Local Knowledge & Agent-Logs Discov
     if (process.platform !== 'win32') await fs.symlink(path.join(downloads, '无关文件.csv'), path.join(downloads, '聊天记录导出.jsonl'));
     const folders = await discoverDocumentFolders(options);
     expect(folders.filter((f) => f.kind === 'obsidian').map((f) => f.name)).toEqual(['研究库']);
+    expect(folders.find((f) => f.name === '研究库')?.estimatedFiles).toBeGreaterThanOrEqual(1);
     expect(folders.map((f) => f.name)).toEqual(expect.arrayContaining(['Logseq', 'flomo-2026']));
     const sources = await discoverAgentLogSources(homeDir, platform);
     expect(sources.map((source) => source.agentId)).toEqual(['opencode']);

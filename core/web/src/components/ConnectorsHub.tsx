@@ -701,7 +701,12 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                 </div>
                 <p className="cz-connector-tagline">{description}</p>
                 {conn.configured && (
-                  <span className="cz-sync-meta">已同步 {conn.totalSyncedDocs.toLocaleString()} 份 · {formatRelativeTime(conn.lastSyncAt)}</span>
+                  <span className="cz-sync-meta">
+                    {conn.id === 'local-docs' && Array.isArray(conn.settings.directories) && conn.settings.directories.length > 0
+                      ? `已关联 ${conn.settings.directories.length} 个文件夹 · `
+                      : ''}
+                    已同步 {conn.totalSyncedDocs.toLocaleString()} 份 · {formatRelativeTime(conn.lastSyncAt)}
+                  </span>
                 )}
                 <div className="cz-connector-card-actions cz-sync-actions" onClick={(e) => e.stopPropagation()}>
                   <button type="button" className="cz-btn cz-btn-compact is-primary"

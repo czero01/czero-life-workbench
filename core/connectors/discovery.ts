@@ -518,9 +518,19 @@ export async function discoverDocumentFolders(options: LocalDiscoveryOptions = {
   const vaults = await discoverObsidianVaults(home, platform, 32);
   const folders = await discoverLocalDocsFolders(home, new Set(vaults.map((v) => v.path)), options.spaceDir, 48, platform);
   return [
-    ...vaults.map((v) => ({ path: v.path, displayPath: v.displayPath, name: v.name, kind: 'obsidian' })),
+    ...vaults.map((v) => ({
+      path: v.path,
+      displayPath: v.displayPath,
+      name: v.name,
+      kind: 'obsidian',
+      estimatedFiles: v.estimatedMarkdownFiles
+    })),
     ...folders.filter((f) => f.estimatedFiles > 0).map((f) => ({
-      path: f.path, displayPath: f.displayPath, name: path.basename(f.path), kind: f.kind
+      path: f.path,
+      displayPath: f.displayPath,
+      name: path.basename(f.path),
+      kind: f.kind,
+      estimatedFiles: f.estimatedFiles
     }))
   ];
 }

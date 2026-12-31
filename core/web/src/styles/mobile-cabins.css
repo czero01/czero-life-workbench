@@ -63,6 +63,10 @@
   .cz-wizard-foot, .cz-wizard-schedule-row { flex-wrap: wrap; }
   .cz-wizard-head-right .cz-wizard-close-btn, .cz-modal .cz-close-btn { min-width: 40px; min-height: 40px; }
   .cz-wizard-modal .cz-wizard-body { overscroll-behavior: contain; }
+  .cz-folder-row { flex-wrap: wrap; row-gap: 4px; }
+  .cz-folder-hint { margin-left: 23px; flex-basis: calc(100% - 23px); max-width: 100%; }
+  .cz-local-folders-head { flex-wrap: wrap; }
+  .cz-local-folders-add-row { flex-direction: column; align-items: stretch; }
   .cz-onboard-interests button, .cz-onboard-step-tab { min-height: 38px; }
   .cz-onboard-modal .cz-onboard-close { width: 40px; height: 40px; }
 

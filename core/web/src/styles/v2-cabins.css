@@ -3139,3 +3139,213 @@
 .cz-sync-help a { color: var(--cz-text-primary); }
 .cz-session-preview p, .cz-session-fields, .cz-wizard-body .cz-subentry-chip { overflow-wrap: anywhere; }
 .cz-wizard-body .cz-subentry-chip { max-width: 100%; }
+
+/* Multi-folder selector for local-docs (aligned with onboarding wizard list style) */
+.cz-local-folders {
+  border: 1px solid var(--cz-border-subtle);
+  border-radius: 12px;
+  background: var(--cz-bg-surface);
+  overflow: hidden;
+}
+
+.cz-local-folders-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 55%, var(--cz-bg-surface));
+}
+
+.cz-local-folders-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-local-folders-multi {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--cz-text-muted);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cz-text-muted) 10%, transparent);
+}
+
+.cz-local-folders-meta {
+  font-size: 0.76rem;
+  color: var(--cz-text-muted);
+  white-space: nowrap;
+}
+
+.cz-local-folders-meta.is-configured {
+  color: var(--cz-pack-sage);
+  font-weight: 600;
+}
+
+.cz-local-folders-meta.is-changed {
+  color: var(--cz-accent-primary);
+  font-weight: 600;
+}
+
+.cz-local-folders-list {
+  display: grid;
+  gap: 3px;
+  padding: 7px;
+  max-height: 248px;
+  overflow-y: auto;
+}
+
+.cz-local-folders-subhead {
+  padding: 5px 8px 3px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--cz-text-muted);
+}
+
+.cz-local-folders-subhead:not(:first-child) {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cz-border-subtle);
+}
+
+.cz-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 0.84rem;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.cz-folder-row input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--cz-accent-primary);
+  cursor: pointer;
+}
+
+.cz-folder-row.is-linked.is-checked {
+  background: color-mix(in srgb, var(--cz-pack-sage) 8%, var(--cz-bg-surface));
+  border-color: color-mix(in srgb, var(--cz-pack-sage) 24%, transparent);
+}
+
+.cz-folder-row.is-pending {
+  background: color-mix(in srgb, var(--cz-accent-primary) 7%, var(--cz-bg-surface));
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 24%, transparent);
+}
+
+.cz-folder-row.is-removing {
+  background: color-mix(in srgb, #d97706 7%, var(--cz-bg-surface));
+  border-color: color-mix(in srgb, #d97706 24%, transparent);
+}
+
+.cz-folder-row.is-available:hover {
+  background: var(--cz-bg-surface-muted);
+}
+
+.cz-folder-name {
+  min-width: 0;
+  font-weight: 550;
+  color: var(--cz-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-folder-row.is-removing .cz-folder-name {
+  color: var(--cz-text-muted);
+  text-decoration: line-through;
+}
+
+.cz-folder-badge {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.cz-folder-badge.is-linked {
+  color: var(--cz-pack-sage);
+  background: color-mix(in srgb, var(--cz-pack-sage) 13%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-pack-sage) 30%, transparent);
+}
+
+.cz-folder-badge.is-pending {
+  color: var(--cz-accent-primary);
+  background: color-mix(in srgb, var(--cz-accent-primary) 12%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-accent-primary) 28%, transparent);
+}
+
+.cz-folder-badge.is-removing {
+  color: #b45309;
+  background: color-mix(in srgb, #f59e0b 14%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, #f59e0b 32%, transparent);
+}
+
+.cz-folder-badge.is-available {
+  color: var(--cz-text-muted);
+  background: color-mix(in srgb, var(--cz-text-muted) 9%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-text-muted) 18%, transparent);
+}
+
+.cz-folder-hint {
+  margin-left: auto;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-local-folders-empty {
+  margin: 0;
+  padding: 10px 10px;
+  font-size: 0.8rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-local-folders-add {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border-top: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 38%, var(--cz-bg-surface));
+}
+
+.cz-local-folders-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cz-local-folders-add-row .cz-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.8rem;
+  min-height: 32px;
+  padding: 5px 10px;
+}
+
+.cz-local-folders-add-row .cz-btn {
+  flex-shrink: 0;
+}
+
+.cz-local-folders-error {
+  font-size: 0.76rem;
+  color: var(--cz-accent-primary);
+}
