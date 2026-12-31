@@ -225,6 +225,34 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const [exportingPlaintext, setExportingPlaintext] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
+  const lastSyncedBillsRef = useRef<{ billsCount: number; allowAiRead: boolean } | null>(null);
+
+  const syncBillsSummary = useCallback(
+    (summary: { billsCount: number; allowAiRead: boolean }) => {
+      setBillsSummary((prev) =>
+        prev.billsCount === summary.billsCount &&
+        prev.allowAiRead === summary.allowAiRead
+          ? prev
+          : summary
+      );
+      const prevSynced = lastSyncedBillsRef.current;
+      if (
+        !prevSynced ||
+        prevSynced.billsCount !== summary.billsCount ||
+        prevSynced.allowAiRead !== summary.allowAiRead
+      ) {
+        lastSyncedBillsRef.current = summary;
+        onBillsPolicySync?.(summary);
+      }
+    },
+    [onBillsPolicySync]
+  );
+
+  const handleBillsSessionExpiresUpdate = useCallback((iso: string) => {
+    const parsed = Date.parse(iso);
+    if (!Number.isFinite(parsed)) return;
+    setExpiresAtMs((prev) => (prev === parsed ? prev : parsed));
+  }, []);
 
   const showToast = useCallback((msg: string, durationMs = 3200) => {
     setToast(msg);
@@ -335,8 +363,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
             billsCount: nextStatus.billsCount ?? 0,
             allowAiRead: Boolean(nextStatus.billsAllowAiRead)
           };
-          setBillsSummary(nextBillsSummary);
-          onBillsPolicySync?.(nextBillsSummary);
+          syncBillsSummary(nextBillsSummary);
           const list = await listVaultEntries(activeToken);
           setEntries(list.entries);
           if (list.expiresAt) setExpiresAtMs(Date.parse(list.expiresAt));
@@ -345,8 +372,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
             onSessionTokenChange(null);
           }
           setEntries([]);
-          setBillsSummary({ billsCount: 0, allowAiRead: false });
-          onBillsPolicySync?.({ billsCount: 0, allowAiRead: false });
+          syncBillsSummary({ billsCount: 0, allowAiRead: false });
           setExpiresAtMs(null);
           setRevealedMap({});
         }
@@ -358,7 +384,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
         }
       }
     },
-    [sessionToken, onSessionTokenChange, onBillsPolicySync, handleApiError]
+    [sessionToken, onSessionTokenChange, syncBillsSummary, handleApiError]
   );
 
   useEffect(() => {
@@ -1506,11 +1532,8 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
             <VaultBillsPanel
               sessionToken={sessionToken}
               vaultTick={vaultTick}
-              onSessionExpiresUpdate={(iso) => setExpiresAtMs(Date.parse(iso))}
-              onStatusSummarySync={(summary) => {
-                setBillsSummary(summary);
-                onBillsPolicySync?.(summary);
-              }}
+              onSessionExpiresUpdate={handleBillsSessionExpiresUpdate}
+              onStatusSummarySync={syncBillsSummary}
               onToast={showToast}
               onError={handleApiError}
             />

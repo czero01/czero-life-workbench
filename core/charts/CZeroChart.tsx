@@ -87,6 +87,38 @@ function parsePixelHeight(height: number | string): number {
   return 184;
 }
 
+function getPresetStructureKey(spec?: CZeroChartPresetSpec): string {
+  if (!spec) return 'raw';
+  if (spec.kind === 'pie') {
+    const isDonut = spec.donut !== false;
+    const hasCenter = isDonut && Boolean(spec.centerLabel || spec.centerValue);
+    return `pie:${isDonut ? 'donut' : 'full'}:${spec.compact ? 'c' : 'f'}:${hasCenter ? 'center' : 'plain'}`;
+  }
+  const seriesTypes = spec.series?.map((s) => s.type ?? spec.chartType).join(',') ?? spec.chartType;
+  const hasTarget = typeof spec.targetValue === 'number' && Number.isFinite(spec.targetValue);
+  return `trend:${spec.chartType}:${seriesTypes}:${spec.compact ? 'c' : 'f'}:${hasTarget ? 'target' : 'plain'}`;
+}
+
+function computePresetSignature(
+  spec: CZeroChartPresetSpec,
+  tokens: CZeroChartThemeTokens,
+  instanceId: number
+): string {
+  const tokenSig = [
+    tokens.themeId,
+    tokens.colorMode,
+    tokens.accent,
+    tokens.bgSurface,
+    tokens.textPrimary,
+    tokens.textSecondary,
+    tokens.textMuted,
+    tokens.borderSubtle,
+    tokens.reducedMotion ? '1' : '0',
+    tokens.palette.join(',')
+  ].join('|');
+  return `${instanceId}#${tokenSig}#${JSON.stringify(spec)}`;
+}
+
 export const CZeroChart: React.FC<CZeroChartProps> = ({
   spec,
   option,
@@ -103,6 +135,11 @@ export const CZeroChart: React.FC<CZeroChartProps> = ({
   const { theme, resolvedColorMode } = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<ECharts | null>(null);
+  const instanceIdRef = useRef(0);
+  const lastStructureKeyRef = useRef<string | null>(null);
+  const lastRenderSigRef = useRef<string | null>(null);
+  const heightRef = useRef(height);
+  heightRef.current = height;
   const onClickRef = useRef(onDataPointClick);
   const onHoverRef = useRef(onDataPointHover);
   onClickRef.current = onDataPointClick;
@@ -148,7 +185,7 @@ export const CZeroChart: React.FC<CZeroChartProps> = ({
     const el = containerRef.current;
     if (!el || !runtime) return;
 
-    const fallbackHeight = parsePixelHeight(height);
+    const fallbackHeight = parsePixelHeight(heightRef.current);
     const hasMeasuredSize = el.clientWidth > 0 && el.clientHeight > 0;
     const initialTokens = resolveChartThemeTokens(el, accentToken);
     const themeKey = `${CZERO_ECHARTS_THEME_NAME}-${initialTokens.colorMode}`;
@@ -164,6 +201,9 @@ export const CZeroChart: React.FC<CZeroChartProps> = ({
       return;
     }
     instanceRef.current = chart;
+    instanceIdRef.current += 1;
+    lastStructureKeyRef.current = null;
+    lastRenderSigRef.current = null;
 
     const handleClick = (params: Record<string, unknown>) => {
       const idx = typeof params.dataIndex === 'number' ? params.dataIndex : -1;
@@ -236,13 +276,29 @@ export const CZeroChart: React.FC<CZeroChartProps> = ({
       chart.off('updateAxisPointer', handleAxisPointer as never);
       chart.off('globalout', handleGlobalOut as never);
       if (!chart.isDisposed()) {
-        chart.dispose();
+        try {
+          chart.dispose();
+        } catch {
+          // Ignore canvas/SVG teardown errors in headless or unmounted DOMs
+        }
       }
       if (instanceRef.current === chart) {
         instanceRef.current = null;
       }
+      lastStructureKeyRef.current = null;
+      lastRenderSigRef.current = null;
     };
-  }, [runtime, effectiveRenderer, height]);
+  }, [runtime, effectiveRenderer]);
+
+  // Resize smoothly when explicit height changes without tearing down the instance
+  useEffect(() => {
+    const chart = instanceRef.current;
+    const el = containerRef.current;
+    if (!chart || chart.isDisposed() || !el) return;
+    if (el.clientWidth > 0 && el.clientHeight > 0) {
+      chart.resize();
+    }
+  }, [height]);
 
   // Apply option updates when data, theme, or color mode changes
   useEffect(() => {
@@ -251,6 +307,18 @@ export const CZeroChart: React.FC<CZeroChartProps> = ({
     if (!chart || chart.isDisposed() || !el) return;
 
     const tokens = resolveChartThemeTokens(el, accentToken);
+    const structureKey = getPresetStructureKey(spec);
+
+    if (spec) {
+      const nextSig = computePresetSignature(spec, tokens, instanceIdRef.current);
+      if (lastRenderSigRef.current === nextSig) {
+        return;
+      }
+      lastRenderSigRef.current = nextSig;
+    } else {
+      lastRenderSigRef.current = null;
+    }
+
     let nextOption: EChartsCoreOption | null = null;
 
     if (spec) {
@@ -263,8 +331,21 @@ export const CZeroChart: React.FC<CZeroChartProps> = ({
 
     if (!nextOption) return;
 
+    const isSamePresetStructure =
+      Boolean(spec) &&
+      lastStructureKeyRef.current !== null &&
+      lastStructureKeyRef.current === structureKey;
+    lastStructureKeyRef.current = structureKey;
+
     try {
-      chart.setOption(nextOption, { notMerge: true, lazyUpdate: true });
+      if (isSamePresetStructure) {
+        chart.setOption(nextOption, {
+          notMerge: false,
+          replaceMerge: ['series']
+        });
+      } else {
+        chart.setOption(nextOption, { notMerge: true });
+      }
     } catch {
       // Guard against transient unmount/disposal states
     }

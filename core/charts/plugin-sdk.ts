@@ -213,12 +213,35 @@ export function createChart(
   el.setAttribute('data-cz-chart-renderer', renderer);
   el.setAttribute('data-cz-chart-theme', themeKey);
 
+  let lastStructureKey: string | null = null;
+  const getStructureKey = (input: PluginChartInput): string => {
+    if (!isPresetSpec(input)) return 'raw';
+    if (input.kind === 'pie') {
+      const isDonut = input.donut !== false;
+      const hasCenter = isDonut && Boolean(input.centerLabel || input.centerValue);
+      return `pie:${isDonut ? 'donut' : 'full'}:${input.compact ? 'c' : 'f'}:${hasCenter ? 'center' : 'plain'}`;
+    }
+    const seriesTypes =
+      input.series?.map((s) => s.type ?? input.chartType).join(',') ?? input.chartType;
+    const hasTarget = typeof input.targetValue === 'number' && Number.isFinite(input.targetValue);
+    return `trend:${input.chartType}:${seriesTypes}:${input.compact ? 'c' : 'f'}:${hasTarget ? 'target' : 'plain'}`;
+  };
+
   const render = () => {
     if (chart.isDisposed()) return;
-    chart.setOption(resolveOption(currentInput, currentTokens), {
-      notMerge: true,
-      lazyUpdate: true
-    });
+    const nextStructureKey = getStructureKey(currentInput);
+    const samePresetStructure =
+      isPresetSpec(currentInput) &&
+      lastStructureKey !== null &&
+      lastStructureKey === nextStructureKey;
+    lastStructureKey = nextStructureKey;
+
+    chart.setOption(
+      resolveOption(currentInput, currentTokens),
+      samePresetStructure
+        ? { notMerge: false, replaceMerge: ['series'] }
+        : { notMerge: true }
+    );
   };
 
   render();
@@ -280,7 +303,11 @@ export function createChart(
       if (rafId !== null) cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       if (!chart.isDisposed()) {
-        chart.dispose();
+        try {
+          chart.dispose();
+        } catch {
+          // Ignore canvas/SVG teardown errors in headless or unmounted DOMs
+        }
       }
     }
   };

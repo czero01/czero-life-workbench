@@ -318,6 +318,7 @@ export function buildTrendChartOption(
       });
 
       return {
+        id: `cz-trend-${seriesIdx}`,
         name: s.name,
         type: 'bar' as const,
         stack: s.stack,
@@ -379,6 +380,7 @@ export function buildTrendChartOption(
     });
 
     return {
+      id: `cz-trend-${seriesIdx}`,
       name: s.name,
       type: 'line' as const,
       stack: s.stack,
@@ -623,16 +625,26 @@ export function buildPieChartOption(
   const unit = spec.unit?.trim() || '';
   const showLegend = spec.showLegend ?? !compact;
   const isDark = tokens.colorMode === 'dark';
-  const singleSlice = spec.items.length <= 1;
+  const positiveSliceCount = spec.items.filter(
+    (item) => Number.isFinite(item.value) && item.value > 0
+  ).length;
+  const singleSlice = positiveSliceCount <= 1;
 
   const totalValue = spec.items.reduce(
     (acc, item) => acc + (Number.isFinite(item.value) && item.value > 0 ? item.value : 0),
     0
   );
-  const shareByName = new Map<string, number>();
+  const shareLabelByName = new Map<string, string>();
   for (const item of spec.items) {
-    const pct = totalValue > 0 ? Math.round((item.value / totalValue) * 100) : 0;
-    shareByName.set(item.name, pct);
+    if (totalValue <= 0 || !Number.isFinite(item.value) || item.value <= 0) {
+      shareLabelByName.set(item.name, '0%');
+    } else {
+      const rawPct = (item.value / totalValue) * 100;
+      shareLabelByName.set(
+        item.name,
+        rawPct > 0 && rawPct < 0.5 ? '<1%' : `${Math.round(rawPct)}%`
+      );
+    }
   }
 
   const centerX = showLegend && !compact ? '33%' : '50%';
@@ -699,15 +711,20 @@ export function buildPieChartOption(
     : '';
   const centerValueLen = (spec.centerValue ?? '').trim().length;
   const valFontSize = compact
-    ? centerValueLen > 7
+    ? centerValueLen > 10
+      ? 12.5
+      : centerValueLen > 7
+        ? 14
+        : 16
+    : centerValueLen > 10
       ? 14
-      : 16
-    : centerValueLen > 8
-      ? 16
-      : 20;
+      : centerValueLen > 8
+        ? 16
+        : 20;
 
   const series: Array<Record<string, unknown>> = [
     {
+      id: 'cz-pie-main',
       name: spec.title || '占比',
       type: 'pie',
       z: 2,
@@ -733,6 +750,7 @@ export function buildPieChartOption(
   if (isDonut) {
     // Whisper-fine inner concentric hairline framing the centered KPI
     series.push({
+      id: 'cz-pie-dial',
       name: '__cz_donut_dial',
       type: 'pie',
       z: 1,
@@ -760,7 +778,9 @@ export function buildPieChartOption(
   return {
     animation: !tokens.reducedMotion,
     animationDuration: tokens.reducedMotion ? 0 : 420,
+    animationDurationUpdate: tokens.reducedMotion ? 0 : 220,
     animationEasing: 'cubicOut',
+    animationEasingUpdate: 'cubicOut',
     color: tokens.palette,
     textStyle: {
       fontFamily: tokens.fontBody,
@@ -838,10 +858,10 @@ export function buildPieChartOption(
             itemHeight: 8,
             itemGap: 11,
             formatter: (name: string) => {
-              const pct = shareByName.get(name);
+              const pctLabel = shareLabelByName.get(name);
               const trimmed = name.length > 7 ? `${name.slice(0, 6)}…` : name;
-              return pct !== undefined
-                ? `{name|${trimmed}}  {pct|${pct}%}`
+              return pctLabel !== undefined
+                ? `{name|${trimmed}}  {pct|${pctLabel}}`
                 : `{name|${trimmed}}`;
             },
             textStyle: {

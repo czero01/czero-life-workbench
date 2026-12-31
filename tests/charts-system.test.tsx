@@ -475,4 +475,65 @@ describe('Unified ECharts Chart System (Layer 1 + Layer 2 + Layer 3)', () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it('assigns stable series IDs for smooth pie updates and formats sub-1% shares cleanly', () => {
+    const tokens = buildFallbackChartTokens('light', 'coral');
+    const opt = buildPieChartOption(
+      {
+        kind: 'pie',
+        donut: true,
+        title: '支出分类占比',
+        unit: '¥',
+        centerLabel: '总支出',
+        centerValue: '¥100,250.00',
+        showLegend: true,
+        items: [
+          { name: '商户消费', value: 99900 },
+          { name: '零星支出', value: 350 }
+        ]
+      },
+      tokens
+    );
+
+    const series = opt.series as Array<{ id?: string; type: string }>;
+    expect(series).toHaveLength(2);
+    expect(series[0].id).toBe('cz-pie-main');
+    expect(series[1].id).toBe('cz-pie-dial');
+    expect(opt.animationDurationUpdate).toBe(220);
+
+    const legend = opt.legend as { formatter: (name: string) => string };
+    expect(legend.formatter('零星支出')).toContain('<1%');
+    expect(legend.formatter('商户消费')).toContain('100%');
+  });
+
+  it('skips redundant setOption calls when CZeroChart re-renders with semantically identical spec', async () => {
+    const buildSpec = () => ({
+      kind: 'pie' as const,
+      donut: true,
+      title: '支出分类占比',
+      unit: '¥',
+      centerLabel: '总支出',
+      centerValue: '¥8,840.57',
+      showLegend: true,
+      items: [
+        { name: '商户消费', value: 8502.57 },
+        { name: '转账', value: 218 },
+        { name: '扫二维码付款', value: 120 }
+      ]
+    });
+
+    const { rerender } = render(
+      <CZeroChart spec={buildSpec()} height={196} ariaLabel="重复渲染稳定性测试饼图" />
+    );
+
+    const host = screen.getByRole('img', { name: '重复渲染稳定性测试饼图' });
+    await waitFor(() => expect(host.querySelector('svg')).not.toBeNull());
+    const initialSvg = host.querySelector('svg');
+
+    // Re-render multiple times with fresh object references but identical values
+    rerender(<CZeroChart spec={buildSpec()} height={196} ariaLabel="重复渲染稳定性测试饼图" />);
+    rerender(<CZeroChart spec={buildSpec()} height={196} ariaLabel="重复渲染稳定性测试饼图" />);
+
+    expect(host.querySelector('svg')).toBe(initialSvg);
+  });
 });

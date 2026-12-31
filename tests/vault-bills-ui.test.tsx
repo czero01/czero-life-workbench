@@ -363,4 +363,93 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
 
     await screen.findByText(/已使用密钥库主密码加密导入微信支付账单/);
   });
+
+  it('fetches /api/vault/bills only once even when expiresAt advances and supports clicking category rank items', async () => {
+    let billsFetchCount = 0;
+    const requestedCategories: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const dynamicExpiresAt = new Date(
+        Date.now() + 10 * 60_000 + billsFetchCount * 1000
+      ).toISOString();
+
+      if (url === '/api/vault/status') {
+        return jsonResponse({
+          ok: true,
+          initialized: true,
+          unlocked: true,
+          autoLockMinutes: 10,
+          expiresAt: dynamicExpiresAt,
+          remainingSeconds: 600,
+          loopbackOnly: true,
+          aiIsolated: true,
+          entryCount: 1,
+          billsCount: 183,
+          billsAllowAiRead: false
+        });
+      }
+      if (url.startsWith('/api/vault/entries')) {
+        return jsonResponse({ ok: true, entries: [], total: 0, expiresAt: dynamicExpiresAt });
+      }
+      if (url.startsWith('/api/vault/bills')) {
+        billsFetchCount += 1;
+        const parsedUrl = new URL(url, 'http://localhost');
+        requestedCategories.push(parsedUrl.searchParams.get('category') ?? 'all');
+        return jsonResponse({
+          ok: true,
+          allowAiRead: false,
+          totalTransactions: 183,
+          filteredTotal: 183,
+          totalExpense: 8840.57,
+          totalIncome: 2470.63,
+          net: -6369.94,
+          months: ['2026-10', '2026-11', '2026-12'],
+          categories: ['商户消费', '转账', '扫二维码付款'],
+          providers: ['wechat-pay'],
+          monthlySummaries: [],
+          topCategories: [
+            { category: '商户消费', amount: 8502.57, ratio: 0.9618 },
+            { category: '转账', amount: 218.0, ratio: 0.0247 },
+            { category: '扫二维码付款', amount: 120.0, ratio: 0.0136 }
+          ],
+          topMerchants: [{ merchant: '麦当劳', amount: 659.07, count: 53 }],
+          imports: [],
+          transactions: [],
+          expiresAt: dynamicExpiresAt
+        });
+      }
+      return jsonResponse({ ok: false, error: { code: 'NOT_FOUND', message: url } }, 404);
+    }) as typeof fetch;
+
+    render(
+      <VaultCabin
+        sessionToken="valid-token"
+        initialSection="bills"
+        onSessionTokenChange={() => {}}
+      />
+    );
+
+    const chart = await screen.findByRole('img', { name: '支出分类占比图表' });
+    await waitFor(() => expect(chart.querySelector('svg')).not.toBeNull());
+
+    // Wait over a full 1-second VaultCabin countdown interval to prove neither
+    // expiresAt updates nor the 1s timer re-trigger /api/vault/bills
+    await new Promise((resolve) => setTimeout(resolve, 1250));
+    expect(billsFetchCount).toBe(1);
+
+    // Clicking a category rank item filters by that category once and toggles cleanly
+    const transferBtn = screen.getByRole('button', { name: /转账/ });
+    fireEvent.click(transferBtn);
+    await waitFor(() => {
+      expect(billsFetchCount).toBe(2);
+      expect(requestedCategories[1]).toBe('转账');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /转账/ }));
+    await waitFor(() => {
+      expect(billsFetchCount).toBe(3);
+      expect(requestedCategories[2]).toBe('all');
+    });
+  });
 });

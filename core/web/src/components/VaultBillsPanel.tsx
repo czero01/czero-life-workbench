@@ -68,6 +68,15 @@ function directionLabel(direction: VaultBillDirection): string {
   return '中性';
 }
 
+const CATEGORY_ACCENT_TOKENS = [
+  'coral',
+  'sage',
+  'amber',
+  'indigo',
+  'plum',
+  'teal'
+] as const;
+
 function formatMoney(amount: number): string {
   return `¥${amount.toLocaleString('zh-CN', {
     minimumFractionDigits: 2,
@@ -100,12 +109,22 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [categoryChartMode, setCategoryChartMode] = useState<'donut' | 'bar'>('donut');
+  const [listHoveredCategoryIdx, setListHoveredCategoryIdx] = useState<number | null>(null);
+  const [chartHoveredCategoryIdx, setChartHoveredCategoryIdx] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptActionRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const loadSeqRef = useRef(0);
+  const onSessionExpiresUpdateRef = useRef(onSessionExpiresUpdate);
+  const onStatusSummarySyncRef = useRef(onStatusSummarySync);
+  const onErrorRef = useRef(onError);
+  onSessionExpiresUpdateRef.current = onSessionExpiresUpdate;
+  onStatusSummarySyncRef.current = onStatusSummarySync;
+  onErrorRef.current = onError;
 
   const loadBills = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const data = await fetchVaultBills(sessionToken, {
@@ -116,16 +135,20 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
         query: searchQuery,
         limit: 300
       });
+      if (seq !== loadSeqRef.current) return;
       setOverview(data);
-      onSessionExpiresUpdate(data.expiresAt);
-      onStatusSummarySync?.({
+      onSessionExpiresUpdateRef.current(data.expiresAt);
+      onStatusSummarySyncRef.current?.({
         billsCount: data.totalTransactions,
         allowAiRead: data.allowAiRead
       });
     } catch (err) {
-      onError(err);
+      if (seq !== loadSeqRef.current) return;
+      onErrorRef.current(err);
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [
     sessionToken,
@@ -133,10 +156,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
     providerFilter,
     directionFilter,
     categoryFilter,
-    searchQuery,
-    onSessionExpiresUpdate,
-    onStatusSummarySync,
-    onError
+    searchQuery
   ]);
 
   useEffect(() => {
@@ -316,21 +336,28 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   };
 
   const topCategories = overview?.topCategories ?? [];
+  const topSixCategories = useMemo(() => topCategories.slice(0, 6), [topCategories]);
+  const activeHoveredCategoryIdx = listHoveredCategoryIdx ?? chartHoveredCategoryIdx;
+
+  useEffect(() => {
+    setListHoveredCategoryIdx(null);
+    setChartHoveredCategoryIdx(null);
+  }, [topSixCategories.length, categoryChartMode]);
+
   const categoryChartSpec = useMemo<CZeroChartPresetSpec | null>(() => {
-    if (topCategories.length === 0) return null;
-    const topSix = topCategories.slice(0, 6);
+    if (topSixCategories.length === 0) return null;
     if (categoryChartMode === 'bar') {
       return {
         kind: 'trend',
         chartType: 'horizontal-bar',
         metricName: '分类支出',
         unit: '¥',
-        categories: topSix.map((c) => c.category),
+        categories: topSixCategories.map((c) => c.category),
         series: [
           {
             name: '支出金额',
             type: 'bar',
-            data: topSix.map((c) => Number(c.amount.toFixed(2)))
+            data: topSixCategories.map((c) => Number(c.amount.toFixed(2)))
           }
         ],
         showLegend: false,
@@ -342,6 +369,25 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
           })
       };
     }
+    const items = topSixCategories.map((c) => ({
+      name: c.category,
+      value: Number(c.amount.toFixed(2)),
+      note: `占总支出 ${c.ratio > 0 && c.ratio < 0.005 ? '<1' : Math.round(c.ratio * 100)}%`
+    }));
+    if (topCategories.length > 6) {
+      const restCategories = topCategories.slice(6);
+      const restAmount = restCategories.reduce((sum, c) => sum + c.amount, 0);
+      const restRatio = restCategories.reduce((sum, c) => sum + c.ratio, 0);
+      if (restAmount > 0) {
+        items.push({
+          name: '其他分类',
+          value: Number(restAmount.toFixed(2)),
+          note: `其余 ${restCategories.length} 个分类合计 · 占总支出 ${
+            restRatio > 0 && restRatio < 0.005 ? '<1' : Math.round(restRatio * 100)
+          }%`
+        });
+      }
+    }
     return {
       kind: 'pie',
       donut: true,
@@ -350,18 +396,14 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
       centerLabel: '总支出',
       centerValue: formatMoney(overview?.totalExpense ?? 0),
       showLegend: true,
-      items: topSix.map((c) => ({
-        name: c.category,
-        value: Number(c.amount.toFixed(2)),
-        note: `占总支出 ${Math.round(c.ratio * 100)}%`
-      })),
+      items,
       valueFormatter: (val: number) =>
         val.toLocaleString('zh-CN', {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2
         })
     };
-  }, [topCategories, categoryChartMode, overview?.totalExpense]);
+  }, [topCategories, topSixCategories, categoryChartMode, overview?.totalExpense]);
 
   return (
     <div className="cz-vault-bills-panel">
@@ -641,28 +683,81 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
                           height={196}
                           accentToken="coral"
                           ariaLabel="支出分类占比图表"
+                          highlightedIndex={listHoveredCategoryIdx}
+                          onDataPointHover={(idx) =>
+                            setChartHoveredCategoryIdx(
+                              idx !== null && idx < topSixCategories.length ? idx : null
+                            )
+                          }
                           onDataPointClick={(evt) => {
-                            const clicked = overview.topCategories[evt.dataIndex]?.category;
+                            const clicked = topSixCategories[evt.dataIndex]?.category;
                             if (!clicked) return;
                             setCategoryFilter((prev) => (prev === clicked ? 'all' : clicked));
                           }}
                         />
                       </div>
                     )}
-                    <ul className="cz-vault-bills-rank-list">
-                      {overview.topCategories.slice(0, 6).map((c) => (
-                        <li key={c.category}>
-                          <div className="cz-vault-bills-rank-row">
-                            <span>{c.category}</span>
-                            <span className="cz-mono-num">
-                              {formatMoney(c.amount)} ({Math.round(c.ratio * 100)}%)
-                            </span>
-                          </div>
-                          <div className="cz-vault-bills-rank-bar">
-                            <span style={{ width: `${Math.max(4, Math.round(c.ratio * 100))}%` }} />
-                          </div>
-                        </li>
-                      ))}
+                    <ul className="cz-vault-bills-rank-list is-interactive">
+                      {topSixCategories.map((c, idx) => {
+                        const token =
+                          CATEGORY_ACCENT_TOKENS[idx % CATEGORY_ACCENT_TOKENS.length];
+                        const colorVar = `var(--cz-pack-${token}, var(--cz-accent-primary))`;
+                        const isFiltered = categoryFilter === c.category;
+                        const isHovered = activeHoveredCategoryIdx === idx;
+                        const pctText =
+                          c.ratio > 0 && c.ratio < 0.005
+                            ? '<1%'
+                            : `${Math.round(c.ratio * 100)}%`;
+                        return (
+                          <li key={c.category}>
+                            <button
+                              type="button"
+                              className={`cz-vault-bills-rank-item${isFiltered ? ' is-active' : ''}${isHovered ? ' is-hovered' : ''}`}
+                              aria-pressed={isFiltered}
+                              title={
+                                isFiltered
+                                  ? `当前已按「${c.category}」筛选，点击恢复全部分类`
+                                  : `点击按「${c.category}」筛选流水`
+                              }
+                              onMouseEnter={() => setListHoveredCategoryIdx(idx)}
+                              onMouseLeave={() =>
+                                setListHoveredCategoryIdx((prev) => (prev === idx ? null : prev))
+                              }
+                              onFocus={() => setListHoveredCategoryIdx(idx)}
+                              onBlur={() =>
+                                setListHoveredCategoryIdx((prev) => (prev === idx ? null : prev))
+                              }
+                              onClick={() =>
+                                setCategoryFilter((prev) =>
+                                  prev === c.category ? 'all' : c.category
+                                )
+                              }
+                            >
+                              <div className="cz-vault-bills-rank-row">
+                                <span className="cz-vault-bills-rank-label">
+                                  <span
+                                    className="cz-vault-bills-rank-dot"
+                                    style={{ backgroundColor: colorVar }}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{c.category}</span>
+                                </span>
+                                <span className="cz-mono-num">
+                                  {formatMoney(c.amount)} ({pctText})
+                                </span>
+                              </div>
+                              <div className="cz-vault-bills-rank-bar">
+                                <span
+                                  style={{
+                                    width: `${Math.max(4, Math.round(c.ratio * 100))}%`,
+                                    backgroundColor: colorVar
+                                  }}
+                                />
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </>
                 )}

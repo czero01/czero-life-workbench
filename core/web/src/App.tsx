@@ -272,6 +272,9 @@ export const App: React.FC = () => {
     hashSyncModeRef.current = 'replace';
     setVaultSection(nextSection);
   }, []);
+  const handleConsumeVaultInitialSection = useCallback(() => {
+    setVaultInitialSection(null);
+  }, []);
   const [nicknameModalOpen, setNicknameModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -1157,7 +1160,7 @@ export const App: React.FC = () => {
               vaultTick={v2Events.vault ?? 0}
               onSessionTokenChange={setVaultSessionToken}
               initialSection={vaultInitialSection}
-              onConsumeInitialSection={() => setVaultInitialSection(null)}
+              onConsumeInitialSection={handleConsumeVaultInitialSection}
               onSectionChange={handleVaultSectionChange}
               onBillsPolicySync={setBillsAiSummary}
             />
