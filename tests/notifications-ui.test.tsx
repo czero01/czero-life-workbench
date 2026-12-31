@@ -136,7 +136,7 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ scheduleId: reminder.scheduleId, deliverAt: reminder.deliverAt });
   });
 
-  it('supports all 7 channels including browser, desktop, Bark, ntfy random topic, and Feishu Sync 1-click reuse', async () => {
+  it('supports visible channels (browser, desktop, Bark, ntfy random topic, Feishu Sync 1-click reuse) and temporarily hides WeCom & DingTalk', async () => {
     let current = makeSnapshot();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -246,18 +246,12 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
       expect(screen.getByText(/已复用飞书同步应用私聊直发/)).toBeInTheDocument();
     });
 
-    // 6. WeCom tab (webhook only)
-    fireEvent.click(screen.getByRole('tab', { name: /企业微信/ }));
-    expect(screen.getByLabelText(/企业微信群机器人 Webhook URL/)).toBeInTheDocument();
-    expect(screen.queryByRole('radio', { name: /自建应用/ })).not.toBeInTheDocument();
-
-    // 7. DingTalk tab
-    fireEvent.click(screen.getByRole('tab', { name: /钉钉/ }));
-    expect(screen.getByLabelText(/钉钉群机器人 Webhook URL/)).toBeInTheDocument();
-    expect(screen.getByLabelText(/自定义关键词/)).toBeInTheDocument();
+    // 6 & 7. WeCom and DingTalk tabs are temporarily hidden in UI
+    expect(screen.queryByRole('tab', { name: /企业微信/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /钉钉/ })).not.toBeInTheDocument();
   });
 
-  it('guides first-time users through all five channels without saving or sending', async () => {
+  it('guides first-time users through visible guided channels without saving or sending', async () => {
     const fetchMock = vi.fn(async () => Response.json({ status: makeSnapshot() }));
     vi.stubGlobal('fetch', fetchMock);
     render(<NotificationsSettingsPanel />);
@@ -265,9 +259,7 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     for (const [channel, start, setup, field] of [
       ['Bark', 'App Store', '复制按钮', 'ntf-bark-key'],
       ['ntfy', 'Google Play', '生成随机频道名', 'ntf-ntfy-topic'],
-      ['飞书', '群机器人', '签名校验', 'ntf-feishu-webhook'],
-      ['企业微信', '管理聊天信息', '自定义消息推送', 'ntf-wecom-webhook'],
-      ['钉钉', '智能群助手', '自定义关键词', 'ntf-dingtalk-webhook']
+      ['飞书', '群机器人', '签名校验', 'ntf-feishu-webhook']
     ]) {
       fireEvent.click(screen.getByRole('tab', { name: new RegExp(channel) }));
       const guide = screen.getByRole('region', { name: '新手设置指引' });
@@ -299,19 +291,30 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     expect(within(guide).getByRole('button', { name: /添加机器人/ })).toHaveAttribute('aria-current', 'step');
     expect(within(guide).getByRole('link', { name: '打开添加应用能力' })).toHaveAttribute(
       'href',
-      'https://open.feishu.cn/app/cli_reuse_demo'
+      'https://open.feishu.cn/app/cli_reuse_demo/capability'
     );
+    // Step 2 diagrams are rendered visibly by default (not collapsed)
+    expect(within(guide).getByRole('button', { name: '放大查看① 添加「机器人」能力' })).toBeInTheDocument();
+    expect(within(guide).getByRole('button', { name: '放大查看② 确认机器人能力已开启' })).toBeInTheDocument();
     fireEvent.click(within(guide).getByRole('button', { name: /关联应用/ }));
     expect(within(guide).getByRole('link', { name: '前往同步与访问' })).toHaveAttribute('href', '#feishu-sync');
     fireEvent.click(within(guide).getByRole('button', { name: '下一步' }));
     fireEvent.click(within(guide).getByRole('button', { name: '下一步' }));
-    expect(within(guide).getByRole('button', { name: /开通权限/ })).toHaveAttribute('aria-current', 'step');
+    expect(
+      within(within(guide).getByRole('navigation', { name: '设置步骤' })).getByRole('button', {
+        name: /开通权限/
+      })
+    ).toHaveAttribute('aria-current', 'step');
     expect(within(guide).getByText('im:message:send_as_bot')).toBeInTheDocument();
+    expect(within(guide).getByRole('button', { name: '放大查看① 进入权限管理并点「开通权限」' })).toBeInTheDocument();
+    expect(within(guide).getByRole('button', { name: '放大查看② 搜索并勾选 im:message:send_as_bot' })).toBeInTheDocument();
     expect(within(guide).getByRole('link', { name: '前往权限管理' })).toHaveAttribute(
       'href',
       'https://open.feishu.cn/app/cli_reuse_demo/auth'
     );
     fireEvent.click(within(guide).getByRole('button', { name: '下一步' }));
+    expect(within(guide).getByRole('button', { name: '放大查看① 创建更高版本号与更新说明' })).toBeInTheDocument();
+    expect(within(guide).getByRole('button', { name: '放大查看② 确认顶部显示「当前修改均已发布」' })).toBeInTheDocument();
     expect(within(guide).getByRole('link', { name: '前往创建版本' })).toHaveAttribute(
       'href',
       'https://open.feishu.cn/app/cli_reuse_demo/version/create'
@@ -419,7 +422,11 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
 
     fireEvent.click(within(statusBox).getByRole('button', { name: '定位到指引第 3 步' }));
     const guide = screen.getByRole('region', { name: '新手设置指引' });
-    expect(within(guide).getByRole('button', { name: /开通权限/ })).toHaveAttribute('aria-current', 'step');
+    expect(
+      within(within(guide).getByRole('navigation', { name: '设置步骤' })).getByRole('button', {
+        name: /开通权限/
+      })
+    ).toHaveAttribute('aria-current', 'step');
 
     // Switch to Webhook mode -> mistakenly pasting an App Console URL is rejected immediately
     fireEvent.click(screen.getByRole('radio', { name: /发到群聊/ }));
@@ -484,8 +491,8 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     expect(test).toBeDisabled();
     expect(screen.getByText(/地址中缺少设备密钥/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存配置' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('tab', { name: /钉钉/ }));
-    const webhook = screen.getByLabelText(/钉钉群机器人 Webhook URL/);
+    fireEvent.click(screen.getByRole('tab', { name: /飞书/ }));
+    const webhook = screen.getByLabelText(/飞书群机器人 Webhook URL/);
     expect(webhook).toHaveAttribute('type', 'text');
     fireEvent.change(webhook, { target: { value: 'misplaced-key' } });
     expect(screen.getByText(/请复制完整的机器人网址/)).toBeInTheDocument();

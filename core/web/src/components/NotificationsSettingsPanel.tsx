@@ -63,6 +63,13 @@ const CHANNEL_ORDER: NotificationChannelId[] = [
   'dingtalk'
 ];
 
+// Temporarily hide WeCom and DingTalk in the UI while keeping backend config/secrets intact.
+const HIDDEN_CHANNELS = new Set<NotificationChannelId>(['wecom', 'dingtalk']);
+
+const VISIBLE_CHANNEL_ORDER: NotificationChannelId[] = CHANNEL_ORDER.filter(
+  (id) => !HIDDEN_CHANNELS.has(id)
+);
+
 const CHANNEL_META: Record<
   NotificationChannelId,
   { label: string; shortDesc: string; icon: LucideIcon }
@@ -1076,6 +1083,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     feishuReceiveIdType
   );
   const feishuConsoleBase = feishuReuse?.consoleUrl ?? null;
+  const feishuCapabilityUrl = feishuConsoleBase ? `${feishuConsoleBase}/capability` : null;
   const feishuAuthUrl = feishuConsoleBase ? `${feishuConsoleBase}/auth` : null;
   const feishuVersionUrl = feishuConsoleBase ? `${feishuConsoleBase}/version/create` : null;
 
@@ -1191,9 +1199,9 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
         )}
         {isBotAbilityError && (
           <>
-            {feishuConsoleBase && (
+            {feishuCapabilityUrl && (
               <a
-                href={feishuConsoleBase}
+                href={feishuCapabilityUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="cz-btn cz-btn-compact"
@@ -1332,7 +1340,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
       <div className="cz-ntf-workspace">
         <div className="cz-ntf-tabs" role="tablist" aria-label="通知通道">
-          {CHANNEL_ORDER.map((id) => {
+          {VISIBLE_CHANNEL_ORDER.map((id) => {
             const r = status?.readiness[id];
             const ready = r?.ready && (id !== 'browser' || !browserNeedsAttention);
             const Icon = CHANNEL_META[id].icon;
@@ -1344,7 +1352,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 tabIndex={activeTab === id ? 0 : -1}
                 onKeyDown={(event) => {
                   const tabs = event.currentTarget.parentElement!.querySelectorAll('button');
-                  const index = CHANNEL_ORDER.indexOf(id);
+                  const index = VISIBLE_CHANNEL_ORDER.indexOf(id);
                   const next = {
                     ArrowRight: (index + 1) % tabs.length,
                     ArrowDown: (index + 1) % tabs.length,
@@ -1941,10 +1949,10 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                         <span>一键启用并复用飞书同步应用</span>
                       </button>
                     )}
-                  {feishuConsoleBase && (
+                  {feishuCapabilityUrl && (
                     <>
                       <a
-                        href={feishuConsoleBase}
+                        href={feishuCapabilityUrl}
                         target="_blank"
                         rel="noreferrer"
                         className="cz-btn cz-btn-compact"
@@ -2177,7 +2185,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       )}
 
       {/* 6. WeCom */}
-      {activeTab === 'wecom' && (
+      {!HIDDEN_CHANNELS.has('wecom') && activeTab === 'wecom' && (
         <div className="cz-ntf-card" role="tabpanel" aria-label="企业微信通知配置">
           <div className="cz-ntf-card-head">
             <h4 className="cz-ntf-card-title">
@@ -2254,7 +2262,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       )}
 
       {/* 7. DingTalk */}
-      {activeTab === 'dingtalk' && (
+      {!HIDDEN_CHANNELS.has('dingtalk') && activeTab === 'dingtalk' && (
         <div className="cz-ntf-card" role="tabpanel" aria-label="钉钉通知配置">
           <div className="cz-ntf-card-head">
             <h4 className="cz-ntf-card-title">

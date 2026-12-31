@@ -156,7 +156,7 @@ function resolveFeishuAppError(
     case 230006:
       return {
         error: '飞书应用尚未启用「机器人」能力或开启后未发布生效（230006）。',
-        errorHint: `请打开 ${consoleUrl} → 在「添加应用能力」中添加「机器人」，再打开 ${versionUrl} 创建新版本并发布上线。`
+        errorHint: `请打开 ${consoleUrl}/capability → 在「添加应用能力」中添加「机器人」，再打开 ${versionUrl} 创建新版本并发布上线。`
       };
     case 230027:
       return {

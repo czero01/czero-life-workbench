@@ -1,4 +1,4 @@
-import { ArrowRight, ArrowUpRight, BookOpen, Check, ChevronDown, CircleHelp, Copy, Info } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, BookOpen, Check, ChevronDown, CircleHelp, Copy, Info, X, ZoomIn } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import type { NotificationChannelId } from '../../../notifications/types.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
@@ -21,6 +21,13 @@ export interface FeishuGuideContext {
   onSwitchToWebhook?: () => void;
 }
 
+interface StepDiagram {
+  title: string;
+  src: string;
+  alt: string;
+  caption: string;
+}
+
 interface Step {
   label: string;
   title: string;
@@ -28,7 +35,7 @@ interface Step {
   completed?: boolean;
   callout?: string;
   copy?: { label: string; value: string; hint?: string };
-  diagram?: { question: string; src: string; alt: string; caption: string };
+  diagrams?: StepDiagram[];
   link?: { label: string; href: string; scan?: boolean };
   secondaryAction?: { label: string; onClick: () => void };
   field?: { id: string; label: string };
@@ -56,7 +63,9 @@ function testStep(destination: string, switchName: string): Step {
 }
 
 function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
-  const consoleBase = ctx?.consoleUrl || 'https://open.feishu.cn/app';
+  const capabilityUrl = ctx?.consoleUrl
+    ? `${ctx.consoleUrl}/capability`
+    : 'https://open.feishu.cn/app';
   const authUrl = ctx?.consoleUrl ? `${ctx.consoleUrl}/auth` : 'https://open.feishu.cn/app';
   const versionUrl = ctx?.consoleUrl ? `${ctx.consoleUrl}/version/create` : 'https://open.feishu.cn/app';
 
@@ -104,34 +113,56 @@ function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
         label: '添加机器人',
         title: '在飞书应用后台添加「机器人」能力',
         instructions: [
-          '1. 点下方「打开添加应用能力」，确认左上角应用名称与飞书云同步应用一致。',
-          '2. 在「添加应用能力」列表中找到「机器人」卡片并点击「添加」；如果已显示「已添加」，直接点「下一步」。'
+          '1. 点下方「打开添加应用能力」，确认页面对应你的飞书同步应用。',
+          '2. 在「按能力添加」列表中找到第一个「机器人」卡片点「+ 添加」（已添加会显示「配置」，左侧菜单会出现「机器人」）；机器人页里的回调和菜单均无需设置，直接点「下一步」。'
+        ],
+        diagrams: [
+          {
+            title: '① 添加「机器人」能力',
+            src: '/feishu-guide/notify-capability.jpg',
+            alt: '飞书后台添加应用能力页面，左侧选中添加应用能力，右侧第一张卡片为机器人',
+            caption: '在「添加应用能力」找到「机器人」卡片点「+ 添加」（已添加会显示「配置」）。'
+          },
+          {
+            title: '② 确认机器人能力已开启',
+            src: '/feishu-guide/notify-bot.jpg',
+            alt: '飞书后台左侧应用能力下出现机器人页面，提示请在权限管理面板中开通发消息权限',
+            caption: '左侧出现「机器人」即可，下方回调与自定义菜单无需改动，接着去开通权限。'
+          }
         ],
         link: {
           label: ctx?.consoleUrl ? '打开添加应用能力' : '打开飞书开放平台',
-          href: consoleBase
+          href: capabilityUrl
         }
       },
       {
         label: '开通权限',
         title: '开通应用身份权限：以应用的身份发消息',
         callout:
-          '注意区分权限标签：请保持在左侧「应用身份权限（tenant_access_token）」下搜索，不要切到配置云同步时用的「用户身份权限」。',
+          '注意区分权限标签：请保持在左侧「应用身份权限（tenant_access_token）」下搜索，不要切到配置云同步时用的「用户身份权限」。该权限为免审权限。',
         instructions: [
-          '1. 点下方「前往权限管理」，点击权限列表上方的蓝色「开通权限」按钮。',
-          '2. 复制下方权限名称粘贴到搜索框，勾选「以应用的身份发消息」，点击「确认开通权限」。'
+          '1. 点下方「前往权限管理」，点击列表上方的蓝色「开通权限」按钮。',
+          '2. 复制下方权限名粘贴到搜索框，勾选「以应用的身份发消息（免审权限）」，点右下角「确认开通权限」。'
         ],
         copy: {
           label: '应用身份权限',
           value: 'im:message:send_as_bot',
-          hint: '以应用的身份发消息'
+          hint: '以应用的身份发消息 · 免审权限'
         },
-        diagram: {
-          question: '找不到「开通权限」按钮在哪里？查看位置图解',
-          src: '/feishu-guide/permissions.jpg',
-          alt: '飞书后台左侧开发配置下选择权限管理，点击批量处理左侧的蓝色开通权限按钮',
-          caption: '左侧「开发配置 → 权限管理」，蓝色「开通权限」按钮就在「批量处理」左侧。'
-        },
+        diagrams: [
+          {
+            title: '① 进入权限管理并点「开通权限」',
+            src: '/feishu-guide/notify-auth-entry.jpg',
+            alt: '飞书后台左侧开发配置下选择权限管理，点击批量处理左侧的蓝色开通权限按钮',
+            caption: '左侧「开发配置 → 权限管理」，点蓝色「开通权限」按钮打开权限抽屉。'
+          },
+          {
+            title: '② 搜索并勾选 im:message:send_as_bot',
+            src: '/feishu-guide/notify-auth-scope.jpg',
+            alt: '开通权限抽屉中选中应用身份权限，搜索 im:message:send_as_bot，勾选以应用的身份发消息并点击确认开通权限',
+            caption: '保持「应用身份权限」，勾选「以应用的身份发消息」，点右下角「确认开通权限」。'
+          }
+        ],
         link: {
           label: ctx?.consoleUrl ? '前往权限管理' : '打开飞书开放平台',
           href: authUrl
@@ -141,10 +172,24 @@ function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
         label: '发布版本',
         title: '创建新版本并发布上线，权限才会生效',
         callout:
-          '最常见踩坑：即使之前为飞书云同步发布过 1.0.0，新增「机器人」和「发消息权限」后也必须创建更高版本号（如 1.0.1）并发布，否则测试仍会报 99991672 权限错误。',
+          '最常见踩坑：即使 im:message:send_as_bot 是免审权限、且之前云同步发布过 1.0.0，新增机器人和权限后仍必须创建更高版本号（如 1.0.1）并发布，否则测试仍会报 99991672。',
         instructions: [
-          '1. 点下方「前往创建版本」，填写新的版本号（如 1.0.1）与更新说明（如「开启机器人通知」），确认「可用范围」包含你自己，点底部「保存」。',
-          '2. 点右上角「申请线上发布」。如提示需要审核，请等管理员通过，并确认应用页面顶部显示绿色「当前修改均已发布」。'
+          '1. 点下方「前往创建版本」（或飞书页面顶部黄色提示栏的「创建版本」），将版本号调高一位（如 1.0.1），更新说明填「开启机器人通知」，确认「可用范围」包含你自己，点「保存」。',
+          '2. 点右上角「申请线上发布」。如提示需要审核，等管理员通过且页面顶部显示绿色「当前修改均已发布」。'
+        ],
+        diagrams: [
+          {
+            title: '① 创建更高版本号与更新说明',
+            src: '/feishu-guide/version.jpg',
+            alt: '飞书版本管理与发布中填写应用版本号与更新说明表单',
+            caption: '版本号需高于已发布版本（例如 1.0.1），确认可用范围包含自己后保存并申请线上发布。'
+          },
+          {
+            title: '② 确认顶部显示「当前修改均已发布」',
+            src: '/feishu-guide/published.jpg',
+            alt: '飞书应用后台顶部显示绿色已启用和当前修改均已发布状态栏',
+            caption: '看到顶部绿色「已启用」与「当前修改均已发布」即生效，回到工作台发送测试。'
+          }
         ],
         link: {
           label: ctx?.consoleUrl ? '前往创建版本' : '打开飞书开放平台',
@@ -161,7 +206,7 @@ function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
       }
     ],
     help:
-      '测试报 99991672 时：请核对开通的是「应用身份权限」下的 im:message:send_as_bot（不是用户身份权限），并确认已创建新版本且审批发布为「当前修改均已发布」。报 230006 时请检查是否已添加「机器人」能力并发布；报 230027 时请确认版本「可用范围」包含自己。'
+      '测试报 99991672 时：请核对开通的是「应用身份权限」下的 im:message:send_as_bot（不是用户身份权限），并确认已创建新版本且发布为「当前修改均已发布」。报 230006 时请检查是否已添加「机器人」能力并发布；报 230027 时请确认版本「可用范围」包含自己。'
   };
 }
 
@@ -382,6 +427,58 @@ function GuideCopyRow({ label, value, hint }: { label: string; value: string; hi
   );
 }
 
+function GuideDiagramCard({ diagram }: { diagram: StepDiagram }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  return (
+    <figure className="ntf-guide-diagram-card">
+      <button
+        type="button"
+        className="ntf-guide-diagram-trigger"
+        aria-label={`放大查看${diagram.title}`}
+        aria-haspopup="dialog"
+        onClick={() => dialogRef.current?.showModal?.()}
+      >
+        <span className="ntf-guide-diagram-head">
+          <span>{diagram.title}</span>
+          <span className="ntf-guide-diagram-zoom">
+            <ZoomIn size={13} aria-hidden="true" />
+            放大查看
+          </span>
+        </span>
+        <span className="ntf-guide-diagram-frame">
+          <img src={diagram.src} alt={diagram.alt} loading="lazy" />
+        </span>
+      </button>
+      <figcaption>{diagram.caption}</figcaption>
+      <dialog
+        ref={dialogRef}
+        className="ntf-guide-lightbox"
+        aria-label={`${diagram.title}大图`}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) dialogRef.current?.close?.();
+        }}
+      >
+        <div className="ntf-guide-lightbox-head">
+          <span>{diagram.title}</span>
+          <button
+            type="button"
+            className="ntf-guide-lightbox-close"
+            aria-label="关闭图解大图"
+            onClick={() => dialogRef.current?.close?.()}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="ntf-guide-lightbox-body">
+          <img src={diagram.src} alt={diagram.alt} />
+        </div>
+        <p className="ntf-guide-lightbox-caption">{diagram.caption}</p>
+      </dialog>
+    </figure>
+  );
+}
+
 interface Props {
   id: GuideId;
   position: GuidePosition;
@@ -463,18 +560,15 @@ export function NotificationSetupGuide({
                   hint={current.copy.hint}
                 />
               )}
-              {current.diagram && (
-                <details className="ntf-guide-diagram">
-                  <summary>
-                    <CircleHelp size={13} aria-hidden="true" />
-                    <span>{current.diagram.question}</span>
-                    <ChevronDown size={13} aria-hidden="true" />
-                  </summary>
-                  <figure>
-                    <img src={current.diagram.src} alt={current.diagram.alt} loading="lazy" />
-                    <figcaption>{current.diagram.caption}</figcaption>
-                  </figure>
-                </details>
+              {current.diagrams && current.diagrams.length > 0 && (
+                <div
+                  className={`ntf-guide-diagrams${current.diagrams.length === 1 ? ' is-single' : ''}`}
+                  aria-label="步骤图解"
+                >
+                  {current.diagrams.map((diagram) => (
+                    <GuideDiagramCard key={diagram.src} diagram={diagram} />
+                  ))}
+                </div>
               )}
             </div>
             {current.link?.scan && <InstallCode href={current.link.href} />}
