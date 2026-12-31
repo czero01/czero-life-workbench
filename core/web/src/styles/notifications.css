@@ -382,7 +382,10 @@
   margin-top: 12px;
 }
 .ntf-guide-diagrams.is-single {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 520px);
+}
+.ntf-guide-diagrams.is-single .ntf-guide-diagram-frame {
+  aspect-ratio: 21 / 10;
 }
 .ntf-guide-diagram-card {
   margin: 0;

@@ -187,6 +187,14 @@ function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
         title: '开启推送并测试',
         instructions: [
           '打开右上角「启用飞书推送」，点底部「保存并发送测试」验证。'
+        ],
+        diagrams: [
+          {
+            title: '测试成功示例',
+            src: '/feishu-guide/notify-test-received.jpg',
+            alt: '飞书 C-Zero 工作台机器人私聊收到 C-Zero LifeOS 多端通知测试卡片',
+            caption: '飞书收到机器人发来的测试卡片即配置完成。'
+          }
         ]
       }
     ],

@@ -323,6 +323,8 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
       'href',
       'https://open.feishu.cn/app/cli_reuse_demo/version/create'
     );
+    fireEvent.click(within(guide).getByRole('button', { name: '下一步' }));
+    expect(within(guide).getByRole('button', { name: '放大查看测试成功示例' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: /发到群聊/ }));
     expect(within(screen.getByRole('region', { name: '新手设置指引' })).getByRole('button', { name: /填写地址/ })).toHaveAttribute('aria-current', 'step');
     fireEvent.click(screen.getByRole('tab', { name: /Bark/ }));
