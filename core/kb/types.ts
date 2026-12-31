@@ -468,6 +468,7 @@ export interface UpsertDocumentsResult {
   updated: number;
   skipped: number;
   docIds: string[];
+  changedDocIds?: string[];
 }
 
 export interface DeleteDocumentsResult {

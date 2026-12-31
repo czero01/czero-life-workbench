@@ -44,10 +44,13 @@ import {
 import {
   PLUGIN_SCHEMA_VERSION,
   type PluginCategory,
+  type PluginDataBusSlot,
+  PluginDataBusSlotSchema,
   PluginKbSlotConfigSchema,
   type PluginManifest,
   PluginManifestSchema,
   PluginNavSlotSchema,
+  PluginPermissionSchema,
   type PluginSettingField,
   PluginSettingFieldSchema,
   type PluginSource,
@@ -1507,6 +1510,7 @@ export const CustomPackSlotsInputSchema = z.object({
   navOrder: z.number().int().min(0).max(999).optional(),
   workspace: PluginWorkspaceConfigSchema.optional(),
   kb: PluginKbSlotConfigSchema.optional(),
+  dataBus: PluginDataBusSlotSchema.optional(),
   settingsSchema: z.array(PluginSettingFieldSchema).max(24).optional()
 });
 
@@ -1524,6 +1528,7 @@ export const CustomPackInputSchema = z
     connectorRefs: z.array(safeIdSchema).max(16).default([]),
     cards: z.array(CustomPackCardInputSchema).max(12).default([]),
     slots: CustomPackSlotsInputSchema.optional(),
+    permissions: z.array(PluginPermissionSchema).optional(),
     enableImmediately: z.boolean().default(true),
     autoPlaceOnBento: z.boolean().default(true)
   })
@@ -1889,9 +1894,10 @@ export async function createCustomPackInSpace(
         defaultSourceType: `${input.id}-note`,
         defaultTags: [input.name]
       },
+      ...(input.slots?.dataBus ? { dataBus: input.slots.dataBus } : {}),
       settingsSchema: input.slots?.settingsSchema ?? []
     },
-    permissions: ['cards:write:self', 'kb:write:self']
+    permissions: input.permissions ?? ['cards:write:self', 'kb:write:self']
   });
 
   // Validate every card's initialData BEFORE touching disk (zero-pollution guarantee)
@@ -2055,6 +2061,7 @@ export interface CatalogResponse {
       externalUrl?: string;
       cardCount: number;
       kbEnabled: boolean;
+      dataBus?: PluginDataBusSlot;
       settingsSchema: PluginSettingField[];
     };
   }>;
@@ -2133,6 +2140,7 @@ export async function listCatalog(
           ...(ws?.kind === 'remote-url' && ws.url ? { externalUrl: ws.url } : {}),
           cardCount: p.manifest.slots.bentoCards.length,
           kbEnabled: p.manifest.slots.kb?.enabled !== false,
+          ...(p.manifest.slots.dataBus ? { dataBus: p.manifest.slots.dataBus } : {}),
           settingsSchema: p.manifest.slots.settingsSchema
         }
       };

@@ -1,3 +1,4 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PluginManager } from '../plugins/index.js';
@@ -78,13 +79,151 @@ function applyLoopbackCorsIfAllowed(
       res.setHeader('Vary', 'Origin');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Authorization, Content-Type, X-CZero-Plugin-Token'
+        'Authorization, Content-Type, X-CZero-Plugin-Token, X-CZero-Filename, X-CZero-Data-Type, X-CZero-External-Id, X-CZero-Ttl-Hours'
       );
-      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS');
     }
   } catch {
     // ignore invalid Origin
   }
+}
+
+function parseOptionalIntParam(raw: string | null): number | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return undefined;
+  return Math.trunc(num);
+}
+
+function parseListParam(
+  searchParams: URLSearchParams,
+  pluralKey: string,
+  singularKey: string
+): string[] | undefined {
+  const values: string[] = [];
+  for (const raw of [...searchParams.getAll(pluralKey), ...searchParams.getAll(singularKey)]) {
+    for (const part of raw.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed) values.push(trimmed);
+    }
+  }
+  return values.length > 0 ? Array.from(new Set(values)) : undefined;
+}
+
+function safeDecodeSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function safeDownloadHeaderFilename(fileName: string): string {
+  const ascii = fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  const encoded = encodeURIComponent(fileName);
+  return `attachment; filename="${ascii || 'media.bin'}"; filename*=UTF-8''${encoded}`;
+}
+
+async function pipeFileStreamToResponse(
+  res: ServerResponse,
+  filePath: string,
+  range?: { start: number; end: number }
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const stream = range
+      ? fsSync.createReadStream(filePath, { start: range.start, end: range.end })
+      : fsSync.createReadStream(filePath);
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (err) {
+        stream.destroy();
+        reject(err);
+      } else {
+        resolve();
+      }
+    };
+    stream.on('error', (err) => finish(err instanceof Error ? err : new Error(String(err))));
+    res.on('finish', () => finish());
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        stream.destroy();
+      }
+      finish();
+    });
+    stream.pipe(res);
+  });
+}
+
+async function streamMediaFileResponse(
+  req: IncomingMessage,
+  res: ServerResponse,
+  filePath: string,
+  mimeType: string,
+  fileName: string,
+  method: string
+): Promise<void> {
+  const stat = await fs.stat(filePath);
+  const totalSize = stat.size;
+  const commonHeaders: Record<string, string | number> = {
+    'Content-Type': mimeType,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Disposition': safeDownloadHeaderFilename(fileName)
+  };
+
+  const rangeHeader = req.headers.range;
+  if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (!match) {
+      res.writeHead(416, {
+        ...commonHeaders,
+        'Content-Range': `bytes */${totalSize}`
+      });
+      res.end();
+      return;
+    }
+    const start = match[1] ? Number(match[1]) : 0;
+    const end = match[2] ? Math.min(totalSize - 1, Number(match[2])) : totalSize - 1;
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start < 0 ||
+      end < start ||
+      start >= totalSize
+    ) {
+      res.writeHead(416, {
+        ...commonHeaders,
+        'Content-Range': `bytes */${totalSize}`
+      });
+      res.end();
+      return;
+    }
+    const chunkLen = end - start + 1;
+    res.writeHead(206, {
+      ...commonHeaders,
+      'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+      'Content-Length': chunkLen
+    });
+    if (method === 'HEAD') {
+      res.end();
+      return;
+    }
+    await pipeFileStreamToResponse(res, filePath, { start, end });
+    return;
+  }
+
+  res.writeHead(200, {
+    ...commonHeaders,
+    'Content-Length': totalSize
+  });
+  if (method === 'HEAD') {
+    res.end();
+    return;
+  }
+  await pipeFileStreamToResponse(res, filePath);
 }
 
 async function readRawRequestBody(
@@ -347,6 +486,182 @@ export async function handlePluginApiRequest(
         pluginId,
         stats: outcome.stats,
         timestamp: nowIso
+      });
+      sendJson(res, 200, outcome);
+      return true;
+    }
+  }
+
+  // Local-only Media Asset Store routes (never synced to Feishu):
+  // - POST   /api/plugins/:id/media                   (streaming upload, media:write:self)
+  // - GET    /api/plugins/:id/media                   (list own assets)
+  // - DELETE /api/plugins/:id/media/:assetId          (delete own asset)
+  // - GET/HEAD /api/plugins/:id/media/:ownerId/:assetId (scoped streaming read with Range)
+  if (tail === 'media' || tail.startsWith('media/')) {
+    applyLoopbackCorsIfAllowed(req, res);
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return true;
+    }
+    const token = extractIngestToken(req);
+
+    if (tail === 'media' && method === 'POST') {
+      const headerFilename = req.headers['x-czero-filename'];
+      const rawFileName =
+        typeof headerFilename === 'string' && headerFilename.trim()
+          ? safeDecodeSegment(headerFilename.trim())
+          : (searchParams.get('filename') ?? undefined);
+      const rawDataType =
+        (typeof req.headers['x-czero-data-type'] === 'string'
+          ? req.headers['x-czero-data-type']
+          : undefined) ??
+        searchParams.get('dataType') ??
+        undefined;
+      const rawExternalId =
+        (typeof req.headers['x-czero-external-id'] === 'string'
+          ? req.headers['x-czero-external-id']
+          : undefined) ??
+        searchParams.get('externalId') ??
+        undefined;
+      const rawTtl =
+        (typeof req.headers['x-czero-ttl-hours'] === 'string'
+          ? req.headers['x-czero-ttl-hours']
+          : undefined) ??
+        searchParams.get('ttlHours') ??
+        undefined;
+      const ttlHours = rawTtl !== undefined ? Number(rawTtl) : undefined;
+      const mimeType =
+        typeof req.headers['content-type'] === 'string'
+          ? req.headers['content-type']
+          : undefined;
+
+      const outcome = await pluginManager.uploadMediaFromStream(pluginId, token, req, {
+        fileName: rawFileName,
+        mimeType,
+        dataType: rawDataType,
+        externalId: rawExternalId,
+        ttlHours: ttlHours !== undefined && Number.isFinite(ttlHours) ? ttlHours : undefined
+      });
+      sendJson(res, outcome.deduplicated ? 200 : 201, outcome);
+      return true;
+    }
+
+    if (tail === 'media' && method === 'GET') {
+      const limit = parseOptionalIntParam(searchParams.get('limit'));
+      const outcome = await pluginManager.listOwnMedia(pluginId, token, { limit });
+      sendJson(res, 200, outcome);
+      return true;
+    }
+
+    const mediaTail = tail.slice('media/'.length);
+    const mediaSegs = mediaTail.split('/').filter(Boolean);
+    if (mediaSegs.length === 1 && method === 'DELETE') {
+      const assetId = safeDecodeSegment(mediaSegs[0]);
+      const outcome = await pluginManager.deleteOwnMedia(pluginId, token, assetId);
+      sendJson(res, 200, outcome);
+      return true;
+    }
+
+    if (mediaSegs.length === 2 && (method === 'GET' || method === 'HEAD')) {
+      const ownerPluginId = safeDecodeSegment(mediaSegs[0]);
+      const assetId = safeDecodeSegment(mediaSegs[1]);
+      const asset = await pluginManager.getMediaForRead(
+        pluginId,
+        token,
+        ownerPluginId,
+        assetId
+      );
+      await streamMediaFileResponse(
+        req,
+        res,
+        asset.filePath,
+        asset.meta.mimeType,
+        asset.meta.fileName,
+        method
+      );
+      return true;
+    }
+  }
+
+  // Cross-plugin Event Bus routes (consumer pull + cursor ack):
+  // - GET  /api/plugins/:id/bus/events?since=<seq>&limit=50&dataTypes=media.video
+  // - POST /api/plugins/:id/bus/ack  { seq }
+  if (tail === 'bus/events' || tail === 'bus/ack') {
+    applyLoopbackCorsIfAllowed(req, res);
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return true;
+    }
+    const token = extractIngestToken(req);
+
+    if (tail === 'bus/events' && method === 'GET') {
+      const since = parseOptionalIntParam(searchParams.get('since'));
+      const limit = parseOptionalIntParam(searchParams.get('limit'));
+      const dataTypes = parseListParam(searchParams, 'dataTypes', 'dataType');
+      const outcome = await pluginManager.pullBusEvents(pluginId, token, {
+        since,
+        limit,
+        dataTypes
+      });
+      sendJson(res, 200, outcome);
+      return true;
+    }
+
+    if (tail === 'bus/ack' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const seq =
+        body && typeof body === 'object' && !Array.isArray(body)
+          ? Number((body as Record<string, unknown>).seq)
+          : NaN;
+      const outcome = await pluginManager.ackBusCursor(pluginId, token, seq);
+      sendJson(res, 200, outcome);
+      return true;
+    }
+  }
+
+  // Scoped Plugin KB Read routes (strictly bounded by slots.dataBus.consumes & connectorRefs):
+  // - GET /api/plugins/:id/kb/query?connectorIds=...&sourceTypes=...&limit=20&offset=0
+  // - GET /api/plugins/:id/kb/docs/:docId?includeContent=true&chunkStart=0&chunkEnd=10
+  if (tail === 'kb/query' || tail.startsWith('kb/docs/')) {
+    applyLoopbackCorsIfAllowed(req, res);
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return true;
+    }
+    const token = extractIngestToken(req);
+
+    if (tail === 'kb/query' && method === 'GET') {
+      const connectorIds = parseListParam(searchParams, 'connectorIds', 'connectorId');
+      const sourceTypes = parseListParam(searchParams, 'sourceTypes', 'sourceType');
+      const limit = parseOptionalIntParam(searchParams.get('limit'));
+      const offset = parseOptionalIntParam(searchParams.get('offset'));
+      const outcome = await pluginManager.queryScopedKbDocs(pluginId, token, {
+        connectorIds,
+        sourceTypes,
+        limit,
+        offset
+      });
+      sendJson(res, 200, outcome);
+      return true;
+    }
+
+    if (tail.startsWith('kb/docs/') && method === 'GET') {
+      const docId = safeDecodeSegment(tail.slice('kb/docs/'.length));
+      const includeContentParam = searchParams.get('includeContent');
+      const includeContent =
+        includeContentParam === null ? true : includeContentParam !== 'false';
+      const chunkStart = parseOptionalIntParam(searchParams.get('chunkStart'));
+      const chunkEnd = parseOptionalIntParam(searchParams.get('chunkEnd'));
+      const chunkRange =
+        chunkStart !== undefined && chunkEnd !== undefined
+          ? { start: Math.max(0, chunkStart), end: Math.max(0, chunkEnd) }
+          : undefined;
+      const outcome = await pluginManager.readScopedKbDoc(pluginId, token, docId, {
+        includeContent,
+        chunkRange
       });
       sendJson(res, 200, outcome);
       return true;

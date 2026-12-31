@@ -23,6 +23,10 @@ import {
 import { resolveVaultBillsFilePath, resolveVaultDir, resolveVaultFilePath } from '../vault/store.js';
 import { listSyncableSecretConnectorIds } from './secrets-crypto.js';
 import {
+  LOCAL_ONLY_MEDIA_DIR_NAME,
+  shouldExcludeFromFeishuSync
+} from './exclusions.js';
+import {
   FEISHU_SYNC_BACKUPS_DIR,
   FEISHU_SYNC_DIR_NAME,
   FeishuSyncError,
@@ -85,22 +89,17 @@ export function sha256Buffer(buf: Buffer | string): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-function isAllowedCoreRelPath(relPath: string): boolean {
+function isAllowedCoreRelPath(
+  relPath: string,
+  extraExcludedExtensions?: readonly string[]
+): boolean {
   const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   if (!norm || norm.includes('..')) return false;
-  const segs = norm.split('/');
-  if (
-    segs.includes('.secrets') ||
-    segs.includes('.vault') ||
-    segs.includes('.backups') ||
-    segs.includes('.runtime') ||
-    segs.includes('sync') ||
-    segs.includes('kb')
-  ) {
+  if (shouldExcludeFromFeishuSync(norm, { extraExcludedExtensions }).excluded) {
     return false;
   }
-  const base = segs[segs.length - 1];
-  if (base.startsWith('.tmp-') || base.includes('.tmp-') || base === '.DS_Store') {
+  const segs = norm.split('/');
+  if (segs.includes('kb')) {
     return false;
   }
   if (
@@ -108,7 +107,8 @@ function isAllowedCoreRelPath(relPath: string): boolean {
     norm === 'layout.json' ||
     norm === 'chat-sessions.json' ||
     norm === 'connectors/configs.json' ||
-    norm === 'plugins/state.json'
+    norm === 'plugins/state.json' ||
+    norm === 'notifications/config.json'
   ) {
     return true;
   }
@@ -133,9 +133,15 @@ function isAllowedCoreRelPath(relPath: string): boolean {
   return false;
 }
 
-function isAllowedPackIconRelPath(relPath: string): boolean {
+function isAllowedPackIconRelPath(
+  relPath: string,
+  extraExcludedExtensions?: readonly string[]
+): boolean {
   const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   if (!norm || norm.includes('..')) return false;
+  if (shouldExcludeFromFeishuSync(norm, { extraExcludedExtensions }).excluded) {
+    return false;
+  }
   const segs = norm.split('/');
   if (segs.length !== 3 || segs[0] !== 'assets' || segs[1] !== 'pack-icons') {
     return false;
@@ -179,7 +185,12 @@ async function readIfFile(absPath: string): Promise<string | null> {
 
 export async function buildCoreSnapshotBundle(
   spaceDir: string,
-  options: { deviceId: string; includeChatSessions: boolean; savedAt?: string }
+  options: {
+    deviceId: string;
+    includeChatSessions: boolean;
+    savedAt?: string;
+    excludedExtensions?: readonly string[];
+  }
 ): Promise<{
   bundle: CoreSnapshotBundle;
   buffer: Buffer;
@@ -198,7 +209,8 @@ export async function buildCoreSnapshotBundle(
     'profile.json',
     'layout.json',
     'connectors/configs.json',
-    'plugins/state.json'
+    'plugins/state.json',
+    'notifications/config.json'
   ];
   if (options.includeChatSessions) {
     directFiles.push('chat-sessions.json');
@@ -236,7 +248,7 @@ export async function buildCoreSnapshotBundle(
         continue;
       }
       const rel = `plugins/${entry.name}/plugin.json`;
-      if (!isAllowedCoreRelPath(rel)) continue;
+      if (!isAllowedCoreRelPath(rel, options.excludedExtensions)) continue;
       const manifestAbs = path.join(spacePluginsDir, entry.name, 'plugin.json');
       const content = await readIfFile(manifestAbs);
       if (content === null) continue;
@@ -258,7 +270,7 @@ export async function buildCoreSnapshotBundle(
       const idGuess = entry.name.slice(0, -'.json'.length);
       if (capturedPluginIds.has(idGuess)) continue;
       const rel = `custom-packs/${entry.name}`;
-      if (!isAllowedCoreRelPath(rel)) continue;
+      if (!isAllowedCoreRelPath(rel, options.excludedExtensions)) continue;
       const content = await fs.readFile(path.join(customPacksDir, entry.name), 'utf-8');
       files[rel] = content;
       customPackCount += 1;
@@ -277,7 +289,7 @@ export async function buildCoreSnapshotBundle(
       for (const cardEntry of cardEntries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (!cardEntry.isFile() || cardEntry.name.startsWith('.')) continue;
         const rel = `data/${packEntry.name}/${cardEntry.name}`;
-        if (!isAllowedCoreRelPath(rel)) continue;
+        if (!isAllowedCoreRelPath(rel, options.excludedExtensions)) continue;
         const content = await fs.readFile(path.join(packSubDir, cardEntry.name), 'utf-8');
         files[rel] = content;
         dataFileCount += 1;
@@ -293,7 +305,7 @@ export async function buildCoreSnapshotBundle(
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isFile() || entry.name.startsWith('.')) continue;
       const rel = `assets/pack-icons/${entry.name}`;
-      if (!isAllowedPackIconRelPath(rel)) continue;
+      if (!isAllowedPackIconRelPath(rel, options.excludedExtensions)) continue;
       const abs = path.join(iconsDir, entry.name);
       const stat = await fs.stat(abs);
       if (stat.size > 0 && stat.size <= MAX_PACK_ICON_BYTES) {
@@ -560,7 +572,10 @@ export async function mergeVaultEnvelopesInMemory(
   }
 }
 
-export async function buildKbMonthlyBundles(spaceDir: string): Promise<BuiltKbBucket[]> {
+export async function buildKbMonthlyBundles(
+  spaceDir: string,
+  options?: { excludedExtensions?: readonly string[] }
+): Promise<BuiltKbBucket[]> {
   const sourcesDir = resolveSafeChild(spaceDir, 'kb', 'sources');
   if (!fsSync.existsSync(sourcesDir)) {
     return [];
@@ -580,6 +595,14 @@ export async function buildKbMonthlyBundles(spaceDir: string): Promise<BuiltKbBu
       if (entry.isDirectory()) {
         await walk(abs, rel);
       } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        const fullRel = `kb/sources/${rel}`;
+        if (
+          shouldExcludeFromFeishuSync(fullRel, {
+            extraExcludedExtensions: options?.excludedExtensions
+          }).excluded
+        ) {
+          continue;
+        }
         const segs = rel.split('/');
         const connectorId = segs[0] || 'misc';
         const month = segs.length >= 3 ? segs[1] : 'general';
@@ -590,7 +613,6 @@ export async function buildKbMonthlyBundles(spaceDir: string): Promise<BuiltKbBu
           bucket = { connectorId, month, files: {}, rawBytes: 0 };
           buckets.set(safeKey, bucket);
         }
-        const fullRel = `kb/sources/${rel}`;
         bucket.files[fullRel] = content;
         bucket.rawBytes += Buffer.byteLength(content, 'utf-8');
       }
@@ -659,7 +681,12 @@ export async function applyKbMonthlyBundle(
   let writtenFiles = 0;
   for (const [relPath, content] of Object.entries(checked.data.files)) {
     const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!norm.startsWith('kb/sources/') || !norm.endsWith('.md') || norm.includes('..')) {
+    if (
+      !norm.startsWith('kb/sources/') ||
+      !norm.endsWith('.md') ||
+      norm.includes('..') ||
+      shouldExcludeFromFeishuSync(norm).excluded
+    ) {
       continue;
     }
     const target = resolveSafeChild(spaceDir, ...norm.split('/'));
@@ -723,6 +750,10 @@ export async function estimateLocalSpaceUsage(spaceDir: string): Promise<FeishuL
     (await safeStat(resolveSafeChild(spaceDir, 'kb', 'index.sqlite'))) +
     (await safeStat(resolveSafeChild(spaceDir, 'kb', 'index.sqlite-wal'))) +
     (await safeStat(resolveSafeChild(spaceDir, 'kb', 'index.sqlite-shm')));
+  const localMedia = await measureDirRecursive(
+    resolveSafeChild(spaceDir, LOCAL_ONLY_MEDIA_DIR_NAME),
+    (n) => !n.endsWith('.meta.json')
+  );
 
   return {
     coreBytes,
@@ -731,7 +762,9 @@ export async function estimateLocalSpaceUsage(spaceDir: string): Promise<FeishuL
     secretsCount: secretIds.length,
     kbRawBytes: kbSources.bytes,
     kbFileCount: kbSources.count,
-    kbSqliteBytes
+    kbSqliteBytes,
+    localMediaBytes: localMedia.bytes,
+    localMediaFileCount: localMedia.count
   };
 }
 

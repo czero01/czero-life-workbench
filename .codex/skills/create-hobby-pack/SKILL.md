@@ -37,9 +37,13 @@ Call `workbench_list_catalog({ section: "all" })` (or `{ section: "design-spec" 
 4. **Crisp Chinese Microcopy & Tone Hierarchy**:
    - Pack `name`: 2–8 Chinese chars, editorial tone (no "自定义/模块/插件" jargon).
    - Each card: 2–8 char `title`, 2–6 char `eyebrow`, short `subtitle`, and balanced `tone` (at most ONE `"accent"` hero card per pack; others `"subtle"` or `"elevated"`).
-5. **Starter Data & Synergy**:
+5. **Starter Data, Synergy & Inter-Plugin DataBus (Mandatory When Building Producer/Consumer or Media Plugins)**:
    - Populate real user details if shared in chat; otherwise seed 1–3 realistic, domain-authentic Chinese starter entries (NEVER `"test"`, `"todo 1"`, `"示例数据"`).
-   - Add meaningful `crossPackLinks` (e.g., gear spending → `pack-finance`, regular practice → `core-focus`, outdoor trip → `pack-travel`).
+   - Add meaningful `crossPackLinks` only when helpful (default `[]`).
+   - **Cross-Plugin Data Interop & Local-Only Media (`docs/PLUGIN-SPEC.md` §6)**: End users do NOT see internal event plumbing (never clutter the UI with event routing screens), **but when creating plugins that hand off data/media (e.g., video collector → video analyzer/archiver)**, you MUST declare:
+     - `slots.dataBus`: `{ version: 1, produces?: [{ dataType, description?, includesMedia? }], consumes?: [{ dataTypes, fromPlugins?, delivery?: "pull" | "webhook" | "both", webhookPath?, includeMedia? }] }` using standard namespaced `dataType`s (`media.video`, `media.audio`, `video.analysis`, `web.clip`).
+     - Minimal `permissions`: add `"media:write:self"` for local media producers, or `"kb:read"`, `"media:read"`, `"events:consume"` for downstream consumers.
+     - **Local-only large media rule**: NEVER place `.mp4`/`.mov`/`.mp3`/large binary assets inside `my-space/data/` or `my-space/kb/sources/`; store them via `POST /api/plugins/:id/media` (`my-space/media/<id>/` → `media://<id>/<assetId>`, strictly excluded from Feishu Cloud Sync & snapshots by directory and file extension), and pass `derivedFromDocId` / `parentEventId` with a distinct output `dataType` on downstream `ingest` to prevent infinite loops.
 
 ### Step 3: Validate Naming & Extension Rules Before Calling MCP
 - **`pack.id`, `card.id`, `item.id` (`safeId`)**: `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`.

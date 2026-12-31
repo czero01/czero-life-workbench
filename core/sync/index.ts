@@ -1,3 +1,4 @@
+export * from './exclusions.js';
 export * from './types.js';
 export * from './secrets-crypto.js';
 export * from './feishu-client.js';

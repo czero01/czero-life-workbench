@@ -69,6 +69,40 @@ export interface ModuleIconSystemSpec {
   readonly complianceAndFallbackRule: string;
 }
 
+export interface PluginInteropSpec {
+  readonly schemaVersion: 1;
+  readonly architecture: string;
+  readonly userVisibilityRule: string;
+  readonly localOnlyMediaPolicy: {
+    readonly directory: string;
+    readonly refFormat: string;
+    readonly feishuSyncPolicy: string;
+    readonly excludedExtensionCategories: readonly string[];
+  };
+  readonly standardDataTypes: ReadonlyArray<{
+    readonly dataType: string;
+    readonly role: string;
+    readonly typicalProducer: string;
+    readonly typicalConsumer: string;
+  }>;
+  readonly requiredPermissions: {
+    readonly producerTextOnly: readonly string[];
+    readonly producerWithMedia: readonly string[];
+    readonly consumerTextOnly: readonly string[];
+    readonly consumerWithMedia: readonly string[];
+  };
+  readonly endpoints: {
+    readonly uploadMedia: string;
+    readonly readMedia: string;
+    readonly ingest: string;
+    readonly pullEvents: string;
+    readonly ackCursor: string;
+    readonly scopedKbQuery: string;
+    readonly scopedKbDoc: string;
+  };
+  readonly evolutionAndSafetyRules: readonly string[];
+}
+
 export interface ModuleDesignSpec {
   version: '2.0.0';
   philosophy: string;
@@ -107,6 +141,7 @@ export interface ModuleDesignSpec {
     forbiddenPlaceholders: readonly string[];
   };
   crossPackSynergyGuidelines: readonly string[];
+  pluginInteropSpec: PluginInteropSpec;
 }
 
 export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
@@ -324,8 +359,82 @@ export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
   },
   crossPackSynergyGuidelines: [
     '各个板块与插件保持独立解耦，无需配置硬编码的跨板块联动（crossPackLinks 默认留空数组 [] 即可）。',
-    '所有已启用板块与插件的卡片数据均由 MCP workbench_get_context 统一向 AI Agent 暴露读取。'
-  ]
+    '所有已启用板块与插件的卡片数据均由 MCP workbench_get_context 统一向 AI Agent 暴露读取。',
+    '若插件之间需要自动传递素材或结构化记录（如「采集插件 → 解析/储存插件」），必须声明标准化 slots.dataBus（produces / consumes）与最小权限，通过工作台内核总线和本地媒体池（my-space/media/）完成解耦流转，绝不点对点硬编码耦合。'
+  ],
+  pluginInteropSpec: {
+    schemaVersion: 1,
+    architecture:
+      'Hub-and-Spoke：生产者通过标准 dataType + POST /api/plugins/:id/ingest 写入知识库并自动发出内核事件；消费者在 slots.dataBus.consumes 中声明订阅的 dataTypes（支持精确匹配与 namespace.* 前缀匹配），通过持久化游标拉取（pull）或签名 Webhook 推送（webhook / both）接收并按需读取受控 KB 与本地媒体。',
+    userVisibilityRule:
+      '事件分发、游标确认与媒体引用均在内核静默运行，终端用户无需感知底层事件总线，不在界面堆砌额外路由配置或工程术语；但创建/开发插件时必须在 plugin.json 中将 produces / consumes / permissions 与本地媒体逻辑声明清楚。',
+    localOnlyMediaPolicy: {
+      directory: 'my-space/media/<plugin-id>/',
+      refFormat: 'media://<plugin-id>/<asset-id>',
+      feishuSyncPolicy:
+        '大体积视频/音频/原始二进制素材严禁写入 my-space/data/ 或 my-space/kb/sources/，只能存入 my-space/media/ 并通过 mediaRef 关联；飞书云同步、本地升级快照与文件监听器均自动按目录 + 文件类型排除，永不同步到云端。',
+      excludedExtensionCategories: [
+        'video (.mp4, .mov, .mkv, .avi, .webm, .flv, .m4v, .ts, .m3u8)',
+        'audio (.mp3, .wav, .m4a, .flac, .aac, .ogg, .opus)',
+        'archives/installers (.zip, .tar, .gz, .7z, .rar, .dmg, .iso, .exe)',
+        'heavy media/models/db (.psd, .raw, .heic, .pdf, .onnx, .gguf, .sqlite*)'
+      ]
+    },
+    standardDataTypes: [
+      {
+        dataType: 'media.video',
+        role: '采集到的视频素材与元信息（附本地 mediaRef）',
+        typicalProducer: '抖音/B站/小红书视频采集插件',
+        typicalConsumer: '视频转写解析 / 爆款拆解 / 知识归档插件'
+      },
+      {
+        dataType: 'media.audio',
+        role: '采集到的播客/语音/录音素材（附本地 mediaRef）',
+        typicalProducer: '播客/语音采集插件',
+        typicalConsumer: 'ASR 转写与要点提炼插件'
+      },
+      {
+        dataType: 'video.analysis',
+        role: '视频解析后产出的脚本、金句、结构化拆解（须区分于原始 media.video 防死循环）',
+        typicalProducer: '视频解析插件',
+        typicalConsumer: '笔记归档 / 选题灵感 / 复盘插件'
+      },
+      {
+        dataType: 'web.clip',
+        role: '网页/文章/图文剪藏',
+        typicalProducer: '剪藏 / 雷达采集插件',
+        typicalConsumer: '摘要提炼 / 阅读卡片插件'
+      }
+    ],
+    requiredPermissions: {
+      producerTextOnly: ['cards:write:self', 'kb:write:self'],
+      producerWithMedia: ['cards:write:self', 'kb:write:self', 'media:write:self'],
+      consumerTextOnly: ['cards:write:self', 'kb:write:self', 'kb:read', 'events:consume'],
+      consumerWithMedia: [
+        'cards:write:self',
+        'kb:write:self',
+        'kb:read',
+        'media:read',
+        'events:consume'
+      ]
+    },
+    endpoints: {
+      uploadMedia: 'POST /api/plugins/:id/media',
+      readMedia: 'GET /api/plugins/:id/media/:ownerPluginId/:assetId',
+      ingest: 'POST /api/plugins/:id/ingest',
+      pullEvents: 'GET /api/plugins/:id/bus/events?since=<seq>&limit=50',
+      ackCursor: 'POST /api/plugins/:id/bus/ack',
+      scopedKbQuery: 'GET /api/plugins/:id/kb/query',
+      scopedKbDoc: 'GET /api/plugins/:id/kb/docs/:docId'
+    },
+    evolutionAndSafetyRules: [
+      '严禁插件 A 直接硬编码调用插件 B 或跨目录读写其他插件的数据/Token。',
+      '所有消费权限均为零信任最小范围授权：仅能读取与 slots.dataBus.consumes（或 connectorRefs）匹配的文档与媒体，绝不泄露邮件/密钥库/无关板块。',
+      '消费者写入派生结果时必须使用新的输出 dataType（如 media.video -> video.analysis）并携带 derivedFromDocId / parentEventId，配合内核 visitedPlugins 与最大跳数限制彻底防环。',
+      'Webhook 仅允许指向插件自身的 remote-url 同源路径或本机 loopback，且始终搭配持久化游标拉取作为离线补齐兜底。',
+      'slots.dataBus 遵循 version 增量兼容与 .passthrough() 透传原则，后续升级可平滑扩展过滤与编排字段而不破坏存量插件。'
+    ]
+  }
 };
 
 /**
@@ -365,6 +474,7 @@ export function formatModuleDesignSpecForPrompt(): string {
     `   - \`.md\` 后缀仅允许用于 \`markdown-note\`，其余 7 种模具必须用 \`.json\`。`,
     `   - 优先填入用户真实信息；若用户未给细节，预置 1–3 条自然贴切、可立即使用的中文起步项，严禁出现 \`test\` / \`todo 1\` / \`示例数据\` 等敷衍占位符。`,
     `   - 板块之间保持独立解耦，无需配置 \`crossPackLinks\`（留空即可），AI Agent 调用 MCP 时会自动读取所有板块内容。`,
+    `   - **跨插件数据互通与本地大素材规范（创建采集/解析/加工类插件必遵）**：终端用户无需感知底层事件分发，但在创建需要上下游接力（如视频采集 → 解析储存）的插件时，必须声明 \`slots.dataBus\`（\`produces\` / \`consumes\` 使用标准化 \`dataType\` 如 \`media.video\` → \`video.analysis\`）与最小权限（\`media:write:self\` / \`media:read\` / \`kb:read\` / \`events:consume\`）；大体积音视频素材只能走本地媒体池（\`my-space/media/\` + \`mediaRef\`，飞书云同步已按目录与文件类型自动排除），消费者通过 \`/api/plugins/:id/bus/events\` 游标拉取或签名 Webhook 接收并在产出派生文档时回传 \`derivedFromDocId\` / \`parentEventId\` 防环。`,
     '7. **8 种标准模具速查**：',
     moldLines
   ].join('\n');

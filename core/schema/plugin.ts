@@ -80,10 +80,193 @@ export const PLUGIN_PERMISSIONS = [
   'cards:write:self',
   'kb:write:self',
   'kb:read',
-  'workbench:read'
+  'workbench:read',
+  'media:write:self',
+  'media:read',
+  'events:consume'
 ] as const;
 export const PluginPermissionSchema = z.enum(PLUGIN_PERMISSIONS);
 export type PluginPermission = z.infer<typeof PluginPermissionSchema>;
+
+export const PLUGIN_MEDIA_REF_PREFIX = 'media://' as const;
+
+/**
+ * Canonical namespaced dataType for cross-plugin DataBus contracts
+ * (e.g. "media.video", "social.douyin.video", "video.analysis", "web.clip").
+ */
+export const pluginDataTypeSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/,
+    'dataType must be a lowercase namespaced identifier (e.g. "media.video", "video.analysis")'
+  );
+
+/**
+ * Consumer subscription pattern: either an exact dataType ("media.video")
+ * or a safe namespace prefix wildcard ("media.*").
+ */
+export const pluginDataTypePatternSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[a-z0-9](?:[a-z0-9._-]{0,60}[a-z0-9])?(?:\.\*)?$/,
+    'dataType pattern must be a lowercase dataType (e.g. "media.video") or namespace wildcard (e.g. "media.*")'
+  );
+
+export function matchesPluginDataType(pattern: string, dataType: string): boolean {
+  const normPattern = pattern.trim().toLowerCase();
+  const normType = dataType.trim().toLowerCase();
+  if (!normPattern || !normType) return false;
+  if (normPattern.endsWith('.*')) {
+    const prefix = normPattern.slice(0, -1); // keep trailing "."
+    return normType.startsWith(prefix) && normType.length > prefix.length;
+  }
+  return normPattern === normType;
+}
+
+export interface ParsedPluginMediaRef {
+  pluginId: string;
+  assetId: string;
+  normalized: string;
+}
+
+export function parsePluginMediaRef(raw: string): ParsedPluginMediaRef | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith(PLUGIN_MEDIA_REF_PREFIX)) return null;
+  const rest = trimmed.slice(PLUGIN_MEDIA_REF_PREFIX.length);
+  const slashIdx = rest.indexOf('/');
+  if (slashIdx <= 0 || slashIdx !== rest.lastIndexOf('/')) return null;
+  const pluginId = rest.slice(0, slashIdx);
+  const assetId = rest.slice(slashIdx + 1);
+  if (!safeIdSchema.safeParse(pluginId).success) return null;
+  if (!safeIdSchema.safeParse(assetId).success) return null;
+  return {
+    pluginId,
+    assetId,
+    normalized: `${PLUGIN_MEDIA_REF_PREFIX}${pluginId}/${assetId}`
+  };
+}
+
+export function isValidPluginMediaRef(raw: string): boolean {
+  return parsePluginMediaRef(raw) !== null;
+}
+
+export function isSafePluginWebhookPath(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return !trimmed.includes('\0') && !trimmed.includes('\\');
+  }
+  return isHttpOrHttpsUrl(trimmed);
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === '127.0.0.1' || lower === 'localhost' || lower === '::1' || lower === '[::1]';
+}
+
+/**
+ * Resolves a consumer plugin's webhook target safely with strict SSRF protection:
+ * - Relative "/path": resolved against the plugin's own remote-url workspace origin.
+ * - Absolute http(s) URL: permitted ONLY for loopback hosts OR exact same origin
+ *   as the plugin's declared remote-url workspace.
+ */
+export function resolvePluginWebhookTargetUrl(
+  webhookPath: string | undefined,
+  workspace: PluginWorkspaceConfig | null | undefined
+): string | null {
+  const trimmed = webhookPath?.trim();
+  if (!trimmed || !isSafePluginWebhookPath(trimmed)) {
+    return null;
+  }
+
+  let workspaceOrigin: string | null = null;
+  if (workspace?.kind === 'remote-url' && workspace.url) {
+    try {
+      workspaceOrigin = new URL(workspace.url).origin;
+    } catch {
+      workspaceOrigin = null;
+    }
+  }
+
+  if (trimmed.startsWith('/')) {
+    if (!workspace || workspace.kind !== 'remote-url' || !workspace.url || !workspaceOrigin) {
+      return null;
+    }
+    try {
+      const resolved = new URL(trimmed, workspace.url);
+      if (resolved.origin !== workspaceOrigin) {
+        return null;
+      }
+      return resolved.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (isLoopbackHost(parsed.hostname)) {
+      return parsed.toString();
+    }
+    if (workspaceOrigin && parsed.origin === workspaceOrigin) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export const PLUGIN_DATA_BUS_DELIVERY_MODES = ['pull', 'webhook', 'both'] as const;
+export const PluginDataBusDeliveryModeSchema = z.enum(PLUGIN_DATA_BUS_DELIVERY_MODES);
+export type PluginDataBusDeliveryMode = z.infer<typeof PluginDataBusDeliveryModeSchema>;
+
+export const PluginDataBusProduceSchema = z
+  .object({
+    dataType: pluginDataTypeSchema,
+    description: z.string().trim().max(200).optional(),
+    includesMedia: z.boolean().default(false)
+  })
+  .passthrough();
+
+export type PluginDataBusProduce = z.infer<typeof PluginDataBusProduceSchema>;
+
+export const PluginDataBusConsumeSchema = z
+  .object({
+    dataTypes: z.array(pluginDataTypePatternSchema).min(1).max(32),
+    fromPlugins: z.array(safeIdSchema).max(32).optional(),
+    delivery: PluginDataBusDeliveryModeSchema.default('pull'),
+    webhookPath: z
+      .string()
+      .trim()
+      .refine((v) => isSafePluginWebhookPath(v), 'webhookPath must be a /path or http(s) URL')
+      .optional(),
+    includeMedia: z.boolean().default(false)
+  })
+  .passthrough();
+
+export type PluginDataBusConsume = z.infer<typeof PluginDataBusConsumeSchema>;
+
+/**
+ * Versioned, additive-only cross-plugin DataBus contract slot (`slots.dataBus`).
+ * Decouples producers and consumers through canonical dataTypes, durable event cursors,
+ * and local-only media references without exposing internal plumbing to end users.
+ */
+export const PluginDataBusSlotSchema = z
+  .object({
+    version: z.number().int().min(1).default(1),
+    produces: z.array(PluginDataBusProduceSchema).max(32).default([]),
+    consumes: z.array(PluginDataBusConsumeSchema).max(16).default([])
+  })
+  .passthrough();
+
+export type PluginDataBusSlot = z.infer<typeof PluginDataBusSlotSchema>;
 
 export const PLUGIN_SETTING_FIELD_TYPES = [
   'text',
@@ -252,6 +435,7 @@ const RawPluginSlotsSchema = z
     workspace: PluginWorkspaceConfigSchema.optional(),
     bentoCards: z.array(PackCardDefSchema).max(12).default([]),
     kb: PluginKbSlotConfigSchema.optional(),
+    dataBus: PluginDataBusSlotSchema.optional(),
     settingsSchema: z.array(PluginSettingFieldSchema).max(24).default([]),
     quickPrompts: z.array(PluginQuickPromptSchema).max(6).default([])
   })
@@ -571,6 +755,124 @@ export function hasDedicatedPluginWorkspace(plugin: ResolvedPlugin | null | unde
   }
   if (kind === 'remote-url' || kind === 'local-bundle') {
     return Boolean(plugin.workspaceSrc);
+  }
+  return false;
+}
+
+export interface PluginConsumeMatchResult {
+  allowed: boolean;
+  includeMedia: boolean;
+  matchingRules: PluginDataBusConsume[];
+}
+
+/**
+ * Evaluates whether a consumer plugin's `slots.dataBus.consumes` matches an event or document
+ * produced by `sourcePluginId` with `dataType`. Self-consumption is always suppressed to prevent loops.
+ */
+export function matchPluginDataBusConsume(
+  manifest: PluginManifest,
+  sourcePluginId: string,
+  dataType: string
+): PluginConsumeMatchResult {
+  if (sourcePluginId === manifest.id) {
+    return { allowed: false, includeMedia: false, matchingRules: [] };
+  }
+  const consumes = manifest.slots.dataBus?.consumes;
+  if (!consumes || consumes.length === 0) {
+    return { allowed: false, includeMedia: false, matchingRules: [] };
+  }
+
+  const matchingRules: PluginDataBusConsume[] = [];
+  let includeMedia = false;
+
+  for (const rule of consumes) {
+    if (
+      rule.fromPlugins &&
+      rule.fromPlugins.length > 0 &&
+      !rule.fromPlugins.includes(sourcePluginId)
+    ) {
+      continue;
+    }
+    const typeMatched = rule.dataTypes.some((pattern) =>
+      matchesPluginDataType(pattern, dataType)
+    );
+    if (!typeMatched) {
+      continue;
+    }
+    matchingRules.push(rule);
+    if (rule.includeMedia) {
+      includeMedia = true;
+    }
+  }
+
+  return {
+    allowed: matchingRules.length > 0,
+    includeMedia,
+    matchingRules
+  };
+}
+
+/**
+ * Zero-trust scoped KB read authorization for plugin tokens:
+ * - Self documents (`doc.connectorId === manifest.id`): allowed with `kb:read`, `kb:write:self`, or `events:consume`.
+ * - Cross-plugin / connector documents: requires `kb:read` or `events:consume`, AND must match either
+ *   a declared `slots.dataBus.consumes` rule or `connectorRefs`. Never exposes unrelated private sources.
+ */
+export function canPluginReadKbDoc(
+  manifest: PluginManifest,
+  doc: { connectorId: string; sourceType: string }
+): boolean {
+  const perms = new Set(manifest.permissions);
+  if (doc.connectorId === manifest.id) {
+    return perms.has('kb:read') || perms.has('kb:write:self') || perms.has('events:consume');
+  }
+  if (!perms.has('kb:read') && !perms.has('events:consume')) {
+    return false;
+  }
+  if (manifest.connectorRefs.includes(doc.connectorId)) {
+    return true;
+  }
+  return matchPluginDataBusConsume(manifest, doc.connectorId, doc.sourceType).allowed;
+}
+
+/**
+ * Zero-trust scoped local media read authorization for plugin tokens:
+ * - Self assets: allowed with `media:write:self` or `media:read`.
+ * - Cross-plugin assets: requires `media:read` AND a declared `slots.dataBus.consumes` rule
+ *   with `includeMedia: true` matching the producer & dataType.
+ */
+export function canPluginReadMediaAsset(
+  manifest: PluginManifest,
+  asset: { pluginId: string; dataType?: string }
+): boolean {
+  const perms = new Set(manifest.permissions);
+  if (asset.pluginId === manifest.id) {
+    return perms.has('media:write:self') || perms.has('media:read');
+  }
+  if (!perms.has('media:read')) {
+    return false;
+  }
+  const consumes = manifest.slots.dataBus?.consumes;
+  if (!consumes || consumes.length === 0) {
+    return false;
+  }
+  for (const rule of consumes) {
+    if (!rule.includeMedia) continue;
+    if (
+      rule.fromPlugins &&
+      rule.fromPlugins.length > 0 &&
+      !rule.fromPlugins.includes(asset.pluginId)
+    ) {
+      continue;
+    }
+    if (asset.dataType) {
+      if (rule.dataTypes.some((pattern) => matchesPluginDataType(pattern, asset.dataType!))) {
+        return true;
+      }
+    } else if (rule.fromPlugins && rule.fromPlugins.includes(asset.pluginId)) {
+      // Untagged cross-plugin assets require explicit producer allowlist
+      return true;
+    }
   }
   return false;
 }

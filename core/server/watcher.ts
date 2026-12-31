@@ -1,5 +1,6 @@
 import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
+import { LOCAL_ONLY_MEDIA_DIR_NAME } from '../sync/exclusions.js';
 
 export interface WorkbenchBroadcastEvent {
   reason: string;
@@ -28,7 +29,8 @@ export function isIgnoredWatchPath(filePath: string): boolean {
     segments.includes('.secrets') ||
     segments.includes('.vault') ||
     segments.includes('.runtime') ||
-    segments.includes('sync')
+    segments.includes('sync') ||
+    segments.includes(LOCAL_ONLY_MEDIA_DIR_NAME)
   ) {
     return true;
   }
@@ -54,6 +56,9 @@ export function isIgnoredWatchPath(filePath: string): boolean {
       baseName === 'semantic-config.json') &&
     segments.includes('kb')
   ) {
+    return true;
+  }
+  if (baseName === 'history.json' && segments.includes('notifications')) {
     return true;
   }
   return false;

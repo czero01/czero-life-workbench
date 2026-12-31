@@ -112,7 +112,7 @@ export function createKnowledgeBase(
     async upsertDocuments(docs: CanonicalDocumentInput[]): Promise<UpsertDocumentsResult> {
       const validatedDocs = validateInputBatch(docs);
       if (validatedDocs.length === 0) {
-        return { added: 0, updated: 0, skipped: 0, docIds: [] };
+        return { added: 0, updated: 0, skipped: 0, docIds: [], changedDocIds: [] };
       }
 
       const result = await withSpaceLock(resolvedSpaceDir, async () => {
@@ -122,6 +122,7 @@ export function createKnowledgeBase(
         let updated = 0;
         let skipped = 0;
         const docIds: string[] = [];
+        const changedDocIds: string[] = [];
 
         interface PreparedUpsert {
           storedDoc: StoredDocument;
@@ -202,8 +203,10 @@ export function createKnowledgeBase(
               }
               if (res.status === 'added') {
                 added += 1;
+                changedDocIds.push(entry.storedDoc.id);
               } else if (res.status === 'updated') {
                 updated += 1;
+                changedDocIds.push(entry.storedDoc.id);
               } else {
                 skipped += 1;
               }
@@ -215,7 +218,7 @@ export function createKnowledgeBase(
           }
         }
 
-        return { added, updated, skipped, docIds };
+        return { added, updated, skipped, docIds, changedDocIds };
       });
 
       // Trigger non-blocking background embedding for newly added/updated chunks when L1 is enabled

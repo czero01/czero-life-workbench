@@ -50,6 +50,11 @@ my-space/
 │       └── <note-card-id>.md       # markdown-note 模具的真实用户笔记
 ├── kb/
 │   └── sources/<plugin-id>/        # 该插件通过 Ingest API 沉淀的标准 Markdown 知识库文档
+├── media/                          # 【仅本机】大体积音视频/原始素材资产池（严禁飞书云同步与升级快照拷贝）
+│   └── <plugin-id>/
+│       ├── m-<sha256>.mp4          # 内容寻址去重的本地媒体文件（通过 media://<plugin-id>/m-<sha256> 引用）
+│       └── m-<sha256>.meta.json    # 媒体元信息（MIME、SHA-256、dataType、localOnly: true、可选 expiresAt）
+├── .runtime/                       # 【仅本机】运行态事件日志（plugin-events.jsonl）与消费者游标（plugin-cursors.json）
 ├── assets/
 │   └── pack-icons/<plugin-id>.webp # 用户或 AI 为自建板块生成的自定义图标（<= 2 MiB）
 └── .secrets/                       # 0700 目录权限，严禁入 Git / 明文备份 / AI 上下文
@@ -174,13 +179,134 @@ my-space/
 
 ---
 
-## 6. 版本演进与无损升级指南
+## 6. 跨插件数据互通、事件总线与本地大素材契约（`slots.dataBus` & Local Media Store）
+
+> **终端用户无感，插件创作者必遵**：普通用户在日常使用工作台时无需感知底层的事件分发、游标与媒体引用（前端界面不堆砌工程级路由配置）；但**开发者与 AI Agent 在创建或改造需要上下游接力的插件（如「抖音视频采集插件 → 视频解析储存插件」）时，必须严格遵循本节契约**，确保模块解耦、零越权、永不同步大素材到飞书，并在后续版本升级时可平滑复用和拓展。
+
+### 6.1 核心架构原则（Hub-and-Spoke，严禁点对点硬编码）
+
+1. **按标准化 `dataType` 解耦，绝不按插件名硬编码耦合**：
+   - 生产者只声明自己产出的标准数据类型（如 `media.video`、`media.audio`、`web.clip`）；
+   - 消费者只声明自己订阅的 `dataTypes`（支持精确匹配 `media.video` 与命名空间前缀通配 `media.*`）及可选上游白名单 `fromPlugins`；
+   - 任何插件严禁直接调用另一插件的私有接口、直接读写另一插件的 `my-space/data/<other>/` 目录或共享 Token。
+2. **大体积素材强制仅存本机（飞书同步按目录 + 文件类型双重排除）**：
+   - 视频、音频、压缩包、原始媒体或大模型权重等大文件**严禁**写入 `my-space/data/` 或 `my-space/kb/sources/`；
+   - 必须通过本地媒体资产池接口写入 `my-space/media/<plugin-id>/` 并换取不可伪造的逻辑引用 `media://<plugin-id>/<asset-id>`（SHA-256 内容寻址去重、流式读写零内存飙升）；
+   - 飞书云同步（`core/sync/exclusions.ts`）、本地升级快照（`core/migrator/snapshot.ts`）与文件监听器（`core/server/watcher.ts`）统一共享排除规则：
+     - **目录级排除**：`media/`、`.runtime/`、`.secrets/`、`.vault/`、`.backups/`、`sync/`；
+     - **文件类型级排除（默认内置，并支持在飞书同步配置 `excludedExtensions` 中追加）**：视频（`.mp4/.mov/.mkv/.avi/.webm/.flv/.m4v/.ts/.m3u8` 等）、音频（`.mp3/.wav/.m4a/.flac/.aac/.ogg/.opus` 等）、压缩包与安装包（`.zip/.tar/.gz/.7z/.rar/.dmg/.iso/.exe` 等）、重型媒体/模型/数据库文件（`.psd/.raw/.heic/.pdf/.onnx/.gguf/.sqlite*` 等）。
+3. **零信任最小权限隔离（Scoped Permissions）**：
+   - `cards:write:self` / `kb:write:self`：默认写自身卡片与自身 KB 分区；
+   - `media:write:self`：上传、列出、删除自身本地媒体资产；
+   - `kb:read` / `events:consume`：**仅限读取**与自身 `slots.dataBus.consumes`（或 `connectorRefs`）匹配的文档与事件，绝不泄露用户的邮件、加密密钥库（`.vault/`）或无关私人板块；
+   - `media:read`：须同时在对应 `consumes` 规则中显式声明 `includeMedia: true` 才可流式读取上游媒体的 `mediaRef`。
+4. **推拉结合 + 幂等去重 + 死循环熔断**：
+   - **推（Push）**：配置 `delivery: "webhook" | "both"` 与 `webhookPath` 后，生产者 `ingest` 落盘后内核异步向消费者发送带 `X-CZero-Bus-Signature`（HMAC-SHA256）签名的 Webhook（SSRF 防护：仅允许插件自身 `remote-url` 同源路径或本机 loopback），绝不阻塞生产者；
+   - **拉（Pull 离线兜底）**：所有变更事件持久化于本机 `my-space/.runtime/plugin-events.jsonl`（单调递增 `seq` + 自动滚动压缩），消费者即使离线也能在启动后按游标 `GET /api/plugins/:id/bus/events` 断点续传并调用 `/bus/ack` 提交确认；
+   - **幂等与防环**：相同 `externalId` 且内容未变化（`kbSkipped`）不会重复发事件；消费者写入派生结果时**必须产出新的 `dataType`**（例如 `media.video` → `video.analysis`）并回传 `derivedFromDocId` / `parentEventId`，内核通过自抑制、`lineage.visitedPlugins` 与最大跳数（`hopCount < 4`）彻底杜绝死循环。
+
+### 6.2 插件清单声明示例（抖音采集 → 视频解析储存）
+
+#### 上游生产者插件：`douyin-collector/plugin.json`
+
+```json
+{
+  "schemaVersion": "2.0.0",
+  "id": "douyin-collector",
+  "name": "抖音素材采集",
+  "version": "1.0.0",
+  "icon": "cinema",
+  "accentToken": "coral",
+  "description": "采集抖音视频元信息并本地暂存视频文件。",
+  "slots": {
+    "nav": "pack",
+    "workspace": { "kind": "remote-url", "url": "http://127.0.0.1:5301" },
+    "bentoCards": [
+      {
+        "id": "recent-videos",
+        "title": "近期采集",
+        "mold": "gallery-shelf",
+        "dataFile": "recent-videos.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true
+      }
+    ],
+    "kb": { "enabled": true, "defaultSourceType": "media.video", "defaultTags": ["抖音"] },
+    "dataBus": {
+      "version": 1,
+      "produces": [
+        { "dataType": "media.video", "description": "采集到的抖音原视频与基础元信息", "includesMedia": true }
+      ]
+    }
+  },
+  "permissions": ["cards:write:self", "kb:write:self", "media:write:self"]
+}
+```
+
+#### 下游消费者插件：`video-analyzer/plugin.json`
+
+```json
+{
+  "schemaVersion": "2.0.0",
+  "id": "video-analyzer",
+  "name": "视频拆解智库",
+  "version": "1.0.0",
+  "icon": "analytics",
+  "accentToken": "indigo",
+  "description": "自动消费本地视频素材，转写拆解结构并沉淀到个人知识库。",
+  "slots": {
+    "nav": "pack",
+    "workspace": { "kind": "remote-url", "url": "http://127.0.0.1:5302" },
+    "bentoCards": [
+      {
+        "id": "analysis-notes",
+        "title": "解析笔记",
+        "mold": "markdown-note",
+        "dataFile": "analysis-notes.md",
+        "defaultSize": "2x1",
+        "homeFeatured": true
+      }
+    ],
+    "kb": { "enabled": true, "defaultSourceType": "video.analysis", "defaultTags": ["视频拆解"] },
+    "dataBus": {
+      "version": 1,
+      "produces": [
+        { "dataType": "video.analysis", "description": "结构化视频脚本、字幕与金句拆解", "includesMedia": false }
+      ],
+      "consumes": [
+        {
+          "dataTypes": ["media.video"],
+          "delivery": "both",
+          "webhookPath": "/hooks/on-video",
+          "includeMedia": true
+        }
+      ]
+    }
+  },
+  "permissions": ["cards:write:self", "kb:write:self", "kb:read", "media:read", "events:consume"]
+}
+```
+
+### 6.3 标准互通 HTTP 接口一览（均使用各自插件专属 `czp_...` Token）
+
+| 角色 | 接口 | 说明 |
+|---|---|---|
+| 生产者上传本地素材 | `POST /api/plugins/<producer>/media` | 流式上传二进制素材（Header：`Content-Type`、`X-CZero-Filename`、可选 `X-CZero-Data-Type` / `X-CZero-Ttl-Hours`），返回 `asset.mediaRef`（`localOnly: true`）。 |
+| 生产者推送并触发分发 | `POST /api/plugins/<producer>/ingest` | `documents[]` 可附带 `mediaRefs: ["media://..."]` 及可选 `derivedFromDocId` / `parentEventId`；仅对新增或变更的文档发出内核事件并返回 `ingestedDocIds` / `emittedEventIds`。 |
+| 消费者拉取增量事件 | `GET /api/plugins/<consumer>/bus/events?since=<seq>&limit=50` | 按自身 `slots.dataBus.consumes` 权限拉取匹配事件（未授权 `media:read` 时自动剥离 `mediaRefs`）。 |
+| 消费者确认游标 | `POST /api/plugins/<consumer>/bus/ack` | Body `{ "seq": 12 }`，持久化断点游标，离线恢复不漏数据。 |
+| 消费者读取受控原文 | `GET /api/plugins/<consumer>/kb/docs/<docId>` / `GET /api/plugins/<consumer>/kb/query` | 零信任范围校验：仅允许读取自己或已订阅范围内的文档，越权返回 `403`。 |
+| 消费者流式读取媒体 | `GET / HEAD /api/plugins/<consumer>/media/<ownerPluginId>/<assetId>` | 支持 HTTP `Range` 分片拖动读取本地视频/音频；强制 `X-Content-Type-Options: nosniff` 与附件下载头。 |
+
+---
+
+## 7. 版本演进与无损升级指南
 
 1. **升级官方插件或工作台内核**：
    - 执行 `git pull` -> `npm run migrate` -> `npm run build`。
-   - `npm run migrate` 会先在 `my-space/.backups/<timestamp>/` 创建快照（自动排除 `.secrets/`、`.vault/` 与 SQLite WAL），再完成 Schema 校验与历史结构无损迁移。
+   - `npm run migrate` 会先在 `my-space/.backups/<timestamp>/` 创建快照（自动排除 `.secrets/`、`.vault/`、`media/`、大体积媒体文件与 SQLite WAL），再完成 Schema 校验与历史结构无损迁移。
 2. **为已有插件新增卡片或新增外部系统能力**：
-   - 在 `plugin.json` 的 `slots.bentoCards` 中新增卡片定义或补充 `slots.workspace`；
+   - 在 `plugin.json` 的 `slots.bentoCards` 中新增卡片定义或补充 `slots.workspace` / `slots.dataBus`；
    - 原有卡片只要保持 `card.id` 与 `card.dataFile` 不变，历史数据 100% 原位保留；新增卡片在首次加载时自动按模具初始化空骨架。
 3. **字段废弃原则（向后兼容契约）**：
-   - 未来升级 `Plugin Spec` 时遵循「**只做可选字段增量扩展，不破坏既有模具数据结构与 `my-space/data/<id>/` 路径契约**」；若有字段重命名，必须在 Schema 预处理层（Zod `preprocess`）与 `core/migrator` 中同时提供自动别名归一。
+   - 未来升级 `Plugin Spec` 与 `slots.dataBus`（`version: 1 -> 2...`）时遵循「**只做可选字段增量扩展，所有结构保留 `.passthrough()`，不破坏既有模具数据结构与 `my-space/data/<id>/`、`my-space/media/<id>/` 路径契约**」；若有字段重命名，必须在 Schema 预处理层（Zod `preprocess`）与 `core/migrator` 中同时提供自动别名归一。

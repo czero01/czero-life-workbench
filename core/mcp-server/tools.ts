@@ -458,6 +458,36 @@ export function registerWorkbenchTools(
                 })
                 .passthrough()
                 .optional(),
+              dataBus: z
+                .object({
+                  version: z.number().optional(),
+                  produces: z
+                    .array(
+                      z
+                        .object({
+                          dataType: z.string(),
+                          description: z.string().optional(),
+                          includesMedia: z.boolean().optional()
+                        })
+                        .passthrough()
+                    )
+                    .optional(),
+                  consumes: z
+                    .array(
+                      z
+                        .object({
+                          dataTypes: z.array(z.string()),
+                          fromPlugins: z.array(z.string()).optional(),
+                          delivery: z.enum(['pull', 'webhook', 'both']).optional(),
+                          webhookPath: z.string().optional(),
+                          includeMedia: z.boolean().optional()
+                        })
+                        .passthrough()
+                    )
+                    .optional()
+                })
+                .passthrough()
+                .optional(),
               settingsSchema: z
                 .array(
                   z
@@ -485,7 +515,23 @@ export function registerWorkbenchTools(
             .passthrough()
             .optional()
             .describe(
-              'Optional Plugin v2 capability slots: { nav?: "pack"|"primary"|"hidden", navLabel?: string, navOrder?: number, workspace?: { kind: "molds"|"remote-url", url?: string, healthUrl?: string, useProxy?: boolean, offlineHint?: string }, kb?: { enabled?: boolean, defaultSourceType?: string, defaultTags?: string[] }, settingsSchema?: Array<{ key, label, type: "text"|"number"|"boolean"|"select"|"url", description?, defaultValue?, options? }> }.'
+              'Optional Plugin v2 capability slots: { nav?: "pack"|"primary"|"hidden", navLabel?: string, navOrder?: number, workspace?: { kind: "molds"|"remote-url", url?: string, healthUrl?: string, useProxy?: boolean, offlineHint?: string }, kb?: { enabled?: boolean, defaultSourceType?: string, defaultTags?: string[] }, dataBus?: { version?: 1, produces?: Array<{ dataType, description?, includesMedia? }>, consumes?: Array<{ dataTypes, fromPlugins?, delivery?: "pull"|"webhook"|"both", webhookPath?, includeMedia? }> }, settingsSchema?: Array<{ key, label, type: "text"|"number"|"boolean"|"select"|"url", description?, defaultValue?, options? }> }.'
+            ),
+          permissions: z
+            .array(
+              z.enum([
+                'cards:write:self',
+                'kb:write:self',
+                'kb:read',
+                'workbench:read',
+                'media:write:self',
+                'media:read',
+                'events:consume'
+              ])
+            )
+            .optional()
+            .describe(
+              'Optional minimal plugin permissions (defaults to ["cards:write:self", "kb:write:self"]). Add "media:write:self" for local-only media producers, or "kb:read", "media:read", "events:consume" for downstream DataBus consumers.'
             ),
           cards: z
             .array(

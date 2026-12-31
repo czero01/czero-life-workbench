@@ -543,6 +543,9 @@ export async function getWorkbenchContext(
         connectorId: `plugin-${resolvedPlugin.id}`,
         defaultTags: resolvedPlugin.manifest.slots.kb?.defaultTags ?? []
       },
+      ...(resolvedPlugin.manifest.slots.dataBus
+        ? { dataBus: resolvedPlugin.manifest.slots.dataBus }
+        : {}),
       connectorRefs: resolvedPlugin.manifest.connectorRefs,
       quickPrompts: resolvedPlugin.manifest.slots.quickPrompts,
       ...(resolvedPlugin.settings ? { settings: resolvedPlugin.settings } : {}),

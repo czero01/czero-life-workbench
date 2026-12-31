@@ -455,6 +455,9 @@ export class FeishuSyncManager {
         ...(patch.autoRefreshToken !== undefined
           ? { autoRefreshToken: patch.autoRefreshToken }
           : {}),
+        ...(patch.excludedExtensions !== undefined
+          ? { excludedExtensions: patch.excludedExtensions }
+          : {}),
         syncScopes: {
           ...current.syncScopes,
           ...(patch.syncScopes ?? {})
@@ -1193,7 +1196,8 @@ export class FeishuSyncManager {
           ? await buildCoreSnapshotBundle(this.spaceDir, {
               deviceId: stateRef.current.deviceId,
               includeChatSessions: config.syncScopes.chatSessions,
-              savedAt: nowIso
+              savedAt: nowIso,
+              excludedExtensions: config.excludedExtensions
             })
           : null;
 
@@ -1421,9 +1425,11 @@ export class FeishuSyncManager {
           }
         }
 
-        // Channel D: Monthly gzipped KB sources (excluding index.sqlite*)
+        // Channel D: Monthly gzipped KB sources (excluding index.sqlite* and excluded file types)
         if (config.syncScopes.kbSources) {
-          const buckets = await buildKbMonthlyBundles(this.spaceDir);
+          const buckets = await buildKbMonthlyBundles(this.spaceDir, {
+            excludedExtensions: config.excludedExtensions
+          });
           let uploadedKbCount = 0;
           for (const bucket of buckets) {
             const remoteBucket = remoteManifest?.kbBundles?.[bucket.bucketKey];
@@ -1611,7 +1617,8 @@ export class FeishuSyncManager {
         if (config.syncScopes.core && remoteManifest.core && !options?.force) {
           const localCore = await buildCoreSnapshotBundle(this.spaceDir, {
             deviceId: stateRef.current.deviceId,
-            includeChatSessions: config.syncScopes.chatSessions
+            includeChatSessions: config.syncScopes.chatSessions,
+            excludedExtensions: config.excludedExtensions
           });
           if (
             localCore.totalItemCount > 0 &&
@@ -1800,7 +1807,9 @@ export class FeishuSyncManager {
 
         // Channel D: Monthly gzipped KB sources + automatic reindex
         if (config.syncScopes.kbSources && remoteManifest.kbBundles) {
-          const localBuckets = await buildKbMonthlyBundles(this.spaceDir);
+          const localBuckets = await buildKbMonthlyBundles(this.spaceDir, {
+            excludedExtensions: config.excludedExtensions
+          });
           const localShaByKey = new Map(localBuckets.map((b) => [b.bucketKey, b.sha256]));
           let downloadedBuckets = 0;
 

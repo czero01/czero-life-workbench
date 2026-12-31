@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { VaultCipherParamsSchema, VaultKdfParamsSchema } from '../vault/types.js';
+import { normalizeSyncExcludedExtensions } from './exclusions.js';
 
 export const FEISHU_SYNC_DIR_NAME = 'sync' as const;
 export const FEISHU_SYNC_CONFIG_FILE = 'feishu-config.json' as const;
@@ -51,6 +52,11 @@ export const FeishuSyncConfigSchema = z.object({
   autoSync: z.boolean().default(true),
   autoSyncDebounceMs: z.number().int().min(1000).max(60_000).default(4000),
   autoRefreshToken: z.boolean().default(true),
+  excludedExtensions: z
+    .array(z.string().trim().min(1).max(32))
+    .max(64)
+    .default([])
+    .transform((items) => normalizeSyncExcludedExtensions(items)),
   syncScopes: FeishuSyncScopesConfigSchema.default({
     core: true,
     chatSessions: true,
@@ -75,6 +81,7 @@ export const FeishuSyncConfigPatchSchema = z
     autoSync: z.boolean().optional(),
     autoSyncDebounceMs: z.number().int().min(1000).max(60_000).optional(),
     autoRefreshToken: z.boolean().optional(),
+    excludedExtensions: z.array(z.string().trim().min(1).max(32)).max(64).optional(),
     syncScopes: FeishuSyncScopesConfigSchema.partial().optional()
   })
   .strict();
@@ -149,7 +156,9 @@ export const FeishuLocalEstimateSchema = z.object({
   secretsCount: z.number().int().nonnegative().default(0),
   kbRawBytes: z.number().int().nonnegative().default(0),
   kbFileCount: z.number().int().nonnegative().default(0),
-  kbSqliteBytes: z.number().int().nonnegative().default(0)
+  kbSqliteBytes: z.number().int().nonnegative().default(0),
+  localMediaBytes: z.number().int().nonnegative().default(0),
+  localMediaFileCount: z.number().int().nonnegative().default(0)
 });
 
 export type FeishuLocalEstimate = z.infer<typeof FeishuLocalEstimateSchema>;

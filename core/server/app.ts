@@ -232,7 +232,9 @@ export function createWorkbenchServer(
     return {
       added: res.added,
       updated: res.updated,
-      skipped: res.skipped
+      skipped: res.skipped,
+      docIds: res.docIds,
+      changedDocIds: res.changedDocIds
     };
   };
 
@@ -247,6 +249,7 @@ export function createWorkbenchServer(
     repoRoot,
     spaceDir,
     ingestDocuments,
+    kb,
     fetchFn: options.pluginFetch
   });
 
@@ -1261,6 +1264,7 @@ export function createWorkbenchServer(
     feishuSyncManager.stopBackgroundTasks();
     vaultManager.lockAndZero('shutdown');
     scheduler.stop();
+    await pluginManager.flushBusDispatches().catch(() => undefined);
 
     for (const controller of activeChatAborts) {
       try {

@@ -1,5 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {
+  LOCAL_ONLY_MEDIA_DIR_NAME,
+  isSyncExcludedExtension
+} from '../sync/exclusions.js';
 
 export interface SnapshotResult {
   backupDir: string;
@@ -24,13 +28,15 @@ export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
     name === '.secrets' ||
     name === '.vault' ||
     name === '.runtime' ||
+    name === LOCAL_ONLY_MEDIA_DIR_NAME ||
     lowerName === 'bills.enc.json' ||
     lowerName.endsWith('.vault.enc.json') ||
     lowerName.endsWith('.bills.enc.json') ||
     /\.vault\.plain\.[a-z0-9]+$/.test(lowerName) ||
     lowerName.startsWith('czero-vault-plaintext-') ||
     name.startsWith('.tmp-') ||
-    name.includes('.tmp-')
+    name.includes('.tmp-') ||
+    isSyncExcludedExtension(name)
   ) {
     return true;
   }
@@ -45,6 +51,8 @@ export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
       normalizedRel.startsWith('.vault/') ||
       normalizedRel === '.runtime' ||
       normalizedRel.startsWith('.runtime/') ||
+      normalizedRel === LOCAL_ONLY_MEDIA_DIR_NAME ||
+      normalizedRel.startsWith(`${LOCAL_ONLY_MEDIA_DIR_NAME}/`) ||
       normalizedRel === 'sync/backups' ||
       normalizedRel.startsWith('sync/backups/') ||
       lowerRel.endsWith('.vault.enc.json') ||

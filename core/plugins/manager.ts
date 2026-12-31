@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { IngestDocumentsFn, IngestedDocument } from '../connectors/types.js';
+import { deriveDocId, type KbDocumentDetail, type KnowledgeBase, type StoredDocument } from '../kb/index.js';
 import { upsertCardData } from '../mcp-server/store.js';
 import {
   AccentTokenSchema,
@@ -18,6 +19,7 @@ import {
   PackCardDefSchema,
   PLUGIN_SCHEMA_VERSION,
   PluginCategorySchema,
+  PluginDataBusSlotSchema,
   type PluginHealthResult,
   type PluginIngestStats,
   PluginKbSlotConfigSchema,
@@ -38,14 +40,19 @@ import {
   applyLayoutUpdate,
   buildEmptyMoldPayload,
   buildResolvedPlugin,
+  canPluginReadKbDoc,
+  canPluginReadMediaAsset,
   deleteUserPluginFiles,
   isCleanStartSpace,
   isHttpOrHttpsUrl,
   isReservedOfficialPluginPrefix,
   isSafeHealthUrl,
+  isValidPluginMediaRef,
   listAvailablePacks,
   listAvailablePluginsWithWarnings,
+  parsePluginMediaRef,
   planCustomPackBentoPlacements,
+  pluginDataTypeSchema,
   pluginToPackManifest,
   readPluginStatesFile,
   resolvePluginCategory,
@@ -63,9 +70,24 @@ import {
   writeUserPluginManifest
 } from '../schema/index.js';
 import {
+  type PluginBusCursorRecord,
+  type PluginBusEvent,
+  PluginEventBus,
+  type PullPluginBusEventsResult,
+  type WebhookConsumerTarget,
+  createPluginEventBus
+} from './event-bus.js';
+import {
+  type PluginMediaAssetMeta,
+  PluginMediaStore,
+  type PutPluginMediaOptions,
+  createPluginMediaStore
+} from './media-store.js';
+import {
   deletePluginTokenRecord,
   generatePluginIngestToken,
   getPluginTokenMeta,
+  readPluginTokenRecord,
   verifyPluginIngestToken,
   writePluginTokenRecord
 } from './tokens.js';
@@ -91,6 +113,7 @@ const RawRegisterPluginSlotsSchema = z.object({
   workspace: PluginWorkspaceConfigSchema.optional(),
   bentoCards: z.array(PluginCardInputSchema).max(12).default([]),
   kb: PluginKbSlotConfigSchema.optional(),
+  dataBus: PluginDataBusSlotSchema.optional(),
   settingsSchema: z.array(PluginSettingFieldSchema).max(24).default([]),
   quickPrompts: z.array(PluginQuickPromptSchema).max(6).default([])
 });
@@ -180,6 +203,7 @@ export const UpdatePluginInputSchema = z.object({
   bentoCards: z.array(PluginCardInputSchema).max(12).optional(),
   cards: z.array(PluginCardInputSchema).max(12).optional(),
   kb: PluginKbSlotConfigSchema.optional(),
+  dataBus: PluginDataBusSlotSchema.optional(),
   quickPrompts: z.array(PluginQuickPromptSchema).max(6).optional(),
   settings: z.record(z.string(), PluginSettingValueSchema).optional()
 });
@@ -202,6 +226,17 @@ export const PluginIngestDocItemSchema = z.object({
   occurredAt: z.string().trim().min(4).max(64).optional(),
   tags: z.array(z.string().trim().min(1).max(80)).max(64).optional(),
   sourceUrl: z.string().trim().max(1024).optional(),
+  mediaRefs: z
+    .array(
+      z
+        .string()
+        .trim()
+        .refine((v) => isValidPluginMediaRef(v), 'Each mediaRef must match "media://<pluginId>/<assetId>".')
+    )
+    .max(32)
+    .optional(),
+  derivedFromDocId: safeIdSchema.optional(),
+  parentEventId: z.string().trim().min(1).max(128).optional(),
   meta: z.record(z.unknown()).optional()
 });
 
@@ -223,13 +258,18 @@ export interface PluginIngestResult {
   ingestedAt: string;
   stats: PluginIngestStats;
   updatedCardIds: string[];
+  ingestedDocIds?: string[];
+  emittedEventIds?: string[];
 }
 
 export interface PluginManagerOptions {
   repoRoot: string;
   spaceDir: string;
   ingestDocuments: IngestDocumentsFn;
+  kb?: KnowledgeBase;
   fetchFn?: typeof fetch;
+  maxMediaBytes?: number;
+  webhookTimeoutMs?: number;
 }
 
 const ASSET_MIME_TYPES: Record<string, string> = {
@@ -347,13 +387,25 @@ export class PluginManager {
   private readonly repoRoot: string;
   private readonly spaceDir: string;
   private readonly ingestDocuments: IngestDocumentsFn;
+  private readonly kb?: KnowledgeBase;
   private readonly fetchFn: typeof fetch;
+  readonly mediaStore: PluginMediaStore;
+  readonly eventBus: PluginEventBus;
 
   constructor(options: PluginManagerOptions) {
     this.repoRoot = path.resolve(options.repoRoot);
     this.spaceDir = path.resolve(options.spaceDir);
     this.ingestDocuments = options.ingestDocuments;
+    this.kb = options.kb;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+    this.mediaStore = createPluginMediaStore({
+      spaceDir: this.spaceDir,
+      maxBytes: options.maxMediaBytes
+    });
+    this.eventBus = createPluginEventBus({
+      spaceDir: this.spaceDir,
+      webhookTimeoutMs: options.webhookTimeoutMs
+    });
   }
 
   private async readStates(): Promise<Record<string, PluginStateOverride>> {
@@ -627,6 +679,7 @@ export class PluginManager {
           },
           bentoCards: normalizedCards,
           ...(input.slots.kb ? { kb: input.slots.kb } : {}),
+          ...(input.slots.dataBus ? { dataBus: input.slots.dataBus } : {}),
           settingsSchema: input.slots.settingsSchema,
           quickPrompts: input.slots.quickPrompts
         },
@@ -777,6 +830,7 @@ export class PluginManager {
           ...(nextWorkspace ? { workspace: nextWorkspace } : {}),
           bentoCards: nextCards,
           ...(patch.kb !== undefined ? { kb: patch.kb } : {}),
+          ...(patch.dataBus !== undefined ? { dataBus: patch.dataBus } : {}),
           ...(patch.quickPrompts !== undefined ? { quickPrompts: patch.quickPrompts } : {})
         };
 
@@ -896,6 +950,7 @@ export class PluginManager {
         delete states[pluginId];
         await this.writeStates(states);
         await deletePluginTokenRecord(this.spaceDir, pluginId);
+        await this.eventBus.deleteCursor(pluginId);
       } catch (err) {
         if (archivedDir && lookup.pluginDir) await fs.rename(archivedDir, lookup.pluginDir);
         throw err;
@@ -1169,11 +1224,10 @@ export class PluginManager {
     };
   }
 
-  async ingest(
+  private async authenticatePlugin(
     pluginId: string,
-    token: string | null | undefined,
-    rawBody: unknown
-  ): Promise<PluginIngestResult> {
+    token: string | null | undefined
+  ): Promise<PluginLookupResult> {
     const idCheck = safeIdSchema.safeParse(pluginId);
     if (!idCheck.success) {
       throw new SpaceOperationError('VALIDATION_ERROR', `Invalid plugin ID "${pluginId}".`, {
@@ -1204,6 +1258,317 @@ export class PluginManager {
         { statusCode: 403 }
       );
     }
+
+    return lookup;
+  }
+
+  private async dispatchBusEventToWebhooks(event: PluginBusEvent): Promise<void> {
+    const { plugins } = await listAvailablePluginsWithWarnings(this.repoRoot, this.spaceDir);
+    const targets: WebhookConsumerTarget[] = [];
+
+    for (const candidate of plugins) {
+      if (!candidate.enabled) continue;
+      if (candidate.manifest.id === event.sourcePluginId) continue;
+      const consumes = candidate.manifest.slots.dataBus?.consumes;
+      if (!consumes || consumes.length === 0) continue;
+      const hasWebhookRule = consumes.some(
+        (rule) => (rule.delivery === 'webhook' || rule.delivery === 'both') && Boolean(rule.webhookPath)
+      );
+      if (!hasWebhookRule) continue;
+
+      const tokenRec = await readPluginTokenRecord(this.spaceDir, candidate.manifest.id).catch(
+        () => null
+      );
+      const resolved = buildResolvedPlugin(candidate);
+      targets.push({
+        manifest: candidate.manifest,
+        effectiveWorkspace: resolved.effectiveWorkspace,
+        token: tokenRec?.token ?? null
+      });
+    }
+
+    if (targets.length > 0) {
+      this.eventBus.dispatchWebhooks(event, targets, this.fetchFn);
+    }
+  }
+
+  private sanitizeDocMetaForCaller(
+    callerManifest: PluginManifest,
+    doc: StoredDocument
+  ): StoredDocument {
+    const rawRefs = doc.meta?.mediaRefs;
+    if (!Array.isArray(rawRefs) || rawRefs.length === 0) {
+      return doc;
+    }
+    const filteredRefs: string[] = [];
+    for (const item of rawRefs) {
+      if (typeof item !== 'string') continue;
+      const parsed = parsePluginMediaRef(item);
+      if (!parsed) continue;
+      if (
+        canPluginReadMediaAsset(callerManifest, {
+          pluginId: parsed.pluginId,
+          dataType: doc.sourceType
+        })
+      ) {
+        filteredRefs.push(parsed.normalized);
+      }
+    }
+    if (filteredRefs.length === rawRefs.length) {
+      return doc;
+    }
+    const nextMeta = { ...doc.meta };
+    if (filteredRefs.length > 0) {
+      nextMeta.mediaRefs = filteredRefs;
+    } else {
+      delete nextMeta.mediaRefs;
+    }
+    return {
+      ...doc,
+      meta: nextMeta
+    };
+  }
+
+  async uploadMediaFromStream(
+    pluginId: string,
+    token: string | null | undefined,
+    stream: NodeJS.ReadableStream,
+    options: PutPluginMediaOptions = {}
+  ): Promise<{ ok: true; asset: PluginMediaAssetMeta; deduplicated: boolean }> {
+    const lookup = await this.authenticatePlugin(pluginId, token);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('media:write:self')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have "media:write:self" permission.`,
+        { statusCode: 403 }
+      );
+    }
+    const result = await this.mediaStore.putFromStream(pluginId, stream, options);
+    return {
+      ok: true,
+      asset: result.asset,
+      deduplicated: result.deduplicated
+    };
+  }
+
+  async listOwnMedia(
+    pluginId: string,
+    token: string | null | undefined,
+    options?: { limit?: number }
+  ): Promise<{ ok: true; pluginId: string; assets: PluginMediaAssetMeta[] }> {
+    const lookup = await this.authenticatePlugin(pluginId, token);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('media:write:self') && !perms.has('media:read')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have media read/write permission.`,
+        { statusCode: 403 }
+      );
+    }
+    const assets = await this.mediaStore.listAssets(pluginId, options);
+    return { ok: true, pluginId, assets };
+  }
+
+  async getMediaForRead(
+    callerPluginId: string,
+    token: string | null | undefined,
+    ownerPluginId: string,
+    assetId: string
+  ): Promise<{ meta: PluginMediaAssetMeta; filePath: string }> {
+    const lookup = await this.authenticatePlugin(callerPluginId, token);
+    const found = await this.mediaStore.getAssetByParts(ownerPluginId, assetId);
+    if (!found) {
+      throw new SpaceOperationError(
+        'MEDIA_NOT_FOUND',
+        `Media asset "${ownerPluginId}/${assetId}" was not found.`,
+        { statusCode: 404 }
+      );
+    }
+    if (!canPluginReadMediaAsset(lookup.manifest, found.meta)) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${callerPluginId}" is not authorized to read media asset "${found.meta.mediaRef}".`,
+        { statusCode: 403 }
+      );
+    }
+    return found;
+  }
+
+  async deleteOwnMedia(
+    pluginId: string,
+    token: string | null | undefined,
+    assetId: string
+  ): Promise<{ ok: true; deleted: boolean; freedBytes: number }> {
+    const lookup = await this.authenticatePlugin(pluginId, token);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('media:write:self')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have "media:write:self" permission.`,
+        { statusCode: 403 }
+      );
+    }
+    const outcome = await this.mediaStore.deleteAsset(pluginId, assetId);
+    return { ok: true, ...outcome };
+  }
+
+  async pullBusEvents(
+    pluginId: string,
+    token: string | null | undefined,
+    options?: { since?: number; limit?: number; dataTypes?: string[] }
+  ): Promise<{ ok: true; pluginId: string } & PullPluginBusEventsResult> {
+    const lookup = await this.authenticatePlugin(pluginId, token);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('events:consume') && !perms.has('kb:read')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have "events:consume" or "kb:read" permission.`,
+        { statusCode: 403 }
+      );
+    }
+    const pulled = await this.eventBus.pullEventsForConsumer(lookup.manifest, options);
+    return {
+      ok: true,
+      pluginId,
+      ...pulled
+    };
+  }
+
+  async ackBusCursor(
+    pluginId: string,
+    token: string | null | undefined,
+    seq: number
+  ): Promise<{ ok: true; pluginId: string; cursor: PluginBusCursorRecord }> {
+    const lookup = await this.authenticatePlugin(pluginId, token);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('events:consume') && !perms.has('kb:read')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have "events:consume" or "kb:read" permission.`,
+        { statusCode: 403 }
+      );
+    }
+    if (!Number.isFinite(seq) || seq < 0) {
+      throw new SpaceOperationError('VALIDATION_ERROR', 'Cursor "seq" must be a non-negative integer.', {
+        statusCode: 400
+      });
+    }
+    const cursor = await this.eventBus.ackCursor(pluginId, seq);
+    return { ok: true, pluginId, cursor };
+  }
+
+  async readScopedKbDoc(
+    pluginId: string,
+    token: string | null | undefined,
+    docId: string,
+    options?: { includeContent?: boolean; chunkRange?: { start: number; end: number } }
+  ): Promise<{ ok: true } & KbDocumentDetail> {
+    const lookup = await this.authenticatePlugin(pluginId, token);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('kb:read') && !perms.has('events:consume') && !perms.has('kb:write:self')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have KB read permission.`,
+        { statusCode: 403 }
+      );
+    }
+    const validDocId = safeIdSchema.safeParse(docId);
+    if (!validDocId.success) {
+      throw new SpaceOperationError('VALIDATION_ERROR', `Invalid document ID "${docId}".`, {
+        statusCode: 400
+      });
+    }
+    if (!this.kb || !fsSync.existsSync(this.kb.dbPath)) {
+      throw new SpaceOperationError('DOC_NOT_FOUND', `Document "${validDocId.data}" was not found.`, {
+        statusCode: 404
+      });
+    }
+
+    const detail = await this.kb.getDocument(validDocId.data, {
+      includeContent: options?.includeContent ?? true,
+      chunkRange: options?.chunkRange
+    });
+    if (!detail) {
+      throw new SpaceOperationError('DOC_NOT_FOUND', `Document "${validDocId.data}" was not found.`, {
+        statusCode: 404
+      });
+    }
+    if (!canPluginReadKbDoc(lookup.manifest, detail.document)) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" is not authorized to read KB document "${validDocId.data}" (source: ${detail.document.connectorId}, type: ${detail.document.sourceType}).`,
+        { statusCode: 403 }
+      );
+    }
+
+    return {
+      ok: true,
+      ...detail,
+      document: this.sanitizeDocMetaForCaller(lookup.manifest, detail.document)
+    };
+  }
+
+  async queryScopedKbDocs(
+    pluginId: string,
+    token: string | null | undefined,
+    options?: {
+      connectorIds?: string[];
+      sourceTypes?: string[];
+      limit?: number;
+      offset?: number;
+    }
+  ): Promise<{ ok: true; documents: StoredDocument[]; total: number }> {
+    const lookup = await this.authenticatePlugin(pluginId, token);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('kb:read') && !perms.has('events:consume') && !perms.has('kb:write:self')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have KB read permission.`,
+        { statusCode: 403 }
+      );
+    }
+    if (!this.kb || !fsSync.existsSync(this.kb.dbPath)) {
+      return { ok: true, documents: [], total: 0 };
+    }
+
+    const limit = Math.min(100, Math.max(1, Math.floor(options?.limit ?? 20)));
+    const offset = Math.max(0, Math.floor(options?.offset ?? 0));
+    const fetchLimit = Math.min(200, Math.max(50, (offset + limit) * 3));
+
+    const candidates = await this.kb.listRecentDocuments({
+      ...(options?.connectorIds && options.connectorIds.length > 0
+        ? { connectorIds: options.connectorIds }
+        : {}),
+      ...(options?.sourceTypes && options.sourceTypes.length > 0
+        ? { sourceTypes: options.sourceTypes }
+        : {}),
+      limit: fetchLimit,
+      offset: 0
+    });
+
+    const authorized = candidates
+      .filter((doc) => canPluginReadKbDoc(lookup.manifest, doc))
+      .map((doc) => this.sanitizeDocMetaForCaller(lookup.manifest, doc));
+
+    const page = authorized.slice(offset, offset + limit);
+    return {
+      ok: true,
+      documents: page,
+      total: authorized.length
+    };
+  }
+
+  async flushBusDispatches(): Promise<void> {
+    await this.eventBus.flushPendingDispatches();
+  }
+
+  async ingest(
+    pluginId: string,
+    token: string | null | undefined,
+    rawBody: unknown
+  ): Promise<PluginIngestResult> {
+    const lookup = await this.authenticatePlugin(pluginId, token);
 
     const parsedBody = PluginIngestBodySchema.safeParse(rawBody);
     if (!parsedBody.success) {
@@ -1255,6 +1620,59 @@ export class PluginManager {
       }
     }
 
+    const kbCfg = lookup.manifest.slots.kb;
+    const defaultSourceType = kbCfg?.defaultSourceType ?? 'plugin-note';
+    const defaultTags = kbCfg?.defaultTags ?? [];
+
+    // Pre-validate every attached mediaRef before mutating any cards or KB files
+    const validatedDocMediaRefs: string[][] = [];
+    for (const doc of body.documents) {
+      const resolvedSourceType = doc.sourceType ?? defaultSourceType;
+      const metaRefs = Array.isArray(doc.meta?.mediaRefs)
+        ? (doc.meta!.mediaRefs as unknown[]).filter((x): x is string => typeof x === 'string')
+        : [];
+      const mergedRawRefs = Array.from(new Set([...(doc.mediaRefs ?? []), ...metaRefs]));
+      const normalizedRefs: string[] = [];
+
+      for (const rawRef of mergedRawRefs) {
+        const parsedRef = parsePluginMediaRef(rawRef);
+        if (!parsedRef) {
+          throw new SpaceOperationError(
+            'VALIDATION_ERROR',
+            `Invalid mediaRef "${rawRef}" in document "${doc.externalId}".`,
+            { statusCode: 400 }
+          );
+        }
+        const asset = await this.mediaStore.getAssetByParts(
+          parsedRef.pluginId,
+          parsedRef.assetId
+        );
+        if (!asset) {
+          throw new SpaceOperationError(
+            'MEDIA_NOT_FOUND',
+            `Attached mediaRef "${parsedRef.normalized}" does not exist in local media store.`,
+            { statusCode: 404 }
+          );
+        }
+        if (
+          parsedRef.pluginId !== pluginId &&
+          !canPluginReadMediaAsset(lookup.manifest, asset.meta)
+        ) {
+          throw new SpaceOperationError(
+            'PERMISSION_DENIED',
+            `Plugin "${pluginId}" cannot attach unauthorized mediaRef "${parsedRef.normalized}".`,
+            { statusCode: 403 }
+          );
+        }
+        if (parsedRef.pluginId === pluginId && !asset.meta.dataType) {
+          await this.mediaStore.ensureDataType(pluginId, parsedRef.assetId, resolvedSourceType);
+        }
+        normalizedRefs.push(parsedRef.normalized);
+      }
+
+      validatedDocMediaRefs.push(normalizedRefs);
+    }
+
     const updatedCardIds: string[] = [];
     for (const cardUpdate of body.cards) {
       await upsertCardData(
@@ -1272,40 +1690,106 @@ export class PluginManager {
     let kbAdded = 0;
     let kbUpdated = 0;
     let kbSkipped = 0;
+    const ingestedDocIds: string[] = [];
+    const emittedEventIds: string[] = [];
     const nowIso = new Date().toISOString();
 
     if (body.documents.length > 0) {
-      const kbCfg = lookup.manifest.slots.kb;
-      const defaultSourceType = kbCfg?.defaultSourceType ?? 'plugin-note';
-      const defaultTags = kbCfg?.defaultTags ?? [];
-
-      const docsToIngest: IngestedDocument[] = body.documents.map((doc) => {
-        const mergedTags = Array.from(
-          new Set([...defaultTags, ...(doc.tags ?? [])])
-        ).slice(0, 64);
-        return {
-          connectorId: pluginId,
-          sourceType: doc.sourceType ?? defaultSourceType,
-          externalId: doc.externalId,
-          title: doc.title,
-          content: doc.content,
-          ...(doc.author ? { author: doc.author } : {}),
-          ...(doc.participants ? { participants: doc.participants } : {}),
-          occurredAt: doc.occurredAt ?? nowIso,
-          ...(mergedTags.length > 0 ? { tags: mergedTags } : {}),
-          ...(doc.sourceUrl ? { sourceUrl: doc.sourceUrl } : {}),
-          meta: {
+      const docsToIngest: IngestedDocument[] = await Promise.all(
+        body.documents.map(async (doc, idx) => {
+          const mergedTags = Array.from(
+            new Set([...defaultTags, ...(doc.tags ?? [])])
+          ).slice(0, 64);
+          const docMediaRefs = validatedDocMediaRefs[idx] ?? [];
+          const baseMeta: Record<string, unknown> = {
             ...(doc.meta ?? {}),
             pluginId,
             pluginName: lookup.manifest.name
+          };
+          if (docMediaRefs.length > 0) {
+            baseMeta.mediaRefs = docMediaRefs;
           }
-        };
-      });
+          if (doc.derivedFromDocId) {
+            baseMeta.derivedFromDocId = doc.derivedFromDocId;
+          }
+          if (doc.parentEventId) {
+            baseMeta.parentEventId = doc.parentEventId;
+          }
+
+          let resolvedOccurredAt = doc.occurredAt;
+          if (!resolvedOccurredAt && this.kb && fsSync.existsSync(this.kb.dbPath)) {
+            const existingDetail = await this.kb
+              .getDocument(deriveDocId(pluginId, doc.externalId), { includeContent: false })
+              .catch(() => null);
+            if (existingDetail?.document.occurredAt) {
+              resolvedOccurredAt = existingDetail.document.occurredAt;
+            }
+          }
+
+          return {
+            connectorId: pluginId,
+            sourceType: doc.sourceType ?? defaultSourceType,
+            externalId: doc.externalId,
+            title: doc.title,
+            content: doc.content,
+            ...(doc.author ? { author: doc.author } : {}),
+            ...(doc.participants ? { participants: doc.participants } : {}),
+            occurredAt: resolvedOccurredAt ?? nowIso,
+            ...(mergedTags.length > 0 ? { tags: mergedTags } : {}),
+            ...(doc.sourceUrl ? { sourceUrl: doc.sourceUrl } : {}),
+            meta: baseMeta
+          };
+        })
+      );
 
       const res = await this.ingestDocuments(docsToIngest);
       kbAdded = res.added;
       kbUpdated = res.updated;
       kbSkipped = res.skipped;
+
+      const resolvedDocIds = docsToIngest.map(
+        (d, i) => res.docIds?.[i] ?? deriveDocId(pluginId, d.externalId)
+      );
+      ingestedDocIds.push(...resolvedDocIds);
+
+      const changedSet =
+        res.changedDocIds !== undefined
+          ? new Set(res.changedDocIds)
+          : res.added + res.updated > 0
+            ? new Set(resolvedDocIds)
+            : new Set<string>();
+
+      for (let i = 0; i < body.documents.length; i += 1) {
+        const docId = resolvedDocIds[i];
+        if (!changedSet.has(docId)) {
+          continue;
+        }
+        const rawDoc = body.documents[i];
+        const preparedDoc = docsToIngest[i];
+        const dataTypeCheck = pluginDataTypeSchema.safeParse(preparedDoc.sourceType);
+        if (!dataTypeCheck.success) {
+          continue;
+        }
+        const event = await this.eventBus.publish({
+          kind: 'kb.ingested',
+          dataType: dataTypeCheck.data,
+          sourcePluginId: pluginId,
+          occurredAt: preparedDoc.occurredAt,
+          docId,
+          externalId: preparedDoc.externalId,
+          title: preparedDoc.title,
+          tags: preparedDoc.tags ?? [],
+          mediaRefs: validatedDocMediaRefs[i] ?? [],
+          payload: {
+            ...(preparedDoc.sourceUrl ? { sourceUrl: preparedDoc.sourceUrl } : {}),
+            ...(preparedDoc.author ? { author: preparedDoc.author } : {})
+          },
+          ...(rawDoc.parentEventId ? { parentEventId: rawDoc.parentEventId } : {}),
+          ...(rawDoc.derivedFromDocId ? { derivedFromDocId: rawDoc.derivedFromDocId } : {})
+        });
+        emittedEventIds.push(event.eventId);
+        await this.dispatchBusEventToWebhooks(event);
+      }
     }
 
     const stats: PluginIngestStats = {
@@ -1332,7 +1816,9 @@ export class PluginManager {
       pluginId,
       ingestedAt: nowIso,
       stats,
-      updatedCardIds
+      updatedCardIds,
+      ...(ingestedDocIds.length > 0 ? { ingestedDocIds } : {}),
+      ...(emittedEventIds.length > 0 ? { emittedEventIds } : {})
     };
   }
 }

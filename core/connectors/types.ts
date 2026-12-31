@@ -23,6 +23,8 @@ export interface IngestResult {
   added: number;
   updated: number;
   skipped: number;
+  docIds?: string[];
+  changedDocIds?: string[];
 }
 
 export type IngestDocumentsFn = (docs: IngestedDocument[]) => Promise<IngestResult>;
