@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell, BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, LayoutGrid, Puzzle,
-  LockKeyhole, Monitor, Moon, Palette, QrCode, Settings, ShieldCheck, Smartphone,
+  Monitor, Moon, Palette, QrCode, Settings, ShieldCheck, Smartphone,
   Sparkles, Sun, UserRoundPen, X
 } from 'lucide-react';
 import { useTheme } from '../../../theme-runtime/index.js';
 import type { ColorMode } from '../../../schema/layout.js';
 import type { ChecklistPayload } from '../../../schema/molds.js';
-import type { ResolvedPlugin } from '../../../schema/plugin.js';
+import { isLocalVaultPlugin, type ResolvedPlugin } from '../../../schema/plugin.js';
 import type { Profile } from '../../../schema/profile.js';
 import type { ResolvedPack, ResolvedTheme } from '../../../schema/workbench.js';
 import type { SpaceResetOptions, SpaceResetResponse } from '../hooks/useWorkbench.js';
@@ -59,8 +59,7 @@ export interface TopBarProps {
 const tabs = [
   { id: 'desk', label: '工作台', ariaLabel: '工作台', title: '工作台', icon: LayoutGrid },
   { id: 'knowledge', label: '知识库', ariaLabel: '知识库', title: '知识库', icon: BookOpen },
-  { id: 'connectors', label: '数据源', ariaLabel: '连接器', title: '数据源（连接器）', icon: Cable },
-  { id: 'vault', label: '密钥库', ariaLabel: '密钥库', title: '本地加密密钥库 · AI 物理隔离不可读', icon: LockKeyhole }
+  { id: 'connectors', label: '数据源', ariaLabel: '连接器', title: '数据源（连接器）', icon: Cable }
 ] as const;
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -159,7 +158,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       id: `plugin:${plugin.id}` as CabinId,
       label: plugin.effectiveNavLabel,
       ariaLabel: plugin.effectiveNavLabel,
-      title: `${plugin.manifest.name} · 板块工作区`,
+      title: isLocalVaultPlugin(plugin)
+        ? '本地加密密钥库 · AI 物理隔离不可读'
+        : `${plugin.manifest.name} · 板块工作区`,
       icon: resolvePackIconComponent({
         id: plugin.id,
         icon: plugin.manifest.icon,
@@ -210,39 +211,41 @@ export const TopBar: React.FC<TopBarProps> = ({
       }}>
       {navTabs.map(({ id, label, ariaLabel, title, icon: Icon, plugin }) => {
         const count = id === 'knowledge' ? kbDocCount : id === 'connectors' ? connectorsConfiguredCount : undefined;
+        const isVaultPlugin = Boolean(plugin && isLocalVaultPlugin(plugin));
         const detail =
           plugin
-            ? plugin.effectiveWorkspace?.kind === 'builtin'
-              ? '核心工作区'
-              : plugin.effectiveWorkspace?.kind === 'local-bundle'
-                ? '本地扩展包'
-                : plugin.effectiveWorkspace?.kind === 'remote-url'
-                  ? '外部服务'
-                  : '独立板块舱'
-            : id === 'vault'
+            ? isVaultPlugin
               ? vaultUnlocked
                 ? '已解锁 · 本机隔离'
                 : 'AI 隔离 · 本地加密'
-              : count === undefined
-                ? undefined
-                : id === 'knowledge'
-                  ? count + ' 篇文档'
-                  : '已接入 ' + count + ' 个数据源';
+              : plugin.effectiveWorkspace?.kind === 'builtin'
+                ? '核心工作区'
+                : plugin.effectiveWorkspace?.kind === 'local-bundle'
+                  ? '本地扩展包'
+                  : plugin.effectiveWorkspace?.kind === 'remote-url'
+                    ? '外部服务'
+                    : '独立板块舱'
+            : count === undefined
+              ? undefined
+              : id === 'knowledge'
+                ? count + ' 篇文档'
+                : '已接入 ' + count + ' 个数据源';
         return (
-          <button key={id} data-tour={plugin ? undefined : id} data-plugin-nav={plugin?.id} type="button" role="tab" aria-selected={activeCabin === id}
+          <button key={id} data-tour={plugin ? (isVaultPlugin ? 'vault' : undefined) : id} data-plugin-nav={plugin?.id} type="button" role="tab" aria-selected={activeCabin === id}
             tabIndex={activeCabin === id || (tabIndex < 0 && id === 'desk') ? 0 : -1} aria-label={ariaLabel} title={title} aria-description={detail}
             data-hint={label} data-detail={detail} onClick={event => onChangeCabin?.(id, event.currentTarget)}>
             <Icon size={18} strokeWidth={1.8} />
             <span>{mobile && plugin?.id === 'core-obsidian' && label === 'Obsidian 笔记' ? '笔记' : label}</span>
             {!mobile && count !== undefined && <small key={count}>{count}</small>}
-            {!mobile && id === 'vault' && vaultUnlocked && <small>已解锁</small>}
             {!mobile && plugin && (
               <small>
-                {plugin.effectiveWorkspace?.kind === 'builtin'
-                  ? '核心'
-                  : plugin.effectiveWorkspace?.kind === 'molds'
-                    ? plugin.cardCount || '板块'
-                    : '外部'}
+                {isVaultPlugin && vaultUnlocked
+                  ? '已解锁'
+                  : plugin.effectiveWorkspace?.kind === 'builtin'
+                    ? '核心'
+                    : plugin.effectiveWorkspace?.kind === 'molds'
+                      ? plugin.cardCount || '板块'
+                      : '外部'}
               </small>
             )}
           </button>

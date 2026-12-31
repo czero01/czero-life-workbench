@@ -97,6 +97,52 @@ async function buildHashTestSnapshot(): Promise<WorkbenchSnapshot> {
     ]
   });
 
+  const vaultPluginManifest = PluginManifestSchema.parse({
+    schemaVersion: '2.0.0',
+    id: 'core-vault',
+    name: '密钥库',
+    icon: 'vault',
+    accentToken: 'amber',
+    description: '本地 AES-256-GCM 加密保存账号密码与账单，物理隔离对 AI 不可读。',
+    category: 'core',
+    slots: {
+      nav: 'primary',
+      navLabel: '密钥库',
+      navOrder: 4,
+      workspace: {
+        kind: 'builtin',
+        builtinKey: 'local-vault'
+      },
+      bentoCards: [],
+      kb: {
+        enabled: false,
+        defaultSourceType: 'vault',
+        defaultTags: []
+      },
+      settingsSchema: [],
+      quickPrompts: []
+    },
+    permissions: []
+  });
+
+  const vaultPlugin: ResolvedPlugin = {
+    id: 'core-vault',
+    source: 'official',
+    category: 'core',
+    enabled: true,
+    manifest: vaultPluginManifest,
+    effectiveNav: 'primary',
+    effectiveNavLabel: '密钥库',
+    effectiveWorkspace: vaultPluginManifest.slots.workspace ?? null,
+    workspaceSrc: null,
+    externalUrl: null,
+    ingestEndpoint: '/api/plugins/core-vault/ingest',
+    healthEndpoint: '/api/plugins/core-vault/health',
+    hasIngestToken: false,
+    cardCount: 0,
+    editable: false
+  };
+
   const customPluginManifest = PluginManifestSchema.parse({
     schemaVersion: '2.0.0',
     id: 'official-studio',
@@ -212,7 +258,7 @@ async function buildHashTestSnapshot(): Promise<WorkbenchSnapshot> {
         ]
       }
     ],
-    plugins: [customPlugin],
+    plugins: [vaultPlugin, customPlugin],
     crossPackSynergyHints: [],
     warnings: []
   };
@@ -440,13 +486,25 @@ describe('hashRoute pure parser and serializer', () => {
     expect(parseHashRoute('#vault')).toMatchObject({
       recognized: true,
       hasExplicitCabin: true,
-      cabin: 'vault',
+      cabin: 'plugin:core-vault',
+      vaultSection: 'entries'
+    });
+    expect(parseHashRoute('#plugin/core-vault')).toMatchObject({
+      recognized: true,
+      hasExplicitCabin: true,
+      cabin: 'plugin:core-vault',
       vaultSection: 'entries'
     });
     expect(parseHashRoute('#vault/bills')).toMatchObject({
       recognized: true,
       hasExplicitCabin: true,
-      cabin: 'vault',
+      cabin: 'plugin:core-vault',
+      vaultSection: 'bills'
+    });
+    expect(parseHashRoute('#plugin/core-vault/bills')).toMatchObject({
+      recognized: true,
+      hasExplicitCabin: true,
+      cabin: 'plugin:core-vault',
       vaultSection: 'bills'
     });
 
@@ -509,8 +567,8 @@ describe('hashRoute pure parser and serializer', () => {
     expect(serializeHashRoute({ activeCabin: 'desk' })).toBe('');
     expect(serializeHashRoute({ activeCabin: 'knowledge' })).toBe('#knowledge');
     expect(serializeHashRoute({ activeCabin: 'connectors' })).toBe('#connectors');
-    expect(serializeHashRoute({ activeCabin: 'vault', vaultSection: 'entries' })).toBe('#vault');
-    expect(serializeHashRoute({ activeCabin: 'vault', vaultSection: 'bills' })).toBe('#vault/bills');
+    expect(serializeHashRoute({ activeCabin: 'plugin:core-vault', vaultSection: 'entries' })).toBe('#plugin/core-vault');
+    expect(serializeHashRoute({ activeCabin: 'plugin:core-vault', vaultSection: 'bills' })).toBe('#vault/bills');
     expect(serializeHashRoute({ activeCabin: 'autopilot' })).toBe('#autopilot');
     expect(serializeHashRoute({ activeCabin: 'autopilot', settingsAnchor: 'feishu-sync' })).toBe('#feishu-sync');
     expect(serializeHashRoute({ activeCabin: 'autopilot', settingsAnchor: 'notifications' })).toBe('#notifications');
@@ -563,9 +621,9 @@ describe('App hash routing persistence across browser refresh and history naviga
       within(navAfterConnReload).getByRole('tab', { name: '连接器', selected: true })
     ).toBeTruthy();
 
-    // 3. Vault cabin -> refresh stays on Vault
+    // 3. Vault core plugin cabin -> refresh stays on Vault
     fireEvent.click(within(navAfterConnReload).getByRole('tab', { name: '密钥库' }));
-    expect(window.location.hash).toBe('#vault');
+    expect(window.location.hash).toBe('#plugin/core-vault');
 
     view.unmount();
     view = render(<App />);
@@ -713,6 +771,14 @@ describe('App hash routing persistence across browser refresh and history naviga
     expect(within(nav).getByRole('tab', { name: '密钥库', selected: true })).toBeTruthy();
     expect(window.location.hash).toBe('#vault/bills');
 
+    // Alias #vault normalizes cleanly to #plugin/core-vault
+    view.unmount();
+    window.history.replaceState(null, '', '/#vault');
+    view = render(<App />);
+    nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    expect(within(nav).getByRole('tab', { name: '密钥库', selected: true })).toBeTruthy();
+    expect(window.location.hash).toBe('#plugin/core-vault');
+
     // Alias #/knowledge normalizes cleanly to #knowledge
     view.unmount();
     window.history.replaceState(null, '', '/#/knowledge');
@@ -720,5 +786,23 @@ describe('App hash routing persistence across browser refresh and history naviga
     nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
     expect(within(nav).getByRole('tab', { name: '知识库', selected: true })).toBeTruthy();
     expect(window.location.hash).toBe('#knowledge');
+  });
+
+  it('hides 密钥库 from navigation when core-vault plugin is disabled and offers one-click recovery on #vault', async () => {
+    const snap = await buildHashTestSnapshot();
+    const disabledSnap: WorkbenchSnapshot = {
+      ...snap,
+      plugins: (snap.plugins ?? []).map((p) =>
+        p.id === 'core-vault' ? { ...p, enabled: false } : p
+      )
+    };
+    restoreNet = installMockNetwork(disabledSnap).restore;
+
+    window.history.replaceState(null, '', '/#vault');
+    render(<App />);
+    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    expect(within(nav).queryByRole('tab', { name: '密钥库' })).toBeNull();
+    expect(screen.getByRole('heading', { name: /板块「密钥库」未开启/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '立即开启「密钥库」' })).toBeTruthy();
   });
 });

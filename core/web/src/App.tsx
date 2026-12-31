@@ -27,8 +27,9 @@ import {
 import type { FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
 import { NotificationToastHost } from './components/NotificationToastHost.js';
 import { UpdateNoticeBanner } from './components/UpdateNoticeBanner.js';
-import { VaultCabin, type VaultCabinSection } from './components/VaultCabin.js';
+import type { VaultCabinSection } from './components/VaultCabin.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
+import { updatePluginApi } from './hooks/usePluginApi.js';
 import {
   fetchFeishuSyncStatus,
   type FeishuSyncStatusSnapshot
@@ -47,6 +48,8 @@ import {
   type SpaceResetOptions
 } from './hooks/useWorkbench.js';
 import {
+  CORE_VAULT_PLUGIN_ID,
+  VAULT_PLUGIN_CABIN_ID,
   extractPluginIdFromCabin,
   type AttachedKbSnippet,
   type CabinId,
@@ -189,7 +192,7 @@ export const App: React.FC = () => {
         if (target === 'notifications') {
           setUnreadNotificationsCount(0);
         }
-        if (cabin === 'vault') {
+        if (cabin === VAULT_PLUGIN_CABIN_ID) {
           const nextSection = opts?.vaultSection ?? 'entries';
           setVaultSection(nextSection);
           setVaultInitialSection(nextSection);
@@ -517,7 +520,7 @@ export const App: React.FC = () => {
         setSettingsAnchor(
           parsed.cabin === 'autopilot' ? (parsed.settingsAnchor ?? null) : null
         );
-        if (parsed.cabin === 'vault') {
+        if (parsed.cabin === VAULT_PLUGIN_CABIN_ID) {
           const nextSection = parsed.vaultSection ?? 'entries';
           setVaultSection(nextSection);
           setVaultInitialSection(nextSection);
@@ -532,6 +535,22 @@ export const App: React.FC = () => {
       window.removeEventListener('popstate', syncFromLocation);
     };
   }, [applyJarvisTrigger]);
+
+  const [enablingPluginId, setEnablingPluginId] = useState<string | null>(null);
+  const handleQuickEnablePlugin = useCallback(
+    async (pluginId: string) => {
+      setEnablingPluginId(pluginId);
+      try {
+        await updatePluginApi(pluginId, { enabled: true });
+        await refresh();
+      } catch (err) {
+        showShellToast(err instanceof Error ? err.message : '开启插件失败，请到插件管理重试');
+      } finally {
+        setEnablingPluginId(null);
+      }
+    },
+    [refresh, showShellToast]
+  );
 
   // Reflect the active page/cabin/drawer into window.location.hash so refreshes stay on the current view.
   useLayoutEffect(() => {
@@ -968,6 +987,18 @@ export const App: React.FC = () => {
   }, [snapshot, selectedCabin, selectedPack]);
 
   const plugins = snapshot?.plugins ?? [];
+  const vaultPlugin = useMemo(
+    () => plugins.find((p) => p.id === CORE_VAULT_PLUGIN_ID) ?? null,
+    [plugins]
+  );
+  const isVaultPluginEnabled = vaultPlugin ? vaultPlugin.enabled : true;
+
+  useEffect(() => {
+    if (vaultPlugin && !vaultPlugin.enabled && vaultSessionToken) {
+      setVaultSessionToken(null);
+    }
+  }, [vaultPlugin, vaultSessionToken]);
+
   const selectedPackPlugin = useMemo(() => {
     if (!selectedPack) return null;
     return plugins.find((p) => p.id === selectedPack.manifest.id) ?? null;
@@ -1138,7 +1169,7 @@ export const App: React.FC = () => {
               onVaultSessionTokenChange={setVaultSessionToken}
               onBillsPolicySync={setBillsAiSummary}
               onOpenVaultBills={() => {
-                navigate('vault', undefined, { vaultSection: 'bills' });
+                navigate(VAULT_PLUGIN_CABIN_ID, undefined, { vaultSection: 'bills' });
               }}
             />
           )}
@@ -1159,20 +1190,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {/* Cabin 4: Encrypted Local-Only Key Vault (AI Physically Isolated) + Shared-Password Encrypted Bills */}
-          {activeCabin === 'vault' && (
-            <VaultCabin
-              sessionToken={vaultSessionToken}
-              vaultTick={v2Events.vault ?? 0}
-              onSessionTokenChange={setVaultSessionToken}
-              initialSection={vaultInitialSection}
-              onConsumeInitialSection={handleConsumeVaultInitialSection}
-              onSectionChange={handleVaultSectionChange}
-              onBillsPolicySync={setBillsAiSummary}
-            />
-          )}
-
-          {/* Cabin 5: Autopilot & MCP Hub */}
+          {/* Cabin 4: Autopilot & MCP Hub */}
           {activeCabin === 'autopilot' && (
             <AutopilotMcpHub
               sseTick={effectiveSchedulerTick}
@@ -1185,6 +1203,7 @@ export const App: React.FC = () => {
               updaterTick={v2Events.updater ?? 0}
               notificationTick={v2Events.notifications ?? 0}
               vaultUnlocked={Boolean(vaultSessionToken)}
+              vaultPluginEnabled={isVaultPluginEnabled}
               onFeishuSyncStatusChange={handleFeishuSyncSnapshot}
               onOpenChatWithAdapter={(adapterId) => {
                 setPreferredChatAdapter(adapterId);
@@ -1208,7 +1227,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {/* Dynamic Plugin Workspace Cabin */}
+          {/* Dynamic Plugin Workspace Cabin (including core-vault, core-obsidian, etc.) */}
           {activePluginId && (
             activePlugin && activePlugin.enabled ? (
               <PluginWorkspaceHost
@@ -1218,6 +1237,13 @@ export const App: React.FC = () => {
                 toolsPopoverId={pluginToolsId}
                 obsidianTick={v2Events.obsidian ?? 0}
                 energyTick={v2Events.energy ?? 0}
+                vaultSessionToken={vaultSessionToken}
+                vaultTick={v2Events.vault ?? 0}
+                vaultInitialSection={vaultInitialSection}
+                onVaultSessionTokenChange={setVaultSessionToken}
+                onConsumeVaultInitialSection={handleConsumeVaultInitialSection}
+                onVaultSectionChange={handleVaultSectionChange}
+                onBillsPolicySync={setBillsAiSummary}
                 onOpenPluginManager={() => openPackManager(activePlugin.id)}
                 onOpenNotifications={() => navigate('notifications')}
                 onAskInChat={handleAttachSnippetAndOpenChat}
@@ -1232,14 +1258,28 @@ export const App: React.FC = () => {
               />
             ) : (
               <div className="cz-plugin-offline-card" role="status">
-                <h3>板块「{activePluginId}」未开启或不存在</h3>
+                <h3>板块「{activePlugin?.manifest.name ?? activePluginId}」未开启或不存在</h3>
                 <p className="cz-plugin-offline-msg">
-                  可在「插件管理」中重新开启或接入该板块。
+                  {activePlugin
+                    ? '该插件当前已关闭，本地数据均已保留。可立即重新开启或在「插件管理」中调整。'
+                    : '可在「插件管理」中重新开启或接入该板块。'}
                 </p>
                 <div className="cz-plugin-offline-actions">
+                  {activePlugin && !activePlugin.enabled && (
+                    <button
+                      type="button"
+                      className="cz-btn is-primary"
+                      disabled={enablingPluginId === activePlugin.id}
+                      onClick={() => void handleQuickEnablePlugin(activePlugin.id)}
+                    >
+                      {enablingPluginId === activePlugin.id
+                        ? '开启中…'
+                        : `立即开启「${activePlugin.manifest.name}」`}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="cz-btn is-primary"
+                    className={activePlugin && !activePlugin.enabled ? 'cz-btn' : 'cz-btn is-primary'}
                     onClick={() => navigate('desk')}
                   >
                     返回工作台
@@ -1318,7 +1358,7 @@ export const App: React.FC = () => {
           billsAiSummary={billsAiSummary}
           onOpenVaultBills={() => {
             setChatOpen(false);
-            navigate('vault', undefined, { vaultSection: 'bills' });
+            navigate(VAULT_PLUGIN_CABIN_ID, undefined, { vaultSection: 'bills' });
           }}
           pendingPrompt={pendingChatPrompt}
           onConsumePendingPrompt={() => setPendingChatPrompt(null)}

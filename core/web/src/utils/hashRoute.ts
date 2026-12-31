@@ -1,4 +1,9 @@
-import { extractPluginIdFromCabin, type CabinId } from '../types/v2.js';
+import {
+  CORE_VAULT_PLUGIN_ID,
+  VAULT_PLUGIN_CABIN_ID,
+  extractPluginIdFromCabin,
+  type CabinId
+} from '../types/v2.js';
 import {
   type NormalizedJarvisTriggerPayload,
   parseJarvisDeepLinkParams
@@ -90,22 +95,27 @@ export function parseHashRoute(hash: string): ParsedHashRoute {
     };
   }
 
-  if (raw === 'vault' || raw === 'vault/entries') {
+  if (
+    raw === 'vault' ||
+    raw === 'vault/entries' ||
+    raw === `plugin/${CORE_VAULT_PLUGIN_ID}` ||
+    raw === `plugin/${CORE_VAULT_PLUGIN_ID}/entries`
+  ) {
     return {
       raw,
       recognized: true,
       hasExplicitCabin: true,
-      cabin: 'vault',
+      cabin: VAULT_PLUGIN_CABIN_ID,
       vaultSection: 'entries'
     };
   }
 
-  if (raw === 'vault/bills') {
+  if (raw === 'vault/bills' || raw === `plugin/${CORE_VAULT_PLUGIN_ID}/bills`) {
     return {
       raw,
       recognized: true,
       hasExplicitCabin: true,
-      cabin: 'vault',
+      cabin: VAULT_PLUGIN_CABIN_ID,
       vaultSection: 'bills'
     };
   }
@@ -220,6 +230,9 @@ export function serializeHashRoute(state: SerializableHashRouteState): string {
 
   const pluginId = extractPluginIdFromCabin(state.activeCabin);
   if (pluginId) {
+    if (pluginId === CORE_VAULT_PLUGIN_ID && state.vaultSection === 'bills') {
+      return '#vault/bills';
+    }
     return `#plugin/${encodeURIComponent(pluginId)}`;
   }
 
@@ -228,8 +241,6 @@ export function serializeHashRoute(state: SerializableHashRouteState): string {
       return '#knowledge';
     case 'connectors':
       return '#connectors';
-    case 'vault':
-      return state.vaultSection === 'bills' ? '#vault/bills' : '#vault';
     case 'autopilot':
       return state.settingsAnchor ? `#${state.settingsAnchor}` : '#autopilot';
     case 'desk':

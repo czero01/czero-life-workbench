@@ -43,6 +43,7 @@ import {
   createTieredScheduler
 } from '../scheduler/index.js';
 import {
+  CORE_VAULT_PLUGIN_ID,
   type ChecklistPayload,
   ChecklistPayloadSchema,
   type Layout,
@@ -1374,6 +1375,15 @@ export function createWorkbenchServer(
           watcher?.scheduleBroadcast(reason, relPath ?? null);
         },
         broadcastEvent,
+        onPluginUpdated: (updatedPluginId, enabled) => {
+          if (updatedPluginId === CORE_VAULT_PLUGIN_ID && !enabled) {
+            vaultManager.lockAndZero('plugin-disabled');
+            broadcastEvent('vault-updated', {
+              action: 'locked',
+              timestamp: new Date().toISOString()
+            });
+          }
+        },
         resolveRemoteAddress: options.resolveRemoteAddress,
         proxyFetch: options.pluginFetch
       });

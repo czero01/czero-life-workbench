@@ -57,6 +57,7 @@ export interface AutopilotMcpHubProps {
   updaterTick?: number;
   notificationTick?: number;
   vaultUnlocked?: boolean;
+  vaultPluginEnabled?: boolean;
   onFeishuSyncStatusChange?: (snapshot: FeishuSyncStatusSnapshot) => void;
   onOpenChatWithAdapter?: (adapterId: CliAdapterId) => void;
   onWorkbenchMutated?: () => void;
@@ -122,6 +123,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   updaterTick = 0,
   notificationTick = 0,
   vaultUnlocked = false,
+  vaultPluginEnabled = true,
   onFeishuSyncStatusChange,
   onOpenChatWithAdapter,
   onWorkbenchMutated,
@@ -546,7 +548,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
               onStatusChange={onFeishuSyncStatusChange}
               onWorkbenchMutated={onWorkbenchMutated}
             />
-            {vaultLanPolicy && (
+            {vaultPluginEnabled && vaultLanPolicy && (
               <section className="cz-v2-panel" aria-label="局域网访问与实时同步">
                 <div className="cz-v2-panel-head">
                   <div>

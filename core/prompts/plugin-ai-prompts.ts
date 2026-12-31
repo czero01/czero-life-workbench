@@ -4,7 +4,10 @@ import type {
   PackCardDef,
   PackQuickPrompt
 } from '../schema/pack.js';
-import type { ResolvedPlugin } from '../schema/plugin.js';
+import {
+  isLocalVaultPlugin,
+  type ResolvedPlugin
+} from '../schema/plugin.js';
 import type { ResolvedPack } from '../schema/workbench.js';
 
 /**
@@ -34,9 +37,10 @@ interface ResolvedPromptSubject {
 function resolvePromptSubject(input: PluginPromptSourceInput): ResolvedPromptSubject | null {
   const { plugin, pack } = input;
   if (!plugin && !pack) return null;
+  if (isLocalVaultPlugin(plugin)) return null;
 
   const id = pack?.manifest.id ?? plugin?.id ?? '';
-  if (!id) return null;
+  if (!id || id === 'core-vault') return null;
 
   const name =
     pack?.customTitle?.trim() ||

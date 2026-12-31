@@ -362,15 +362,18 @@ export function WorkbenchSidebar({
                   <small>{pack.cards.length}</small>
                 </button>
               ))}
-              {extraPackPlugins.map(plugin => (
-                <button type="button" key={`plugin:${plugin.id}`} className="rail-pack"
-                  aria-label={`${plugin.effectiveNavLabel}，外部板块`}
-                  onClick={event => onSelectPlugin?.(plugin.id, event.currentTarget)}>
-                  <i style={{ background: `var(--cz-pack-${plugin.manifest.accentToken})` }} />
-                  <span>{plugin.effectiveNavLabel}</span>
-                  <small>外部</small>
-                </button>
-              ))}
+              {extraPackPlugins.map(plugin => {
+                const isBuiltin = plugin.effectiveWorkspace?.kind === 'builtin';
+                return (
+                  <button type="button" key={`plugin:${plugin.id}`} className="rail-pack"
+                    aria-label={`${plugin.effectiveNavLabel}，${isBuiltin ? '核心板块' : '外部板块'}`}
+                    onClick={event => onSelectPlugin?.(plugin.id, event.currentTarget)}>
+                    <i style={{ background: `var(--cz-pack-${plugin.manifest.accentToken})` }} />
+                    <span>{plugin.effectiveNavLabel}</span>
+                    <small>{isBuiltin ? '核心' : '外部'}</small>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>}

@@ -55,9 +55,11 @@ import {
   deleteUserPluginFiles,
   isCleanStartSpace,
   isHttpOrHttpsUrl,
+  isLocalVaultPlugin,
   isReservedOfficialPluginPrefix,
   isSafeHealthUrl,
   isValidPluginMediaRef,
+  supportsPluginIngest,
   listAvailablePacks,
   listAvailablePluginsWithWarnings,
   parsePluginMediaRef,
@@ -1047,6 +1049,13 @@ export class PluginManager {
       throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
         statusCode: 404
       });
+    }
+    if (!supportsPluginIngest(lookup.manifest) || isLocalVaultPlugin(lookup.manifest)) {
+      throw new SpaceOperationError(
+        'INGEST_NOT_SUPPORTED',
+        `插件「${lookup.manifest.name}」为本地物理隔离工作区，不支持外部数据推送与 Token。`,
+        { statusCode: 400 }
+      );
     }
     const ingestToken = generatePluginIngestToken();
     await writePluginTokenRecord(this.spaceDir, pluginId, ingestToken);

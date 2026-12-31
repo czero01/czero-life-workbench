@@ -6,6 +6,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  resolvePluginAiWritePrompts,
+  resolvePluginQuickPrompts
+} from '../core/prompts/plugin-ai-prompts.js';
+import {
   PluginManifestSchema,
   pluginToPackManifest,
   resolveRepoRoot
@@ -1349,5 +1353,124 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
         ([url]) => typeof url === 'string' && url.includes('/api/plugins/bundle-viewer/bridge/bus/events')
       )
     ).toBe(true);
+  });
+
+  it('renders core-vault as a toggleable core plugin without ingest/AI write surfaces and respects nav slots in TopBar/Sidebar', async () => {
+    const rawManifest = await fs.readFile(
+      path.join(resolveRepoRoot(), 'plugins', 'core-vault', 'plugin.json'),
+      'utf-8'
+    );
+    const manifest = PluginManifestSchema.parse(JSON.parse(rawManifest));
+    const vaultPlugin: ResolvedPlugin = {
+      id: 'core-vault',
+      source: 'official',
+      category: 'core',
+      enabled: true,
+      manifest,
+      effectiveNav: 'primary',
+      effectiveNavLabel: '密钥库',
+      effectiveWorkspace: manifest.slots.workspace ?? null,
+      workspaceSrc: null,
+      externalUrl: null,
+      ingestEndpoint: '/api/plugins/core-vault/ingest',
+      healthEndpoint: '/api/plugins/core-vault/health',
+      hasIngestToken: false,
+      cardCount: 0,
+      editable: false
+    };
+
+    // AI write prompts & Jarvis quick triggers must stay strictly empty for core-vault
+    expect(resolvePluginQuickPrompts({ plugin: vaultPlugin })).toEqual([]);
+    expect(resolvePluginAiWritePrompts({ plugin: vaultPlugin })).toEqual([]);
+
+    // 1. PackManagerDrawer: shows core badge, switch, 进入板块 button, isolation note — NEVER 数据推送与 Token
+    const openWorkspaceSpy = vi.fn();
+    render(
+      <PackManagerDrawer
+        open={true}
+        targetId="core-vault"
+        layout={{
+          schemaVersion: '2.0.0',
+          activeTheme: 'czero-editorial',
+          colorMode: 'light',
+          enabledPacks: [],
+          bentoCards: []
+        }}
+        packs={[]}
+        plugins={[vaultPlugin]}
+        onClose={vi.fn()}
+        onUpdateLayout={vi.fn().mockResolvedValue(undefined)}
+        onOpenPluginWorkspace={openWorkspaceSpy}
+      />
+    );
+    expect(screen.getByRole('switch', { name: '密钥库' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('button', { name: /数据推送与 Token/ })).toBeNull();
+    expect(screen.getByText(/本地 AES-256-GCM 加密物理隔离/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /进入板块/ }));
+    expect(openWorkspaceSpy).toHaveBeenCalledWith('core-vault');
+
+    // 2. TopBar: primary nav shows 密钥库 (with 已解锁 badge when unlocked), disappears when disabled, and moves to 我的板块 with 核心 badge when nav='pack'
+    cleanup();
+    const profile: Profile = {
+      schemaVersion: '2.0.0',
+      nickname: '阿泽',
+      greeting: '早安，阿泽',
+      todayInsight: '',
+      bio: '',
+      lifeTags: []
+    };
+    const { rerender } = render(
+      <TopBar
+        profile={profile}
+        isDemoFallback={false}
+        liveConnected={true}
+        packs={[]}
+        plugins={[vaultPlugin]}
+        enabledPackIds={[]}
+        activeCabin="desk"
+        vaultUnlocked={true}
+        onOpenLanQr={vi.fn()}
+        onOpenPackManager={vi.fn()}
+      />
+    );
+    const nav = screen.getByRole('tablist', { name: '四大工作舱导航' });
+    const vaultTab = within(nav).getByRole('tab', { name: '密钥库' });
+    expect(vaultTab).toHaveTextContent('已解锁');
+
+    // When disabled, 密钥库 disappears completely from sidebar
+    rerender(
+      <TopBar
+        profile={profile}
+        isDemoFallback={false}
+        liveConnected={true}
+        packs={[]}
+        plugins={[{ ...vaultPlugin, enabled: false }]}
+        enabledPackIds={[]}
+        activeCabin="desk"
+        vaultUnlocked={false}
+        onOpenLanQr={vi.fn()}
+        onOpenPackManager={vi.fn()}
+      />
+    );
+    expect(within(nav).queryByRole('tab', { name: '密钥库' })).toBeNull();
+
+    // When moved to 我的板块 (nav='pack'), renders under 我的板块 with 核心 badge (not 外部)
+    rerender(
+      <TopBar
+        profile={profile}
+        isDemoFallback={false}
+        liveConnected={true}
+        packs={[]}
+        plugins={[{ ...vaultPlugin, enabled: true, effectiveNav: 'pack' }]}
+        enabledPackIds={[]}
+        activeCabin="desk"
+        vaultUnlocked={false}
+        onOpenLanQr={vi.fn()}
+        onOpenPackManager={vi.fn()}
+      />
+    );
+    expect(within(nav).queryByRole('tab', { name: '密钥库' })).toBeNull();
+    const packBtn = screen.getByRole('button', { name: '密钥库，核心板块' });
+    expect(packBtn).toHaveTextContent('核心');
   });
 });

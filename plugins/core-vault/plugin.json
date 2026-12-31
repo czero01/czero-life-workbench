@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-vault",
+  "name": "密钥库",
+  "version": "1.0.0",
+  "category": "core",
+  "icon": "vault",
+  "accentToken": "amber",
+  "description": "本地 AES-256-GCM 加密保存账号密码、API Key 与个人加密账单，物理隔离对 AI 不可读。",
+  "author": "C-Zero LifeOS",
+  "crossPackLinks": [],
+  "connectorRefs": [],
+  "slots": {
+    "nav": "primary",
+    "navLabel": "密钥库",
+    "navOrder": 4,
+    "workspace": {
+      "kind": "builtin",
+      "builtinKey": "local-vault"
+    },
+    "bentoCards": [],
+    "kb": {
+      "enabled": false,
+      "defaultSourceType": "vault",
+      "defaultTags": []
+    },
+    "settingsSchema": [],
+    "quickPrompts": []
+  },
+  "permissions": []
+}

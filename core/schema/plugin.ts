@@ -830,6 +830,29 @@ export function hasDedicatedPluginWorkspace(plugin: ResolvedPlugin | null | unde
   return false;
 }
 
+export const CORE_VAULT_PLUGIN_ID = 'core-vault' as const;
+export const LOCAL_VAULT_BUILTIN_KEY = 'local-vault' as const;
+
+export function isLocalVaultPlugin(
+  input: Pick<PluginManifest, 'id' | 'slots'> | ResolvedPlugin | null | undefined
+): boolean {
+  if (!input) return false;
+  if (input.id === CORE_VAULT_PLUGIN_ID) return true;
+  const ws = 'effectiveWorkspace' in input ? input.effectiveWorkspace : input.slots?.workspace;
+  return ws?.kind === 'builtin' && ws?.builtinKey === LOCAL_VAULT_BUILTIN_KEY;
+}
+
+export function supportsPluginIngest(
+  input: Pick<PluginManifest, 'id' | 'slots' | 'permissions'> | ResolvedPlugin | null | undefined
+): boolean {
+  if (!input || isLocalVaultPlugin(input)) return false;
+  const manifest = 'manifest' in input ? input.manifest : input;
+  const perms = manifest.permissions ?? [];
+  const hasCardsOrKb =
+    manifest.slots.bentoCards.length > 0 || manifest.slots.kb?.enabled !== false;
+  return perms.length > 0 && hasCardsOrKb;
+}
+
 export interface PluginConsumeMatchResult {
   allowed: boolean;
   includeMedia: boolean;

@@ -477,7 +477,8 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     expect(officialAfterDel.filter((p) => p.category === 'core').map((p) => p.id)).toEqual([
       'core-focus',
       'core-inbox',
-      'core-obsidian'
+      'core-obsidian',
+      'core-vault'
     ]);
     expect(officialAfterDel.length).toBeGreaterThanOrEqual(7);
     expect(afterDel.plugins.some((p) => p.id === 'creator-studio')).toBe(false);
@@ -512,7 +513,8 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     expect(officialInitial.filter((p) => p.category === 'core').map((p) => p.id)).toEqual([
       'core-focus',
       'core-inbox',
-      'core-obsidian'
+      'core-obsidian',
+      'core-vault'
     ]);
     expect(officialInitial.filter((p) => p.category === 'official').every((p) => !p.enabled)).toBe(true);
     expect(officialInitial.length).toBeGreaterThanOrEqual(7);
@@ -815,5 +817,131 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     await expect(fs.access(path.join(spaceDir, '.secrets', 'plugin-local-clipper.json'))).rejects.toThrow();
     const state = JSON.parse(await fs.readFile(path.join(spaceDir, 'plugins/state.json'), 'utf8'));
     expect(state.states).not.toHaveProperty('local-clipper');
+  });
+
+  it('registers core-vault as a toggleable default-enabled core plugin with strict AI/ingest isolation and auto-lock on disable', async () => {
+    const spaceDir = await makeTempDir('czero-core-vault-plugin-');
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: REPO_ROOT,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 25
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. core-vault is discovered as default-enabled core primary builtin plugin with zero cards and zero permissions
+    const listRes = await fetch(`${baseUrl}/api/plugins`);
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      plugins: Array<{
+        id: string;
+        source: string;
+        category: string;
+        enabled: boolean;
+        effectiveNav: string;
+        cardCount: number;
+        editable: boolean;
+        effectiveWorkspace: { kind: string; builtinKey?: string } | null;
+        manifest: { permissions: string[]; slots: { kb?: { enabled: boolean } } };
+      }>;
+    };
+    const vaultPlugin = listJson.plugins.find((p) => p.id === 'core-vault');
+    expect(vaultPlugin).toMatchObject({
+      id: 'core-vault',
+      source: 'official',
+      category: 'core',
+      enabled: true,
+      effectiveNav: 'primary',
+      cardCount: 0,
+      editable: false,
+      effectiveWorkspace: { kind: 'builtin', builtinKey: 'local-vault' }
+    });
+    expect(vaultPlugin?.manifest.permissions).toEqual([]);
+    expect(vaultPlugin?.manifest.slots.kb?.enabled).toBe(false);
+
+    // 2. Official core-vault cannot be deleted or minted an ingest token
+    const deleteRes = await fetch(`${baseUrl}/api/plugins/core-vault`, { method: 'DELETE' });
+    expect(deleteRes.status).toBe(400);
+
+    const rotateRes = await fetch(`${baseUrl}/api/plugins/core-vault/token/rotate`, {
+      method: 'POST'
+    });
+    expect(rotateRes.status).toBe(400);
+    const rotateErr = (await rotateRes.json()) as { error?: { code?: string } };
+    expect(rotateErr.error?.code).toBe('INGEST_NOT_SUPPORTED');
+
+    // 3. Initialize & unlock vault, then disable core-vault -> active vault session is automatically locked while data persists
+    const initRes = await fetch(`${baseUrl}/api/vault/init`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ masterPassword: 'TestVaultPassword!2026' })
+    });
+    expect(initRes.status).toBe(200);
+    const initJson = (await initRes.json()) as { sessionToken: string };
+    expect(initJson.sessionToken).toBeTruthy();
+
+    const addEntryRes = await fetch(`${baseUrl}/api/vault/entries`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-czero-vault-token': initJson.sessionToken
+      },
+      body: JSON.stringify({
+        title: 'GitHub PAT',
+        category: 'api-key',
+        secretValue: 'ghp_example_secret_123456'
+      })
+    });
+    expect(addEntryRes.status).toBe(201);
+
+    const disableRes = await fetch(`${baseUrl}/api/plugins/core-vault`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: false })
+    });
+    expect(disableRes.status).toBe(200);
+    expect(await disableRes.json()).toMatchObject({
+      ok: true,
+      plugin: { id: 'core-vault', enabled: false }
+    });
+
+    // Vault session must be immediately locked when plugin is disabled
+    const statusAfterDisable = (await (
+      await fetch(`${baseUrl}/api/vault/status`, {
+        headers: { 'x-czero-vault-token': initJson.sessionToken }
+      })
+    ).json()) as { initialized: boolean; unlocked: boolean };
+    expect(statusAfterDisable.initialized).toBe(true);
+    expect(statusAfterDisable.unlocked).toBe(false);
+
+    // 4. Re-enable core-vault & switch nav slot -> encrypted entries remain 100% intact
+    const enableRes = await fetch(`${baseUrl}/api/plugins/core-vault`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true, nav: 'pack' })
+    });
+    expect(enableRes.status).toBe(200);
+    expect(await enableRes.json()).toMatchObject({
+      ok: true,
+      plugin: { id: 'core-vault', enabled: true, effectiveNav: 'pack' }
+    });
+
+    const unlockRes = await fetch(`${baseUrl}/api/vault/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ masterPassword: 'TestVaultPassword!2026' })
+    });
+    expect(unlockRes.status).toBe(200);
+    const unlockJson = (await unlockRes.json()) as { sessionToken: string };
+    const entriesRes = await fetch(`${baseUrl}/api/vault/entries`, {
+      headers: { 'x-czero-vault-token': unlockJson.sessionToken }
+    });
+    expect(entriesRes.status).toBe(200);
+    const entriesJson = (await entriesRes.json()) as { entries: Array<{ title: string }> };
+    expect(entriesJson.entries.map((e) => e.title)).toEqual(['GitHub PAT']);
   });
 });

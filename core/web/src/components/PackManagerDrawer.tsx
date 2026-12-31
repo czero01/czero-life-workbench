@@ -18,11 +18,14 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import type { CardSize, Layout } from '../../../schema/layout.js';
 import { PACK_ICON_MAX_BYTES } from '../../../schema/pack-icons.js';
 import {
+  hasDedicatedPluginWorkspace,
+  isLocalVaultPlugin,
   type PluginHealthResult,
   type PluginLoadIssue,
   type PluginNavSlot,
   type ResolvedPlugin,
-  packManifestToPluginManifest
+  packManifestToPluginManifest,
+  supportsPluginIngest
 } from '../../../schema/plugin.js';
 import type { CrossPackConstraints } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
@@ -701,10 +704,12 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
 
               const wsKind = plugin.effectiveWorkspace?.kind ?? 'molds';
               const isRemote = wsKind === 'remote-url';
+              const isVaultPlugin = isLocalVaultPlugin(plugin);
+              const canIngest = supportsPluginIngest(plugin);
               const hasExternalWorkspace =
                 wsKind === 'remote-url' || wsKind === 'local-bundle' || wsKind === 'builtin';
               const health = healthMap[plugin.id];
-              const isIngestOpen = expandedIngestId === plugin.id;
+              const isIngestOpen = canIngest && expandedIngestId === plugin.id;
               const hasCardError = Boolean(pack?.cards.some(c => Boolean(c.error)));
               const hasHealthError = health?.online === false || health?.ok === false;
               const hasWebhookError = Boolean(plugin.busDiagnostics?.webhookFailed);
@@ -859,10 +864,16 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                       </div>
                     )}
 
+                    {isVaultPlugin && (
+                      <p className="pm-hint" role="note">
+                        本地 AES-256-GCM 加密物理隔离，不支持外部数据推送或 AI 读取；关闭后会自动锁定当前会话，本机加密密钥与账单数据完整保留。
+                      </p>
+                    )}
+
                     {backedByPluginApi && (
                       <div className="pm-tools">
                         <div className="cz-control-group">
-                          {isEnabled && onOpenPluginWorkspace && plugin.workspaceSrc && (
+                          {isEnabled && onOpenPluginWorkspace && hasDedicatedPluginWorkspace(plugin) && (
                             <button type="button" className="cz-btn cz-btn-compact"
                               onClick={() => { onClose(); onOpenPluginWorkspace(plugin.id); }}>
                               <ExternalLink size={14} aria-hidden />进入板块
@@ -884,18 +895,20 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                             </button>
                           )}
 
-                          <button
-                            type="button"
-                            className={`cz-btn cz-btn-compact${isIngestOpen ? ' is-active' : ''}`}
-                            aria-expanded={isIngestOpen}
-                            onClick={() => {
-                              setExpandedIngestId(isIngestOpen ? null : plugin.id);
-                              if (isIngestOpen) setConfirmRevokeTokenId(null);
-                            }}
-                          >
-                            <KeyRound size={13} />
-                            <span>数据推送与 Token</span><ChevronDown size={13} aria-hidden />
-                          </button>
+                          {canIngest && (
+                            <button
+                              type="button"
+                              className={`cz-btn cz-btn-compact${isIngestOpen ? ' is-active' : ''}`}
+                              aria-expanded={isIngestOpen}
+                              onClick={() => {
+                                setExpandedIngestId(isIngestOpen ? null : plugin.id);
+                                if (isIngestOpen) setConfirmRevokeTokenId(null);
+                              }}
+                            >
+                              <KeyRound size={13} />
+                              <span>数据推送与 Token</span><ChevronDown size={13} aria-hidden />
+                            </button>
+                          )}
                         </div>
 
                         {canDelete && (

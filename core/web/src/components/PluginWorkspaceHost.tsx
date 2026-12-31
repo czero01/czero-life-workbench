@@ -19,9 +19,10 @@ import {
   type MoldMutationHandler,
   type MoldToggleHandler
 } from '../../../molds/index.js';
-import type {
-  PluginHealthResult,
-  ResolvedPlugin
+import {
+  isLocalVaultPlugin,
+  type PluginHealthResult,
+  type ResolvedPlugin
 } from '../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import { checkPluginHealthApi, updatePluginApi } from '../hooks/usePluginApi.js';
@@ -42,6 +43,7 @@ import {
 import { PluginAiActionBar } from './PluginAiActionBar.js';
 import { PluginRenderBoundary, PluginRepairButton } from './PluginRepair.js';
 import { PackMark } from './PackMark.js';
+import { VaultCabin, type VaultCabinSection } from './VaultCabin.js';
 import '../styles/plugins.css';
 
 const LazyObsidianWorkspace = React.lazy(() => import('./obsidian/ObsidianWorkspace.js'));
@@ -64,6 +66,13 @@ export interface PluginWorkspaceHostProps {
   toolsPopoverId?: string;
   obsidianTick?: number;
   energyTick?: number;
+  vaultSessionToken?: string | null;
+  vaultTick?: number;
+  vaultInitialSection?: VaultCabinSection | null;
+  onVaultSessionTokenChange?: (token: string | null) => void;
+  onConsumeVaultInitialSection?: () => void;
+  onVaultSectionChange?: (section: VaultCabinSection) => void;
+  onBillsPolicySync?: (summary: { billsCount: number; allowAiRead: boolean }) => void;
   onOpenPluginManager?: () => void;
   onOpenNotifications?: () => void;
   onAskInChat?: (snippet: AttachedKbSnippet) => void;
@@ -135,6 +144,13 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   toolsPopoverId,
   obsidianTick = 0,
   energyTick = 0,
+  vaultSessionToken = null,
+  vaultTick = 0,
+  vaultInitialSection = null,
+  onVaultSessionTokenChange,
+  onConsumeVaultInitialSection,
+  onVaultSectionChange,
+  onBillsPolicySync,
   onOpenPluginManager,
   onOpenNotifications,
   onAskInChat,
@@ -536,7 +552,10 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             </button>
           )}
 
-          {!toolsPopoverId && variant !== 'drawer' && (hasExternalWorkspace || activeTab === 'cards') && (
+          {!toolsPopoverId &&
+            variant !== 'drawer' &&
+            !isLocalVaultPlugin(plugin) &&
+            (hasExternalWorkspace || activeTab === 'cards') && (
             <PluginAiActionBar
               plugin={plugin}
               pack={pack}
@@ -549,6 +568,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
 
       {variant === 'cabin' &&
         toolsPopoverId &&
+        !isLocalVaultPlugin(plugin) &&
         (hasExternalWorkspace || activeTab === 'cards' || !hasDedicatedWorkspace) && (
           <div className="cz-plugin-cabin-topbar">
             {activeTab === 'cards' && hasDedicatedWorkspace && (
@@ -671,6 +691,16 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             actionContext={actionContext}
           />
         </Suspense>
+      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'local-vault' ? (
+        <VaultCabin
+          sessionToken={vaultSessionToken}
+          vaultTick={vaultTick}
+          onSessionTokenChange={onVaultSessionTokenChange ?? (() => undefined)}
+          initialSection={vaultInitialSection}
+          onConsumeInitialSection={onConsumeVaultInitialSection}
+          onSectionChange={onVaultSectionChange}
+          onBillsPolicySync={onBillsPolicySync}
+        />
       ) : hasExternalWorkspace && resolvedWorkspaceSrc ? (
         <div className="cz-plugin-stage">
           {lanLoopbackMismatch && !forceEmbed ? (
