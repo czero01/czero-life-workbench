@@ -2,8 +2,11 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  WEATHER_REFRESH_INTERVAL_MS,
+  mergeSavedWeatherCities,
   normalizeCitySearchQuery,
   parseOpenMeteoForecast,
+  removeSavedWeatherCityFromList,
   type City,
   type DeskWeatherState
 } from '../core/schema/weather.js';
@@ -26,16 +29,21 @@ function forecast(code = 63) {
 }
 
 function createHostWeatherFetch(options?: {
-  initialState?: DeskWeatherState;
+  initialState?: Partial<DeskWeatherState>;
   reverseGeocodeName?: string | Error;
   searchResults?: Array<City & { admin1?: string; admin2?: string; country?: string }>;
   onForecast?: (city: City, callIndex: number) => Promise<unknown> | unknown;
 }) {
-  let state: DeskWeatherState = options?.initialState ?? {
-    mode: null,
-    city: null,
-    weather: null,
-    updatedAt: null
+  const initialCity = options?.initialState?.city ?? null;
+  let state: DeskWeatherState = {
+    mode: options?.initialState?.mode ?? null,
+    city: initialCity,
+    savedCities: mergeSavedWeatherCities(
+      options?.initialState?.savedCities ?? [],
+      initialCity
+    ),
+    weather: options?.initialState?.weather ?? null,
+    updatedAt: options?.initialState?.updatedAt ?? null
   };
   let forecastCalls = 0;
 
@@ -50,7 +58,7 @@ function createHostWeatherFetch(options?: {
         const fresh =
           state.weather &&
           nowMs < state.weather.midnight &&
-          nowMs - state.weather.fetchedAt < 30 * 60_000;
+          nowMs - state.weather.fetchedAt < WEATHER_REFRESH_INTERVAL_MS;
         if (!fresh) {
           const data = options?.onForecast
             ? await options.onForecast(state.city, forecastCalls++)
@@ -67,17 +75,39 @@ function createHostWeatherFetch(options?: {
 
     if (url.pathname === '/api/weather' && method === 'PUT') {
       const body = JSON.parse(String(init?.body ?? '{}')) as { mode: 'auto' | 'city'; city: City };
-      const data = options?.onForecast
-        ? await options.onForecast(body.city, forecastCalls++)
-        : forecast();
-      const snapshot = parseOpenMeteoForecast(body.city, data, Date.now());
-      state = {
-        mode: body.mode,
-        city: snapshot.city,
-        weather: snapshot,
-        updatedAt: new Date().toISOString()
-      };
-      return Response.json({ ok: true, ...state });
+      try {
+        const data = options?.onForecast
+          ? await options.onForecast(body.city, forecastCalls++)
+          : forecast();
+        const snapshot = parseOpenMeteoForecast(body.city, data, Date.now());
+        state = {
+          mode: body.mode,
+          city: snapshot.city,
+          savedCities: mergeSavedWeatherCities(state.savedCities, snapshot.city),
+          weather: snapshot,
+          updatedAt: new Date().toISOString()
+        };
+        return Response.json({ ok: true, ...state });
+      } catch {
+        const normalizedCity = {
+          name: body.city.name.trim(),
+          latitude: +body.city.latitude.toFixed(2),
+          longitude: +body.city.longitude.toFixed(2)
+        };
+        state = {
+          mode: body.mode,
+          city: normalizedCity,
+          savedCities: mergeSavedWeatherCities(state.savedCities, normalizedCity),
+          weather: null,
+          updatedAt: new Date().toISOString()
+        };
+        return Response.json({
+          ok: true,
+          ...state,
+          stale: true,
+          refreshError: '已记住该地点，但天气暂时拉取失败，稍后会自动重试。'
+        });
+      }
     }
 
     if (url.pathname === '/api/weather/refresh' && method === 'POST') {
@@ -90,6 +120,7 @@ function createHostWeatherFetch(options?: {
       const snapshot = parseOpenMeteoForecast(state.city, data, Date.now());
       state = {
         ...state,
+        savedCities: mergeSavedWeatherCities(state.savedCities, snapshot.city),
         weather: snapshot,
         updatedAt: new Date().toISOString()
       };
@@ -97,7 +128,27 @@ function createHostWeatherFetch(options?: {
     }
 
     if (url.pathname === '/api/weather' && method === 'DELETE') {
-      state = { mode: null, city: null, weather: null, updatedAt: null };
+      state = {
+        mode: null,
+        city: null,
+        savedCities: state.savedCities,
+        weather: null,
+        updatedAt: new Date().toISOString()
+      };
+      return Response.json({ ok: true, ...state });
+    }
+
+    if (url.pathname === '/api/weather/cities' && method === 'DELETE') {
+      const target: City = {
+        name: url.searchParams.get('name') ?? '',
+        latitude: Number(url.searchParams.get('latitude')),
+        longitude: Number(url.searchParams.get('longitude'))
+      };
+      state = {
+        ...state,
+        savedCities: removeSavedWeatherCityFromList(state.savedCities, target),
+        updatedAt: new Date().toISOString()
+      };
       return Response.json({ ok: true, ...state });
     }
 
@@ -291,7 +342,7 @@ describe('工作台天气', () => {
     expect(screen.getAllByText('当前位置').length).toBeGreaterThan(0);
   });
 
-  it('respects city midnight, refreshes after 30 minutes, and does not revive a cleared forecast', async () => {
+  it('respects city midnight, refreshes after 1 hour, and does not revive a cleared forecast', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T15:59:15Z'));
     let finish!: (value: unknown) => void;
@@ -322,6 +373,12 @@ describe('工作台天气', () => {
     });
     expect(scene().dataset.sky).toBe('cloud');
 
+    // Should stay fresh at 30 minutes and only pull again after 1 full hour
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+    });
+    expect(host.getForecastCalls()).toBe(2);
+
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30 * 60_000);
     });
@@ -333,6 +390,80 @@ describe('工作台天气', () => {
       finish(forecast());
     });
     expect(scene().dataset.sky).toBeUndefined();
+  });
+
+  it('remembers previously set cities for one-click switching, keeps them after disabling, and allows removal', async () => {
+    const getCurrentPosition = vi.fn(position);
+    vi.stubGlobal('navigator', { geolocation: { getCurrentPosition } });
+    const shanghai = { name: '上海', latitude: 31.23, longitude: 121.47, admin1: '上海' };
+    const host = createHostWeatherFetch({
+      reverseGeocodeName: '杭州市',
+      searchResults: [shanghai],
+      onForecast: (target) => (target.name.includes('上海') ? forecast(0) : forecast(63))
+    });
+    vi.stubGlobal('fetch', host.fetch);
+
+    render(<Desk />);
+    await waitFor(() => expect(host.fetch).toHaveBeenCalledTimes(1));
+
+    click('今日天气');
+    click('使用当前位置');
+    await waitFor(() => expect(scene().dataset.sky).toBe('rain'));
+
+    // Search and switch to Shanghai -> both Shanghai and Hangzhou are remembered
+    fireEvent.change(screen.getByLabelText('城市名称'), { target: { value: '上海' } });
+    click('搜索城市');
+    fireEvent.click(await screen.findByRole('button', { name: '上海 上海' }));
+    await waitFor(() => expect(scene().dataset.sky).toBe('sun'));
+    expect(host.getState().savedCities.map((c) => c.name)).toEqual(['上海', '杭州市']);
+
+    // One-click switch back to Hangzhou from saved cities without re-searching
+    click('杭州市');
+    await waitFor(() => expect(scene().dataset.sky).toBe('rain'));
+    expect(host.getState().city?.name).toBe('杭州市');
+
+    // Remove non-active saved city Shanghai
+    click('移除已记录城市 上海');
+    await waitFor(() =>
+      expect(host.getState().savedCities.map((c) => c.name)).toEqual(['杭州市'])
+    );
+
+    // Clear active weather -> remembered city stays available for 1-click re-enable
+    click('清除选择并停用天气');
+    await waitFor(() => expect(host.getState().mode).toBeNull());
+    expect(screen.getByRole('button', { name: '杭州市' })).toBeTruthy();
+  });
+
+  it('keeps the selected city visible even when the initial forecast fetch temporarily fails', async () => {
+    const shanghai = { name: '上海', latitude: 31.23, longitude: 121.47, admin1: '上海' };
+    let failFirst = true;
+    const host = createHostWeatherFetch({
+      searchResults: [shanghai],
+      onForecast: () => {
+        if (failFirst) {
+          failFirst = false;
+          throw new Error('temporary outage');
+        }
+        return forecast(0);
+      }
+    });
+    vi.stubGlobal('fetch', host.fetch);
+
+    render(<Desk />);
+    await waitFor(() => expect(host.fetch).toHaveBeenCalledTimes(1));
+
+    click('今日天气');
+    fireEvent.change(screen.getByLabelText('城市名称'), { target: { value: '上海' } });
+    click('搜索城市');
+    fireEvent.click(await screen.findByRole('button', { name: '上海 上海' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('已记住该地点');
+    expect(host.getState().city?.name).toBe('上海');
+    expect(host.getState().savedCities.map((c) => c.name)).toEqual(['上海']);
+
+    // Manual refresh later succeeds using the already remembered city
+    click('刷新天气');
+    await waitFor(() => expect(scene().dataset.sky).toBe('sun'));
   });
 
   it('does not silently display missing values or expired weather as today', async () => {

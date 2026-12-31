@@ -123,6 +123,10 @@ export interface CreateWorkbenchServerOptions {
   notificationFetch?: typeof fetch;
   notificationExecFile?: ExecFileFn;
   weatherFetch?: typeof fetch;
+  weatherNow?: () => number;
+  weatherRefreshIntervalMs?: number;
+  weatherBackgroundCheckIntervalMs?: number;
+  disableWeatherBackground?: boolean;
   disableFeishuSyncBackground?: boolean;
   updaterFetch?: typeof fetch;
   updaterApiBaseUrl?: string;
@@ -427,7 +431,10 @@ export function createWorkbenchServer(
     spaceDir,
     broadcastEvent,
     resolveRemoteAddress: options.resolveRemoteAddress,
-    weatherFetch: options.weatherFetch
+    weatherFetch: options.weatherFetch,
+    now: options.weatherNow,
+    refreshIntervalMs: options.weatherRefreshIntervalMs,
+    backgroundCheckIntervalMs: options.weatherBackgroundCheckIntervalMs
   });
 
   const deskPreferencesRoutes = createDeskPreferencesRouteHandler({
@@ -1335,6 +1342,15 @@ export function createWorkbenchServer(
     }
 
     if (
+      options.disableWeatherBackground === false ||
+      (!options.disableScheduler &&
+        !options.disableWeatherBackground &&
+        !process.env.VITEST)
+    ) {
+      weatherRoutes.startBackgroundRefresh();
+    }
+
+    if (
       options.disableUpdaterBackground === false ||
       (!options.disableScheduler &&
         !options.disableUpdaterBackground &&
@@ -1347,6 +1363,7 @@ export function createWorkbenchServer(
   };
 
   const close = async (): Promise<void> => {
+    weatherRoutes.stopBackgroundRefresh();
     updaterManager.stopBackgroundTasks();
     feishuSyncManager.stopBackgroundTasks();
     vaultManager.lockAndZero('shutdown');

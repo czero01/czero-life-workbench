@@ -6,18 +6,26 @@ import {
   type Sky,
   type WeatherMode,
   type WeatherSnapshot,
+  WEATHER_REFRESH_INTERVAL_MS,
   citySchema,
   citySearchResultSchema,
   condition,
   deskWeatherStateSchema,
+  isSameWeatherCity,
+  mergeSavedWeatherCities,
   parseOpenMeteoForecast,
+  removeSavedWeatherCityFromList,
   roundWeatherCoordinate,
   weatherCoordinateSchema
 } from '../../../schema/weather.js';
 
 export {
+  WEATHER_REFRESH_INTERVAL_MS,
   citySchema,
   condition,
+  isSameWeatherCity,
+  mergeSavedWeatherCities,
+  removeSavedWeatherCityFromList,
   type City,
   type CitySearchResult,
   type DeskWeatherState,
@@ -157,15 +165,39 @@ export async function refreshHostWeather(
   return deskWeatherApiResponseSchema.parse(await response.json());
 }
 
-export async function clearHostWeather(): Promise<void> {
+export async function clearHostWeather(): Promise<DeskWeatherApiResponse | null> {
   const response = await fetch('/api/weather', {
     method: 'DELETE',
     cache: 'no-store',
     headers: { Accept: 'application/json' }
   });
-  if (!response.ok && response.status !== 404) {
+  if (response.status === 404) return null;
+  if (!response.ok) {
     throw new Error(await readHostApiError(response, '清除天气设置失败。'));
   }
+  return deskWeatherApiResponseSchema.parse(await response.json());
+}
+
+export async function removeSavedHostWeatherCity(
+  city: City
+): Promise<DeskWeatherApiResponse> {
+  const response = await fetch(
+    '/api/weather/cities?' +
+      new URLSearchParams({
+        name: city.name.trim(),
+        latitude: String(roundWeatherCoordinate(city.latitude)),
+        longitude: String(roundWeatherCoordinate(city.longitude))
+      }),
+    {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' }
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await readHostApiError(response, '移除已记录城市失败。'));
+  }
+  return deskWeatherApiResponseSchema.parse(await response.json());
 }
 
 export async function searchCities(

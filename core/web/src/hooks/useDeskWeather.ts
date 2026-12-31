@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  WEATHER_REFRESH_INTERVAL_MS,
   citySchema,
   clearHostWeather,
   fetchHostWeather,
+  isSameWeatherCity,
   locateCity,
+  mergeSavedWeatherCities,
   refreshHostWeather,
+  removeSavedHostWeatherCity,
+  removeSavedWeatherCityFromList,
   saveHostWeather,
   type City,
   type DeskWeatherApiResponse,
@@ -12,7 +17,6 @@ import {
 } from '../utils/weather.js';
 
 const legacyPreferenceKey = 'czero.desk.weather';
-const WEATHER_TTL_MS = 30 * 60_000;
 type Preference = City | 'auto' | null;
 
 function readLegacyPreference(): Preference {
@@ -35,6 +39,8 @@ function clearLegacyPreference(): void {
 
 export function useDeskWeather(active: boolean, weatherTick = 0) {
   const [weather, setWeather] = useState<Weather>();
+  const [activeCity, setActiveCity] = useState<City | null>(null);
+  const [savedCities, setSavedCities] = useState<City[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [preference, setPreference] = useState<Preference>(null);
@@ -44,16 +50,23 @@ export function useDeskWeather(active: boolean, weatherTick = 0) {
   const legacyChecked = useRef(false);
 
   const applyServerState = useCallback((state: DeskWeatherApiResponse) => {
+    const nextActiveCity = state.mode && state.city ? state.city : null;
     const nextPreference: Preference =
       state.mode === 'auto'
         ? 'auto'
         : state.mode === 'city' && state.city
           ? state.city
           : null;
+    const nextSavedCities = mergeSavedWeatherCities(
+      state.savedCities ?? [],
+      nextActiveCity
+    );
     const validWeather =
       state.weather && Date.now() < state.weather.midnight ? state.weather : undefined;
 
     setPreference(nextPreference);
+    setActiveCity(nextActiveCity);
+    setSavedCities(nextSavedCities);
     setWeather(validWeather);
     setError(state.refreshError ?? '');
 
@@ -63,7 +76,7 @@ export function useDeskWeather(active: boolean, weatherTick = 0) {
 
     if (validWeather && !state.stale) {
       nextUpdate.current = Math.min(
-        validWeather.fetchedAt + WEATHER_TTL_MS,
+        validWeather.fetchedAt + WEATHER_REFRESH_INTERVAL_MS,
         validWeather.midnight
       );
     } else if (nextPreference !== null) {
@@ -214,16 +227,44 @@ export function useDeskWeather(active: boolean, weatherTick = 0) {
 
   const clear = useCallback(() => {
     request.current?.abort();
-    generation.current += 1;
+    const gen = ++generation.current;
     legacyChecked.current = true;
     clearLegacyPreference();
     setPreference(null);
+    setActiveCity(null);
     setWeather(undefined);
     setBusy(false);
     setError('');
     nextUpdate.current = 0;
-    void clearHostWeather().catch(() => undefined);
+    void clearHostWeather()
+      .then((cleared) => {
+        if (generation.current !== gen || !cleared) return;
+        setSavedCities(mergeSavedWeatherCities(cleared.savedCities ?? []));
+      })
+      .catch(() => undefined);
   }, []);
+
+  const removeSavedCity = useCallback(
+    async (city: City) => {
+      if (activeCity && isSameWeatherCity(activeCity, city)) return;
+      const gen = generation.current;
+      setSavedCities((prev) => removeSavedWeatherCityFromList(prev, city));
+      try {
+        const updated = await removeSavedHostWeatherCity(city);
+        if (generation.current !== gen) return;
+        setSavedCities(
+          mergeSavedWeatherCities(
+            updated.savedCities ?? [],
+            updated.mode && updated.city ? updated.city : null
+          )
+        );
+      } catch {
+        if (generation.current !== gen) return;
+        void syncFromHost({ allowLegacyMigration: false });
+      }
+    },
+    [activeCity, syncFromHost]
+  );
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -251,5 +292,16 @@ export function useDeskWeather(active: boolean, weatherTick = 0) {
     };
   }, [active, preference, busy, weather, syncFromHost]);
 
-  return { weather, error, busy, preference, clear, select, refresh };
+  return {
+    weather,
+    activeCity,
+    savedCities,
+    error,
+    busy,
+    preference,
+    clear,
+    select,
+    refresh,
+    removeSavedCity
+  };
 }

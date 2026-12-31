@@ -53,6 +53,9 @@ export function condition(code: number, day = true, wind = 0) {
   return { label, sky: sky === 'sun' && !day ? ('night' as const) : sky };
 }
 
+export const WEATHER_REFRESH_INTERVAL_MS = 60 * 60_000;
+export const MAX_SAVED_WEATHER_CITIES = 8;
+
 export function roundWeatherCoordinate(value: number): number {
   return +value.toFixed(2);
 }
@@ -71,6 +74,64 @@ export const citySchema = weatherCoordinateSchema.extend({
 });
 
 export type City = z.infer<typeof citySchema>;
+
+export function normalizeWeatherCity(city: City): City {
+  return {
+    name: city.name.trim(),
+    latitude: roundWeatherCoordinate(city.latitude),
+    longitude: roundWeatherCoordinate(city.longitude)
+  };
+}
+
+export function isSameWeatherCity(a: City, b: City): boolean {
+  const latA = roundWeatherCoordinate(a.latitude);
+  const lonA = roundWeatherCoordinate(a.longitude);
+  const latB = roundWeatherCoordinate(b.latitude);
+  const lonB = roundWeatherCoordinate(b.longitude);
+  if (Math.abs(latA - latB) < 0.005 && Math.abs(lonA - lonB) < 0.005) {
+    return true;
+  }
+  const nameA = normalizeCitySearchQuery(a.name).toLowerCase();
+  const nameB = normalizeCitySearchQuery(b.name).toLowerCase();
+  if (nameA && nameA !== '当前位置' && nameA === nameB) {
+    return true;
+  }
+  return false;
+}
+
+export function mergeSavedWeatherCities(
+  existing: readonly City[],
+  nextCity?: City | null
+): City[] {
+  const merged: City[] = [];
+  const pushUnique = (candidate: City) => {
+    const normalized = normalizeWeatherCity(candidate);
+    if (!normalized.name) return;
+    if (merged.some((item) => isSameWeatherCity(item, normalized))) return;
+    merged.push(normalized);
+  };
+
+  if (nextCity) {
+    pushUnique(nextCity);
+  }
+  for (const item of existing) {
+    pushUnique(item);
+    if (merged.length >= MAX_SAVED_WEATHER_CITIES) {
+      break;
+    }
+  }
+  return merged.slice(0, MAX_SAVED_WEATHER_CITIES);
+}
+
+export function removeSavedWeatherCityFromList(
+  existing: readonly City[],
+  target: City
+): City[] {
+  const normalizedTarget = normalizeWeatherCity(target);
+  return existing
+    .map(normalizeWeatherCity)
+    .filter((item) => !isSameWeatherCity(item, normalizedTarget));
+}
 
 export const citySearchResultSchema = citySchema.extend({
   admin1: z.string().optional(),
@@ -122,6 +183,7 @@ export type WeatherMode = z.infer<typeof weatherModeSchema>;
 export const deskWeatherStateSchema = z.object({
   mode: weatherModeSchema.nullable().default(null),
   city: citySchema.nullable().default(null),
+  savedCities: z.array(citySchema).max(MAX_SAVED_WEATHER_CITIES).default([]),
   weather: weatherSnapshotSchema.nullable().default(null),
   updatedAt: z.string().nullable().default(null)
 });

@@ -416,4 +416,168 @@ describe('Private LAN Access Boundary & Multi-Device Real-Time Sync', () => {
     expect(sseText).toContain('event: weather-updated');
     expect(sseText).toContain('event: desk-preferences-updated');
   });
+
+  it('persists remembered cities even on transient fetch error and automatically refreshes weather every hour in the background', async () => {
+    const spaceDir = await makeTempSpace('czero-weather-hourly-');
+    let currentNowMs = Date.parse('2026-06-15T02:00:00Z'); // 10:00 Asia/Shanghai
+    let upstreamForecastCalls = 0;
+    let currentTemp = 18;
+    let failForecast = true;
+
+    const weatherFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('api.open-meteo.com/v1/forecast')) {
+        upstreamForecastCalls += 1;
+        if (failForecast) {
+          return new Response('upstream unavailable', { status: 503 });
+        }
+        const localDate = new Date(currentNowMs + 8 * 3600_000).toISOString().slice(0, 10);
+        return Response.json({
+          utc_offset_seconds: 28800,
+          current: {
+            time: `${localDate}T10:00`,
+            temperature_2m: currentTemp,
+            weather_code: 0,
+            is_day: 1,
+            wind_speed_10m: 8
+          },
+          daily: {
+            time: [localDate],
+            weather_code: [0],
+            temperature_2m_min: [15],
+            temperature_2m_max: [26]
+          }
+        });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: REPO_ROOT,
+      spaceDir,
+      disableScheduler: true,
+      disableFeishuSyncBackground: true,
+      disableWeatherBackground: false,
+      weatherNow: () => currentNowMs,
+      weatherRefreshIntervalMs: 60 * 60_000,
+      weatherBackgroundCheckIntervalMs: 25,
+      debounceMs: 25,
+      weatherFetch
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Attach SSE listener to confirm hourly background pushes reach clients
+    const sseChunks: string[] = [];
+    const sseAbort = new AbortController();
+    const ssePromise = fetch(`${baseUrl}/api/events`, { signal: sseAbort.signal })
+      .then(async (res) => {
+        const reader = res.body?.getReader();
+        if (!reader) return;
+        const decoder = new TextDecoder();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseChunks.push(decoder.decode(value, { stream: true }));
+        }
+      })
+      .catch(() => undefined);
+
+    await new Promise((r) => setTimeout(r, 40));
+
+    // 1. Even if upstream Open-Meteo fails during initial city selection, the city is still persisted and remembered
+    const failedPutRes = await fetch(`${baseUrl}/api/weather`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'city',
+        city: { name: '广州市', latitude: 23.28, longitude: 113.77 }
+      })
+    });
+    expect(failedPutRes.status).toBe(200);
+    const failedPutJson = (await failedPutRes.json()) as {
+      stale?: boolean;
+      city: { name: string };
+      savedCities: Array<{ name: string }>;
+      weather: unknown;
+    };
+    expect(failedPutJson.stale).toBe(true);
+    expect(failedPutJson.city.name).toBe('广州市');
+    expect(failedPutJson.savedCities.map((c) => c.name)).toEqual(['广州市']);
+    expect(failedPutJson.weather).toBeNull();
+
+    // 2. Upstream recovers -> add a second city (上海) -> both cities are remembered
+    failForecast = false;
+    const okPutRes = await fetch(`${baseUrl}/api/weather`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'city',
+        city: { name: '上海', latitude: 31.23, longitude: 121.47 }
+      })
+    });
+    expect(okPutRes.status).toBe(200);
+    const okPutJson = (await okPutRes.json()) as {
+      city: { name: string };
+      savedCities: Array<{ name: string }>;
+      weather: { temp: number };
+    };
+    expect(okPutJson.city.name).toBe('上海');
+    expect(okPutJson.savedCities.map((c) => c.name)).toEqual(['上海', '广州市']);
+    expect(okPutJson.weather.temp).toBe(18);
+    const callsAfterPut = upstreamForecastCalls;
+
+    // 3. Advance clock by 30 minutes -> background loop must NOT pull early (cadence is 1 hour)
+    currentTemp = 23;
+    currentNowMs += 30 * 60_000;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(upstreamForecastCalls).toBe(callsAfterPut);
+
+    // 4. Advance clock past 1 full hour -> background loop automatically pulls WITHOUT any GET /api/weather call
+    currentNowMs += 31 * 60_000;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(upstreamForecastCalls).toBe(callsAfterPut + 1);
+
+    // Persisted file on disk reflects the background hourly refresh and saved cities
+    const persisted = JSON.parse(
+      await fs.readFile(path.join(spaceDir, 'desk-weather.json'), 'utf-8')
+    ) as {
+      city: { name: string };
+      savedCities: Array<{ name: string }>;
+      weather: { temp: number };
+    };
+    expect(persisted.city.name).toBe('上海');
+    expect(persisted.savedCities.map((c) => c.name)).toEqual(['上海', '广州市']);
+    expect(persisted.weather.temp).toBe(23);
+
+    // 5. Removing non-active saved city works cleanly; clearing active keeps remaining saved cities
+    const removeRes = await fetch(
+      `${baseUrl}/api/weather/cities?name=${encodeURIComponent('广州市')}&latitude=23.28&longitude=113.77`,
+      { method: 'DELETE' }
+    );
+    expect(removeRes.status).toBe(200);
+    const afterRemove = (await removeRes.json()) as { savedCities: Array<{ name: string }> };
+    expect(afterRemove.savedCities.map((c) => c.name)).toEqual(['上海']);
+
+    const clearRes = await fetch(`${baseUrl}/api/weather`, { method: 'DELETE' });
+    expect(clearRes.status).toBe(200);
+    const afterClear = (await clearRes.json()) as {
+      mode: string | null;
+      city: unknown;
+      savedCities: Array<{ name: string }>;
+    };
+    expect(afterClear.mode).toBeNull();
+    expect(afterClear.city).toBeNull();
+    expect(afterClear.savedCities.map((c) => c.name)).toEqual(['上海']);
+
+    await new Promise((r) => setTimeout(r, 50));
+    sseAbort.abort();
+    await ssePromise;
+
+    const sseText = sseChunks.join('');
+    expect(sseText).toContain('"temp":23');
+  });
 });

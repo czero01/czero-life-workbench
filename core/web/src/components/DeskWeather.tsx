@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Cloud, CloudFog, CloudLightning, CloudRain, LocateFixed, MapPin,
   Moon, RefreshCw, Search, Snowflake, Sun, Wind, X } from 'lucide-react';
 import type { useDeskWeather } from '../hooks/useDeskWeather.js';
-import { searchCities } from '../utils/weather.js';
+import { isSameWeatherCity, searchCities } from '../utils/weather.js';
 import '../styles/weather.css';
 
 const icons = { sun: Sun, night: Moon, cloud: Cloud, fog: CloudFog,
@@ -54,11 +54,23 @@ function CitySearch({ select }: Pick<Controls, 'select'>) {
   </>;
 }
 
-export function DeskWeather({ weather, busy, error, preference, select, clear, refresh }: Controls) {
+export function DeskWeather({
+  weather,
+  activeCity,
+  savedCities,
+  busy,
+  error,
+  preference,
+  select,
+  clear,
+  refresh,
+  removeSavedCity
+}: Controls) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const Icon = weather ? icons[weather.sky ?? 'cloud'] : MapPin;
+  const displayCityName = weather?.city.name ?? activeCity?.name;
   function close() {
     setOpen(false);
     trigger.current?.focus();
@@ -82,13 +94,19 @@ export function DeskWeather({ weather, busy, error, preference, select, clear, r
       <Icon size={16} />
       {weather ? <>
         <span>{weather.city.name}</span><b>{weather.temp}°</b>{weather.label}
-      </> : busy ? '获取天气中…' : error ? '天气未更新' : '今日天气'}
+      </> : busy ? (
+        activeCity ? <><span>{activeCity.name}</span>获取中…</> : '获取天气中…'
+      ) : error ? (
+        activeCity ? <><span>{activeCity.name}</span>天气未更新</> : '天气未更新'
+      ) : activeCity ? (
+        <><span>{activeCity.name}</span>今日天气</>
+      ) : '今日天气'}
       {error && weather && <em aria-label="更新失败">!</em>}
       <ChevronDown size={13} />
     </button>
     {open && <div className="weather-panel" role="dialog" aria-label="今日天气">
       <div className="weather-head">
-        <strong>{weather?.city.name ?? '今日天气'}</strong>
+        <strong>{displayCityName ?? '今日天气'}</strong>
         {preference && <button type="button" aria-label="刷新天气" disabled={busy}
           onClick={() => void refresh()}><RefreshCw size={15} /></button>}
         <button type="button" aria-label="关闭天气" onClick={close}><X size={17} /></button>
@@ -104,8 +122,45 @@ export function DeskWeather({ weather, busy, error, preference, select, clear, r
       <button className="weather-locate" type="button" disabled={busy} onClick={() => void select('auto')}>
         <LocateFixed size={16} />{preference === 'auto' ? '重新定位' : '使用当前位置'}
       </button>
+      {savedCities.length > 0 && <div className="weather-saved" aria-label="已记录城市">
+        <span className="weather-saved-title">已记录城市</span>
+        <div className="weather-saved-list">
+          {savedCities.map((saved) => {
+            const isActive = Boolean(activeCity && isSameWeatherCity(saved, activeCity));
+            return (
+              <span
+                className="weather-saved-chip"
+                data-active={isActive || undefined}
+                key={`${saved.name}:${saved.latitude},${saved.longitude}`}
+              >
+                <button
+                  type="button"
+                  className="weather-saved-pick"
+                  disabled={busy}
+                  aria-pressed={isActive}
+                  onClick={() => void (isActive ? refresh() : select(saved))}
+                >
+                  <MapPin size={12} />
+                  <span>{saved.name}</span>
+                </button>
+                {!isActive && (
+                  <button
+                    type="button"
+                    className="weather-saved-remove"
+                    aria-label={`移除已记录城市 ${saved.name}`}
+                    disabled={busy}
+                    onClick={() => void removeSavedCity(saved)}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </span>
+            );
+          })}
+        </div>
+      </div>}
       <CitySearch select={select} />
-      <small>定位或选定城市后由本机服务统一同步到局域网设备；<a href="https://www.bigdatacloud.com/free-api/free-reverse-geocode-to-city-api"
+      <small>定位或选定城市后会自动记录并同步到局域网设备，后台每小时自动更新一次；<a href="https://www.bigdatacloud.com/free-api/free-reverse-geocode-to-city-api"
         target="_blank" rel="noreferrer">BigDataCloud</a> 用近似坐标识别城市，<a href="https://open-meteo.com/"
         target="_blank" rel="noreferrer">Open-Meteo</a> 提供天气。</small>
       {preference && <button type="button" className="weather-clear" onClick={clear}>清除选择并停用天气</button>}

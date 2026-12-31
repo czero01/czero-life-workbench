@@ -7,11 +7,16 @@ import {
   type CitySearchResult,
   type DeskWeatherState,
   type WeatherSnapshot,
+  WEATHER_REFRESH_INTERVAL_MS,
   citySchema,
   deskWeatherStateSchema,
+  isSameWeatherCity,
+  mergeSavedWeatherCities,
   normalizeCitySearchQuery,
+  normalizeWeatherCity,
   openMeteoSearchSchema,
   parseOpenMeteoForecast,
+  removeSavedWeatherCityFromList,
   roundWeatherCoordinate,
   weatherCoordinateSchema,
   weatherModeSchema
@@ -24,8 +29,10 @@ import {
 } from './http-utils.js';
 
 export const DESK_WEATHER_FILENAME = 'desk-weather.json';
-export const WEATHER_TTL_MS = 30 * 60_000;
+export const WEATHER_TTL_MS = WEATHER_REFRESH_INTERVAL_MS;
 const WEATHER_FETCH_TIMEOUT_MS = 10_000;
+const DEFAULT_BACKGROUND_CHECK_INTERVAL_MS = 60_000;
+const DEFAULT_BACKGROUND_RETRY_DELAY_MS = 5 * 60_000;
 
 const PutWeatherBodySchema = z.object({
   mode: weatherModeSchema,
@@ -49,6 +56,9 @@ export interface CreateWeatherRouteHandlerOptions {
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
   weatherFetch?: typeof fetch;
   now?: () => number;
+  refreshIntervalMs?: number;
+  backgroundCheckIntervalMs?: number;
+  backgroundRetryDelayMs?: number;
 }
 
 export interface WeatherRouteHandler {
@@ -59,38 +69,45 @@ export interface WeatherRouteHandler {
     pathname: string,
     searchParams: URLSearchParams
   ) => Promise<boolean>;
+  refreshIfDue: () => Promise<DeskWeatherState | null>;
+  startBackgroundRefresh: () => void;
+  stopBackgroundRefresh: () => void;
 }
 
 const EMPTY_WEATHER_STATE: DeskWeatherState = {
   mode: null,
   city: null,
+  savedCities: [],
   weather: null,
   updatedAt: null
 };
-
-function normalizeCity(city: City): City {
-  return {
-    name: city.name.trim(),
-    latitude: roundWeatherCoordinate(city.latitude),
-    longitude: roundWeatherCoordinate(city.longitude)
-  };
-}
-
-function isFreshWeather(weather: WeatherSnapshot | null, nowMs: number): boolean {
-  if (!weather) return false;
-  if (nowMs >= weather.midnight) return false;
-  return nowMs - weather.fetchedAt < WEATHER_TTL_MS;
-}
 
 async function readPersistedWeatherState(spaceDir: string): Promise<DeskWeatherState> {
   const filePath = resolveSafeChild(spaceDir, DESK_WEATHER_FILENAME);
   try {
     const raw = await fs.readFile(filePath, 'utf-8');
     const parsed = deskWeatherStateSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success || !parsed.data.mode || !parsed.data.city) {
+    if (!parsed.success) {
       return { ...EMPTY_WEATHER_STATE };
     }
-    return parsed.data;
+    const normalizedCity = parsed.data.city ? normalizeWeatherCity(parsed.data.city) : null;
+    const savedCities = mergeSavedWeatherCities(parsed.data.savedCities, normalizedCity);
+    if (!parsed.data.mode || !normalizedCity) {
+      return {
+        mode: null,
+        city: null,
+        savedCities,
+        weather: null,
+        updatedAt: parsed.data.updatedAt
+      };
+    }
+    return {
+      mode: parsed.data.mode,
+      city: normalizedCity,
+      savedCities,
+      weather: parsed.data.weather,
+      updatedAt: parsed.data.updatedAt
+    };
   } catch {
     return { ...EMPTY_WEATHER_STATE };
   }
@@ -115,6 +132,11 @@ export function createWeatherRouteHandler(
   const { spaceDir, broadcastEvent, resolveRemoteAddress } = options;
   const getNow = options.now ?? (() => Date.now());
   const getFetch = () => options.weatherFetch ?? globalThis.fetch.bind(globalThis);
+  const refreshIntervalMs = options.refreshIntervalMs ?? WEATHER_TTL_MS;
+  const backgroundCheckIntervalMs =
+    options.backgroundCheckIntervalMs ?? DEFAULT_BACKGROUND_CHECK_INTERVAL_MS;
+  const backgroundRetryDelayMs =
+    options.backgroundRetryDelayMs ?? DEFAULT_BACKGROUND_RETRY_DELAY_MS;
 
   let mutationGeneration = 0;
   let inFlightRefresh: {
@@ -122,6 +144,15 @@ export function createWeatherRouteHandler(
     generation: number;
     promise: Promise<WeatherSnapshot>;
   } | null = null;
+  let backgroundTimer: NodeJS.Timeout | null = null;
+  let backgroundRunning = false;
+  let nextBackgroundRetryAt = 0;
+
+  function isFreshWeather(weather: WeatherSnapshot | null, nowMs: number): boolean {
+    if (!weather) return false;
+    if (nowMs >= weather.midnight) return false;
+    return nowMs - weather.fetchedAt < refreshIntervalMs;
+  }
 
   async function fetchUpstreamJson(
     endpoint: string,
@@ -141,7 +172,7 @@ export function createWeatherRouteHandler(
   }
 
   async function fetchForecastFromUpstream(city: City): Promise<WeatherSnapshot> {
-    const normalized = normalizeCity(city);
+    const normalized = normalizeWeatherCity(city);
     const data = await fetchUpstreamJson('https://api.open-meteo.com/v1/forecast', {
       latitude: normalized.latitude.toFixed(2),
       longitude: normalized.longitude.toFixed(2),
@@ -186,9 +217,9 @@ export function createWeatherRouteHandler(
     current: DeskWeatherState,
     cityOverride?: City
   ): Promise<{ state: DeskWeatherState; updated: boolean }> {
-    const targetCity = cityOverride ? normalizeCity(cityOverride) : current.city;
+    const targetCity = cityOverride ? normalizeWeatherCity(cityOverride) : current.city;
     if (!current.mode || !targetCity) {
-      return { state: { ...EMPTY_WEATHER_STATE }, updated: false };
+      return { state: current, updated: false };
     }
 
     const gen = mutationGeneration;
@@ -230,6 +261,7 @@ export function createWeatherRouteHandler(
       const nextState: DeskWeatherState = {
         mode: latestOnDisk.mode,
         city: targetCity,
+        savedCities: mergeSavedWeatherCities(latestOnDisk.savedCities, targetCity),
         weather: snapshot,
         updatedAt: new Date(getNow()).toISOString()
       };
@@ -238,12 +270,60 @@ export function createWeatherRouteHandler(
     });
 
     if (persisted) {
+      nextBackgroundRetryAt = 0;
       broadcastEvent('weather-updated', persisted);
       return { state: persisted, updated: true };
     }
 
     const latest = await readPersistedWeatherState(spaceDir);
     return { state: latest, updated: false };
+  }
+
+  async function refreshIfDue(): Promise<DeskWeatherState | null> {
+    const stored = await readPersistedWeatherState(spaceDir);
+    if (!stored.mode || !stored.city) {
+      return null;
+    }
+    const nowMs = getNow();
+    if (isFreshWeather(stored.weather, nowMs)) {
+      return stored;
+    }
+    if (nextBackgroundRetryAt > nowMs) {
+      return stored;
+    }
+    try {
+      const { state } = await refreshWeatherForState(stored);
+      return state;
+    } catch {
+      nextBackgroundRetryAt = getNow() + backgroundRetryDelayMs;
+      return null;
+    }
+  }
+
+  function runBackgroundTick(): void {
+    if (backgroundRunning) return;
+    backgroundRunning = true;
+    void refreshIfDue()
+      .catch(() => undefined)
+      .finally(() => {
+        backgroundRunning = false;
+      });
+  }
+
+  function startBackgroundRefresh(): void {
+    if (backgroundTimer) return;
+    runBackgroundTick();
+    backgroundTimer = setInterval(() => {
+      runBackgroundTick();
+    }, backgroundCheckIntervalMs);
+    backgroundTimer.unref?.();
+  }
+
+  function stopBackgroundRefresh(): void {
+    if (backgroundTimer) {
+      clearInterval(backgroundTimer);
+      backgroundTimer = null;
+    }
   }
 
   const handleRequest = async (
@@ -267,7 +347,7 @@ export function createWeatherRouteHandler(
     if (method === 'GET' && pathname === '/api/weather') {
       const stored = await readPersistedWeatherState(spaceDir);
       if (!stored.mode || !stored.city) {
-        sendJson(res, 200, { ok: true, ...EMPTY_WEATHER_STATE });
+        sendJson(res, 200, { ok: true, ...stored });
         return true;
       }
 
@@ -286,6 +366,7 @@ export function createWeatherRouteHandler(
           ok: true,
           mode: stored.mode,
           city: stored.city,
+          savedCities: stored.savedCities,
           weather: expired ? null : stored.weather,
           updatedAt: stored.updatedAt,
           stale: true,
@@ -306,16 +387,17 @@ export function createWeatherRouteHandler(
         return true;
       }
 
-      const normalizedCity = normalizeCity(parsed.data.city);
+      const normalizedCity = normalizeWeatherCity(parsed.data.city);
       const gen = ++mutationGeneration;
       inFlightRefresh = null;
+      nextBackgroundRetryAt = 0;
 
-      let snapshot: WeatherSnapshot;
+      let snapshot: WeatherSnapshot | null = null;
+      let fetchFailed = false;
       try {
         snapshot = await fetchForecastFromUpstream(normalizedCity);
       } catch {
-        sendError(res, 502, 'WEATHER_UPSTREAM_ERROR', '天气更新失败，请检查网络后重试。');
-        return true;
+        fetchFailed = true;
       }
 
       if (mutationGeneration !== gen) {
@@ -325,15 +407,27 @@ export function createWeatherRouteHandler(
       }
 
       let saved: DeskWeatherState | null = null;
+      const nowMs = getNow();
       await withSpaceLock(spaceDir, async () => {
         if (mutationGeneration !== gen) {
           return;
         }
+        const existing = await readPersistedWeatherState(spaceDir);
+        const savedCities = mergeSavedWeatherCities(existing.savedCities, normalizedCity);
+        const reusableWeather =
+          fetchFailed &&
+          existing.weather &&
+          existing.city &&
+          isSameWeatherCity(existing.city, normalizedCity) &&
+          nowMs < existing.weather.midnight
+            ? existing.weather
+            : null;
         const nextState: DeskWeatherState = {
           mode: parsed.data.mode,
           city: normalizedCity,
-          weather: snapshot,
-          updatedAt: new Date(getNow()).toISOString()
+          savedCities,
+          weather: snapshot ?? reusableWeather,
+          updatedAt: new Date(nowMs).toISOString()
         };
         await writePersistedWeatherState(spaceDir, nextState);
         saved = nextState;
@@ -341,7 +435,17 @@ export function createWeatherRouteHandler(
 
       if (saved) {
         broadcastEvent('weather-updated', saved);
-        sendJson(res, 200, { ok: true, ...(saved as DeskWeatherState) });
+        if (fetchFailed) {
+          nextBackgroundRetryAt = getNow() + backgroundRetryDelayMs;
+          sendJson(res, 200, {
+            ok: true,
+            ...(saved as DeskWeatherState),
+            stale: true,
+            refreshError: '已记住该地点，但天气暂时拉取失败，稍后会自动重试。'
+          });
+        } else {
+          sendJson(res, 200, { ok: true, ...(saved as DeskWeatherState) });
+        }
       } else {
         const latest = await readPersistedWeatherState(spaceDir);
         sendJson(res, 200, { ok: true, ...latest });
@@ -370,6 +474,7 @@ export function createWeatherRouteHandler(
         return true;
       }
 
+      nextBackgroundRetryAt = 0;
       try {
         const { state } = await refreshWeatherForState(stored, parsed.data?.city);
         sendJson(res, 200, { ok: true, ...state });
@@ -383,13 +488,77 @@ export function createWeatherRouteHandler(
     if (method === 'DELETE' && pathname === '/api/weather') {
       mutationGeneration += 1;
       inFlightRefresh = null;
+      nextBackgroundRetryAt = 0;
 
+      let nextState: DeskWeatherState = { ...EMPTY_WEATHER_STATE };
       await withSpaceLock(spaceDir, async () => {
-        await deletePersistedWeatherState(spaceDir);
+        const existing = await readPersistedWeatherState(spaceDir);
+        const retainedCities = mergeSavedWeatherCities(existing.savedCities);
+        if (retainedCities.length > 0) {
+          nextState = {
+            mode: null,
+            city: null,
+            savedCities: retainedCities,
+            weather: null,
+            updatedAt: new Date(getNow()).toISOString()
+          };
+          await writePersistedWeatherState(spaceDir, nextState);
+        } else {
+          await deletePersistedWeatherState(spaceDir);
+        }
       });
 
-      broadcastEvent('weather-updated', { ...EMPTY_WEATHER_STATE });
-      sendJson(res, 200, { ok: true, ...EMPTY_WEATHER_STATE });
+      broadcastEvent('weather-updated', nextState);
+      sendJson(res, 200, { ok: true, ...nextState });
+      return true;
+    }
+
+    // DELETE /api/weather/cities?name=...&latitude=...&longitude=...
+    if (method === 'DELETE' && pathname === '/api/weather/cities') {
+      const rawName = (searchParams.get('name') ?? '').trim();
+      const rawLat = searchParams.get('latitude');
+      const rawLon = searchParams.get('longitude');
+      const parsedCity = citySchema.safeParse({
+        name: rawName,
+        latitude: rawLat !== null && rawLat !== '' ? Number(rawLat) : Number.NaN,
+        longitude: rawLon !== null && rawLon !== '' ? Number(rawLon) : Number.NaN
+      });
+      if (!parsedCity.success) {
+        sendError(res, 400, 'VALIDATION_ERROR', '请提供有效的城市信息。', {
+          issues: parsedCity.error.issues
+        });
+        return true;
+      }
+
+      const targetCity = normalizeWeatherCity(parsedCity.data);
+      let nextState: DeskWeatherState = { ...EMPTY_WEATHER_STATE };
+      await withSpaceLock(spaceDir, async () => {
+        const existing = await readPersistedWeatherState(spaceDir);
+        const isRemovingActive =
+          existing.city !== null && isSameWeatherCity(existing.city, targetCity);
+        if (isRemovingActive) {
+          nextState = existing;
+          return;
+        }
+        const nextSavedCities = removeSavedWeatherCityFromList(
+          existing.savedCities,
+          targetCity
+        );
+        if (!existing.mode && !existing.city && nextSavedCities.length === 0) {
+          await deletePersistedWeatherState(spaceDir);
+          nextState = { ...EMPTY_WEATHER_STATE };
+          return;
+        }
+        nextState = {
+          ...existing,
+          savedCities: nextSavedCities,
+          updatedAt: new Date(getNow()).toISOString()
+        };
+        await writePersistedWeatherState(spaceDir, nextState);
+      });
+
+      broadcastEvent('weather-updated', nextState);
+      sendJson(res, 200, { ok: true, ...nextState });
       return true;
     }
 
@@ -440,5 +609,10 @@ export function createWeatherRouteHandler(
     return true;
   };
 
-  return { handleRequest };
+  return {
+    handleRequest,
+    refreshIfDue,
+    startBackgroundRefresh,
+    stopBackgroundRefresh
+  };
 }

@@ -41,6 +41,7 @@ export function isIgnoredWatchPath(filePath: string): boolean {
     baseName.includes('.tmp-') ||
     baseName === 'chat-sessions.json' ||
     baseName === 'scheduler-state.json' ||
+    baseName === 'desk-weather.json' ||
     lowerBase === 'bills.enc.json' ||
     lowerBase.endsWith('.vault.enc.json') ||
     lowerBase.endsWith('.bills.enc.json') ||
