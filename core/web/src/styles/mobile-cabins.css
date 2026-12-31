@@ -128,12 +128,11 @@
   .cz-connector-card .cz-sync-actions { gap: 8px; }
 
   /* Vault access and form controls must fit even with long native select options. */
+  .cz-vault-head { position: relative; }
   .cz-vault-head > div:first-child { display: flex; flex-direction: column; min-width: 0; }
-  .cz-vault-head .cz-cabin-page-title { order: -1; margin-bottom: 10px; }
   .cz-vault-warning-box, .cz-vault-lan-warning { overflow-wrap: anywhere; }
   .cz-vault-ack-check input { flex: none; }
-  .cz-vault-isolation-ribbon { gap: 5px; }
-  .cz-vault-badge-chip { padding: 2px 6px; }
+  .cz-vault-popover-panel { width: min(272px, calc(100vw - 2 * var(--pocket-gutter))); }
   .cz-vault-cabin :is(.cz-vault-gate-card, .cz-vault-auth-form, .cz-vault-field, .cz-vault-inline-tools, .cz-vault-pwd-input-wrap) {
     min-width: 0;
     max-width: 100%;

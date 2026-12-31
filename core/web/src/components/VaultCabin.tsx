@@ -1,4 +1,3 @@
-import { useMobileLayout } from '../hooks/useMobileLayout.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -12,6 +11,7 @@ import {
   KeyRound,
   Lock,
   LockKeyhole,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -146,10 +146,11 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   onSectionChange,
   onBillsPolicySync
 }) => {
-  const mobile = useMobileLayout();
   const [status, setStatus] = useState<VaultStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [togglingLanPolicy, setTogglingLanPolicy] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [activeSection, setActiveSection] = useState<VaultCabinSection>(
     initialSection === 'bills' ? 'bills' : 'entries'
   );
@@ -267,6 +268,26 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       setRevealedMap({});
     };
   }, []);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handlePointerDown = (evt: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(evt.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (evt: KeyboardEvent) => {
+      if (evt.key === 'Escape') {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   const handleApiError = useCallback(
     (err: unknown) => {
@@ -554,6 +575,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       setEntryModalOpen(false);
       setChangePwdOpen(false);
       setPlaintextExportOpen(false);
+      setMoreMenuOpen(false);
       setStatus((prev) =>
         prev
           ? { ...prev, unlocked: false, lockedReason: 'manual', expiresAt: null, remainingSeconds: 0 }
@@ -579,7 +601,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const openCreateModal = () => {
     setEditingEntry(null);
     setFormTitle('');
-    setFormCategory(categoryFilter === 'all' ? 'api-key' : categoryFilter);
+    setFormCategory(categoryFilter === 'all' ? 'password' : categoryFilter);
     setFormSecret('');
     setFormSecretVisible(false);
     setFormUsername('');
@@ -1008,78 +1030,174 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const isLanPlainHttp =
     isLanAccess && typeof window !== 'undefined' && window.location.protocol !== 'https:';
   const allowLanAccess = status?.allowLanAccess !== undefined ? status.allowLanAccess : !status?.loopbackOnly;
-  const accessBadgeLabel = isLanAccess
-    ? '局域网同源同步'
-    : allowLanAccess
-      ? '本机 + 私有局域网'
-      : '仅本机 127.0.0.1';
+  const activeCategoryShortLabel =
+    categoryFilter === 'all' ? '密钥' : CATEGORY_META[categoryFilter].shortLabel;
+  const addEntryCtaLabel =
+    categoryFilter === 'all' ? '添加账号密码 / 密钥' : `添加${activeCategoryShortLabel}`;
+  const showMoreMenuTrigger = isUnlocked || (!isLanAccess && Boolean(status) && !blockedInfo);
 
   return (
     <main className="cz-main cz-v2-cabin cz-vault-cabin" aria-label="本地加密密钥库">
       <div className="cz-cabin-page-head cz-vault-head">
         <div>
-          <div className="cz-vault-isolation-ribbon" role="note">
-            <span className="cz-vault-badge-primary">
-              <ShieldCheck size={14} aria-hidden="true" />
-              本地加密 · AI 物理隔离不可读
-            </span>
-            <span className="cz-vault-badge-chip">AES-256-GCM + scrypt</span>
-            <span className="cz-vault-badge-chip">{accessBadgeLabel}</span>
-            <span className="cz-vault-badge-chip">MCP / 知识库 / 快照完全隔离</span>
-          </div>
-          <h2 className="cz-cabin-page-title">本地加密密钥库</h2>
-          <p className="cz-cabin-page-desc">
-            {mobile
-              ? '用同一主密码加密保管密钥和账单。AI 无法读取密钥，账单可单独授权只读。'
-              : '统一收纳 API Key、账号密码、Token、SSH 私钥、恢复备忘，并可用同一主密码加密存放微信/支付宝个人账单。密钥条目对 AI 始终 100% 物理隔离；加密账单支持由你自主开关 AI 只读授权。'}
+          <h2 className="cz-cabin-page-title">密钥库</h2>
+          <p className="cz-cabin-page-desc cz-vault-subline">
+            {isUnlocked ? (
+              <>
+                <span className="cz-vault-live-dot" aria-hidden="true" />
+                <span>本地加密 · AI 不可读</span>
+                <span className="cz-vault-subline-sep" aria-hidden="true">·</span>
+                <span className="cz-mono-num">{formatCountdown(remainingSessionSeconds)} 后自动锁定</span>
+              </>
+            ) : (
+              '本地加密保存，AI 不可读。'
+            )}
           </p>
         </div>
 
-        <div className="cz-cabin-head-actions">
-          {!isLanAccess && status && (
-            <button
-              type="button"
-              className={`cz-btn cz-vault-lan-toggle-btn${allowLanAccess ? ' is-lan-on' : ''}`}
-              disabled={togglingLanPolicy}
-              onClick={() => void handleToggleLanAccess()}
-              title="控制同一私有局域网下的手机浏览器是否允许访问与解锁本机密钥库"
-            >
-              {allowLanAccess ? (
-                <Wifi size={15} aria-hidden="true" />
-              ) : (
-                <WifiOff size={15} aria-hidden="true" />
-              )}
-              <span>{allowLanAccess ? '局域网访问：已开启' : '局域网访问：已关闭'}</span>
-            </button>
-          )}
-          {isUnlocked && (
-            <>
-              <button type="button" className="cz-btn is-primary" onClick={openCreateModal}>
-                <Plus size={15} aria-hidden="true" />
-                新增密钥
-              </button>
+        {(isUnlocked || showMoreMenuTrigger) && (
+          <div className="cz-cabin-head-actions cz-vault-head-actions">
+            {isUnlocked && (
               <button
                 type="button"
-                className="cz-btn cz-btn-danger"
+                className="cz-btn cz-btn-compact"
                 onClick={() => void handleManualLock()}
               >
-                <Lock size={15} aria-hidden="true" />
-                立即锁定
+                <Lock size={14} aria-hidden="true" />
+                锁定
               </button>
-            </>
-          )}
-        </div>
+            )}
+            {showMoreMenuTrigger && (
+              <div ref={moreMenuRef} className="cz-kb-popover-wrap">
+                <button
+                  type="button"
+                  className={`cz-kb-icon-btn${moreMenuOpen ? ' is-open' : ''}`}
+                  aria-label="更多密钥库操作"
+                  aria-expanded={moreMenuOpen}
+                  aria-haspopup="menu"
+                  title="更多操作"
+                  onClick={() => setMoreMenuOpen((prev) => !prev)}
+                >
+                  <MoreHorizontal size={16} aria-hidden="true" />
+                </button>
+
+                {moreMenuOpen && (
+                  <div className="cz-kb-popover-panel cz-vault-popover-panel" role="menu" aria-label="密钥库更多操作">
+                    {isUnlocked && (
+                      <div className="cz-vault-menu-setting">
+                        <span className="cz-vault-menu-setting-label">
+                          <Clock size={14} aria-hidden="true" />
+                          自动锁定
+                        </span>
+                        <select
+                          aria-label="自动锁定时间"
+                          className="cz-select cz-select-compact cz-vault-menu-select"
+                          value={autoLockMinutes}
+                          onChange={(e) => void handleChangeAutoLock(Number(e.target.value))}
+                        >
+                          {AUTO_LOCK_PRESETS.map((m) => (
+                            <option key={m} value={m}>
+                              {m} 分钟
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {!isLanAccess && status && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cz-kb-popover-item"
+                        disabled={togglingLanPolicy}
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void handleToggleLanAccess();
+                        }}
+                      >
+                        {allowLanAccess ? (
+                          <Wifi size={14} aria-hidden="true" />
+                        ) : (
+                          <WifiOff size={14} aria-hidden="true" />
+                        )}
+                        <span>局域网访问</span>
+                        <span className={`cz-vault-menu-state${allowLanAccess ? ' is-on' : ''}`}>
+                          {allowLanAccess ? '已开启' : '已关闭'}
+                        </span>
+                      </button>
+                    )}
+
+                    {isUnlocked && (
+                      <>
+                        <div className="cz-kb-popover-divider" />
+                        <div className="cz-kb-popover-actions">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cz-kb-popover-item"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              setChangePwdOpen(true);
+                            }}
+                          >
+                            <KeyRound size={14} aria-hidden="true" />
+                            <span>修改主密码</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cz-kb-popover-item"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              void handleExportBackup();
+                            }}
+                          >
+                            <Download size={14} aria-hidden="true" />
+                            <span>导出加密备份</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cz-kb-popover-item"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              setRestoreOpen(true);
+                            }}
+                          >
+                            <Upload size={14} aria-hidden="true" />
+                            <span>恢复备份</span>
+                          </button>
+                        </div>
+
+                        <div className="cz-kb-popover-divider" />
+                        <div className="cz-kb-popover-actions">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cz-kb-popover-item is-danger"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              openPlaintextExportModal();
+                            }}
+                          >
+                            <ShieldAlert size={14} aria-hidden="true" />
+                            <span>导出明文</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {isLanPlainHttp && !blockedInfo && (
         <div className="cz-vault-lan-warning" role="note">
           <ShieldAlert size={16} aria-hidden="true" />
-          <div>
-            <strong>当前正在通过局域网 HTTP 连接访问密钥库</strong>
-            <p>
-              主密码与查看的明文密钥未经 HTTPS 传输加密，请仅在家庭等可信私密 Wi-Fi 下解锁；如需收紧权限，可随时在电脑端「密钥库」或「设置」关闭局域网密钥库访问。
-            </p>
-          </div>
+          <p>当前为局域网 HTTP 连接，请仅在可信私密 Wi-Fi 下解锁。</p>
         </div>
       )}
 
@@ -1145,15 +1263,13 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           <div className="cz-vault-gate-icon" aria-hidden="true">
             <LockKeyhole size={26} />
           </div>
-          <h3>初始化本机加密密钥库</h3>
-          <p className="cz-muted-text">
-            设置一个主密码（或一键生成高强度随机主密钥）。该密钥用于派生 AES-256-GCM 加密密钥，<strong>绝不写入硬盘、绝不发送给任何 AI 或云端</strong>。
-          </p>
+          <h3>创建密钥库</h3>
+          <p className="cz-muted-text">设置一个主密码，仅在本地加密使用，不落盘、不可找回。</p>
 
           <form className="cz-vault-auth-form" onSubmit={(e) => void handleInitSubmit(e)}>
             <div className="cz-vault-field">
               <div className="cz-vault-field-head">
-                <label htmlFor="vault-init-pwd">主密码 / 随机主密钥</label>
+                <label htmlFor="vault-init-pwd">主密码</label>
                 <div className="cz-vault-inline-tools">
                   <button
                     type="button"
@@ -1161,7 +1277,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                     onClick={() => handleGenerateMasterKey('init')}
                   >
                     <Sparkles size={13} aria-hidden="true" />
-                    生成高强度随机主密钥
+                    随机生成
                   </button>
                   {initPassword && (
                     <button
@@ -1171,12 +1287,12 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                         const ok = await copySecretToClipboard(initPassword);
                         if (ok) {
                           setInitCopied(true);
-                          showToast('主密钥已复制，请立即存入离线安全位置');
+                          showToast('主密码已复制，请妥善保存');
                         }
                       }}
                     >
                       {initCopied ? <Check size={13} /> : <Copy size={13} />}
-                      {initCopied ? '已复制' : '复制主密钥'}
+                      {initCopied ? '已复制' : '复制'}
                     </button>
                   )}
                 </div>
@@ -1188,7 +1304,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                   className="cz-input cz-mono-num"
                   autoComplete="new-password"
                   spellCheck={false}
-                  placeholder={mobile ? '至少 8 位主密码' : '输入至少 8 位主密码，或点击上方生成随机主密钥'}
+                  placeholder="至少 8 位主密码"
                   value={initPassword}
                   onChange={(e) => setInitPassword(e.target.value)}
                   required
@@ -1218,7 +1334,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 className="cz-input cz-mono-num"
                 autoComplete="new-password"
                 spellCheck={false}
-                placeholder="再次输入主密码以确认无误"
+                placeholder="再次输入主密码"
                 value={initConfirm}
                 onChange={(e) => setInitConfirm(e.target.value)}
                 required
@@ -1226,7 +1342,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
             </div>
 
             <div className="cz-vault-field">
-              <label htmlFor="vault-init-ttl">无操作自动锁定时间</label>
+              <label htmlFor="vault-init-ttl">自动锁定</label>
               <select
                 id="vault-init-ttl"
                 className="cz-select"
@@ -1235,22 +1351,18 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               >
                 {AUTO_LOCK_PRESETS.map((m) => (
                   <option key={m} value={m}>
-                    {m} 分钟后自动锁定并清零内存密钥
+                    {m} 分钟后自动锁定
                   </option>
                 ))}
               </select>
             </div>
 
-            <div className="cz-vault-warning-box">
-              <ShieldAlert size={17} aria-hidden="true" />
-              <div>
-                <strong>零知识安全声明：主密码不可找回</strong>
-                <p>
-                  本机磁盘仅存储 <code>my-space/.vault/vault.enc.json</code>（0600 权限密文）。如果遗忘主密码，无人（包括 AI 与开发者）可以解密您的密钥。
-                  {initGeneratedOnce && ' 请务必先将上方随机主密钥抄写或备份到离线位置！'}
-                </p>
+            {initGeneratedOnce && (
+              <div className="cz-vault-warning-box">
+                <ShieldAlert size={16} aria-hidden="true" />
+                <p>请务必先将生成的随机主密码备份到离线位置。</p>
               </div>
-            </div>
+            )}
 
             <label className="cz-vault-ack-check">
               <input
@@ -1258,16 +1370,16 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 checked={initAckNoRecovery}
                 onChange={(e) => setInitAckNoRecovery(e.target.checked)}
               />
-              <span>我已妥善记录主密码，并了解主密码不会落盘也无法找回</span>
+              <span>我已记牢主密码，知晓遗忘后无法找回</span>
             </label>
 
             <div className="cz-vault-gate-actions">
               <button
                 type="submit"
-                className="cz-btn is-primary"
+                className="cz-btn is-primary cz-vault-add-btn-lg"
                 disabled={submittingAuth || !initAckNoRecovery || initPassword.length < 8}
               >
-                {submittingAuth ? '正在用 scrypt 派生密钥并初始化…' : '创建本地加密密钥库'}
+                {submittingAuth ? '正在创建…' : '创建密钥库'}
               </button>
               <button
                 type="button"
@@ -1275,7 +1387,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 onClick={() => setRestoreOpen(true)}
               >
                 <Upload size={14} aria-hidden="true" />
-                从加密备份恢复
+                从备份恢复
               </button>
             </div>
           </form>
@@ -1286,11 +1398,11 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           <div className="cz-vault-gate-icon" aria-hidden="true">
             <Lock size={26} />
           </div>
-          <h3>密钥库已安全锁定</h3>
+          <h3>密钥库已锁定</h3>
           <p className="cz-muted-text">
             {status?.lockedReason === 'timeout'
-              ? '因长时间未操作，密钥库已自动锁定并清零内存中的解密密钥。'
-              : '所有密钥以 AES-256-GCM 加密静默保存于本机。输入主密码解锁本次内存会话。'}
+              ? '长时间未操作已自动锁定，输入主密码解锁。'
+              : '输入主密码解锁。'}
           </p>
 
           <form className="cz-vault-auth-form" onSubmit={(e) => void handleUnlockSubmit(e)}>
@@ -1304,7 +1416,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                   autoComplete="current-password"
                   spellCheck={false}
                   autoFocus
-                  placeholder="输入主密码以解锁本地密钥库"
+                  placeholder="输入主密码"
                   value={unlockPassword}
                   disabled={submittingAuth || rateLimitSeconds > 0}
                   onChange={(e) => setUnlockPassword(e.target.value)}
@@ -1323,17 +1435,17 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
 
             {rateLimitSeconds > 0 && (
               <div className="cz-inline-toast is-error" role="status">
-                连续密码错误过多，请等待 <strong className="cz-mono-num">{rateLimitSeconds}s</strong> 后重试。
+                密码错误过多，请等待 <strong className="cz-mono-num">{rateLimitSeconds}s</strong> 后重试。
               </div>
             )}
 
             <div className="cz-vault-gate-actions">
               <button
                 type="submit"
-                className="cz-btn is-primary"
+                className="cz-btn is-primary cz-vault-add-btn-lg"
                 disabled={submittingAuth || !unlockPassword || rateLimitSeconds > 0}
               >
-                {submittingAuth ? '正在解密验证…' : '解锁密钥库'}
+                {submittingAuth ? '正在解锁…' : '解锁密钥库'}
               </button>
               <button
                 type="button"
@@ -1341,7 +1453,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 onClick={() => setRestoreOpen(true)}
               >
                 <Upload size={14} aria-hidden="true" />
-                从加密备份恢复
+                从备份恢复
               </button>
             </div>
           </form>
@@ -1349,64 +1461,6 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       ) : (
         /* State 3: Unlocked Vault Workspace */
         <>
-          <section className="cz-vault-toolbar" aria-label="会话状态与安全工具">
-            <div className="cz-vault-session-status">
-              <span className="cz-vault-live-dot" aria-hidden="true" />
-              <span>已解锁（共 <strong className="cz-mono-num">{entries.length}</strong> 条）</span>
-              <span className="cz-vault-ttl-pill cz-mono-num" title="无操作后自动锁定并清零内存密钥">
-                <Clock size={13} aria-hidden="true" />
-                {formatCountdown(remainingSessionSeconds)} 后自动锁定
-              </span>
-              <select
-                aria-label="自动锁定时间"
-                className="cz-select cz-select-compact"
-                value={autoLockMinutes}
-                onChange={(e) => void handleChangeAutoLock(Number(e.target.value))}
-              >
-                {AUTO_LOCK_PRESETS.map((m) => (
-                  <option key={m} value={m}>
-                    {m} 分钟自动锁定
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="cz-vault-utility-btns">
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact"
-                onClick={() => setChangePwdOpen(true)}
-              >
-                <KeyRound size={14} aria-hidden="true" />
-                修改主密码
-              </button>
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact"
-                onClick={() => void handleExportBackup()}
-              >
-                <Download size={14} aria-hidden="true" />
-                导出加密备份
-              </button>
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact cz-btn-danger-outline"
-                onClick={openPlaintextExportModal}
-              >
-                <ShieldAlert size={14} aria-hidden="true" />
-                导出明文
-              </button>
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact"
-                onClick={() => setRestoreOpen(true)}
-              >
-                <Upload size={14} aria-hidden="true" />
-                恢复备份
-              </button>
-            </div>
-          </section>
-
           <nav className="cz-vault-section-tabs" role="tablist" aria-label="密钥库功能分区">
             <button
               type="button"
@@ -1421,7 +1475,6 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               <KeyRound size={15} aria-hidden="true" />
               <span>密钥条目</span>
               <span className="cz-vault-tab-count cz-mono-num">{entries.length}</span>
-              <span className="cz-vault-tab-tag">AI 永不可读</span>
             </button>
 
             <button
@@ -1437,11 +1490,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               <FileSpreadsheet size={15} aria-hidden="true" />
               <span>加密账单</span>
               <span className="cz-vault-tab-count cz-mono-num">{billsSummary.billsCount}</span>
-              <span
-                className={`cz-vault-tab-tag${billsSummary.allowAiRead ? ' is-ai-on' : ''}`}
-              >
-                {billsSummary.allowAiRead ? 'AI 已授权' : 'AI 未授权'}
-              </span>
+              {billsSummary.allowAiRead && (
+                <span className="cz-vault-tab-tag is-ai-on">AI 已授权</span>
+              )}
             </button>
           </nav>
 
@@ -1466,7 +1517,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 type="search"
                 className="cz-input cz-vault-search-input"
                 aria-label="筛选密钥条目"
-                placeholder="按名称、账号、域名或标签筛选…"
+                placeholder="搜索名称、账号、网址或标签…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -1516,21 +1567,39 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           {filteredEntries.length === 0 ? (
             <section className="cz-vault-empty-card">
               <LockKeyhole size={28} aria-hidden="true" />
-              <h3>{entries.length === 0 ? '密钥库还是空的' : '没有匹配的密钥条目'}</h3>
-              <p className="cz-muted-text">
-                {entries.length === 0
-                  ? '点击「新增密钥」安全存放你的第一个 API Key、账号密码、SSH 私钥或恢复备忘。'
-                  : '尝试清空搜索词或切换分类筛选。'}
-              </p>
-              {entries.length === 0 && (
-                <button type="button" className="cz-btn is-primary" onClick={openCreateModal}>
-                  <Plus size={15} aria-hidden="true" />
-                  新增第一条加密密钥
+              <h3>
+                {searchQuery.trim() || favoriteOnly
+                  ? '没有匹配的条目'
+                  : categoryFilter === 'all'
+                    ? '还没有密钥'
+                    : `还没有${activeCategoryShortLabel}`}
+              </h3>
+              <div className="cz-vault-empty-actions">
+                <button
+                  type="button"
+                  className="cz-btn is-primary cz-vault-add-btn-lg"
+                  onClick={openCreateModal}
+                >
+                  <Plus size={18} aria-hidden="true" />
+                  <span>{addEntryCtaLabel}</span>
                 </button>
-              )}
+                {(searchQuery.trim() || favoriteOnly) && (
+                  <button
+                    type="button"
+                    className="cz-btn"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setFavoriteOnly(false);
+                    }}
+                  >
+                    清空筛选
+                  </button>
+                )}
+              </div>
             </section>
           ) : (
-            <section className="cz-vault-grid" aria-label="密钥列表">
+            <>
+              <section className="cz-vault-grid" aria-label="密钥列表">
               {filteredEntries.map((entry) => {
                 const meta = CATEGORY_META[entry.category];
                 const Icon = meta.icon;
@@ -1599,11 +1668,11 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                             {revealed.secretValue}
                           </pre>
                           <div className="cz-vault-reveal-hint cz-mono-num">
-                            明文将在 {revealRemaining}s 后自动隐藏
+                            {revealRemaining}s 后自动隐藏
                           </div>
                           {revealed.notes && (
                             <div className="cz-vault-revealed-notes">
-                              <strong>加密备注：</strong>
+                              <strong>备注：</strong>
                               <span>{revealed.notes}</span>
                             </div>
                           )}
@@ -1682,7 +1751,19 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                   </article>
                 );
               })}
-            </section>
+              </section>
+
+              <div className="cz-vault-bottom-add">
+                <button
+                  type="button"
+                  className="cz-btn is-primary cz-vault-add-btn-lg"
+                  onClick={openCreateModal}
+                >
+                  <Plus size={18} aria-hidden="true" />
+                  <span>{addEntryCtaLabel}</span>
+                </button>
+              </div>
+            </>
           )}
             </>
           )}
@@ -1701,8 +1782,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           <div className="cz-modal cz-shell-modal cz-vault-modal" onClick={(e) => e.stopPropagation()}>
             <div className="cz-panel-header">
               <div>
-                <div className="cz-section-mini-label">AES-256-GCM LOCAL VAULT</div>
-                <h2 className="cz-cabin-title">{editingEntry ? '编辑加密密钥' : '新增加密密钥'}</h2>
+                <h2 className="cz-cabin-title">{editingEntry ? '编辑密钥' : '新增密钥'}</h2>
               </div>
               <button
                 type="button"
@@ -1900,7 +1980,6 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           <div className="cz-modal cz-shell-modal cz-vault-modal" onClick={(e) => e.stopPropagation()}>
             <div className="cz-panel-header">
               <div>
-                <div className="cz-section-mini-label">RE-KEY VAULT</div>
                 <h2 className="cz-cabin-title">修改主密码</h2>
               </div>
               <button
@@ -2009,8 +2088,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           <div className="cz-modal cz-shell-modal cz-vault-modal" onClick={(e) => e.stopPropagation()}>
             <div className="cz-panel-header">
               <div>
-                <div className="cz-section-mini-label">ENCRYPTED RESTORE</div>
-                <h2 className="cz-cabin-title">从加密备份恢复</h2>
+                <h2 className="cz-cabin-title">从备份恢复</h2>
               </div>
               <button
                 type="button"

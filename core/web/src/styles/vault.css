@@ -1,38 +1,65 @@
 /* =========================================================
    Local-Only Encrypted Vault Cabin (AI-Isolated Security UI)
    ========================================================= */
-.cz-vault-isolation-ribbon {
-  display: flex;
+.cz-vault-subline {
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
 }
 
-.cz-vault-badge-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, #15803d 92%, var(--cz-text-primary));
-  background: color-mix(in srgb, #16a34a 13%, var(--cz-bg-surface));
-  border: 1px solid color-mix(in srgb, #16a34a 38%, var(--cz-border-subtle));
+.cz-vault-subline-sep {
+  opacity: 0.45;
 }
 
-.cz-vault-badge-chip {
+.cz-vault-head-actions {
+  gap: 8px;
+}
+
+.cz-vault-popover-panel {
+  width: min(260px, calc(100vw - 32px));
+}
+
+.cz-vault-menu-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+}
+
+.cz-vault-menu-setting-label {
   display: inline-flex;
   align-items: center;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 0.75rem;
+  gap: 8px;
+  font-size: 0.84rem;
   font-weight: 500;
   color: var(--cz-text-secondary);
-  background: var(--cz-bg-surface-muted);
-  border: 1px solid var(--cz-border-subtle);
+  white-space: nowrap;
+}
+
+.cz-vault-menu-select {
+  width: auto;
+  min-width: 96px;
+}
+
+.cz-vault-menu-state {
+  margin-left: auto;
+  font-size: 0.76rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-vault-menu-state.is-on {
+  color: color-mix(in srgb, #15803d 92%, var(--cz-text-primary));
+  font-weight: 600;
+}
+
+.cz-vault-popover-panel .cz-kb-popover-item.is-danger {
+  color: #dc2626;
+}
+
+.cz-vault-popover-panel .cz-kb-popover-item.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, #dc2626 9%, transparent);
 }
 
 .cz-vault-lan-warning {
@@ -252,50 +279,12 @@
   margin-top: 4px;
 }
 
-/* Unlocked Toolbar */
-.cz-vault-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-radius: 16px;
-  border: 1px solid var(--cz-border-subtle);
-  background: var(--cz-bg-surface);
-}
-
-.cz-vault-session-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.88rem;
-}
-
 .cz-vault-live-dot {
   width: 8px;
   height: 8px;
   border-radius: 999px;
   background: #16a34a;
   box-shadow: 0 0 0 3px color-mix(in srgb, #16a34a 22%, transparent);
-}
-
-.cz-vault-ttl-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  color: var(--cz-text-secondary);
-  background: var(--cz-bg-surface-muted);
-}
-
-.cz-vault-utility-btns {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .cz-vault-filter-bar {
@@ -322,7 +311,7 @@
 }
 
 .cz-vault-empty-card {
-  padding: 44px 24px;
+  padding: 48px 24px;
   border-radius: var(--cz-card-radius);
   border: 1px dashed var(--cz-border-subtle);
   background: var(--cz-bg-surface);
@@ -330,13 +319,48 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   color: var(--cz-text-secondary);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.cz-vault-empty-card.is-dragging {
+  border-color: var(--cz-accent);
+  background: color-mix(in srgb, var(--cz-accent) 7%, var(--cz-bg-surface));
 }
 
 .cz-vault-empty-card h3 {
   margin: 4px 0 0;
   color: var(--cz-text-primary);
+}
+
+.cz-vault-empty-card p {
+  margin: 0;
+}
+
+.cz-vault-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.cz-vault-bottom-add {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 4px;
+}
+
+.cz-vault-add-btn-lg {
+  min-width: 230px;
+  min-height: 48px;
+  padding: 0 28px;
+  border-radius: 12px;
+  font-size: 0.96rem;
+  font-weight: 600;
+  gap: 8px;
 }
 
 .cz-vault-grid {
@@ -660,7 +684,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-bottom: 16px;
+  margin-bottom: 0;
 }
 
 .cz-vault-section-tab {
@@ -1162,5 +1186,12 @@
   }
   .cz-vault-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .cz-vault-add-btn-lg {
+    width: 100%;
+    min-width: 0;
+  }
+  .cz-vault-empty-actions {
+    width: 100%;
   }
 }

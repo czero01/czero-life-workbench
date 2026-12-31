@@ -271,14 +271,12 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
             ) : (
               <ShieldOff size={16} aria-hidden="true" />
             )}
-            <strong>
-              AI 读账单授权：{allowAiRead ? '已开启（仅当前解锁会话有效）' : '已关闭（默认禁止 AI 读取）'}
-            </strong>
+            <strong>允许 AI 读取账单</strong>
           </div>
           <p className="cz-muted-text">
             {allowAiRead
-              ? '当前密钥库处于解锁状态，工作台内贾维斯对话可临时从内存只读账单统计与明细。点击「立即锁定」、超时自动锁定或关闭本开关后，AI 立即失去权限；账单绝不写明文、绝不进知识库，且「密钥条目」中的 API Key / 密码始终对 AI 100% 隔离。'
-              : '账单与密钥库共用同一主密码加密存储在 my-space/.vault/bills.enc.json（0600 权限）。当前未授权 AI 读取；如需让贾维斯帮你分析消费，可随时手动打开右侧开关。'}
+              ? '已开启，仅当前解锁会话有效，锁定后自动关闭。'
+              : '默认关闭，开启后可让贾维斯帮你分析消费。'}
           </p>
         </div>
 
@@ -294,79 +292,100 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
           <span className="cz-vault-ai-switch-track" aria-hidden="true" />
           <span className="cz-vault-ai-switch-text">
             <Bot size={14} aria-hidden="true" />
-            {allowAiRead ? '已允许 AI 读账单' : '不允许 AI 读账单'}
+            {allowAiRead ? '已开启' : '未开启'}
           </span>
         </label>
       </section>
 
-      {/* Upload / Dropzone Strip */}
-      <section
-        className={`cz-vault-bills-dropzone${dragging ? ' is-dragging' : ''}`}
-        aria-label="导入微信或支付宝加密账单"
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          if (e.dataTransfer.files?.length) {
-            void handleImportFiles(e.dataTransfer.files);
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".xlsx,.csv"
+        className="cz-sr-only"
+        aria-label="选择微信或支付宝账单文件"
+        onChange={(e) => {
+          const files = e.target.files ? Array.from(e.target.files) : [];
+          e.target.value = '';
+          if (files.length > 0) {
+            void handleImportFiles(files);
           }
         }}
-      >
-        <div className="cz-vault-bills-drop-copy">
-          <FileSpreadsheet size={20} aria-hidden="true" />
-          <div>
-            <strong>拖拽或选择微信支付 / 支付宝账单文件（支持 .xlsx 与 .csv）</strong>
-            <p className="cz-muted-text">
-              离线解析后直接用你的密钥库主密码 AES-256-GCM 加密写入 <code>bills.enc.json</code>，自动去重，不在知识库留存任何明文。
-            </p>
-          </div>
-        </div>
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept=".xlsx,.csv"
-          className="cz-sr-only"
-          aria-label="选择微信或支付宝账单文件"
-          onChange={(e) => {
-            const files = e.target.files ? Array.from(e.target.files) : [];
-            e.target.value = '';
-            if (files.length > 0) {
-              void handleImportFiles(files);
-            }
-          }}
-        />
-
-        <button
-          type="button"
-          className="cz-btn is-primary"
-          disabled={importing}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <FolderUp size={15} aria-hidden="true" />
-          {importing ? '正在加密解析入库…' : '导入微信 / 支付宝账单'}
-        </button>
-      </section>
+      />
 
       {loading && !overview ? (
         <section className="cz-vault-empty-card">
-          <p className="cz-muted-text">正在解密加载个人账单…</p>
+          <p className="cz-muted-text">正在加载账单…</p>
         </section>
       ) : !overview || overview.totalTransactions === 0 ? (
-        <section className="cz-vault-empty-card">
+        <section
+          className={`cz-vault-empty-card${dragging ? ' is-dragging' : ''}`}
+          aria-label="导入微信或支付宝加密账单"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            if (e.dataTransfer.files?.length) {
+              void handleImportFiles(e.dataTransfer.files);
+            }
+          }}
+        >
           <FileSpreadsheet size={28} aria-hidden="true" />
-          <h3>还没有已加密的个人账单</h3>
-          <p className="cz-muted-text">
-            微信支付导出流程：手机微信 →「我」→「服务」→「钱包」→ 右上角「账单」→「常见问题」→「下载账单」→「用于个人对账」，用 6 位解压码解压邮箱压缩包后上传 <code>.xlsx</code>（或 <code>.csv</code>）。
-          </p>
+          <h3>还没有账单</h3>
+          <p className="cz-muted-text">支持拖拽或选择微信支付 / 支付宝账单（.xlsx / .csv）</p>
+          <div className="cz-vault-empty-actions">
+            <button
+              type="button"
+              className="cz-btn is-primary cz-vault-add-btn-lg"
+              disabled={importing}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <FolderUp size={18} aria-hidden="true" />
+              <span>{importing ? '正在导入…' : '导入微信 / 支付宝账单'}</span>
+            </button>
+          </div>
         </section>
       ) : (
         <>
+          {/* Upload / Dropzone Strip */}
+          <section
+            className={`cz-vault-bills-dropzone${dragging ? ' is-dragging' : ''}`}
+            aria-label="导入微信或支付宝加密账单"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              if (e.dataTransfer.files?.length) {
+                void handleImportFiles(e.dataTransfer.files);
+              }
+            }}
+          >
+            <div className="cz-vault-bills-drop-copy">
+              <FileSpreadsheet size={18} aria-hidden="true" />
+              <div>
+                <strong>导入微信 / 支付宝账单</strong>
+                <p className="cz-muted-text">支持 .xlsx / .csv，本地加密保存并自动去重。</p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="cz-btn is-primary"
+              disabled={importing}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <FolderUp size={15} aria-hidden="true" />
+              {importing ? '正在导入…' : '导入账单'}
+            </button>
+          </section>
           {/* Summary KPI Strip */}
           <section className="cz-vault-bills-kpis" aria-label="筛选范围内收支统计">
             <div className="cz-vault-bill-kpi">

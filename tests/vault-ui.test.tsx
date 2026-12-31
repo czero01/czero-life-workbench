@@ -104,8 +104,9 @@ describe('VaultCabin Plaintext Export UI', () => {
 
     await screen.findByText('OpenAI Key');
 
-    // Open plaintext export modal from toolbar
-    fireEvent.click(screen.getByRole('button', { name: '导出明文' }));
+    // Open plaintext export modal from the overflow "更多密钥库操作" menu
+    fireEvent.click(screen.getByRole('button', { name: '更多密钥库操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '导出明文' }));
 
     const dialog = await screen.findByRole('dialog', { name: '导出明文密码（高危操作）' });
     expect(dialog).toBeTruthy();
@@ -160,5 +161,77 @@ describe('VaultCabin Plaintext Export UI', () => {
     expect(
       screen.getByText(/已导出未加密明文文件 czero-vault-plaintext-20261230-160500\.vault\.plain\.json/)
     ).toBeTruthy();
+  });
+
+  it('keeps header uncluttered with overflow actions and renders prominent bottom add CTA for empty and non-empty lists', async () => {
+    const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/vault/status') {
+        return jsonResponse({
+          ok: true,
+          initialized: true,
+          unlocked: true,
+          autoLockMinutes: 10,
+          expiresAt,
+          remainingSeconds: 600,
+          loopbackOnly: false,
+          allowLanAccess: true,
+          aiIsolated: true,
+          entryCount: 1
+        });
+      }
+      if (url.startsWith('/api/vault/entries')) {
+        return jsonResponse({
+          ok: true,
+          entries: [
+            {
+              id: 'sec-api-1',
+              title: 'OpenAI Key',
+              category: 'api-key',
+              tags: [],
+              favorite: false,
+              hasNotes: false,
+              maskedPreview: '••••••1223',
+              createdAt: '2026-12-30T07:00:00.000Z',
+              updatedAt: '2026-12-30T07:00:00.000Z'
+            }
+          ],
+          total: 1,
+          expiresAt
+        });
+      }
+      return jsonResponse({ ok: false, error: { code: 'NOT_FOUND', message: url } }, 404);
+    }) as typeof fetch;
+
+    render(
+      <VaultCabin sessionToken="valid-session-token" onSessionTokenChange={() => {}} />
+    );
+
+    await screen.findByText('OpenAI Key');
+
+    // Removed cluttered badges & redundant top-right toolbar buttons
+    expect(screen.queryByText('AES-256-GCM + scrypt')).toBeNull();
+    expect(screen.queryByText('MCP / 知识库 / 快照完全隔离')).toBeNull();
+    expect(screen.queryByRole('button', { name: '修改主密码' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '导出加密备份' })).toBeNull();
+
+    // Prominent bottom CTA appears when entries are present
+    const bottomAddBtn = screen.getByRole('button', { name: '添加账号密码 / 密钥' });
+    expect(bottomAddBtn.className).toContain('cz-vault-add-btn-lg');
+
+    // Switching to an empty category ("账号密码") renders a prominent category-specific CTA inside empty card
+    fireEvent.click(screen.getByRole('tab', { name: /账号密码/ }));
+    expect(await screen.findByText('还没有账号密码')).toBeTruthy();
+
+    const addPasswordBtn = screen.getByRole('button', { name: '添加账号密码' });
+    expect(addPasswordBtn.className).toContain('cz-vault-add-btn-lg');
+    fireEvent.click(addPasswordBtn);
+
+    const dialog = await screen.findByRole('dialog', { name: '新增加密密钥' });
+    expect(dialog).toBeTruthy();
+    const categorySelect = screen.getByLabelText('类型') as HTMLSelectElement;
+    expect(categorySelect.value).toBe('password');
   });
 });
