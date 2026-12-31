@@ -39,6 +39,8 @@ export interface CZeroChartProps {
   /** Accessible description for screen readers and automated checks. */
   ariaLabel: string;
   className?: string;
+  /** Optional externally driven active slice/point index to sync ECharts emphasis highlight. */
+  highlightedIndex?: number | null;
   onDataPointClick?: (event: CZeroChartClickEvent) => void;
   onDataPointHover?: (dataIndex: number | null) => void;
 }
@@ -94,6 +96,7 @@ export const CZeroChart: React.FC<CZeroChartProps> = ({
   accentToken,
   ariaLabel,
   className,
+  highlightedIndex,
   onDataPointClick,
   onDataPointHover
 }) => {
@@ -275,6 +278,25 @@ export const CZeroChart: React.FC<CZeroChartProps> = ({
     resolvedColorMode,
     domThemeTick
   ]);
+
+  // Sync external hover/selection highlight with primary series (index 0)
+  useEffect(() => {
+    const chart = instanceRef.current;
+    if (!chart || chart.isDisposed()) return;
+    if (highlightedIndex === undefined) return;
+    try {
+      chart.dispatchAction({ type: 'downplay', seriesIndex: 0 });
+      if (typeof highlightedIndex === 'number' && highlightedIndex >= 0) {
+        chart.dispatchAction({
+          type: 'highlight',
+          seriesIndex: 0,
+          dataIndex: highlightedIndex
+        });
+      }
+    } catch {
+      // Ignore if series is not yet mounted
+    }
+  }, [highlightedIndex, runtime, spec, option]);
 
   const heightCss = typeof height === 'number' ? `${height}px` : height;
 

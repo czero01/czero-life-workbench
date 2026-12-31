@@ -587,6 +587,30 @@ export function buildTrendChartOption(
   };
 }
 
+function formatPieCenterRichText(
+  centerValue: string | undefined,
+  centerLabel: string | undefined
+): string {
+  const lines: string[] = [];
+  const rawVal = (centerValue ?? '').trim();
+  if (rawVal) {
+    const prefixCurrency = /^([¥$€£])\s*(.+)$/.exec(rawVal);
+    const trailingUnit = /^([+-]?[\d,]+(?:\.\d+)?)\s+(.+)$/.exec(rawVal);
+    if (prefixCurrency) {
+      lines.push(`{prefix|${prefixCurrency[1]}}{val|${prefixCurrency[2]}}`);
+    } else if (trailingUnit) {
+      lines.push(`{val|${trailingUnit[1]}}{unit| ${trailingUnit[2]}}`);
+    } else {
+      lines.push(`{val|${rawVal}}`);
+    }
+  }
+  const rawLabel = (centerLabel ?? '').trim();
+  if (rawLabel) {
+    lines.push(`{label|${rawLabel}}`);
+  }
+  return lines.join('\n');
+}
+
 /**
  * Builds a C-Zero Editorial ECharts option for `pie` or `donut` breakdown charts.
  */
@@ -598,6 +622,24 @@ export function buildPieChartOption(
   const compact = Boolean(spec.compact);
   const unit = spec.unit?.trim() || '';
   const showLegend = spec.showLegend ?? !compact;
+  const isDark = tokens.colorMode === 'dark';
+  const singleSlice = spec.items.length <= 1;
+
+  const totalValue = spec.items.reduce(
+    (acc, item) => acc + (Number.isFinite(item.value) && item.value > 0 ? item.value : 0),
+    0
+  );
+  const shareByName = new Map<string, number>();
+  for (const item of spec.items) {
+    const pct = totalValue > 0 ? Math.round((item.value / totalValue) * 100) : 0;
+    shareByName.set(item.name, pct);
+  }
+
+  const centerX = showLegend && !compact ? '33%' : '50%';
+  const centerY = showLegend && compact ? '43%' : '50%';
+  const donutRadius: [string, string] = compact
+    ? ['64%', '84%']
+    : [...CZERO_CHART_STYLE_STANDARD.geometry.donutRadius];
 
   const data = spec.items.map((item, idx) => ({
     name: item.name,
@@ -605,9 +647,9 @@ export function buildPieChartOption(
     note: item.note,
     itemStyle: {
       color: item.color || tokens.palette[idx % tokens.palette.length] || tokens.accent,
-      borderRadius: isDonut ? 6 : 4,
+      borderRadius: isDonut ? (singleSlice ? 0 : CZERO_CHART_STYLE_STANDARD.geometry.pieSliceRadiusPx) : 4,
       borderColor: tokens.bgSurface,
-      borderWidth: 2
+      borderWidth: isDonut ? 0 : 2
     }
   }));
 
@@ -652,6 +694,68 @@ export function buildPieChartOption(
   };
 
   const hasCenterText = isDonut && Boolean(spec.centerLabel || spec.centerValue);
+  const centerRichText = hasCenterText
+    ? formatPieCenterRichText(spec.centerValue, spec.centerLabel)
+    : '';
+  const centerValueLen = (spec.centerValue ?? '').trim().length;
+  const valFontSize = compact
+    ? centerValueLen > 7
+      ? 14
+      : 16
+    : centerValueLen > 8
+      ? 16
+      : 20;
+
+  const series: Array<Record<string, unknown>> = [
+    {
+      name: spec.title || '占比',
+      type: 'pie',
+      z: 2,
+      radius: isDonut ? donutRadius : '78%',
+      center: [centerX, centerY],
+      padAngle: isDonut && !singleSlice ? 3 : 0,
+      minAngle: !singleSlice ? 4 : 0,
+      avoidLabelOverlap: true,
+      label: { show: false },
+      labelLine: { show: false },
+      emphasis: {
+        scale: true,
+        scaleSize: 4,
+        itemStyle: {
+          shadowBlur: 12,
+          shadowColor: withAlpha(tokens.textPrimary, isDark ? 0.3 : 0.12)
+        }
+      },
+      data
+    }
+  ];
+
+  if (isDonut) {
+    // Whisper-fine inner concentric hairline framing the centered KPI
+    series.push({
+      name: '__cz_donut_dial',
+      type: 'pie',
+      z: 1,
+      radius: compact ? ['55.5%', '56.7%'] : ['57%', '58%'],
+      center: [centerX, centerY],
+      silent: true,
+      animation: false,
+      legendHoverLink: false,
+      tooltip: { show: false },
+      label: { show: false },
+      labelLine: { show: false },
+      emphasis: { disabled: true },
+      data: [
+        {
+          value: 1,
+          itemStyle: {
+            color: withAlpha(tokens.borderSubtle, isDark ? 0.34 : 0.58),
+            borderWidth: 0
+          }
+        }
+      ]
+    });
+  }
 
   return {
     animation: !tokens.reducedMotion,
@@ -664,21 +768,43 @@ export function buildPieChartOption(
     },
     title: hasCenterText
       ? {
-          text: spec.centerValue || '',
-          subtext: spec.centerLabel || '',
-          left: showLegend && !compact ? '34%' : 'center',
-          top: 'middle',
-          itemGap: 4,
+          text: centerRichText,
+          left: centerX,
+          top: centerY,
+          textAlign: 'center',
+          textVerticalAlign: 'middle',
+          padding: 0,
           textStyle: {
-            color: tokens.textPrimary,
-            fontFamily: tokens.fontMono,
-            fontSize: compact ? 14 : 16,
-            fontWeight: 650
-          },
-          subtextStyle: {
-            color: tokens.textMuted,
-            fontFamily: tokens.fontBody,
-            fontSize: 11
+            rich: {
+              prefix: {
+                color: tokens.textSecondary,
+                fontFamily: tokens.fontMono,
+                fontSize: compact ? 11 : 12.5,
+                fontWeight: 600,
+                padding: [0, 1, 2, 0]
+              },
+              val: {
+                color: tokens.textPrimary,
+                fontFamily: tokens.fontMono,
+                fontSize: valFontSize,
+                fontWeight: 700,
+                lineHeight: valFontSize + 4
+              },
+              unit: {
+                color: tokens.textSecondary,
+                fontFamily: tokens.fontBody,
+                fontSize: compact ? 10.5 : 11.5,
+                fontWeight: 500,
+                padding: [0, 0, 2, 1]
+              },
+              label: {
+                color: tokens.textMuted,
+                fontFamily: tokens.fontBody,
+                fontSize: 11,
+                fontWeight: 500,
+                lineHeight: 18
+              }
+            }
           }
         }
       : undefined,
@@ -704,42 +830,39 @@ export function buildPieChartOption(
           }
         : {
             orient: 'vertical',
-            right: 4,
+            left: '62%',
+            right: 6,
             top: 'middle',
             icon: 'circle',
             itemWidth: 8,
             itemHeight: 8,
-            itemGap: 9,
+            itemGap: 11,
+            formatter: (name: string) => {
+              const pct = shareByName.get(name);
+              const trimmed = name.length > 7 ? `${name.slice(0, 6)}…` : name;
+              return pct !== undefined
+                ? `{name|${trimmed}}  {pct|${pct}%}`
+                : `{name|${trimmed}}`;
+            },
             textStyle: {
-              color: tokens.textSecondary,
-              fontSize: 11.5,
-              fontFamily: tokens.fontBody,
-              overflow: 'truncate',
-              width: 96
+              rich: {
+                name: {
+                  color: tokens.textPrimary,
+                  fontSize: 12,
+                  fontWeight: 550,
+                  fontFamily: tokens.fontBody
+                },
+                pct: {
+                  color: tokens.textMuted,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  fontFamily: tokens.fontMono
+                }
+              }
             }
           }
       : { show: false },
-    series: [
-      {
-        name: spec.title || '占比',
-        type: 'pie',
-        radius: isDonut ? ['54%', '82%'] : '78%',
-        center:
-          showLegend && !compact
-            ? ['35%', '50%']
-            : showLegend && compact
-              ? ['50%', '43%']
-              : ['50%', '50%'],
-        avoidLabelOverlap: true,
-        label: { show: false },
-        labelLine: { show: false },
-        emphasis: {
-          scale: true,
-          scaleSize: 5
-        },
-        data
-      }
-    ]
+    series
   };
 }
 

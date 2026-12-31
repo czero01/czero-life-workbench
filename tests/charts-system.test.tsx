@@ -187,7 +187,13 @@ describe('Unified ECharts Chart System (Layer 1 + Layer 2 + Layer 3)', () => {
     );
     const pieSeries = (pieOpt.series as Array<Record<string, unknown>>)[0];
     expect(pieSeries.type).toBe('pie');
-    expect(pieSeries.radius).toEqual(['54%', '82%']);
+    expect(pieSeries.radius).toEqual(['66%', '84%']);
+    const pieTitle = pieOpt.title as Record<string, unknown>;
+    expect(pieTitle.textAlign).toBe('center');
+    expect(pieTitle.textVerticalAlign).toBe('middle');
+    expect(pieTitle.padding).toBe(0);
+    expect(pieTitle.left).toBe('33%');
+    expect(pieTitle.top).toBe('50%');
 
     const merged = mergeEditorialChartOption(
       { series: [{ type: 'bar', data: [1, 2, 3] }] },

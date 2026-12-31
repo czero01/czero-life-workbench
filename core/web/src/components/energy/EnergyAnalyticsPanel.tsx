@@ -54,6 +54,8 @@ export const EnergyAnalyticsPanel: React.FC<EnergyAnalyticsPanelProps> = ({
   onSelectDate
 }) => {
   const [pieDimension, setPieDimension] = useState<WorkoutPieDimension>('count');
+  const [chartHoveredIndex, setChartHoveredIndex] = useState<number | null>(null);
+  const [listHoveredIndex, setListHoveredIndex] = useState<number | null>(null);
   const [trendMode, setTrendMode] = useState<'checkins' | 'minutes' | 'exercise' | 'energy'>(
     'checkins'
   );
@@ -107,9 +109,7 @@ export const EnergyAnalyticsPanel: React.FC<EnergyAnalyticsPanelProps> = ({
       donut: true,
       title: '运动分布占比',
       unit: pieData.unit,
-      centerLabel: pieData.centerLabel,
-      centerValue: `${formatAmount(pieData.total)} ${pieData.unit}`,
-      showLegend: true,
+      showLegend: false,
       items: pieData.slices.map((s) => ({
         name: s.name,
         value: s.value,
@@ -118,6 +118,15 @@ export const EnergyAnalyticsPanel: React.FC<EnergyAnalyticsPanelProps> = ({
       }))
     };
   }, [pieData]);
+
+  const activePieIndex = useMemo(() => {
+    const idx = listHoveredIndex ?? chartHoveredIndex;
+    if (idx === null || idx < 0 || idx >= pieData.slices.length) return null;
+    return idx;
+  }, [listHoveredIndex, chartHoveredIndex, pieData.slices.length]);
+
+  const activePieSlice =
+    activePieIndex !== null ? pieData.slices[activePieIndex] ?? null : null;
 
   const selectedDateIndex = useMemo(() => {
     const idx = trendSeries.points.findIndex((p) => p.isoDate === selectedDate);
@@ -187,7 +196,7 @@ export const EnergyAnalyticsPanel: React.FC<EnergyAnalyticsPanelProps> = ({
 
       <div className="cz-energy-charts-grid">
         {/* Left: Donut / Pie Chart */}
-        <article className="cz-energy-card">
+        <article className="cz-energy-card cz-energy-pie-card">
           <div className="cz-energy-card-head">
             <div className="cz-energy-card-title">
               <PieChart size={15} aria-hidden="true" />
@@ -201,7 +210,11 @@ export const EnergyAnalyticsPanel: React.FC<EnergyAnalyticsPanelProps> = ({
                   role="tab"
                   aria-selected={pieDimension === dim.key}
                   className={`cz-energy-seg-btn${pieDimension === dim.key ? ' is-active' : ''}`}
-                  onClick={() => setPieDimension(dim.key)}
+                  onClick={() => {
+                    setPieDimension(dim.key);
+                    setChartHoveredIndex(null);
+                    setListHoveredIndex(null);
+                  }}
                 >
                   {dim.label}
                 </button>
@@ -211,24 +224,170 @@ export const EnergyAnalyticsPanel: React.FC<EnergyAnalyticsPanelProps> = ({
 
           {pieChartSpec ? (
             <>
-              <div className="cz-energy-chart-stage">
-                <CZeroChart
-                  spec={pieChartSpec}
-                  height={224}
-                  accentToken="sage"
-                  ariaLabel="运动项目分布饼图"
-                  onDataPointClick={(evt) => {
-                    if (pieDimension === 'category') return;
-                    const slice = pieData.slices[evt.dataIndex];
-                    if (!slice) return;
-                    onExerciseFilterChange(
-                      exerciseFilter === slice.id ? null : slice.id
+              <div className="cz-energy-pie-layout">
+                <div className="cz-energy-donut-stage">
+                  <CZeroChart
+                    spec={pieChartSpec}
+                    height={178}
+                    accentToken="sage"
+                    ariaLabel="运动项目分布饼图"
+                    highlightedIndex={listHoveredIndex}
+                    onDataPointHover={setChartHoveredIndex}
+                    onDataPointClick={(evt) => {
+                      if (pieDimension === 'category') return;
+                      const slice = pieData.slices[evt.dataIndex];
+                      if (!slice) return;
+                      setTrendExerciseId(slice.id);
+                      onExerciseFilterChange(
+                        exerciseFilter === slice.id ? null : slice.id
+                      );
+                    }}
+                  />
+                  <div className="cz-energy-donut-center" aria-hidden="true">
+                    {activePieSlice ? (
+                      <>
+                        <span className="cz-energy-donut-active-tag">
+                          <span
+                            className="cz-energy-dot is-xs"
+                            style={{ backgroundColor: activePieSlice.color }}
+                          />
+                          <span>{activePieSlice.name}</span>
+                        </span>
+                        <div className="cz-energy-donut-kpi">
+                          <strong
+                            className={`cz-mono-num${
+                              formatAmount(activePieSlice.value).length > 4
+                                ? ' is-compact'
+                                : ''
+                            }`}
+                          >
+                            {formatAmount(activePieSlice.value)}
+                          </strong>
+                          <span>{activePieSlice.unit}</span>
+                        </div>
+                        <span className="cz-energy-donut-sub cz-mono-num">
+                          占 {Math.round(activePieSlice.ratio * 100)}%
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <div className="cz-energy-donut-kpi">
+                          <strong
+                            className={`cz-mono-num${
+                              formatAmount(pieData.total).length > 4 ? ' is-compact' : ''
+                            }`}
+                          >
+                            {formatAmount(pieData.total)}
+                          </strong>
+                          <span>{pieData.unit}</span>
+                        </div>
+                        <span className="cz-energy-donut-sub">{pieData.centerLabel}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className={`cz-energy-pie-breakdown${
+                    pieData.slices.length === 1 ? ' is-single' : ''
+                  }`}
+                  aria-label="运动占比明细"
+                >
+                  {pieData.slices.map((slice, idx) => {
+                    const pct = Math.round(slice.ratio * 100);
+                    const isInteractive = pieDimension !== 'category';
+                    const isFiltered = isInteractive && exerciseFilter === slice.id;
+                    const isHovered = activePieIndex === idx;
+                    const itemClass = [
+                      'cz-energy-breakdown-item',
+                      isInteractive ? 'is-interactive' : '',
+                      isFiltered ? 'is-active' : '',
+                      isHovered ? 'is-hovered' : ''
+                    ]
+                      .filter(Boolean)
+                      .join(' ');
+                    const itemStyle = {
+                      '--slice-color': slice.color
+                    } as React.CSSProperties;
+
+                    const content = (
+                      <>
+                        <div className="cz-energy-breakdown-top">
+                          <span className="cz-energy-breakdown-name-wrap">
+                            <span
+                              className="cz-energy-dot is-sm"
+                              style={{ backgroundColor: slice.color }}
+                              aria-hidden="true"
+                            />
+                            <span className="cz-energy-breakdown-name">{slice.name}</span>
+                          </span>
+                          <span className="cz-energy-breakdown-nums">
+                            <strong className="cz-mono-num">
+                              {formatAmount(slice.value)}
+                              <small>{slice.unit}</small>
+                            </strong>
+                            <span className="cz-energy-breakdown-pct cz-mono-num">
+                              {pct}%
+                            </span>
+                          </span>
+                        </div>
+                        <div className="cz-energy-breakdown-track" aria-hidden="true">
+                          <span
+                            className="cz-energy-breakdown-fill"
+                            style={{ width: `${Math.max(4, pct)}%` }}
+                          />
+                        </div>
+                        {slice.note && (
+                          <span className="cz-energy-breakdown-meta">{slice.note}</span>
+                        )}
+                      </>
                     );
-                  }}
-                />
+
+                    if (isInteractive) {
+                      return (
+                        <button
+                          key={slice.id}
+                          type="button"
+                          className={itemClass}
+                          style={itemStyle}
+                          aria-pressed={isFiltered}
+                          title={`点击${isFiltered ? '取消' : ''}筛选「${slice.name}」并联动右侧趋势`}
+                          onMouseEnter={() => setListHoveredIndex(idx)}
+                          onMouseLeave={() =>
+                            setListHoveredIndex((prev) => (prev === idx ? null : prev))
+                          }
+                          onFocus={() => setListHoveredIndex(idx)}
+                          onBlur={() =>
+                            setListHoveredIndex((prev) => (prev === idx ? null : prev))
+                          }
+                          onClick={() => {
+                            setTrendExerciseId(slice.id);
+                            onExerciseFilterChange(isFiltered ? null : slice.id);
+                          }}
+                        >
+                          {content}
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={slice.id}
+                        className={itemClass}
+                        style={itemStyle}
+                        onMouseEnter={() => setListHoveredIndex(idx)}
+                        onMouseLeave={() =>
+                          setListHoveredIndex((prev) => (prev === idx ? null : prev))
+                        }
+                      >
+                        {content}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              {rangeSubtotals.length > 0 && (
+              {pieDimension === 'category' && rangeSubtotals.length > 0 ? (
                 <div className="cz-energy-subtotal-strip" aria-label="周期单项累计实量">
                   {rangeSubtotals.slice(0, 6).map((item) => {
                     const isFocused = exerciseFilter === item.exerciseId;
@@ -258,6 +417,10 @@ export const EnergyAnalyticsPanel: React.FC<EnergyAnalyticsPanelProps> = ({
                     );
                   })}
                 </div>
+              ) : (
+                <p className="cz-energy-chart-hint">
+                  点击环段或右侧项目，可联动筛选并聚焦单项运动走势。
+                </p>
               )}
             </>
           ) : (

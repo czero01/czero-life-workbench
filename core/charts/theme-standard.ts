@@ -79,9 +79,9 @@ export const CZERO_CHART_STYLE_STANDARD: CZeroChartStyleStandard = {
     lineWidthPx: { compact: 2.4, full: 2.8 },
     barRadiusPx: 6,
     barMaxWidthPx: { sparse: 34, medium: 24, dense: 16 },
-    donutRadius: ['54%', '82%'],
-    pieSliceRadiusPx: 6,
-    pieSliceBorderWidthPx: 2,
+    donutRadius: ['66%', '84%'],
+    pieSliceRadiusPx: 7,
+    pieSliceBorderWidthPx: 0,
     markLineDash: [4, 4]
   },
   interaction: {
