@@ -11,7 +11,7 @@ import {
   EMAIL_IMAP_PRESETS,
   parseRawMimeEmail
 } from '../connectors/email-imap/index.js';
-import { parseXmlFeed } from '../connectors/industry-radar/index.js';
+import { extractFeedUrlsFromTextOrOpml, parseXmlFeed } from '../connectors/industry-radar/index.js';
 import { extractDocxText, extractPdfText } from '../connectors/local-docs/parsers.js';
 import {
   ConnectorManager,
@@ -1011,6 +1011,76 @@ describe('5. industry-radar Connector (RSS 2.0 + Atom 1.0 + Keyword Tagging + De
     const sync2 = await manager.syncConnector('industry-radar', { ingestDocuments: ingest });
     expect(sync2.ok).toBe(true);
     expect(sync2.stats.added).toBe(0);
+  });
+
+  it('parses JSON Feed 1.1, extracts OPML xmlUrl entries, and supports targeted testUrls checks', async () => {
+    const jsonFeedBody = JSON.stringify({
+      version: 'https://jsonfeed.org/version/1.1',
+      title: 'Indie Tech JSON Feed',
+      home_page_url: 'https://indie.example',
+      items: [
+        {
+          id: 'jf-1',
+          url: 'https://indie.example/posts/json-feed-agent',
+          title: 'JSON Feed 与本地 AI Agent 订阅实践',
+          content_html: '<p>无需 API Key，支持 <strong>JSON Feed 1.1</strong>。</p>',
+          date_published: '2026-03-12T08:00:00Z',
+          authors: [{ name: 'Alex' }],
+          tags: ['AI Agent', 'JSON Feed']
+        }
+      ]
+    });
+
+    const parsedJson = parseXmlFeed(jsonFeedBody);
+    expect(parsedJson.format).toBe('json');
+    expect(parsedJson.feedTitle).toBe('Indie Tech JSON Feed');
+    expect(parsedJson.items).toHaveLength(1);
+    expect(parsedJson.items[0].author).toBe('Alex');
+
+    const opml = `<?xml version="1.0" encoding="UTF-8"?>
+      <opml version="2.0">
+        <body>
+          <outline text="Tech">
+            <outline type="rss" text="A" xmlUrl="https://a.example/feed.xml?a=1&amp;b=2" />
+            <outline type="rss" text="B" xmlUrl="https://b.example/feed.json" />
+          </outline>
+        </body>
+      </opml>`;
+    expect(extractFeedUrlsFromTextOrOpml(opml)).toEqual([
+      'https://a.example/feed.xml?a=1&b=2',
+      'https://b.example/feed.json'
+    ]);
+
+    const srv = await startLocalHttpServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/feed+json; charset=utf-8' });
+      res.end(jsonFeedBody);
+    });
+
+    const spaceDir = await makeTempDir();
+    const manager = new ConnectorManager({ spaceDir });
+
+    const targeted = await manager.testConnector('industry-radar', {
+      settings: { testUrls: [`${srv.baseUrl}/feed.json`] }
+    });
+    expect(targeted.ok).toBe(true);
+    expect(targeted.summary).toContain('1/1');
+
+    await manager.saveConnectorConfig('industry-radar', {
+      enabled: true,
+      settings: {
+        rssUrls: `<opml><body><outline xmlUrl="${srv.baseUrl}/feed.json" /></body></opml>`,
+        keywords: ['AI Agent'],
+        matchMode: 'all'
+      }
+    });
+    const { docs, ingest } = createMemoryIngestor();
+    const syncRes = await manager.syncConnector('industry-radar', { ingestDocuments: ingest });
+    expect(syncRes.ok).toBe(true);
+    expect(syncRes.stats.added).toBe(1);
+    const ingested = Array.from(docs.values())[0];
+    expect(ingested.title).toContain('JSON Feed');
+    expect(ingested.tags).toContain('json');
+    expect(ingested.tags).toContain('kw:AI Agent');
   });
 });
 

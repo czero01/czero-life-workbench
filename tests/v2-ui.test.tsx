@@ -573,6 +573,43 @@ function installMockNetwork(state: MockServerState) {
       return jsonRes({ ok: true, connector: target, healthSummary: {} });
     }
 
+    if (urlStr === '/api/connectors/industry-radar/config' && method === 'POST') {
+      const body = (parsedBody ?? {}) as {
+        settings?: Record<string, unknown>;
+        enabled?: boolean;
+        intervalMinutes?: number;
+      };
+      const target = state.connectors.find((c) => c.id === 'industry-radar');
+      if (target) {
+        target.configured = true;
+        target.enabled = body.enabled ?? true;
+        target.intervalMinutes = body.intervalMinutes ?? 120;
+        target.settings = body.settings ?? {};
+        target.status = 'idle';
+      }
+      return jsonRes({ ok: true, connector: target, healthSummary: {} });
+    }
+
+    if (urlStr === '/api/connectors/industry-radar/sync' && method === 'POST') {
+      const target = state.connectors.find((c) => c.id === 'industry-radar');
+      if (target) {
+        target.status = 'ok';
+        target.totalSyncedDocs = (target.totalSyncedDocs ?? 0) + 5;
+        target.lastSyncAt = new Date().toISOString();
+      }
+      state.kbStats = { ...state.kbStats, totalDocuments: state.kbStats.totalDocuments + 5 };
+      return jsonRes({
+        ok: true,
+        connectorId: 'industry-radar',
+        mode: 'incremental',
+        syncedAt: new Date().toISOString(),
+        stats: { fetched: 6, added: 5, updated: 0, skipped: 1 },
+        summary: '扫描 6 条资讯：新增 5 篇，去重跳过 1 篇',
+        connector: target,
+        kbStats: state.kbStats
+      });
+    }
+
     if (urlStr === '/api/connectors/email-imap/sync' && method === 'POST') {
       const target = state.connectors.find((c) => c.id === 'email-imap');
       if (target) {
@@ -2720,5 +2757,84 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       '18665003093@163.com'
     ]);
     expect(removePayload?.secrets?.[secondSecretKey]).toBeNull();
+  });
+
+  it('14. opens industry-radar subscription list first, copies Agent MCP import prompt, merges presets & OPML feeds without overwriting, and removes a feed', async () => {
+    const connectors = await buildMockConnectors();
+    const radarConn = connectors.find((c) => c.id === 'industry-radar')!;
+    radarConn.configured = true;
+    radarConn.enabled = true;
+    radarConn.status = 'ok';
+    radarConn.totalSyncedDocs = 12;
+    radarConn.settings = {
+      rssUrls: 'https://www.ruanyifeng.com/blog/atom.xml',
+      keywords: ['AI Agent'],
+      matchMode: 'all',
+      enablePublicSearchFeeds: false
+    };
+
+    const state = createDefaultMockState(await buildMockSnapshot(), connectors);
+    const net = installMockNetwork(state);
+    restoreNetwork = net.restore;
+
+    render(React.createElement(App));
+    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    fireEvent.click(within(nav).getByRole('tab', { name: /连接器/ }));
+
+    const radarCard = await screen.findByRole('button', { name: /配置连接器 行业资讯雷达/ });
+    expect(within(radarCard).getByText(/已订阅 1 个源/)).toBeTruthy();
+
+    // Opens existing subscriptions manager list first with formats & Agent prompt copy button
+    fireEvent.click(radarCard);
+    const dialog = await screen.findByRole('dialog', { name: /行业资讯雷达.*管理已订阅资讯/ });
+    expect(within(dialog).getByText('已订阅资讯')).toBeTruthy();
+    expect(within(dialog).getByText('已订阅 1 个资讯源')).toBeTruthy();
+    expect(within(dialog).getByText('阮一峰的网络日志')).toBeTruthy();
+    expect(within(dialog).getByText('JSON Feed 1.1')).toBeTruthy();
+    expect(within(dialog).getByText('OPML 批量导入')).toBeTruthy();
+
+    // Copy Agent import prompt
+    fireEvent.click(within(dialog).getByRole('button', { name: /复制 Agent 帮添提示词/ }));
+    expect(await within(dialog).findByText('已复制提示词')).toBeTruthy();
+    expect(net.writeTextMock).toHaveBeenCalledTimes(1);
+    const copiedPrompt = String(net.writeTextMock.mock.calls[0]?.[0] ?? '');
+    expect(copiedPrompt).toContain('connector_configure');
+    expect(copiedPrompt).toContain('industry-radar');
+    expect(copiedPrompt).toContain('https://www.ruanyifeng.com/blog/atom.xml');
+
+    // Click "+ 新增订阅" -> shows preset & custom subscription options
+    fireEvent.click(within(dialog).getByRole('button', { name: /新增订阅/ }));
+    expect(within(dialog).getByText('新增资讯订阅')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: /海外 AI 与开发者动态/ })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: /手动添加 RSS \/ OPML/ })).toBeTruthy();
+
+    // Select preset -> merges into existing feed without overwriting
+    fireEvent.click(within(dialog).getByRole('button', { name: /海外 AI 与开发者动态/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加并同步' }));
+    expect(await within(dialog).findByText('已订阅 3 个资讯源')).toBeTruthy();
+    expect(within(dialog).getByText('阮一峰的网络日志')).toBeTruthy();
+    expect(within(dialog).getByText('Hacker News 首页')).toBeTruthy();
+    expect(within(dialog).getByText('OpenAI News')).toBeTruthy();
+
+    // Add a custom JSON Feed via OPML paste -> merges to 4 feeds
+    fireEvent.click(within(dialog).getByRole('button', { name: /新增订阅/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /手动添加 RSS \/ OPML/ }));
+    const urlInput = within(dialog).getByLabelText(/订阅链接/);
+    fireEvent.change(urlInput, {
+      target: {
+        value: '<opml><body><outline xmlUrl="https://blog.example.com/feed.json" /></body></opml>'
+      }
+    });
+    expect(within(dialog).getByText(/已识别 1 条有效链接/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加并同步' }));
+    expect(await within(dialog).findByText('已订阅 4 个资讯源')).toBeTruthy();
+    expect(within(dialog).getByText('blog.example.com')).toBeTruthy();
+
+    // Remove the custom feed -> returns to 3 feeds
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: '移除 https://blog.example.com/feed.json' })
+    );
+    expect(await within(dialog).findByText('已订阅 3 个资讯源')).toBeTruthy();
+    expect(within(dialog).queryByText('blog.example.com')).toBeNull();
   });
 });

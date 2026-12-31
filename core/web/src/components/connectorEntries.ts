@@ -782,11 +782,11 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
         id: 'cn-tech',
         shortLabel: '中文科技源',
         name: '中文科技与效率媒体',
-        hint: '预填阮一峰博客、少数派',
+        hint: '预填阮一峰博客、少数派、爱范儿',
         group: '一键预设',
         badge: '推荐',
         presetSettings: {
-          rssUrls: 'https://www.ruanyifeng.com/blog/atom.xml\nhttps://sspai.com/feed',
+          rssUrls: 'https://www.ruanyifeng.com/blog/atom.xml\nhttps://sspai.com/feed\nhttps://www.ifanr.com/feed',
           keywords: ['AI Agent', '效率工具', '独立开发'],
           matchMode: 'all',
           enablePublicSearchFeeds: false
@@ -818,6 +818,42 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
         }
       },
       {
+        id: 'indie-maker',
+        shortLabel: '独立开发源',
+        name: '独立开发与创作者增长',
+        hint: '预填阮一峰、少数派、Show HN',
+        group: '一键预设',
+        presetSettings: {
+          rssUrls: 'https://www.ruanyifeng.com/blog/atom.xml\nhttps://sspai.com/feed\nhttps://hnrss.org/newest?q=Show+HN',
+          keywords: ['独立开发', 'SaaS', '出海', 'Show HN'],
+          matchMode: 'all',
+          enablePublicSearchFeeds: false
+        },
+        configStep: {
+          title: '确认独立开发订阅源',
+          primaryFields: ['rssUrls', 'keywords'],
+          advancedFields: ['matchMode', 'enablePublicSearchFeeds', 'enableOpenCli', 'maxItemsPerFeed']
+        }
+      },
+      {
+        id: 'finance-macro',
+        shortLabel: '商业创投源',
+        name: '商业科技与创投洞察',
+        hint: '预填 36 氪、虎嗅',
+        group: '一键预设',
+        presetSettings: {
+          rssUrls: 'https://36kr.com/feed\nhttps://www.huxiu.com/rss/0.xml',
+          keywords: ['科技产业', '创投', '商业模式'],
+          matchMode: 'all',
+          enablePublicSearchFeeds: false
+        },
+        configStep: {
+          title: '确认商业科技订阅源',
+          primaryFields: ['rssUrls', 'keywords'],
+          advancedFields: ['matchMode', 'enablePublicSearchFeeds', 'enableOpenCli', 'maxItemsPerFeed']
+        }
+      },
+      {
         id: 'keyword-news',
         shortLabel: '关键词追踪',
         name: '关键词公开新闻追踪',
@@ -837,8 +873,8 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
       {
         id: 'custom-rss',
         shortLabel: '自定义 RSS',
-        name: '自定义 RSS / Atom 订阅',
-        hint: '粘贴你自己的博客或行业源',
+        name: '自定义 RSS / Atom / OPML 订阅',
+        hint: '粘贴链接或导入 .opml 文件',
         group: '自定义订阅',
         presetSettings: {
           enablePublicSearchFeeds: false,

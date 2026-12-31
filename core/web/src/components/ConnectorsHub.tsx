@@ -1,3 +1,4 @@
+import { parseFeedUrlsInput } from './IndustryRadarManager.js';
 import { LOCAL_SOURCES } from './LocalSourceImport.js';
 import { SourceIcon } from './SourceIcon.js';
 import { FolderUp, BookOpen, ChevronDown, LockKeyhole } from 'lucide-react';
@@ -636,6 +637,14 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                   ? [activeSub.id]
                   : []
             );
+            const radarFeedCount =
+              conn.id === 'industry-radar' && conn.configured
+                ? parseFeedUrlsInput(conn.settings.rssUrls).length
+                : 0;
+            const radarKeywordCount =
+              conn.id === 'industry-radar' && conn.configured && Array.isArray(conn.settings.keywords)
+                ? conn.settings.keywords.filter((k) => String(k).trim().length > 0).length
+                : 0;
 
             return (
               <article
@@ -669,7 +678,11 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                       ? `已关联 ${conn.settings.directories.length} 个文件夹 · `
                       : conn.id === 'email-imap' && linkedEmailCount > 0
                         ? `已关联 ${linkedEmailCount} 个邮箱 · `
-                        : ''}
+                        : conn.id === 'industry-radar' && radarFeedCount > 0
+                          ? `已订阅 ${radarFeedCount} 个源 · `
+                          : conn.id === 'industry-radar' && conn.settings.enablePublicSearchFeeds === true && radarKeywordCount > 0
+                            ? `已追踪 ${radarKeywordCount} 个关键词 · `
+                            : ''}
                     已同步 {conn.totalSyncedDocs.toLocaleString()} 份 · {formatRelativeTime(conn.lastSyncAt)}
                   </span>
                 )}

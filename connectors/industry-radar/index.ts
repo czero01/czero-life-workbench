@@ -8,7 +8,7 @@ import type {
   ConnectorTestResult,
   IngestedDocument
 } from '../../core/connectors/types.js';
-import { parseXmlFeed, type ParsedFeed } from './xml-feed.js';
+import { extractFeedUrlsFromTextOrOpml, parseXmlFeed, type ParsedFeed } from './xml-feed.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -43,12 +43,23 @@ function parseList(value: unknown): string[] {
 }
 
 function parseUrls(value: unknown): string[] {
-  const raw = Array.isArray(value)
-    ? value.map((v) => String(v).trim())
-    : typeof value === 'string'
-      ? value.split(/\r?\n/).map((s) => s.trim())
-      : [];
-  return raw.filter((u) => /^https?:\/\//i.test(u));
+  if (Array.isArray(value)) {
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    for (const item of value) {
+      for (const u of extractFeedUrlsFromTextOrOpml(String(item))) {
+        if (!seen.has(u)) {
+          seen.add(u);
+          merged.push(u);
+        }
+      }
+    }
+    return merged;
+  }
+  if (typeof value === 'string') {
+    return extractFeedUrlsFromTextOrOpml(value);
+  }
+  return [];
 }
 
 export function buildPublicSearchFeedUrl(keyword: string): string {
@@ -92,7 +103,7 @@ async function fetchFeedXml(
       method: 'GET',
       headers: {
         'User-Agent': 'C-Zero-LifeOS-Radar/2.0 (+local-readonly)',
-        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.1'
+        Accept: 'application/rss+xml, application/atom+xml, application/feed+json, application/xml, text/xml, application/json;q=0.8, */*;q=0.1'
       },
       signal: controller.signal
     });
@@ -225,12 +236,13 @@ export const industryRadarAdapter: ConnectorAdapter = {
 
   async testConnection(settings: Record<string, unknown>): Promise<ConnectorTestResult> {
     const keywords = parseList(settings.keywords);
-    const rssUrls = parseUrls(settings.rssUrls);
+    const targetedUrls = parseUrls(settings.testUrls);
+    const rssUrls = targetedUrls.length > 0 ? targetedUrls : parseUrls(settings.rssUrls);
     const enablePublicSearchFeeds = settings.enablePublicSearchFeeds === true;
     const enableOpenCli = settings.enableOpenCli === true;
 
     const testUrls = [...rssUrls];
-    if (enablePublicSearchFeeds && keywords.length > 0) {
+    if (targetedUrls.length === 0 && enablePublicSearchFeeds && keywords.length > 0) {
       testUrls.push(buildPublicSearchFeedUrl(keywords[0]));
     }
 
@@ -239,7 +251,7 @@ export const industryRadarAdapter: ConnectorAdapter = {
     if (testUrls.length === 0) {
       return {
         ok: false,
-        summary: '请至少填写一个 RSS/Atom 订阅链接，或添加关键词并开启公开资讯源',
+        summary: '请至少填写一个 RSS / Atom / JSON Feed 订阅链接，或添加关键词并开启公开新闻流',
         hint: '例如 https://www.ruanyifeng.com/blog/atom.xml 或 https://sspai.com/feed'
       };
     }

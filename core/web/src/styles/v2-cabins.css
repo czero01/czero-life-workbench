@@ -3826,3 +3826,316 @@
   line-height: 1.5;
   color: var(--cz-text-muted);
 }
+
+/* Industry Radar multi-subscription manager, format guide, and Agent prompt handoff */
+.cz-radar-list-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cz-radar-panel,
+.cz-radar-guide-panel {
+  flex-shrink: 0;
+  border: 1px solid var(--cz-border-subtle);
+  border-radius: 12px;
+  background: var(--cz-bg-surface);
+  overflow: hidden;
+}
+
+.cz-radar-panel-head,
+.cz-radar-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 55%, var(--cz-bg-surface));
+}
+
+.cz-radar-panel-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cz-radar-panel-title,
+.cz-radar-guide-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-radar-feed-list {
+  display: grid;
+  gap: 6px;
+  padding: 9px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.cz-radar-feed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--cz-pack-sage) 24%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--cz-pack-sage) 5%, var(--cz-bg-surface));
+}
+
+.cz-radar-feed-main {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.cz-radar-feed-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cz-radar-fmt-tag {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--cz-pack-sage);
+  background: color-mix(in srgb, var(--cz-pack-sage) 13%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-pack-sage) 28%, transparent);
+}
+
+.cz-radar-feed-name {
+  min-width: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-radar-feed-url {
+  font-size: 0.73rem;
+  color: var(--cz-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-radar-empty {
+  padding: 11px 12px;
+  display: grid;
+  gap: 3px;
+}
+
+.cz-radar-empty-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-radar-empty-desc {
+  margin: 0;
+  font-size: 0.77rem;
+  line-height: 1.55;
+  color: var(--cz-text-secondary);
+}
+
+.cz-radar-kw-section {
+  display: grid;
+  gap: 7px;
+  padding: 9px 12px 10px;
+  border-top: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 34%, var(--cz-bg-surface));
+}
+
+.cz-radar-kw-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cz-radar-kw-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-radar-kw-mode {
+  font-size: 0.73rem;
+  color: var(--cz-text-muted);
+  margin-right: auto;
+}
+
+.cz-radar-kw-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cz-radar-formats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.cz-radar-format-item {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 40%, var(--cz-bg-surface));
+}
+
+.cz-radar-format-item strong {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-radar-format-item span {
+  font-size: 0.71rem;
+  line-height: 1.4;
+  color: var(--cz-text-muted);
+}
+
+.cz-radar-agent-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-accent-primary) 5%, var(--cz-bg-surface));
+}
+
+.cz-radar-agent-box.is-compact {
+  border: 1px solid color-mix(in srgb, var(--cz-accent-primary) 26%, var(--cz-border-subtle));
+  border-radius: 10px;
+}
+
+.cz-radar-agent-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cz-radar-agent-copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.cz-radar-agent-copy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.81rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-radar-agent-copy strong svg {
+  color: var(--cz-accent-primary);
+  flex-shrink: 0;
+}
+
+.cz-radar-agent-copy p {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: var(--cz-text-secondary);
+}
+
+.cz-radar-agent-head .cz-btn {
+  flex-shrink: 0;
+}
+
+.cz-radar-copy-warn {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--cz-accent-primary);
+}
+
+.cz-radar-prompt-details {
+  font-size: 0.75rem;
+  color: var(--cz-text-secondary);
+}
+
+.cz-radar-prompt-details summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--cz-text-muted);
+}
+
+.cz-radar-prompt-pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 150px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  font-family: var(--cz-font-mono);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--cz-text-primary);
+}
+
+.cz-radar-preset-checks {
+  display: grid;
+  gap: 5px;
+}
+
+.cz-radar-howto {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 45%, var(--cz-bg-surface));
+  display: grid;
+  gap: 6px;
+}
+
+.cz-radar-howto strong {
+  font-size: 0.81rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-radar-howto ul {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 4px;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--cz-text-secondary);
+}
+
+.cz-radar-howto code {
+  font-family: var(--cz-font-mono);
+  font-size: 0.73rem;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--cz-bg-surface);
+  border: 1px solid var(--cz-border-subtle);
+}

@@ -43,6 +43,7 @@ import {
   type EntryConfigStep,
   type EntryFieldOverride
 } from './connectorEntries.js';
+import { IndustryRadarManager } from './IndustryRadarManager.js';
 import { LocalSourceImport, LOCAL_SOURCES } from './LocalSourceImport.js';
 import { SourceIcon } from './SourceIcon.js';
 
@@ -1749,13 +1750,16 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
   );
 
   const localPayload = localSource ? buildSanitizedPayload(settingsValues) : null;
+  const isIndustryRadar = connector.id === 'industry-radar';
   const dialogAriaLabel = localSource
     ? localSource.title
-    : isEmailListMode
-      ? `${manifest.name} · 管理已关联邮箱`
-      : activeEntry
-        ? `${manifest.name} · ${activeEntry.name} 接入引导向导`
-        : `${manifest.name} 接入引导向导`;
+    : isIndustryRadar
+      ? `${manifest.name} · 管理已订阅资讯`
+      : isEmailListMode
+        ? `${manifest.name} · 管理已关联邮箱`
+        : activeEntry
+          ? `${manifest.name} · ${activeEntry.name} 接入引导向导`
+          : `${manifest.name} 接入引导向导`;
 
   return (
     <div
@@ -1768,6 +1772,20 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       }}
     >
       <div className="cz-wizard-modal cz-wizard-compact" onClick={(e) => e.stopPropagation()}>
+        {isIndustryRadar ? (
+          <IndustryRadarManager
+            connector={connector}
+            initialEntryId={initialEntryId}
+            enabled={enabled}
+            intervalMinutes={intervalMinutes}
+            schedule={schedule}
+            saving={saving}
+            setSaving={setSaving}
+            onClose={onClose}
+            onSaved={onSaved}
+          />
+        ) : (
+        <>
         {/* Clean Header */}
         <div className="cz-wizard-head cz-wizard-head-clean">
           <div className="cz-wizard-head-left">
@@ -2346,6 +2364,8 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
               )}
             </div>
           </div>
+        )}
+        </>
         )}
       </div>
     </div>

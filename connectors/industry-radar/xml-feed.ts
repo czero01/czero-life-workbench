@@ -9,10 +9,44 @@ export interface ParsedFeedItem {
 }
 
 export interface ParsedFeed {
-  format: 'rss' | 'atom';
+  format: 'rss' | 'atom' | 'json';
   feedTitle: string;
   feedLink?: string;
   items: ParsedFeedItem[];
+}
+
+/**
+ * Extract http(s) feed URLs from newline/comma-separated text OR OPML XML (`xmlUrl="..."`).
+ */
+export function extractFeedUrlsFromTextOrOpml(raw: string): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  const push = (candidate: string) => {
+    const cleaned = decodeEntities(candidate).trim();
+    if (!/^https?:\/\/\S+$/i.test(cleaned)) return;
+    if (!seen.has(cleaned)) {
+      seen.add(cleaned);
+      urls.push(cleaned);
+    }
+  };
+
+  // Detect OPML outline xmlUrl attributes first
+  if (/<opml\b/i.test(raw) || /\bxmlUrl\s*=/i.test(raw)) {
+    const xmlUrlRegex = /\bxmlUrl\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
+    let match: RegExpExecArray | null;
+    while ((match = xmlUrlRegex.exec(raw)) !== null) {
+      push(match[1] ?? match[2] ?? '');
+    }
+  }
+
+  for (const line of raw.split(/[\r\n]+/)) {
+    const trimmed = line.trim().replace(/^[-*•\d.)\s]+/, '').trim();
+    if (/^https?:\/\/\S+$/i.test(trimmed)) {
+      push(trimmed);
+    }
+  }
+
+  return urls;
 }
 
 function stripCdata(value: string): string {
@@ -133,11 +167,111 @@ function normalizeDate(raw?: string, fallbackIso?: string): string {
   return fallbackIso ?? new Date().toISOString();
 }
 
+function parseJsonFeed(raw: string, fallbackIso?: string): ParsedFeed | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (!Array.isArray(obj.items)) {
+    return null;
+  }
+  const version = typeof obj.version === 'string' ? obj.version : '';
+  const hasJsonFeedShape =
+    version.includes('jsonfeed.org') || typeof obj.title === 'string';
+  if (!hasJsonFeedShape) {
+    return null;
+  }
+
+  const feedTitle =
+    typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : 'JSON Feed';
+  const feedLink =
+    typeof obj.home_page_url === 'string' && obj.home_page_url.trim()
+      ? obj.home_page_url.trim()
+      : typeof obj.feed_url === 'string' && obj.feed_url.trim()
+        ? obj.feed_url.trim()
+        : undefined;
+
+  const items: ParsedFeedItem[] = [];
+  for (const rawItem of obj.items) {
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+    const item = rawItem as Record<string, unknown>;
+    const rawTitle =
+      typeof item.title === 'string' && item.title.trim()
+        ? item.title.trim()
+        : typeof item.summary === 'string' && item.summary.trim()
+          ? item.summary.trim().slice(0, 120)
+          : '(无标题)';
+    const link =
+      typeof item.url === 'string' && item.url.trim()
+        ? item.url.trim()
+        : typeof item.external_url === 'string' && item.external_url.trim()
+          ? item.external_url.trim()
+          : undefined;
+    const id =
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim()
+        : link ?? rawTitle;
+    const rawContent =
+      typeof item.content_text === 'string' && item.content_text.trim()
+        ? item.content_text.trim()
+        : typeof item.content_html === 'string' && item.content_html.trim()
+          ? stripHtmlTags(item.content_html)
+          : typeof item.summary === 'string' && item.summary.trim()
+            ? stripHtmlTags(item.summary)
+            : rawTitle;
+    let author: string | undefined;
+    if (Array.isArray(item.authors) && item.authors.length > 0) {
+      const firstAuthor = item.authors[0] as Record<string, unknown> | undefined;
+      if (firstAuthor && typeof firstAuthor.name === 'string' && firstAuthor.name.trim()) {
+        author = firstAuthor.name.trim();
+      }
+    } else if (item.author && typeof item.author === 'object') {
+      const a = item.author as Record<string, unknown>;
+      if (typeof a.name === 'string' && a.name.trim()) {
+        author = a.name.trim();
+      }
+    }
+    const publishedAt = normalizeDate(
+      typeof item.date_published === 'string'
+        ? item.date_published
+        : typeof item.date_modified === 'string'
+          ? item.date_modified
+          : undefined,
+      fallbackIso
+    );
+    const categories = Array.isArray(item.tags)
+      ? Array.from(new Set(item.tags.map((t) => String(t).trim()).filter(Boolean)))
+      : [];
+
+    items.push({
+      id,
+      title: rawTitle,
+      link,
+      content: rawContent || rawTitle,
+      author,
+      publishedAt,
+      categories
+    });
+  }
+
+  return { format: 'json', feedTitle, feedLink, items };
+}
+
 /**
- * Zero-dependency RSS 2.0 and Atom 1.0 XML feed parser.
+ * Zero-dependency RSS 2.0 / 1.0, Atom 1.0, and JSON Feed 1.1 parser.
  */
 export function parseXmlFeed(xml: string, fallbackIso?: string): ParsedFeed {
   const trimmed = xml.trim();
+  if (trimmed.startsWith('{')) {
+    const jsonFeed = parseJsonFeed(trimmed, fallbackIso);
+    if (jsonFeed) return jsonFeed;
+  }
   const isAtom = /<feed\b[^>]*>/i.test(trimmed) && !/<rss\b/i.test(trimmed);
 
   if (isAtom) {

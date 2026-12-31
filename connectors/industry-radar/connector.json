@@ -41,10 +41,10 @@
           },
           {
             "key": "rssUrls",
-            "label": "RSS / Atom 订阅链接（每行一条）",
+            "label": "RSS / Atom / JSON Feed 订阅链接（每行一条，支持直接粘贴 OPML）",
             "type": "textarea",
             "placeholder": "https://www.ruanyifeng.com/blog/atom.xml\nhttps://sspai.com/feed",
-            "helpText": "支持标准 RSS 2.0 与 Atom 1.0 XML 订阅地址。"
+            "helpText": "支持标准 RSS 2.0/1.0、Atom 1.0、JSON Feed 1.1 以及 OPML 批量提取。"
           },
           {
             "key": "matchMode",
