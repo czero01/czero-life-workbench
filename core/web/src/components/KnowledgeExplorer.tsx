@@ -610,6 +610,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
       return p ? `建索引 ${p.done}/${p.total}` : '构建向量...';
     }
     if (semanticStatus.state === 'error') return '语义异常';
+    if (semanticStatus.totalChunks === 0) return '语义检索 · 待导入';
     if (semanticStatus.pendingChunks > 0) {
       return `语义混合 ${semanticStatus.coveragePercent}%`;
     }
@@ -745,10 +746,10 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
             <div className="cz-kb-semantic-head-copy">
               <div className="cz-kb-semantic-title-row">
                 <Sparkles size={15} aria-hidden="true" />
-                <h3>本地语义检索（L0 + L1 双轨混合引擎）</h3>
+                <h3>本地语义检索</h3>
               </div>
               <p className="cz-kb-semantic-desc">
-                默认零成本词法增强（L0）支持中文分词与近义词桥接；开启本地开源模型（L1）后，可在普通电脑 CPU 上离线理解近义表达、口语问句与中英跨语言内容，0 API 费用。
+                开启后，工作台会结合关键词和语义搜索，换个说法也能找到相关资料。模型在本机运行，推荐方案根据内存和 CPU 配置选择。
               </p>
             </div>
             <button
@@ -779,7 +780,9 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
                   onClick={() => void handleSelectPreset(preset.id)}
                 >
                   <div className="cz-kb-preset-top">
-                    <span className="cz-kb-preset-name">{preset.name}</span>
+                    <span className="cz-kb-preset-name">
+                      {preset.name}{preset.recommended && semanticStatus.hardware && '（本机推荐）'}
+                    </span>
                     <span className={`cz-kb-preset-badge${preset.recommended ? ' is-rec' : ''}`}>
                       {preset.badge}
                     </span>
@@ -825,13 +828,15 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
                     {semanticStatus.indexingProgress?.total ?? semanticStatus.totalChunks}
                   </strong>
                 </span>
+              ) : semanticStatus.enabled && semanticStatus.totalChunks === 0 ? (
+                <span>已开启语义检索，等待导入资料。</span>
               ) : semanticStatus.enabled ? (
                 <span>
                   语义向量覆盖：<strong className="cz-mono-num">{semanticStatus.embeddedChunks} / {semanticStatus.totalChunks}</strong> 段
                   （<span className="cz-mono-num">{semanticStatus.coveragePercent}%</span>）
                 </span>
               ) : (
-                <span>当前处于纯 L0 零成本词法增强模式（0 模型内存占用）</span>
+                <span>当前仅使用关键词检索。</span>
               )}
             </div>
 

@@ -1194,6 +1194,7 @@ export const App: React.FC = () => {
             kbDocCount={kbDocCount ?? 0}
             onClose={() => setTourOpen(false)}
             onSeededDemo={handleV2DataMutated}
+            onConfigureSearch={() => openZeroBarrierOnboarding(2)}
             onOpenConnectorWizard={(connectorId) => {
               handleOpenConnectors(connectorId);
             }}

@@ -22,6 +22,7 @@ export interface FirstRunTourModalProps {
   kbDocCount: number;
   onClose: () => void;
   onSeededDemo: () => void;
+  onConfigureSearch: () => void;
   onOpenConnectorWizard: (connectorId: string) => void;
   onTryKnowledgeSearch: (query: string) => void;
 }
@@ -54,8 +55,8 @@ const steps = {
   },
   knowledge: {
     icon: BookOpen,
-    title: '用关键词秒找原文',
-    text: '接入数据源后，在这里检索邮件和笔记原文，点开查看出处或带入对话深问。'
+    title: '搜索知识库原文',
+    text: '用关键词查找邮件和笔记，或开启本地语义检索，换个说法也能搜到。工作台会根据电脑配置预选模型。'
   },
   autopilot: {
     icon: Settings,
@@ -142,6 +143,7 @@ export const FirstRunTourModal: React.FC<FirstRunTourModalProps> = ({
   kbDocCount,
   onClose,
   onSeededDemo,
+  onConfigureSearch,
   onOpenConnectorWizard,
   onTryKnowledgeSearch
 }) => {
@@ -327,6 +329,9 @@ export const FirstRunTourModal: React.FC<FirstRunTourModalProps> = ({
                 <small>推荐先从左侧「数据源」接入本地文件夹或上传文档。</small>
               )}
               <div className="cz-guide-shortcuts">
+                <button type="button" onClick={() => launch(onConfigureSearch)}>
+                  设置语义检索
+                </button>
                 {!documents && (
                   <>
                     <button

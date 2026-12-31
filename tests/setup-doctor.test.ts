@@ -252,6 +252,9 @@ describe('scripts/setup.ts (beginner setup & safe v2 initialization)', () => {
     const first = await ensureV2SpaceDirs(spaceDir, { repoRoot });
     expect(first.initializedNow).toBe(true);
     expect(first.alreadyExisted).toBe(false);
+    const profile = JSON.parse(await fs.readFile(path.join(spaceDir, 'profile.json'), 'utf-8'));
+    expect(profile.onboarding.autoLaunchZeroBarrier).toBe(true);
+    await expect(fs.access(path.join(spaceDir, 'kb', 'semantic-config.json'))).rejects.toThrow();
     expect(first.initializedFileCount).toBeGreaterThanOrEqual(3);
     expect(first.createdDirs).toEqual(
       expect.arrayContaining(['kb/sources', 'connectors', 'inbox/chat-stream', '.secrets'])

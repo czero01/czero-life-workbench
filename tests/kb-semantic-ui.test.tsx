@@ -15,6 +15,7 @@ afterEach(() => {
 
 function makeSemanticStatus(overrides?: Partial<KbSemanticStatus>): KbSemanticStatus {
   return {
+    hardware: { memoryGB: 8, cpuThreads: 4 },
     enabled: false,
     presetId: 'embeddinggemma-300m',
     mirror: 'auto',
@@ -35,9 +36,8 @@ function makeSemanticStatus(overrides?: Partial<KbSemanticStatus>): KbSemanticSt
     presets: [
       {
         id: 'embeddinggemma-300m',
-        name: 'EmbeddingGemma 300M（推荐）',
+        name: 'EmbeddingGemma 300M',
         badge: '中英双语旗舰',
-        recommended: true,
         repoId: 'onnx-community/embeddinggemma-300m-ONNX',
         dtype: 'q4',
         dims: 512,
@@ -52,6 +52,7 @@ function makeSemanticStatus(overrides?: Partial<KbSemanticStatus>): KbSemanticSt
       {
         id: 'bge-base-zh',
         name: 'BGE Base ZH v1.5',
+        recommended: true,
         badge: '中文高速均衡',
         repoId: 'Xenova/bge-base-zh-v1.5',
         dtype: 'q8',
@@ -188,8 +189,8 @@ describe('KnowledgeExplorer Dual-Track Local Semantic Search UI', () => {
     // Open semantic panel
     fireEvent.click(triggerBtn);
     const panel = await screen.findByRole('region', { name: '本地语义检索设置' });
-    expect(within(panel).getByText('EmbeddingGemma 300M（推荐）')).toBeTruthy();
-    expect(within(panel).getByText('BGE Base ZH v1.5')).toBeTruthy();
+    expect(within(panel).getByText('EmbeddingGemma 300M')).toBeTruthy();
+    expect(within(panel).getByText('BGE Base ZH v1.5（本机推荐）')).toBeTruthy();
     expect(within(panel).getByText('BGE Small ZH v1.5')).toBeTruthy();
 
     // Toggle switch ON -> calls POST /api/kb/semantic/config
@@ -204,6 +205,15 @@ describe('KnowledgeExplorer Dual-Track Local Semantic Search UI', () => {
     await waitFor(() => {
       expect(configPayloads).toContainEqual(expect.objectContaining({ presetId: 'bge-base-zh' }));
     });
+
+    // An empty space can have a saved model without any vectors or downloads yet.
+    act(() => {
+      window.dispatchEvent(new CustomEvent('czero:kb-semantic-updated', {
+        detail: { enabled: true, state: 'idle', totalChunks: 0, embeddedChunks: 0, pendingChunks: 0 }
+      }));
+    });
+    expect(triggerBtn.textContent).toContain('待导入');
+    expect(within(panel).getByText(/等待导入资料/)).toBeTruthy();
 
     // Dispatch live SSE progress event -> pill updates immediately
     act(() => {

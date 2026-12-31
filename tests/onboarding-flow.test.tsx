@@ -451,6 +451,8 @@ function installOnboardingMockNetwork(
   options?: {
     agentsStatus404?: boolean;
     onSpaceReset?: () => void;
+    savedSearch?: { enabled: boolean; presetId: string };
+    failSearchSave?: boolean;
   }
 ) {
   const origFetch = globalThis.fetch;
@@ -464,6 +466,18 @@ function installOnboardingMockNetwork(
   });
 
   const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+  let semantic = {
+    configured: Boolean(options?.savedSearch),
+    enabled: options?.savedSearch?.enabled ?? false,
+    presetId: options?.savedSearch?.presetId ?? 'bge-base-zh',
+    hardware: { memoryGB: 8, cpuThreads: 4 },
+    totalChunks: discovery.kbStats.totalChunks,
+    presets: [
+      { id: 'embeddinggemma-300m', name: 'EmbeddingGemma 300M', downloadSizeMb: 188 },
+      { id: 'bge-base-zh', name: 'BGE Base ZH v1.5', recommended: true, downloadSizeMb: 98 },
+      { id: 'bge-small-zh', name: 'BGE Small ZH v1.5', downloadSizeMb: 23 }
+    ]
+  };
 
   const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const urlStr = typeof input === 'string' ? input : input.toString();
@@ -478,6 +492,14 @@ function installOnboardingMockNetwork(
       });
 
     if (urlStr === '/api/workbench' && method === 'GET') return json(snapshot);
+    if (urlStr === '/api/kb/semantic/status' && method === 'GET') {
+      return json({ status: { ...semantic, state: semantic.enabled ? 'idle' : 'disabled' } });
+    }
+    if (urlStr === '/api/kb/semantic/config' && method === 'POST') {
+      if (options?.failSearchSave) return json({ message: '无法写入' }, 500);
+      semantic = { ...semantic, ...body, configured: true };
+      return json({ status: { ...semantic, state: semantic.enabled ? 'idle' : 'disabled' } });
+    }
     if (urlStr === '/api/layout' && method === 'POST') {
       const patch = (body ?? {}) as {
         profilePatch?: {
@@ -834,6 +856,70 @@ afterEach(() => {
 });
 
 describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
+  it('opens the hardware recommendation from the tour, saves an override, and preserves it on reopen', async () => {
+    const snap = await buildOnboardingSnapshot();
+    const discovery = createMockDiscovery();
+    discovery.kbStats.totalChunks = 5;
+    const net = installOnboardingMockNetwork(snap, createMockAgentsStatus(), discovery, createMockPrompts());
+    restoreNet = net.restore;
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '个人菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: '新手引导' }));
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(window, { key: 'ArrowRight' });
+    fireEvent.click(screen.getByRole('button', { name: '设置语义检索' }));
+    const choice = await screen.findByRole<HTMLSelectElement>('combobox', { name: '本地语义检索' });
+    expect(choice.value).toBe('bge-base-zh');
+    expect(screen.getByText('本机推荐')).toBeTruthy();
+    expect(screen.getByText(/8 GB 内存 · 4 个逻辑核心/).textContent).toContain('98 MB');
+    const writes = () => net.calls.filter((c) => c.url === '/api/kb/semantic/config');
+    fireEvent.change(choice, { target: { value: 'bge-small-zh' } });
+    expect(screen.getByText(/按需下载约 23 MB/)).toBeTruthy();
+    expect(writes()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '保存并继续' }));
+    await screen.findByRole('heading', { name: '你想在桌面上看到什么？' });
+    expect(writes().map((c) => c.body)).toEqual([
+      { enabled: true, presetId: 'bge-small-zh', autoIndex: true }
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: '关闭引导' }));
+    fireEvent.click(screen.getByRole('button', { name: '个人菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: 'AI 一键开箱' }));
+    fireEvent.click(screen.getByRole('tab', { name: '接入知识库' }));
+    expect((await screen.findByRole<HTMLSelectElement>('combobox', { name: '本地语义检索' })).value).toBe('bge-small-zh');
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    expect(writes()).toHaveLength(1);
+  });
+
+  it.each([false, true])('respects keyword-only search, including a previous opt-out (saved: %s)', async (saved) => {
+    const snap = await buildOnboardingSnapshot();
+    const net = installOnboardingMockNetwork(snap, createMockAgentsStatus(), createMockDiscovery(), createMockPrompts(), {
+      savedSearch: saved ? { enabled: false, presetId: 'bge-small-zh' } : undefined
+    });
+    restoreNet = net.restore;
+    render(<ZeroBarrierOnboardingModal open initialStep={2} packs={[]} enabledPackIds={[]}
+      kbDocCount={0} connectorsConfiguredCount={0} onClose={vi.fn()} onWorkbenchMutated={vi.fn()} />);
+    const choice = await screen.findByRole<HTMLSelectElement>('combobox', { name: '本地语义检索' });
+    if (!saved) fireEvent.change(choice, { target: { value: 'off' } });
+    expect(choice.value).toBe('off');
+    fireEvent.click(screen.getByRole('button', { name: saved ? '下一步' : '保存并继续' }));
+    await screen.findByRole('heading', { name: '你想在桌面上看到什么？' });
+    expect(net.calls.filter((c) => c.url === '/api/kb/semantic/config').map((c) => c.body))
+      .toEqual(saved ? [] : [{ enabled: false }]);
+  });
+
+  it('allows skipping a failed semantic configuration', async () => {
+    const snap = await buildOnboardingSnapshot();
+    const net = installOnboardingMockNetwork(snap, createMockAgentsStatus(), createMockDiscovery(),
+      createMockPrompts(), { failSearchSave: true });
+    restoreNet = net.restore;
+    render(<ZeroBarrierOnboardingModal open initialStep={2} packs={[]} enabledPackIds={[]}
+      kbDocCount={0} connectorsConfiguredCount={0} onClose={vi.fn()} onWorkbenchMutated={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: '保存并继续' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('检索设置未保存');
+    fireEvent.click(screen.getByRole('button', { name: '跳过此步' }));
+    expect(screen.getByRole('heading', { name: '你想在桌面上看到什么？' })).toBeTruthy();
+    expect(net.calls.filter((c) => c.url === '/api/kb/semantic/config')).toHaveLength(1);
+  });
+
   it('moves onboarding actions into Settings and opens the 3-step studio without hijacking initial render', async () => {
     const snap = await buildOnboardingSnapshot();
     const agentsStatus = createMockAgentsStatus();
@@ -905,6 +991,7 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     fireEvent.click(ui.getByRole('checkbox', { name: /SecondBrain 笔记库/ }));
     fireEvent.change(ui.getByLabelText('笔记与文档自动同步频率'), { target: { value: '15' } });
     expect(net.calls.some((call) => call.url === '/api/connectors/local-docs/config')).toBe(false);
+    expect(net.calls.some((call) => call.url === '/api/kb/semantic/config')).toBe(false);
     expect(net.calls.some((call) => call.url === '/api/chat/stream')).toBe(false);
     fireEvent.click(ui.getByRole('button', { name: '保存并同步' }));
     await waitFor(() => {
@@ -921,6 +1008,11 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
       ).toBe(true);
       expect(within(modal).getByText(/已保存 1 项配置并完成增量同步/)).toBeTruthy();
     });
+    const searchIndex = net.calls.findIndex((c) => c.url === '/api/kb/semantic/config');
+    expect(net.calls[searchIndex]?.body).toEqual({
+      enabled: true, presetId: 'bge-base-zh', autoIndex: false
+    });
+    expect(searchIndex).toBeLessThan(net.calls.findIndex((c) => c.url === '/api/connectors/local-docs/sync'));
 
     // Natural-language supplemental requests still invoke the embedded AI assistant playbook.
     fireEvent.change(ui.getByLabelText('补充资料来源'), {
@@ -942,6 +1034,7 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
 
     // Step 3: conversational hobby crafting with inspiration tags & live module preview
     fireEvent.click(within(modal).getByRole('button', { name: /下一步/ }));
+    expect(net.calls.filter((c) => c.url === '/api/kb/semantic/config')).toHaveLength(1);
     fireEvent.click(within(modal).getByRole('button', { name: '胶片摄影' }));
     fireEvent.click(within(modal).getByRole('button', { name: /定制桌面/ }));
 
@@ -1056,8 +1149,11 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     const step3TabBefore = within(modal).getByRole('tab', { name: /定制桌面/ });
     expect(step3TabBefore.className).not.toContain('is-done');
     await within(modal).findByText('Antigravity');
-    const copyBtn = within(modal).getByRole('button', { name: '复制指令' });
+    const copyBtn = within(modal).getByRole('button', { name: '保存并复制指令' });
     fireEvent.click(copyBtn);
+    expect(net.calls.find((c) => c.url === '/api/kb/semantic/config')?.body).toMatchObject({
+      enabled: true, presetId: 'bge-base-zh'
+    });
     await waitFor(() => {
       expect(net.writeTextMock).toHaveBeenCalledWith(
         expect.stringContaining('~/Documents/SecondBrain')
@@ -1323,6 +1419,7 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
 
     // Closing via "稍后设置" closes modal & persists autoLaunchZeroBarrier: false + zeroBarrierDismissedAt
     fireEvent.click(within(modal).getByRole('button', { name: '稍后设置' }));
+    expect(net.calls.some((c) => c.url === '/api/kb/semantic/config')).toBe(false);
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'AI 零门槛开箱引导' })).toBeNull();
     });

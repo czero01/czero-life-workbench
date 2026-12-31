@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseAgentSessionBuffer } from '../connectors/agent-logs/parser.js';
 import {
   type KbEmbeddingProvider,
@@ -10,7 +10,9 @@ import {
   chunkDocumentText,
   createKnowledgeBase,
   dotProductInt8,
-  quantizeVectorInt8
+  quantizeVectorInt8,
+  recommendSemanticPreset,
+  resolveSemanticConfigPath
 } from '../core/kb/index.js';
 import { createMcpStoreContext, searchKnowledgeBase } from '../core/mcp-server/store.js';
 import { createWorkbenchServer } from '../core/server/app.js';
@@ -292,6 +294,81 @@ describe('KB L0 Upgrades: Intl.Segmenter, Cross-Chunk Recall, Source-Aware Chunk
 });
 
 describe('KB L1 Dual-Track Local Semantic Engine, Quantization & Hybrid RRF + HTTP/MCP Integration', () => {
+  it.each([
+    [12, 6, 'embeddinggemma-300m'],
+    [32, 4, 'bge-base-zh'],
+    [8, 8, 'bge-base-zh'],
+    [6, 4, 'bge-base-zh'],
+    [4, 8, 'bge-small-zh'],
+    [16, 2, 'bge-small-zh'],
+    [0, 0, 'bge-small-zh']
+  ] as const)('recommends a local model for %i GB and %i CPU threads', (memoryGB, cpuThreads, expected) => {
+    expect(recommendSemanticPreset({ memoryGB, cpuThreads })).toBe(expected);
+  });
+
+  it('keeps the hardware recommendation read-only and respects saved choices without a timestamp', async () => {
+    const spaceDir = await makeTempSpace();
+    const kb = createKnowledgeBase(spaceDir);
+    try {
+      const initial = await kb.getSemanticStatus();
+      expect(initial.configured).toBe(false);
+      expect(initial.presetId).toBe(recommendSemanticPreset(initial.hardware));
+      expect(initial.presets.filter((p) => p.recommended).map((p) => p.id)).toEqual([initial.presetId]);
+      const file = resolveSemanticConfigPath(spaceDir);
+      await expect(fs.access(file)).rejects.toThrow();
+
+      const other = initial.presets.find((preset) => !preset.recommended)!;
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, JSON.stringify({ enabled: false, presetId: other.id }));
+      const saved = await kb.getSemanticStatus();
+      expect(saved).toMatchObject({ enabled: false, configured: true, presetId: other.id });
+      expect(saved.presets).toEqual(initial.presets);
+    } finally {
+      kb.close();
+    }
+  });
+
+  it('defers setup on an empty KB and indexes sources imported during the first batch', async () => {
+    const spaceDir = await makeTempSpace();
+    let start!: () => void;
+    let resume!: () => void;
+    const started = new Promise<void>((resolve) => { start = resolve; });
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    const factory = vi.fn((preset: KbSemanticModelPreset) => {
+      const provider = createMockSemanticProvider(preset);
+      return {
+        ...provider,
+        async embedDocuments(items: Parameters<KbEmbeddingProvider['embedDocuments']>[0]) {
+          start();
+          await gate;
+          return provider.embedDocuments(items);
+        }
+      };
+    });
+    const kb = createKnowledgeBase(spaceDir, { embeddingProviderFactory: factory });
+    const ingest = (connectorId: string) => kb.upsertDocuments([{
+      connectorId, sourceType: 'local-markdown', externalId: 'notes.md',
+      title: '笔记', content: '下周三和团队核对预算', occurredAt: '2026-04-10T10:00:00Z'
+    }]);
+    try {
+      await kb.configureSemantic({ enabled: true }, { autoIndex: false });
+      expect(factory).not.toHaveBeenCalled();
+      await ingest('local-docs');
+      await started;
+      await ingest('agent-logs');
+      resume();
+      await vi.waitFor(async () => {
+        expect(await kb.getSemanticStatus()).toMatchObject({
+          state: 'ready', totalChunks: 2, embeddedChunks: 2, pendingChunks: 0
+        });
+      });
+      expect(factory).toHaveBeenCalledTimes(1);
+    } finally {
+      resume();
+      kb.close();
+    }
+  });
+
   it('quantizes unit vectors to Int8 with <0.005 max cosine error', () => {
     const dim = 512;
     const makeUnit = (seed: number): Float32Array => {

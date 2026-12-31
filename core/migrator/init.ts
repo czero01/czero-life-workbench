@@ -89,7 +89,7 @@ export async function initSpace(
   await fs.mkdir(path.join(resolvedSpaceDir, 'plugins'), { recursive: true });
   await fs.mkdir(path.join(resolvedSpaceDir, 'data'), { recursive: true });
 
-  // Upgrade seeded copy's schemaVersion to CURRENT_SCHEMA_VERSION while leaving my-space.example untouched
+  // Only the new copy receives first-run settings. Respect explicit onboarding state in templates.
   const supportedSet = new Set<string>(SUPPORTED_SCHEMA_VERSIONS);
   for (const jsonName of ['profile.json', 'layout.json']) {
     const filePath = path.join(resolvedSpaceDir, jsonName);
@@ -101,11 +101,13 @@ export async function initSpace(
         typeof parsed === 'object' &&
         !Array.isArray(parsed) &&
         typeof parsed.schemaVersion === 'string' &&
-        supportedSet.has(parsed.schemaVersion) &&
-        parsed.schemaVersion !== CURRENT_SCHEMA_VERSION
+        supportedSet.has(parsed.schemaVersion)
       ) {
+        const firstRun = jsonName === 'profile.json' && !alreadyInitialized && !parsed.onboarding;
+        if (!firstRun && parsed.schemaVersion === CURRENT_SCHEMA_VERSION) continue;
         await atomicWriteJson(filePath, {
           ...parsed,
+          ...(firstRun ? { onboarding: { autoLaunchZeroBarrier: true } } : {}),
           schemaVersion: CURRENT_SCHEMA_VERSION
         });
       }

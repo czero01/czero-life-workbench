@@ -366,6 +366,9 @@ export interface KbSemanticModelPreset {
 }
 
 export interface KbSemanticStatus {
+  /** An explicit choice, including a saved opt-out, takes priority over hardware defaults. */
+  configured: boolean;
+  hardware: { memoryGB: number; cpuThreads: number };
   enabled: boolean;
   presetId: SemanticPresetId;
   mirror: SemanticMirrorMode;

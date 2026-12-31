@@ -27,13 +27,15 @@ import {
   checkLocalPath,
   copyTextToClipboard,
   fetchAgentsStatus,
+  fetchKbSemanticStatus,
   fetchOnboardingDiscovery,
   fetchOnboardingPrompts,
   linkLocalAgent,
   saveConnectorConfig,
   streamChatTurn,
   syncConnector,
-  updateAgentPreferences
+  updateAgentPreferences,
+  updateKbSemanticConfig
 } from '../hooks/useV2Api.js';
 import type {
   AgentPreferences,
@@ -42,6 +44,7 @@ import type {
   ChatToolTrace,
   CliAdapterId,
   DetectedAgentInfo,
+  KbSemanticStatus,
   LinkAgentResponse,
   LocalAgentId,
   OnboardingConfiguredExtraFolder,
@@ -50,6 +53,7 @@ import type {
   ThinkingDepth
 } from '../types/v2.js';
 import { OnboardingAgentIcon } from './OnboardingAgentIcon.js';
+import { OnboardingSemanticSearch, type SearchChoice } from './OnboardingSemanticSearch.js';
 import '../styles/onboarding.css';
 
 export interface ZeroBarrierOnboardingModalProps {
@@ -301,6 +305,10 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   const [prefMessage, setPrefMessage] = useState<string | null>(null);
 
   // Step 2 state: persistent source configuration + sync intervals + embedded agent conversation / GUI copy
+  const [semanticStatus, setSemanticStatus] = useState<KbSemanticStatus | null>(null);
+  const [searchDraft, setSearchDraft] = useState<SearchChoice | null>(null);
+  const [savingSearch, setSavingSearch] = useState(false);
+  const [searchError, setSearchError] = useState(false);
   const [savedKnowledge, setSavedKnowledge] = useState<SavedKnowledgeSnapshot>(() => ({
     ...EMPTY_SAVED_KNOWLEDGE,
     intervals: { ...EMPTY_SAVED_KNOWLEDGE.intervals },
@@ -422,11 +430,16 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   const loadBootstrap = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
-    const [agentsRes, discRes, promptsRes] = await Promise.allSettled([
+    const [agentsRes, discRes, promptsRes, semanticRes] = await Promise.allSettled([
       fetchAgentsStatus(),
       fetchOnboardingDiscovery(),
-      fetchOnboardingPrompts()
+      fetchOnboardingPrompts(),
+      fetchKbSemanticStatus()
     ]);
+
+    setSemanticStatus(semanticRes.status === 'fulfilled' ? semanticRes.value : null);
+    setSearchDraft(null);
+    setSearchError(false);
 
     if (agentsRes.status === 'fulfilled') {
       setAgentsStatus(agentsRes.value);
@@ -490,14 +503,14 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       if (e.key === 'Escape') {
         if (streamingStep !== null) {
           abortRef.current?.abort();
-        } else if (!linkingAgentId && !savingPrefFor && !savingKnowledge) {
+        } else if (!linkingAgentId && !savingPrefFor && !savingKnowledge && !savingSearch) {
           onClose({ completed: false });
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, streamingStep, linkingAgentId, savingPrefFor, savingKnowledge, onClose]);
+  }, [open, streamingStep, linkingAgentId, savingPrefFor, savingKnowledge, savingSearch, onClose]);
 
   useEffect(() => {
     return () => {
@@ -844,6 +857,36 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   const hasKnowledgeChanges =
     localDocsDirty || agentLogsDirty || radarDirty || dirtyOtherConnectorIds.length > 0;
 
+  // Older servers cannot distinguish an untouched space from an explicit opt-out.
+  const savedSearch = semanticStatus?.enabled ? semanticStatus.presetId : 'off';
+  const searchChoice = searchDraft ??
+    (semanticStatus?.configured === false ? semanticStatus.presetId : savedSearch);
+  const searchDirty = semanticStatus?.configured === false || searchChoice !== savedSearch;
+
+  const saveSearchChoice = async () => {
+    if (!semanticStatus || !searchDirty) return true;
+    setSavingSearch(true);
+    setSearchError(false);
+    try {
+      const updated = await updateKbSemanticConfig(searchChoice === 'off'
+        ? { enabled: false }
+        : {
+            enabled: true,
+            presetId: searchChoice,
+            // Empty spaces will start the download on their first ingestion.
+            autoIndex: semanticStatus.totalChunks > 0 || kbDocCount > 0
+          });
+      setSemanticStatus(updated);
+      setSearchDraft(null);
+      return true;
+    } catch {
+      setSearchError(true);
+      return false;
+    } finally {
+      setSavingSearch(false);
+    }
+  };
+
   const handleSaveKnowledgeSources = async () => {
     if (savingKnowledge || !hasKnowledgeChanges) return;
     setSavingKnowledge(true);
@@ -945,6 +988,8 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
         }
       }
 
+      // A failed optional model setup must not interrupt source synchronization.
+      await saveSearchChoice();
       let totalAdded = 0;
       let totalUpdated = 0;
       const syncWarnings: string[] = [];
@@ -1042,6 +1087,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     if (!trimmed || streamingStep !== null) return;
     const adapterId = activeCliAdapter;
     if (!adapterId) return;
+    if (targetStep === 2) await saveSearchChoice();
 
     const setTurns = targetStep === 2 ? setKnowledgeTurns : setHobbyTurns;
     const userTurnId = `ob-u-${Date.now()}`;
@@ -1221,7 +1267,7 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     );
   };
 
-  const busy = Boolean(linkingAgentId || savingPrefFor || streamingStep || savingKnowledge);
+  const busy = Boolean(linkingAgentId || savingPrefFor || streamingStep || savingKnowledge || savingSearch);
   const current = STEP_META[step - 1];
   const savedModel = activeAgent ? agentPrefs.defaultModels[activeAgent.id] ?? '' : '';
   const savedThinkingDepth: ThinkingDepth = activeAgent
@@ -1304,12 +1350,17 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
   const agentName = activeAgent?.available ? activeAgent.name : 'AI 助手';
   const manual = isKnowledge ? onOpenConnectors : onOpenPackManager;
   const next = () => step === 3 ? onClose({ completed: true }) : setStep(step === 1 ? 2 : 3);
+  const confirmStep = async () => {
+    if (isKnowledge && searchDirty && !(await saveSearchChoice())) return;
+    next();
+  };
+  const continueWithoutCopy = isKnowledge && !direct && !hasKnowledgeChanges && !searchError;
   const needsLink = activeAgent && !activeAgent.mcpLinked;
   const showAction =
     step === 1
       ? needsLink
       : isKnowledge
-        ? hasKnowledgeChanges || !direct || hasRequest
+        ? hasKnowledgeChanges || !direct || hasRequest || searchError
         : !direct || hasRequest;
   const continueLabel = step === 3 ? '完成，回到桌面' : '下一步';
 
@@ -1568,6 +1619,20 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
 
     return (
       <>
+        {!loading && semanticStatus && semanticStatus.presets.length > 0 && (
+          <OnboardingSemanticSearch
+            status={semanticStatus}
+            choice={searchChoice}
+            disabled={busy}
+            onChange={(choice) => {
+              setSearchDraft(choice);
+              setSearchError(false);
+            }}
+          />
+        )}
+        {searchError && (
+          <div role="alert">检索设置未保存。可以重试，或跳过此步，稍后在知识库中设置。</div>
+        )}
         <div className="cz-onboard-row">
           <span>{summaryLeftText}</span>
           <span>知识库 {kbDocCount} 篇 · {connectorsConfiguredCount} 个来源</span>
@@ -1861,8 +1926,13 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
     if (step !== 1 && !direct) {
       return (
         <button type="button" className="cz-btn is-primary" disabled={busy || loading}
-          onClick={() => void handleCopy(copyKey, prompt)}>
-          {copiedKey === copyKey ? <><Check size={15} /> 已复制</> : <><Copy size={15} /> 复制指令</>}
+          onClick={() => {
+            void handleCopy(copyKey, prompt);
+            if (isKnowledge) void saveSearchChoice();
+          }}>
+          {copiedKey === copyKey ? <><Check size={15} /> 已复制</> : (
+            <><Copy size={15} /> {isKnowledge && searchDirty ? '保存并复制指令' : '复制指令'}</>
+          )}
         </button>
       );
     }
@@ -1877,8 +1947,8 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
       );
     }
     return (
-      <button type="button" className="cz-btn is-primary" disabled={busy} onClick={next}>
-        {continueLabel} {step === 3 ? <Check size={16} /> : <ArrowRight size={16} />}
+      <button type="button" className="cz-btn is-primary" disabled={busy || (isKnowledge && loading)} onClick={confirmStep}>
+        {isKnowledge && searchDirty ? '保存并继续' : continueLabel} {step === 3 ? <Check size={16} /> : <ArrowRight size={16} />}
       </button>
     );
   };
@@ -1975,8 +2045,9 @@ export const ZeroBarrierOnboardingModal: React.FC<ZeroBarrierOnboardingModalProp
               </button>
             )}
             {showAction && !streamingStep && (
-              <button type="button" className="cz-onboard-link" disabled={busy} onClick={next}>
-                {step === 3 ? '完成' : step === 2 && !direct ? '下一步' : '跳过此步'}
+              <button type="button" className="cz-onboard-link" disabled={busy || (isKnowledge && loading)}
+                onClick={continueWithoutCopy ? confirmStep : next}>
+                {step === 3 ? '完成' : continueWithoutCopy ? '下一步' : '跳过此步'}
               </button>
             )}
             {renderAction()}

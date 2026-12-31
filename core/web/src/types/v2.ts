@@ -257,6 +257,8 @@ export interface KbSemanticModelPreset {
 }
 
 export interface KbSemanticStatus {
+  configured?: boolean;
+  hardware?: { memoryGB: number; cpuThreads: number };
   enabled: boolean;
   presetId: SemanticPresetId;
   mirror: SemanticMirrorMode;

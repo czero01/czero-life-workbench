@@ -33,12 +33,34 @@ export interface InternalPresetSpec extends KbSemanticModelPreset {
   formatDocument: (item: { title: string; headingPath?: string; text: string }) => string;
 }
 
+// The CPU model runs on the workbench host, which may differ from the browser device.
+function detectSemanticHardware(): KbSemanticStatus['hardware'] {
+  try {
+    const limit = process.constrainedMemory();
+    const memory = Math.min(os.totalmem(), limit > 0 ? limit : Infinity);
+    return { memoryGB: Math.round(memory / 2 ** 30), cpuThreads: os.availableParallelism() };
+  } catch {
+    return { memoryGB: 0, cpuThreads: 0 };
+  }
+}
+
+export function recommendSemanticPreset({
+  memoryGB, cpuThreads
+}: KbSemanticStatus['hardware']): SemanticPresetId {
+  // Leave headroom for other apps during the first bulk import.
+  if (memoryGB >= 12 && cpuThreads >= 6) return 'embeddinggemma-300m';
+  if (memoryGB >= 6 && cpuThreads >= 4) return 'bge-base-zh';
+  return 'bge-small-zh';
+}
+
+const semanticHardware = detectSemanticHardware();
+const recommendedPresetId = recommendSemanticPreset(semanticHardware);
+
 export const SEMANTIC_MODEL_PRESETS: readonly InternalPresetSpec[] = [
   {
     id: 'embeddinggemma-300m',
-    name: 'EmbeddingGemma 300M（推荐）',
+    name: 'EmbeddingGemma 300M',
     badge: '中英双语旗舰',
-    recommended: true,
     repoId: 'onnx-community/embeddinggemma-300m-ONNX',
     dtype: 'q4',
     dims: 512,
@@ -48,7 +70,7 @@ export const SEMANTIC_MODEL_PRESETS: readonly InternalPresetSpec[] = [
     avgQueryMs: 7,
     languages: '中文 / 英文 / 100+ 跨语言',
     description: 'Google 开源端侧最强轻量语义模型，中英跨语言与近义词检索实测 Top-1 100%，支持标题+正文联合编码。',
-    hardwareHint: '推荐 8GB+ 内存笔记本或台式机，CPU 离线直跑',
+    hardwareHint: '适合内存和 CPU 资源充足、需要跨语言检索的电脑',
     kind: 'embeddinggemma',
     minSimilarity: 0.26,
     requiredCacheFileHint: 'onnx/model_q4.onnx',
@@ -120,7 +142,6 @@ export function listPublicSemanticPresets(): KbSemanticModelPreset[] {
       id,
       name,
       badge,
-      recommended,
       repoId,
       dtype,
       dims,
@@ -135,7 +156,7 @@ export function listPublicSemanticPresets(): KbSemanticModelPreset[] {
       id,
       name,
       badge,
-      ...(recommended ? { recommended } : {}),
+      ...(id === recommendedPresetId ? { recommended: true } : {}),
       repoId,
       dtype,
       dims,
@@ -169,12 +190,12 @@ export function readSemanticConfigSync(spaceDir: string): KbSemanticConfig {
   const cfgPath = resolveSemanticConfigPath(spaceDir);
   try {
     if (!fsSync.existsSync(cfgPath)) {
-      return KbSemanticConfigSchema.parse({});
+      return KbSemanticConfigSchema.parse({ presetId: recommendedPresetId });
     }
     const raw = fsSync.readFileSync(cfgPath, 'utf-8');
     return KbSemanticConfigSchema.parse(JSON.parse(raw));
   } catch {
-    return KbSemanticConfigSchema.parse({});
+    return KbSemanticConfigSchema.parse({ presetId: recommendedPresetId });
   }
 }
 
@@ -593,6 +614,7 @@ export class LocalSemanticEngine {
   private indexingProgress?: { done: number; total: number };
   private lastError: string | null = null;
   private activeIndexPromise: Promise<KbSemanticIndexResult> | null = null;
+  private queuedIndex: { forceRebuild?: boolean; batchSize?: number } | null = null;
   private closed = false;
 
   constructor(options: SemanticEngineOptions) {
@@ -698,6 +720,8 @@ export class LocalSemanticEngine {
     }
 
     return {
+      configured: fsSync.existsSync(resolveSemanticConfigPath(this.spaceDir)),
+      hardware: semanticHardware,
       enabled: this.config.enabled,
       presetId: this.config.presetId,
       mirror: this.config.mirror,
@@ -754,6 +778,7 @@ export class LocalSemanticEngine {
     }
 
     if (!nextConfig.enabled) {
+      this.queuedIndex = null;
       this.state = 'disabled';
       this.downloadProgress = undefined;
       this.downloadFile = undefined;
@@ -782,7 +807,14 @@ export class LocalSemanticEngine {
     if (this.closed) return;
     this.config = readSemanticConfigSync(this.spaceDir);
     if (!this.config.enabled) return;
-    if (this.activeIndexPromise) return;
+    if (this.activeIndexPromise) {
+      // The active pass has a fixed chunk count. Coalesce imports that arrive mid-pass.
+      this.queuedIndex = {
+        batchSize: options?.batchSize ?? this.queuedIndex?.batchSize,
+        forceRebuild: options?.forceRebuild || this.queuedIndex?.forceRebuild
+      };
+      return;
+    }
 
     void this.indexPending(options).catch(() => {
       // Error is captured in `this.lastError` and emitted via status
@@ -988,6 +1020,9 @@ export class LocalSemanticEngine {
     } finally {
       if (this.activeIndexPromise === runPromise) {
         this.activeIndexPromise = null;
+        const queued = this.queuedIndex;
+        this.queuedIndex = null;
+        if (queued) this.scheduleBackgroundIndex(queued);
       }
     }
   }
