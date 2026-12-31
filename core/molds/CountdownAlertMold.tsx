@@ -293,32 +293,42 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
     }
   };
 
-  return (
-    <div className="cz-mold cz-countdown-mold" data-mold="countdown-alert" {...surfaceAttrs}>
-      {canEdit && (allEvents.length > 0 || draft) && (
-        <div className="cz-mold-toolbar" onClick={stopCardEvent}>
+  const renderActionBar = () => {
+    if (!canEdit || (allEvents.length === 0 && !draft)) return null;
+    return (
+      <div className="cz-countdown-action-bar" onClick={stopCardEvent} onPointerDown={stopCardEvent}>
+        <button
+          type="button"
+          className={compact ? 'cz-add-cta is-compact is-grow' : 'cz-add-cta is-lg'}
+          onClick={() => (draft && !draft.id ? setDraft(null) : openCreateForm())}
+        >
+          <Plus size={compact ? 16 : 17} strokeWidth={2.5} aria-hidden="true" />
+          <span>添加倒计时</span>
+        </button>
+        {allEvents.length > 0 && (
           <button
             type="button"
-            className="cz-mold-pill-btn is-ghost"
-            onClick={() => (draft && !draft.id ? setDraft(null) : openCreateForm())}
+            className={
+              compact
+                ? 'cz-add-cta is-soft is-compact is-icon-only'
+                : 'cz-add-cta is-soft is-compact'
+            }
+            disabled={checkingNotify || saving}
+            aria-label="检查并推送到期提醒"
+            title="按提前提醒天数立即检查到期事项并通过内核通知中心推送"
+            onClick={() => void handleCheckDueNotifications()}
           >
-            <Plus size={13} />
-            <span>添加倒计时</span>
+            <BellRing size={15} aria-hidden="true" />
+            {!compact && <span>{checkingNotify ? '检查推送中…' : '检查并推送到期提醒'}</span>}
           </button>
-          {allEvents.length > 0 && (
-            <button
-              type="button"
-              className="cz-mold-pill-btn is-ghost"
-              disabled={checkingNotify || saving}
-              title="按提前提醒天数立即检查到期事项并通过内核通知中心推送"
-              onClick={() => void handleCheckDueNotifications()}
-            >
-              <BellRing size={13} />
-              <span>{checkingNotify ? '检查推送中…' : '检查并推送到期提醒'}</span>
-            </button>
-          )}
-        </div>
-      )}
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="cz-mold cz-countdown-mold" data-mold="countdown-alert" {...surfaceAttrs}>
+      {!compact && renderActionBar()}
 
       {notifyFeedback && (
         <p
@@ -487,10 +497,11 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
             </button>
             <button
               type="submit"
-              className="cz-mold-pill-btn is-primary"
+              className="cz-add-cta is-compact"
               disabled={saving || !draft.label.trim()}
             >
-              {draft.id ? '保存修改' : '添加倒计时'}
+              <Plus size={15} strokeWidth={2.4} aria-hidden="true" />
+              <span>{draft.id ? '保存修改' : '添加倒计时'}</span>
             </button>
           </div>
         </form>
@@ -532,10 +543,10 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
             <div className="cz-mold-empty-actions">
               <button
                 type="button"
-                className="cz-mold-pill-btn is-primary"
+                className={compact ? 'cz-add-cta is-compact' : 'cz-add-cta is-lg'}
                 onClick={openCreateForm}
               >
-                <Plus size={13} />
+                <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
                 <span>添加倒计时</span>
               </button>
             </div>
@@ -613,11 +624,11 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
                     <div className="cz-countdown-actions-row" onClick={stopCardEvent}>
                       <button
                         type="button"
-                        className="cz-mold-pill-btn is-ghost"
+                        className="cz-countdown-cycle-btn"
                         disabled={saving}
                         onClick={() => void handleCompleteCycle(evt)}
                       >
-                        <CheckCircle2 size={13} />
+                        <CheckCircle2 size={13} aria-hidden="true" />
                         <span>完成本周期</span>
                       </button>
                     </div>
@@ -628,6 +639,8 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
           })}
         </ul>
       )}
+
+      {compact && renderActionBar()}
     </div>
   );
 };

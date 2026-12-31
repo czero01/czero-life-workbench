@@ -437,8 +437,11 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                   ? <p role="status">找到 {filteredCards.length} 张卡片</p>
                   : <p>{isCustomPack ? resolvedPackAesthetic.headerSubtitle : pack.manifest.description}</p>}
               </div>
-              {!query && !isKanbanCabin && (
-                <div className="cabin-art" aria-hidden="true">
+              {!query && (
+                <div
+                  className={`cabin-art${isKanbanCabin ? ' is-compact-buddy' : ''}`}
+                  aria-hidden="true"
+                >
                   {portrait
                     ? <img src={portrait} alt="" width="420" height="250" />
                     : renderCabinPackMark(pack, 'hero')}

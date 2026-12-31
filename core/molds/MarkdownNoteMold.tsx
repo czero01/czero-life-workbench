@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Loader2,
   Pencil,
@@ -188,6 +188,7 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
   const [saving, setSaving] = useState(false);
   const [reviewLocalBusy, setReviewLocalBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
 
   const reviewBusy = reviewLocalBusy || Boolean(actionContext?.reviewBusy);
   const suppressReviewBar = Boolean(actionContext?.suppressReviewBar);
@@ -225,7 +226,11 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
     e.preventDefault();
     e.stopPropagation();
     const text = quickLine.trim();
-    if (!text || saving) return;
+    if (!text) {
+      quickInputRef.current?.focus();
+      return;
+    }
+    if (saving) return;
 
     const bullet = `- ${text}`;
     const nextContent = displayContent ? `${displayContent.trimEnd()}\n${bullet}` : bullet;
@@ -525,6 +530,7 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
             >
               <form className="cz-mold-quickbar" onSubmit={handleQuickCapture}>
                 <input
+                  ref={quickInputRef}
                   type="text"
                   className="cz-mold-quickinput"
                   placeholder={profile.quickPlaceholder}
@@ -538,19 +544,20 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
                   type="submit"
                   className="cz-mold-quicksubmit"
                   aria-label="保存速记"
-                  disabled={saving || !quickLine.trim()}
+                  disabled={saving}
                 >
-                  <Plus size={15} />
+                  <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
+                  <span>{compact ? '记下' : '记一条灵感'}</span>
                 </button>
               </form>
               <button
                 type="button"
-                className="cz-mold-pill-btn is-ghost"
+                className="cz-add-cta is-secondary cz-md-edit-btn"
                 aria-label="编辑笔记"
                 onClick={openEditor}
               >
-                <Pencil size={13} />
-                <span>编辑</span>
+                <Pencil size={15} aria-hidden="true" />
+                <span>{compact ? '编辑' : '完整编辑'}</span>
               </button>
             </div>
           )}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -197,6 +197,7 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
 
   const preferredDefaultGroup =
     groups.find((g) => g.id === 'todo' || g.label.trim() === '待处理') ?? groups[0];
@@ -278,7 +279,11 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
     e.preventDefault();
     e.stopPropagation();
     const trimmed = newText.trim().slice(0, 200);
-    if (!trimmed || saving || !onMutateCard) return;
+    if (!trimmed) {
+      quickInputRef.current?.focus();
+      return;
+    }
+    if (saving || !onMutateCard) return;
 
     const destGroup = groups.find((g) => g.id === effectiveGroupId);
     const autoChecked = Boolean(
@@ -1063,7 +1068,9 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
                           setColumnNewText('');
                         }}
                       >
-                        <Plus size={14} />
+                        <span className="cz-kanban-col-addbtn-badge" aria-hidden="true">
+                          <Plus size={14} strokeWidth={2.5} />
+                        </span>
                         <span>添加卡片</span>
                       </button>
                     )}
@@ -1365,12 +1372,14 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
 
       {canEdit && (
         <div
+          className="cz-checklist-quick-dock"
           onClick={stopCardEvent}
           onPointerDown={stopCardEvent}
           style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
         >
           <form className="cz-mold-quickbar" onSubmit={handleQuickAdd}>
             <input
+              ref={quickInputRef}
               type="text"
               className="cz-mold-quickinput"
               placeholder={profile.quickAddPlaceholder}
@@ -1389,15 +1398,16 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
               title="设置优先级、时间或分组"
               onClick={() => setShowAddOptions((v) => !v)}
             >
-              <SlidersHorizontal size={14} />
+              <SlidersHorizontal size={15} />
             </button>
             <button
               type="submit"
               className="cz-mold-quicksubmit"
               aria-label="保存待办"
-              disabled={saving || !newText.trim()}
+              disabled={saving}
             >
-              <Plus size={15} />
+              <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
+              <span>{compact ? '添加' : '添加待办'}</span>
             </button>
           </form>
 

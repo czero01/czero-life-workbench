@@ -309,6 +309,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   const [copiedMemoId, setCopiedMemoId] = useState<string | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const quickTitleInputRef = useRef<HTMLInputElement | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
   const flashNotice = useCallback((kind: 'ok' | 'error', text: string) => {
@@ -486,7 +487,11 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   const handleQuickAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     const raw = quickTitle.trim();
-    if (!raw || !canEdit || saving) return;
+    if (!raw) {
+      quickTitleInputRef.current?.focus();
+      return;
+    }
+    if (!canEdit || saving) return;
 
     const category =
       categoryFilter !== '__all__' &&
@@ -876,10 +881,10 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
           {canEdit && (
             <button
               type="button"
-              className="cz-memo-primary-btn"
+              className="cz-memo-primary-btn is-hero"
               onClick={startCreateMemo}
             >
-              <Plus size={14} aria-hidden="true" />
+              <Plus size={17} strokeWidth={2.5} aria-hidden="true" />
               <span>新建备忘</span>
             </button>
           )}
@@ -1097,6 +1102,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
           {canEdit && categoryFilter !== '__archived__' && (
             <form className="cz-memo-inline-add" onSubmit={(e) => void handleQuickAdd(e)}>
               <input
+                ref={quickTitleInputRef}
                 type="text"
                 value={quickTitle}
                 onChange={(e) => setQuickTitle(e.target.value)}
@@ -1107,10 +1113,11 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
               />
               <button
                 type="submit"
-                disabled={saving || quickTitle.trim().length === 0}
+                disabled={saving}
                 aria-label="快速添加"
               >
-                <Plus size={14} aria-hidden="true" />
+                <Plus size={15} strokeWidth={2.5} aria-hidden="true" />
+                <span>添加</span>
               </button>
             </form>
           )}
@@ -1205,7 +1212,9 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         <section className="cz-memo-editor-pane" aria-label="备忘详情编辑">
           {!draft ? (
             <div className="cz-memo-editor-empty">
-              <NotebookPen size={28} aria-hidden="true" />
+              <div className="cz-memo-empty-emblem" aria-hidden="true">
+                <NotebookPen size={26} />
+              </div>
               <h3>选择一条备忘查看，或开启新记录</h3>
               <p>
                 支持 Markdown 正文、分类整理、置顶与一键转入今日待办；也支持一键复制提示词给 AI Agent，口述或导入飞书、苹果备忘录、Flomo 的内容。
@@ -1214,22 +1223,22 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 {canEdit && (
                   <button
                     type="button"
-                    className="cz-memo-primary-btn"
+                    className="cz-memo-primary-btn is-hero"
                     onClick={startCreateMemo}
                   >
-                    <Plus size={14} aria-hidden="true" />
+                    <Plus size={17} strokeWidth={2.5} aria-hidden="true" />
                     <span>新建第一条备忘</span>
                   </button>
                 )}
                 <button
                   type="button"
-                  className="cz-memo-icon-btn"
+                  className="cz-memo-icon-btn is-tall"
                   onClick={() => {
                     setPromptScenario('dictate-quick');
                     setPromptPanelOpen(true);
                   }}
                 >
-                  <Sparkles size={14} aria-hidden="true" />
+                  <Sparkles size={15} aria-hidden="true" />
                   <span>复制 AI 口述/导入提示词</span>
                 </button>
               </div>

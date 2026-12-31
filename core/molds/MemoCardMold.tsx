@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Pin, Plus, Sparkles } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { NotebookPen, Pin, Plus, Sparkles } from 'lucide-react';
 import type { GalleryShelfPayload } from '../schema/molds.js';
 import {
   MEMO_PRESET_CATEGORIES,
@@ -42,6 +42,7 @@ export const MemoCardMold: React.FC<MemoCardMoldProps> = ({
   const [quickCategory, setQuickCategory] = useState<string>('日常');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
 
   const allItems = data.items ?? [];
 
@@ -80,7 +81,11 @@ export const MemoCardMold: React.FC<MemoCardMoldProps> = ({
     e.preventDefault();
     e.stopPropagation();
     const raw = quickText.trim();
-    if (!raw || saving || !canEdit) return;
+    if (!raw) {
+      quickInputRef.current?.focus();
+      return;
+    }
+    if (saving || !canEdit) return;
 
     const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const title = (lines[0] ?? raw).slice(0, 160);
@@ -122,47 +127,6 @@ export const MemoCardMold: React.FC<MemoCardMoldProps> = ({
       data-mold="memo-card"
       {...surfaceAttrs}
     >
-      {canEdit && (
-        <form
-          className="cz-memo-card-quick"
-          onSubmit={(e) => void handleQuickAdd(e)}
-          onClick={stopCardEvent}
-          onPointerDown={stopCardEvent}
-        >
-          <select
-            className="cz-memo-card-cat-select"
-            aria-label="备忘分类"
-            value={quickCategory}
-            disabled={saving}
-            onChange={(e) => setQuickCategory(e.target.value)}
-          >
-            {MEMO_PRESET_CATEGORIES.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            className="cz-memo-card-quick-input"
-            aria-label="快速记录备忘"
-            placeholder="随手记一条备忘，回车保存…"
-            value={quickText}
-            maxLength={160}
-            disabled={saving}
-            onChange={(e) => setQuickText(e.target.value)}
-          />
-          <button
-            type="submit"
-            className="cz-memo-card-quick-btn"
-            aria-label="保存备忘"
-            disabled={saving || quickText.trim().length === 0}
-          >
-            <Plus size={14} aria-hidden="true" />
-          </button>
-        </form>
-      )}
-
       {errorMsg && (
         <p className="cz-mold-error" role="alert">
           {errorMsg}
@@ -171,9 +135,12 @@ export const MemoCardMold: React.FC<MemoCardMoldProps> = ({
 
       {visibleItems.length === 0 ? (
         <div className="cz-memo-card-empty">
+          <span className="cz-memo-card-empty-icon" aria-hidden="true">
+            <NotebookPen size={18} />
+          </span>
           <p className="cz-memo-card-empty-title">还没有备忘记录</p>
           <p className="cz-memo-card-empty-hint">
-            在上方直接记一条，或点开进入完整备忘录复制 AI 提示词快速录入。
+            在下方随手速记一条，或点开进入完整备忘录复制 AI 提示词快速录入。
           </p>
         </div>
       ) : (
@@ -233,6 +200,49 @@ export const MemoCardMold: React.FC<MemoCardMoldProps> = ({
           <span>含 AI 快捷录入提示词</span>
         </span>
       </div>
+
+      {canEdit && (
+        <form
+          className="cz-memo-card-quick"
+          onSubmit={(e) => void handleQuickAdd(e)}
+          onClick={stopCardEvent}
+          onPointerDown={stopCardEvent}
+        >
+          <select
+            className="cz-memo-card-cat-select"
+            aria-label="备忘分类"
+            value={quickCategory}
+            disabled={saving}
+            onChange={(e) => setQuickCategory(e.target.value)}
+          >
+            {MEMO_PRESET_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+          <input
+            ref={quickInputRef}
+            type="text"
+            className="cz-memo-card-quick-input"
+            aria-label="快速记录备忘"
+            placeholder="随手记一条备忘，回车保存…"
+            value={quickText}
+            maxLength={160}
+            disabled={saving}
+            onChange={(e) => setQuickText(e.target.value)}
+          />
+          <button
+            type="submit"
+            className="cz-memo-card-quick-btn"
+            aria-label="保存备忘"
+            disabled={saving}
+          >
+            <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
+            <span>速记</span>
+          </button>
+        </form>
+      )}
     </div>
   );
 };

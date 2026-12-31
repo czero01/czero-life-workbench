@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "category": "official",
   "icon": "collection",
-  "accentToken": "teal",
+  "accentToken": "slate",
   "description": "随手收藏外部网页链接、参考图片与文字摘录，按分类和标签整理，随时点击打开回看。",
   "author": "C-Zero LifeOS",
   "crossPackLinks": [

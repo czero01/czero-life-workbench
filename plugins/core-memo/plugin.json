@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "category": "official",
   "icon": "writing",
-  "accentToken": "coral",
+  "accentToken": "plum",
   "description": "多分类结构化备忘录，支持首页一句话速记、置顶与归档、全文检索、转入待办，以及一键复制 AI 提示词让 Agent 帮你口述录入或导入飞书、苹果备忘录等外部记录。",
   "author": "C-Zero LifeOS",
   "crossPackLinks": [

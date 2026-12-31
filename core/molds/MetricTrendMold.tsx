@@ -339,10 +339,11 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
           </button>
           <button
             type="submit"
-            className="cz-mold-pill-btn is-primary"
+            className="cz-add-cta is-compact"
             disabled={saving || newValue.trim() === ''}
           >
-            保存记录
+            <Plus size={15} strokeWidth={2.4} aria-hidden="true" />
+            <span>保存记录</span>
           </button>
         </div>
       </form>
@@ -433,13 +434,21 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
             {canEdit && (
               <button
                 type="button"
-                className={`cz-mold-pill-btn${connectorShortcut?.primaryInEmpty ? '' : ' is-primary'}`}
+                className={
+                  connectorShortcut?.primaryInEmpty
+                    ? compact
+                      ? 'cz-add-cta is-secondary is-compact'
+                      : 'cz-add-cta is-secondary'
+                    : compact
+                      ? 'cz-add-cta is-compact'
+                      : 'cz-add-cta is-lg'
+                }
                 onClick={() => {
                   setNewDate(getTodayShortDate());
                   setAddingPoint(true);
                 }}
               >
-                <Plus size={13} />
+                <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
                 <span>记录数据点</span>
               </button>
             )}
@@ -636,13 +645,13 @@ export const MetricTrendMold: React.FC<MetricTrendMoldProps> = ({
             {canEdit && (
               <button
                 type="button"
-                className="cz-mold-pill-btn is-ghost"
+                className={compact ? 'cz-add-cta is-compact' : 'cz-add-cta'}
                 onClick={() => {
                   setNewDate(getTodayShortDate());
                   setAddingPoint((v) => !v);
                 }}
               >
-                <Plus size={13} />
+                <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
                 <span>记录数据点</span>
               </button>
             )}

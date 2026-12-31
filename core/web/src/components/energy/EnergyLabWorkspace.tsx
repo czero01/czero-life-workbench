@@ -837,10 +837,10 @@ export const EnergyLabWorkspace: React.FC<EnergyLabWorkspaceProps> = ({
 
             <button
               type="submit"
-              className="cz-btn is-primary cz-energy-submit-btn"
+              className="cz-energy-primary-cta cz-energy-submit-btn"
               disabled={busy}
             >
-              <Plus size={15} aria-hidden="true" />
+              <Plus size={17} strokeWidth={2.5} aria-hidden="true" />
               <span>记录打卡</span>
             </button>
           </form>

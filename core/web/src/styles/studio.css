@@ -730,17 +730,51 @@ button svg { flex-shrink: 0; }
 .cz-recipe-hud-cell { padding:12px 14px; border-radius:12px; }
 .cz-ingredient-chip, .cz-recipe-tag, .cz-progress-caption, .cz-recipe-tips { font-size:13px; }
 .cz-ingredient-chip { padding:6px 10px; }
-.cz-countdown-list { gap:0; }
-.cz-countdown-item, .cz-countdown-item.is-urgent { background:none; padding:14px 0; border:0; border-bottom:1px solid var(--cz-border-subtle); border-radius:0; }
-.cz-countdown-item:last-child { border-bottom:0; }
-.cz-splitflap-tile { width:58px; gap:4px; }
-.cz-splitflap-face, .cz-splitflap-tile.is-urgent .cz-splitflap-face { height:46px; width:58px; box-shadow:none; border-radius:12px; background:#f1f1ef; color:var(--cz-text-primary); }
-.cz-splitflap-tile.is-urgent .cz-splitflap-face { background:#ffede4; color:#d94c1b; }
+.cz-countdown-list { gap:10px; }
+.cz-countdown-item, .cz-countdown-item.is-urgent {
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 42%, var(--cz-bg-surface));
+  padding: 13px 15px;
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 84%, transparent);
+  border-radius: 15px;
+  transition: border-color var(--cz-transition), box-shadow var(--cz-transition), transform var(--cz-transition), background-color var(--cz-transition);
+}
+.cz-countdown-item:hover {
+  border-color: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 34%, var(--cz-border-subtle));
+  box-shadow: 0 8px 20px -12px rgba(24, 20, 14, 0.14);
+}
+.cz-countdown-item.is-urgent {
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 34%, var(--cz-border-subtle));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--cz-accent-primary) 6%, var(--cz-bg-surface)), var(--cz-bg-surface));
+}
+.cz-countdown-item.is-warning {
+  border-color: color-mix(in srgb, var(--cz-pack-amber, #d58b1a) 30%, var(--cz-border-subtle));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--cz-pack-amber, #d58b1a) 5%, var(--cz-bg-surface)), var(--cz-bg-surface));
+}
+.cz-splitflap-tile { width:62px; gap:4px; }
+.cz-splitflap-face {
+  height: 50px;
+  width: 62px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 3px 10px -5px rgba(24, 20, 14, 0.14);
+  border-radius: 13px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--cz-card-accent, #21978f) 11%, var(--cz-bg-surface)), color-mix(in srgb, var(--cz-card-accent, #21978f) 18%, var(--cz-bg-surface-muted)));
+  border: 1px solid color-mix(in srgb, var(--cz-card-accent, #21978f) 24%, var(--cz-border-subtle));
+  color: color-mix(in srgb, var(--cz-card-accent, #21978f) 84%, var(--cz-text-primary));
+}
+.cz-splitflap-tile.is-warning .cz-splitflap-face {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--cz-pack-amber, #d58b1a) 12%, var(--cz-bg-surface)), color-mix(in srgb, var(--cz-pack-amber, #d58b1a) 21%, var(--cz-bg-surface-muted)));
+  border-color: color-mix(in srgb, var(--cz-pack-amber, #d58b1a) 32%, var(--cz-border-subtle));
+  color: color-mix(in srgb, var(--cz-pack-amber, #d58b1a) 88%, var(--cz-text-primary));
+}
+.cz-splitflap-tile.is-urgent .cz-splitflap-face {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--cz-accent-primary) 14%, var(--cz-bg-surface)), color-mix(in srgb, var(--cz-accent-primary) 24%, var(--cz-bg-surface-muted)));
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 38%, var(--cz-border-subtle));
+  color: color-mix(in srgb, var(--cz-accent-primary) 90%, var(--cz-text-primary));
+}
 .cz-splitflap-face:after { display:none; }
-.cz-splitflap-digits { font:630 23px var(--cz-font-body); letter-spacing:-.03em; }
-.cz-splitflap-unit { font:500 12px var(--cz-font-body); letter-spacing:0; }
-.cz-splitflap-tile.is-warning .cz-splitflap-digits { color:#aa6518; }
-.cz-countdown-label,.cz-gallery-title { font-size:15px; font-weight:600; }
+.cz-splitflap-digits { font:700 24px/1 var(--cz-font-body); letter-spacing:-0.03em; }
+.cz-splitflap-unit { font:600 11px/1.2 var(--cz-font-body); letter-spacing:0.02em; color:var(--cz-text-muted); }
+.cz-splitflap-tile.is-warning .cz-splitflap-digits { color: inherit; }
+.cz-countdown-label,.cz-gallery-title { font-size:15px; font-weight:650; }
 .cz-countdown-note,.cz-gallery-comment { font-size:13px; line-height:1.5; }
 .cz-gallery-body { min-width:0; overflow-wrap:anywhere; padding:0; }
 .cz-gallery-item { min-width:0; padding:12px 0; }

@@ -287,10 +287,10 @@ export const DailyCalendarTimeline: React.FC<DailyCalendarTimelineProps> = ({
               </button>
               <button
                 type="button"
-                className="cz-btn cz-btn-compact is-primary"
+                className="cz-energy-primary-cta is-compact"
                 onClick={() => onQuickBackfillDate(selectedDate)}
               >
-                <Plus size={13} aria-hidden="true" />
+                <Plus size={15} strokeWidth={2.5} aria-hidden="true" />
                 <span>{selectedDate === todayIso ? '去打卡' : '补录一条'}</span>
               </button>
             </div>
