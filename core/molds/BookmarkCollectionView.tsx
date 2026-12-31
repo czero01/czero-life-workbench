@@ -6,15 +6,15 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Columns2,
-  Columns3,
   Copy,
   ExternalLink,
   Eye,
   FileText,
   Globe,
   Image as ImageIcon,
+  LayoutGrid,
   Link2,
+  List,
   Loader2,
   Pencil,
   Plus,
@@ -69,6 +69,21 @@ interface BookmarkDraft {
 }
 
 type TypeFilter = 'all' | GalleryItemKind;
+type BookmarkViewMode = 'grid' | 'list';
+
+const BOOKMARK_VIEW_MODE_STORAGE_KEY = 'czero.bookmarks.viewMode';
+
+function readStoredBookmarkViewMode(): BookmarkViewMode {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const saved = window.localStorage.getItem(BOOKMARK_VIEW_MODE_STORAGE_KEY);
+      if (saved === 'list' || saved === 'grid') return saved;
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return 'grid';
+}
 
 const MAX_IMAGES_PER_ITEM = 9;
 const MAX_UPLOAD_CLIENT_BYTES = 8 * 1024 * 1024;
@@ -202,6 +217,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<BookmarkViewMode>(() => readStoredBookmarkViewMode());
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [inspectItem, setInspectItem] = useState<{ item: GalleryItem; imageIndex: number } | null>(
     null
@@ -605,12 +621,15 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
     });
   };
 
-  const handleToggleColumns = async () => {
-    if (saving) return;
-    await commit({
-      ...data,
-      columns: data.columns === 3 ? 2 : 3
-    });
+  const handleChangeViewMode = (nextMode: BookmarkViewMode) => {
+    setViewMode(nextMode);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(BOOKMARK_VIEW_MODE_STORAGE_KEY, nextMode);
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
   };
 
   const handleCopyText = async (id: string, text: string) => {
@@ -1229,48 +1248,66 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
       className="cz-mold cz-gallery-mold cz-bm-mold"
       data-mold="gallery-shelf"
       data-gallery-mode="bookmarks"
-      data-columns={data.columns}
+      data-view-mode={viewMode}
       {...surfaceAttrs}
     >
-      {canEdit && allItems.length > 0 && !draft && (
+      {allItems.length > 0 && !draft && (
         <div className="cz-bm-toolbar" onClick={stopCardEvent} onPointerDown={stopCardEvent}>
-          <div className="cz-bm-toolbar-actions">
+          {canEdit ? (
+            <div className="cz-bm-toolbar-actions">
+              <button
+                type="button"
+                className="cz-add-cta is-compact"
+                onClick={() => openCreateForm('link')}
+              >
+                <Link2 size={15} strokeWidth={2.3} aria-hidden="true" />
+                <span>收藏链接</span>
+              </button>
+              <button
+                type="button"
+                className="cz-add-cta is-secondary is-compact"
+                onClick={() => openCreateForm('image')}
+              >
+                <ImageIcon size={15} strokeWidth={2.2} aria-hidden="true" />
+                <span>收藏图文</span>
+              </button>
+              <button
+                type="button"
+                className="cz-add-cta is-secondary is-compact"
+                onClick={() => openCreateForm('note')}
+              >
+                <FileText size={15} strokeWidth={2.2} aria-hidden="true" />
+                <span>文字摘录</span>
+              </button>
+            </div>
+          ) : (
+            <div />
+          )}
+
+          <div className="cz-bm-view-toggle" role="group" aria-label="收藏夹视图切换">
             <button
               type="button"
-              className="cz-add-cta is-lg"
-              onClick={() => openCreateForm('link')}
+              className={`cz-bm-view-btn${viewMode === 'grid' ? ' is-active' : ''}`}
+              aria-pressed={viewMode === 'grid'}
+              aria-label="卡片网格视图"
+              title="紧凑卡片视图"
+              onClick={() => handleChangeViewMode('grid')}
             >
-              <Link2 size={16} strokeWidth={2.3} aria-hidden="true" />
-              <span>收藏链接</span>
+              <LayoutGrid size={14} aria-hidden="true" />
+              <span>卡片</span>
             </button>
             <button
               type="button"
-              className="cz-add-cta is-secondary is-lg"
-              onClick={() => openCreateForm('image')}
+              className={`cz-bm-view-btn${viewMode === 'list' ? ' is-active' : ''}`}
+              aria-pressed={viewMode === 'list'}
+              aria-label="紧凑列表视图"
+              title="紧凑列表视图"
+              onClick={() => handleChangeViewMode('list')}
             >
-              <ImageIcon size={16} strokeWidth={2.2} aria-hidden="true" />
-              <span>收藏图文</span>
-            </button>
-            <button
-              type="button"
-              className="cz-add-cta is-secondary is-lg"
-              onClick={() => openCreateForm('note')}
-            >
-              <FileText size={16} strokeWidth={2.2} aria-hidden="true" />
-              <span>文字摘录</span>
+              <List size={14} aria-hidden="true" />
+              <span>列表</span>
             </button>
           </div>
-
-          <button
-            type="button"
-            className="cz-add-cta is-soft is-compact"
-            aria-label={data.columns === 3 ? '切换为 2 列展示' : '切换为 3 列展示'}
-            disabled={saving}
-            onClick={() => void handleToggleColumns()}
-          >
-            {data.columns === 3 ? <Columns2 size={15} /> : <Columns3 size={15} />}
-            <span>{data.columns === 3 ? '2 列' : '3 列'}</span>
-          </button>
         </div>
       )}
 
@@ -1381,13 +1418,192 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
             </button>
           </div>
         </div>
+      ) : viewMode === 'list' ? (
+        <div className="cz-bm-list" role="list">
+          {filteredItems.map((item) => {
+            const kind = resolveBookmarkKind(item);
+            const imgs = resolveBookmarkImages(item);
+            const domain = extractDomainLabel(item.url);
+            const hasSafeLink = Boolean(item.url && isSafeHttpUrl(item.url));
+            const isCopied = copiedId === item.id;
+            const summaryText =
+              item.comment ||
+              (item.subtitle && item.subtitle !== domain && item.subtitle !== item.title
+                ? item.subtitle
+                : '');
+
+            return (
+              <article
+                key={item.id}
+                role="listitem"
+                className={`cz-bm-row is-kind-${kind}`}
+                data-bm-kind={kind}
+              >
+                <button
+                  type="button"
+                  className={`cz-bm-row-thumb${imgs.length > 0 ? ' has-img' : ''}`}
+                  aria-label={`查看大图与详情：${item.title}`}
+                  onClick={() => setInspectItem({ item, imageIndex: 0 })}
+                >
+                  {imgs.length > 0 ? (
+                    <>
+                      <img src={imgs[0]} alt={item.title} loading="lazy" />
+                      {imgs.length > 1 && (
+                        <span className="cz-bm-row-thumb-count cz-mono-num">{imgs.length}</span>
+                      )}
+                    </>
+                  ) : kind === 'link' ? (
+                    <Globe size={15} aria-hidden="true" />
+                  ) : kind === 'image' ? (
+                    <ImageIcon size={15} aria-hidden="true" />
+                  ) : (
+                    <FileText size={15} aria-hidden="true" />
+                  )}
+                </button>
+
+                <div className="cz-bm-row-main">
+                  <div className="cz-bm-row-headline">
+                    {hasSafeLink && item.url ? (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="cz-bm-row-title-link"
+                        onClick={stopCardEvent}
+                      >
+                        <span>{item.title}</span>
+                        <ExternalLink size={12} aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="cz-bm-row-title-btn"
+                        onClick={() => setInspectItem({ item, imageIndex: 0 })}
+                      >
+                        {item.title}
+                      </button>
+                    )}
+
+                    {domain && domain !== item.title && (
+                      <span className="cz-bm-row-domain">{domain}</span>
+                    )}
+
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        className="cz-gallery-status is-clickable cz-bm-status-chip"
+                        aria-label={`切换 ${item.title} 分类（当前：${item.status}）`}
+                        title="点按切换分类"
+                        disabled={saving}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleCycleStatus(item);
+                        }}
+                      >
+                        {item.status}
+                      </button>
+                    ) : (
+                      <span className="cz-gallery-status cz-bm-status-chip">{item.status}</span>
+                    )}
+
+                    {(item.tags ?? []).slice(0, 3).map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        className={`cz-bm-tag${activeTag === tag ? ' is-active' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveTag(activeTag === tag ? null : tag);
+                        }}
+                      >
+                        #{tag}
+                      </button>
+                    ))}
+                  </div>
+
+                  {summaryText && (
+                    <p
+                      className="cz-bm-row-summary"
+                      onClick={() => setInspectItem({ item, imageIndex: 0 })}
+                    >
+                      {summaryText}
+                    </p>
+                  )}
+                </div>
+
+                <div className="cz-bm-row-actions" onClick={stopCardEvent}>
+                  {hasSafeLink && item.url && (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="cz-bm-action-link"
+                      title={`打开 ${domain || item.url}`}
+                    >
+                      <ExternalLink size={11} aria-hidden="true" />
+                      <span>打开</span>
+                    </a>
+                  )}
+                  {hasSafeLink && item.url ? (
+                    <button
+                      type="button"
+                      className="cz-mold-icon-btn"
+                      aria-label={isCopied ? '已复制链接' : `复制链接：${item.title}`}
+                      title={isCopied ? '已复制' : '复制链接'}
+                      onClick={() => void handleCopyText(item.id, item.url!)}
+                    >
+                      {isCopied ? <Check size={12} /> : <Copy size={12} />}
+                    </button>
+                  ) : item.comment ? (
+                    <button
+                      type="button"
+                      className="cz-mold-icon-btn"
+                      aria-label={isCopied ? '已复制文字' : `复制文字：${item.title}`}
+                      title={isCopied ? '已复制' : '复制文字'}
+                      onClick={() => void handleCopyText(item.id, item.comment!)}
+                    >
+                      {isCopied ? <Check size={12} /> : <Copy size={12} />}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="cz-mold-icon-btn"
+                    aria-label={`查看详情：${item.title}`}
+                    title="查看完整内容"
+                    onClick={() => setInspectItem({ item, imageIndex: 0 })}
+                  >
+                    <Eye size={12} />
+                  </button>
+                  {canEdit && (
+                    <>
+                      <button
+                        type="button"
+                        className="cz-mold-icon-btn"
+                        aria-label={`编辑 ${item.title}`}
+                        title="编辑"
+                        onClick={() => openEditForm(item)}
+                      >
+                        <Pencil size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="cz-mold-icon-btn is-danger"
+                        aria-label={`删除 ${item.title}`}
+                        title="删除"
+                        disabled={saving}
+                        onClick={() => void handleDeleteItem(item.id)}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
       ) : (
-        <div
-          className="cz-bm-grid"
-          style={{
-            gridTemplateColumns: `repeat(${data.columns === 3 ? 3 : 2}, minmax(0, 1fr))`
-          }}
-        >
+        <div className="cz-bm-grid">
           {filteredItems.map((item) => {
             const kind = resolveBookmarkKind(item);
             const imgs = resolveBookmarkImages(item);
@@ -1416,11 +1632,11 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                     />
                     {imgs.length > 1 && (
                       <span className="cz-bm-media-count cz-mono-num">
-                        1 / {imgs.length}
+                        1/{imgs.length}
                       </span>
                     )}
                     <span className="cz-bm-kind-badge is-over-media">
-                      {kind === 'link' ? <Globe size={11} /> : <ImageIcon size={11} />}
+                      {kind === 'link' ? <Globe size={10} /> : <ImageIcon size={10} />}
                       <span>{KIND_LABELS[kind]}</span>
                     </span>
                   </button>
@@ -1428,18 +1644,18 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                   <div className="cz-bm-card-top">
                     <span className="cz-bm-kind-badge">
                       {kind === 'link' ? (
-                        <Globe size={11} aria-hidden="true" />
+                        <Globe size={10} aria-hidden="true" />
                       ) : kind === 'image' ? (
-                        <ImageIcon size={11} aria-hidden="true" />
+                        <ImageIcon size={10} aria-hidden="true" />
                       ) : (
-                        <FileText size={11} aria-hidden="true" />
+                        <FileText size={10} aria-hidden="true" />
                       )}
                       <span>{kind === 'link' && domain ? domain : KIND_LABELS[kind]}</span>
                     </span>
                     {canEdit ? (
                       <button
                         type="button"
-                        className="cz-gallery-status is-clickable"
+                        className="cz-gallery-status is-clickable cz-bm-status-chip"
                         aria-label={`切换 ${item.title} 分类（当前：${item.status}）`}
                         title="点按切换分类"
                         disabled={saving}
@@ -1451,7 +1667,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                         {item.status}
                       </button>
                     ) : (
-                      <span className="cz-gallery-status">{item.status}</span>
+                      <span className="cz-gallery-status cz-bm-status-chip">{item.status}</span>
                     )}
                   </div>
                 )}
@@ -1462,12 +1678,12 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                       {domain ? (
                         <span className="cz-bm-domain-chip">{domain}</span>
                       ) : (
-                        <span className="cz-bm-date-chip">{item.savedAt || ''}</span>
+                        <span className="cz-bm-date-chip cz-mono-num">{item.savedAt || ''}</span>
                       )}
                       {canEdit ? (
                         <button
                           type="button"
-                          className="cz-gallery-status is-clickable"
+                          className="cz-gallery-status is-clickable cz-bm-status-chip"
                           aria-label={`切换 ${item.title} 分类（当前：${item.status}）`}
                           title="点按切换分类"
                           disabled={saving}
@@ -1479,7 +1695,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                           {item.status}
                         </button>
                       ) : (
-                        <span className="cz-gallery-status">{item.status}</span>
+                        <span className="cz-gallery-status cz-bm-status-chip">{item.status}</span>
                       )}
                     </div>
                   )}
@@ -1494,7 +1710,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                         onClick={stopCardEvent}
                       >
                         <span>{item.title}</span>
-                        <ExternalLink size={13} aria-hidden="true" />
+                        <ExternalLink size={12} aria-hidden="true" />
                       </a>
                     ) : (
                       <button
@@ -1507,7 +1723,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                     )}
                   </div>
 
-                  {item.subtitle && item.subtitle !== domain && (
+                  {item.subtitle && item.subtitle !== domain && item.subtitle !== item.title && (
                     <div className="cz-muted-text cz-bm-subtitle">{item.subtitle}</div>
                   )}
 
@@ -1522,7 +1738,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
 
                   {(item.tags ?? []).length > 0 && (
                     <div className="cz-bm-tags" onClick={stopCardEvent}>
-                      {item.tags.slice(0, 5).map((tag) => (
+                      {item.tags.slice(0, 4).map((tag) => (
                         <button
                           key={tag}
                           type="button"
@@ -1543,19 +1759,21 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                           target="_blank"
                           rel="noopener noreferrer"
                           className="cz-bm-action-link"
+                          title={`打开 ${domain || item.url}`}
                         >
-                          <ExternalLink size={12} aria-hidden="true" />
-                          <span>打开链接</span>
+                          <ExternalLink size={11} aria-hidden="true" />
+                          <span>打开</span>
                         </a>
                       )}
                       {hasSafeLink && item.url ? (
                         <button
                           type="button"
-                          className="cz-bm-action-ghost"
+                          className="cz-mold-icon-btn"
+                          aria-label={isCopied ? '已复制链接' : `复制链接：${item.title}`}
+                          title={isCopied ? '已复制' : '复制链接'}
                           onClick={() => void handleCopyText(item.id, item.url!)}
                         >
                           {isCopied ? <Check size={12} /> : <Copy size={12} />}
-                          <span>{isCopied ? '已复制' : '复制'}</span>
                         </button>
                       ) : item.comment ? (
                         <button
@@ -1563,8 +1781,8 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                           className="cz-bm-action-ghost"
                           onClick={() => void handleCopyText(item.id, item.comment!)}
                         >
-                          {isCopied ? <Check size={12} /> : <Copy size={12} />}
-                          <span>{isCopied ? '已复制' : '复制文字'}</span>
+                          {isCopied ? <Check size={11} /> : <Copy size={11} />}
+                          <span>{isCopied ? '已复制' : '复制'}</span>
                         </button>
                       ) : null}
                     </div>
@@ -1577,7 +1795,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                         title="查看完整内容"
                         onClick={() => setInspectItem({ item, imageIndex: 0 })}
                       >
-                        <Eye size={13} />
+                        <Eye size={12} />
                       </button>
                       {canEdit && (
                         <>
@@ -1588,7 +1806,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                             title="编辑"
                             onClick={() => openEditForm(item)}
                           >
-                            <Pencil size={13} />
+                            <Pencil size={12} />
                           </button>
                           <button
                             type="button"
@@ -1598,7 +1816,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                             disabled={saving}
                             onClick={() => void handleDeleteItem(item.id)}
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={12} />
                           </button>
                         </>
                       )}

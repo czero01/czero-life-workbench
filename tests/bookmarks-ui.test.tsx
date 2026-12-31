@@ -11,6 +11,7 @@ import {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -279,5 +280,66 @@ describe('BookmarkCollectionView UI (core-reading-digest 收藏夹)', () => {
     const link = screen.getByRole('link', { name: '打开外部链接：MDN Web Docs' });
     expect(link).toHaveAttribute('href', 'https://developer.mozilla.org/zh-CN/');
     expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('uses compact responsive auto-fill grid by default and toggles cleanly to compact list view', () => {
+    const onMutateCard = vi.fn().mockResolvedValue(undefined);
+    const data: GalleryShelfPayload = {
+      title: '收藏夹',
+      columns: 2,
+      items: [
+        {
+          id: 'clip-1',
+          kind: 'image',
+          title: '图文收藏 · 12-31',
+          status: '常用',
+          coverUrl: '/api/card-assets/clip-0123456789abcdef.png',
+          images: ['/api/card-assets/clip-0123456789abcdef.png'],
+          tags: ['参考'],
+          savedAt: '2026-12-31'
+        },
+        {
+          id: 'bm-1',
+          kind: 'link',
+          title: 'x.com',
+          subtitle: 'x.com',
+          url: 'https://x.com/home',
+          status: '常用',
+          tags: [],
+          savedAt: '2026-12-31'
+        }
+      ]
+    };
+
+    const { container } = render(
+      <GalleryShelfMold
+        packId="core-reading-digest"
+        cardId="daily-picks"
+        cardTitle="收藏夹"
+        data={data}
+        compact={false}
+        onMutateCard={onMutateCard}
+      />
+    );
+
+    const root = container.querySelector('.cz-bm-mold');
+    expect(root).toHaveAttribute('data-view-mode', 'grid');
+
+    const grid = container.querySelector('.cz-bm-grid') as HTMLElement | null;
+    expect(grid).not.toBeNull();
+    // Should NOT hardcode 2-column inline grid that stretches items across half the screen
+    expect(grid?.style.gridTemplateColumns).toBe('');
+
+    // Switch to compact list view
+    const listBtn = screen.getByRole('button', { name: '紧凑列表视图' });
+    fireEvent.click(listBtn);
+    expect(root).toHaveAttribute('data-view-mode', 'list');
+    expect(window.localStorage.getItem('czero.bookmarks.viewMode')).toBe('list');
+    expect(container.querySelector('.cz-bm-list')).not.toBeNull();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+
+    // Lightbox still works from compact list row thumbnail
+    fireEvent.click(screen.getByRole('button', { name: /查看大图与详情：图文收藏 · 12-31/ }));
+    expect(screen.getByRole('dialog', { name: '收藏详情：图文收藏 · 12-31' })).toBeInTheDocument();
   });
 });
