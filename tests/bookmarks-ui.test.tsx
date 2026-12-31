@@ -50,21 +50,36 @@ describe('BookmarkCollectionView UI (core-reading-digest 收藏夹)', () => {
     expect(screen.queryByText(/添加待办/)).not.toBeInTheDocument();
     expect(screen.getByText(/收藏夹还是空的/)).toBeInTheDocument();
 
-    // Create external link bookmark with automatic metadata fetch
+    // Create external link bookmark with automatic metadata fetch; optional fields hidden by default
     fireEvent.click(screen.getByRole('button', { name: '收藏第一个网页链接' }));
+    expect(screen.getByLabelText('外部链接 URL *')).toBeInTheDocument();
+    expect(screen.queryByLabelText('标题')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('来源 / 站点 / 作者')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('简介 / 收藏理由')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('标签')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('分组 / 状态')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: '快捷分类选择' })).not.toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText('外部链接 URL *'), {
       target: { value: 'https://lawsofux.com/' }
     });
     fireEvent.click(screen.getByRole('button', { name: '识别网页' }));
 
     await waitFor(() => {
-      expect(screen.getByLabelText('标题')).toHaveValue('Laws of UX');
+      expect(screen.getByText(/已自动识别「Laws of UX」/)).toBeInTheDocument();
     });
     expect(fetchSpy).toHaveBeenCalledWith(
       '/api/bookmarks/preview',
       expect.objectContaining({ method: 'POST' })
     );
+    // Optional fields stay collapsed until expanded, with filled-count badge shown
+    expect(screen.queryByLabelText('标题')).not.toBeInTheDocument();
+    const toggleBtn = screen.getByRole('button', { name: /展开选填项/ });
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(within(toggleBtn).getByText('已填 4 项')).toBeInTheDocument();
 
+    fireEvent.click(toggleBtn);
+    expect(screen.getByLabelText('标题')).toHaveValue('Laws of UX');
     fireEvent.change(screen.getByLabelText('标签'), { target: { value: '设计 灵感' } });
     fireEvent.click(screen.getByRole('button', { name: '存入收藏夹' }));
 
@@ -151,10 +166,19 @@ describe('BookmarkCollectionView UI (core-reading-digest 收藏夹)', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: '收藏图文' }));
+    // Optional fields hidden by default in 图文收藏 mode
+    expect(screen.getByLabelText('外部图片链接')).toBeInTheDocument();
+    expect(screen.queryByLabelText('标题')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('配文 / 灵感笔记')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('来源链接（可选）')).not.toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText('外部图片链接'), {
       target: { value: 'https://example.com/moodboard.webp' }
     });
     fireEvent.click(screen.getByRole('button', { name: '添加图片' }));
+
+    // Expand optional fields to fill title, caption, and tags
+    fireEvent.click(screen.getByRole('button', { name: /展开选填项/ }));
     fireEvent.change(screen.getByLabelText('标题'), {
       target: { value: '杂志风网格排版参考' }
     });
@@ -175,6 +199,52 @@ describe('BookmarkCollectionView UI (core-reading-digest 收藏夹)', () => {
       images: ['https://example.com/moodboard.webp'],
       comment: '留白比例和暖纸张质感很舒服，适合卡片详情页参考。',
       tags: ['排版', '视觉']
+    });
+  });
+
+  it('shows only required excerpt field by default in 文字摘录 mode and allows direct save without expanding', async () => {
+    const onMutateCard = vi.fn().mockResolvedValue(undefined);
+    const data: GalleryShelfPayload = { title: '收藏夹', columns: 2, items: [] };
+
+    render(
+      <GalleryShelfMold
+        packId="core-reading-digest"
+        cardId="daily-picks"
+        cardTitle="收藏夹"
+        data={data}
+        compact={false}
+        onMutateCard={onMutateCard}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '记一段摘录' }));
+    expect(screen.getByLabelText('摘录 / 文字内容 *')).toBeInTheDocument();
+    expect(screen.queryByLabelText('标题')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('来源 / 站点 / 作者')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('来源链接（可选）')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('标签')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('分组 / 状态')).not.toBeInTheDocument();
+
+    // Expand then collapse verifies toggling back cleanly hides optional fields
+    fireEvent.click(screen.getByRole('button', { name: /展开选填项/ }));
+    expect(screen.getByLabelText('标题')).toBeInTheDocument();
+    expect(screen.getByLabelText('来源链接（可选）')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /收起选填项/ }));
+    expect(screen.queryByLabelText('标题')).not.toBeInTheDocument();
+
+    // Save directly using only the required field
+    fireEvent.change(screen.getByLabelText('摘录 / 文字内容 *'), {
+      target: { value: '好的界面首先隐藏复杂性，只在需要时呈现。' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: '存入收藏夹' }));
+
+    await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
+    const saved = GalleryShelfPayloadSchema.parse(onMutateCard.mock.calls[0][3]);
+    expect(saved.items[0]).toMatchObject({
+      kind: 'note',
+      title: '好的界面首先隐藏复杂性，只在需要时呈现。',
+      comment: '好的界面首先隐藏复杂性，只在需要时呈现。',
+      status: '常用'
     });
   });
 

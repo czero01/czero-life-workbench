@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Columns2,
   Columns3,
   Copy,
@@ -191,6 +193,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
   const allItems = data.items ?? [];
 
   const [draft, setDraft] = useState<BookmarkDraft | null>(null);
+  const [showOptionalFields, setShowOptionalFields] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [fetchingPreview, setFetchingPreview] = useState(false);
@@ -305,9 +308,17 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
     }
   };
 
+  const closeDraft = () => {
+    setDraft(null);
+    setShowOptionalFields(false);
+    setErrorMsg(null);
+    setInfoMsg(null);
+  };
+
   const openCreateForm = (kind: GalleryItemKind) => {
     setErrorMsg(null);
     setInfoMsg(null);
+    setShowOptionalFields(false);
     setDraft({
       id: null,
       kind,
@@ -325,6 +336,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
   const openEditForm = (item: GalleryItem) => {
     setErrorMsg(null);
     setInfoMsg(null);
+    setShowOptionalFields(false);
     setInspectItem(null);
     setDraft({
       id: item.id,
@@ -394,8 +406,12 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
 
       if (body.warning) {
         setInfoMsg(body.warning);
+      } else if (body.isImage) {
+        setInfoMsg('已识别为图片链接并添加预览');
+      } else if (body.title) {
+        setInfoMsg(`已自动识别「${body.title}」，可直接存入或展开选填项修改`);
       } else {
-        setInfoMsg(body.isImage ? '已识别为图片链接并添加预览' : '已自动填充网页标题与简介');
+        setInfoMsg('已自动填充网页标题与简介');
       }
     } catch {
       setInfoMsg('暂时无法连接目标网页，已保留链接，可手动补充标题。');
@@ -515,9 +531,16 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
       return;
     }
 
+    // If user typed an image URL in the inline input and forgot to click "+", include it cleanly
+    let finalImages = [...draft.images];
+    const pendingImg = draft.imageUrlInput.trim();
+    if (pendingImg && isSafeGalleryImageRef(pendingImg) && !finalImages.includes(pendingImg)) {
+      finalImages = [...finalImages, pendingImg].slice(0, MAX_IMAGES_PER_ITEM);
+    }
+
     if (
       draft.kind === 'image' &&
-      draft.images.length === 0 &&
+      finalImages.length === 0 &&
       !draft.title.trim() &&
       !draft.comment.trim()
     ) {
@@ -528,13 +551,6 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
     if (draft.kind === 'note' && !draft.title.trim() && !draft.comment.trim()) {
       setErrorMsg('请填写标题或摘录内容');
       return;
-    }
-
-    // If user typed an image URL in the inline input and forgot to click "+", include it cleanly
-    let finalImages = [...draft.images];
-    const pendingImg = draft.imageUrlInput.trim();
-    if (pendingImg && isSafeGalleryImageRef(pendingImg) && !finalImages.includes(pendingImg)) {
-      finalImages = [...finalImages, pendingImg].slice(0, MAX_IMAGES_PER_ITEM);
     }
 
     const title = deriveFallbackTitle(draft, normalizedUrl || undefined);
@@ -565,8 +581,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
 
     const ok = await commit({ ...data, items: nextItems });
     if (ok) {
-      setDraft(null);
-      setInfoMsg(null);
+      closeDraft();
     }
   };
 
@@ -582,7 +597,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
 
   const handleDeleteItem = async (id: string) => {
     if (saving) return;
-    if (draft?.id === id) setDraft(null);
+    if (draft?.id === id) closeDraft();
     if (inspectItem?.item.id === id) setInspectItem(null);
     await commit({
       ...data,
@@ -681,6 +696,18 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
 
   // Full Cabin Bookmark & Visual-Clip View
   const inspectImages = inspectItem ? resolveBookmarkImages(inspectItem.item) : [];
+  const filledOptionalCount = draft
+    ? [
+        Boolean(draft.title.trim()),
+        Boolean(draft.subtitle.trim()),
+        Boolean(draft.tags.trim()),
+        Boolean(draft.status.trim() && draft.status.trim() !== profile.defaultStatus),
+        draft.kind !== 'note' ? Boolean(draft.comment.trim()) : false,
+        draft.kind === 'link'
+          ? draft.images.length > 0 || Boolean(draft.imageUrlInput.trim())
+          : Boolean(draft.url.trim())
+      ].filter(Boolean).length
+    : 0;
 
   return (
     <div
@@ -762,6 +789,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                 className={`cz-bm-kind-tab${draft.kind === id ? ' is-active' : ''}`}
                 onClick={() => {
                   setErrorMsg(null);
+                  setInfoMsg(null);
                   setDraft({ ...draft, kind: id });
                 }}
               >
@@ -792,7 +820,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                         window.setTimeout(() => void handleFetchLinkPreview(text), 40);
                       }
                     }}
-                    onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
+                    onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
                   />
                   <button
                     type="button"
@@ -815,7 +843,7 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
             {draft.kind === 'image' && (
               <div className="cz-mold-field is-full">
                 <label className="cz-mold-field-label">
-                  图片（点击上传、拖拽或直接 Ctrl/Cmd+V 粘贴截图）
+                  图片 *（点击上传、拖拽或直接 Ctrl/Cmd+V 粘贴截图）
                 </label>
                 <div
                   className={`cz-bm-dropzone${dragOver ? ' is-drag-over' : ''}`}
@@ -870,13 +898,14 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                     aria-label="外部图片链接"
                     placeholder="或粘贴外部图片地址 https://...（可选）"
                     value={draft.imageUrlInput}
+                    autoFocus
                     onChange={(e) => setDraft({ ...draft, imageUrlInput: e.target.value })}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
                         handleAddExternalImageUrl();
                       } else {
-                        handleEditorKeyDown(e, () => setDraft(null));
+                        handleEditorKeyDown(e, closeDraft);
                       }
                     }}
                   />
@@ -920,231 +949,269 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
                     ))}
                   </div>
                 )}
+                {infoMsg && <p className="cz-bm-info-hint">{infoMsg}</p>}
               </div>
             )}
 
-            <div className="cz-mold-field">
-              <label className="cz-mold-field-label" htmlFor={`bm-title-${cardId}`}>
-                标题
-              </label>
-              <input
-                id={`bm-title-${cardId}`}
-                type="text"
-                className="cz-mold-input"
-                placeholder={profile.titlePlaceholder}
-                maxLength={160}
-                value={draft.title}
-                autoFocus={draft.kind !== 'link'}
-                onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
-              />
-            </div>
-
-            <div className="cz-mold-field">
-              <label className="cz-mold-field-label" htmlFor={`bm-sub-${cardId}`}>
-                {profile.subtitleLabel}
-              </label>
-              <input
-                id={`bm-sub-${cardId}`}
-                type="text"
-                className="cz-mold-input"
-                placeholder={profile.subtitlePlaceholder}
-                maxLength={160}
-                value={draft.subtitle}
-                onChange={(e) => setDraft({ ...draft, subtitle: e.target.value })}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
-              />
-            </div>
-
-            <div className="cz-mold-field is-full">
-              <label className="cz-mold-field-label" htmlFor={`bm-comment-${cardId}`}>
-                {draft.kind === 'link'
-                  ? '简介 / 收藏理由'
-                  : draft.kind === 'image'
-                    ? '配文 / 灵感笔记'
-                    : '摘录 / 文字内容'}
-              </label>
-              <textarea
-                id={`bm-comment-${cardId}`}
-                className="cz-mold-textarea"
-                rows={draft.kind === 'link' ? 2 : 4}
-                maxLength={4000}
-                placeholder={
-                  draft.kind === 'link'
-                    ? '记一句核心价值或为什么收藏这个网页（可选）'
-                    : draft.kind === 'image'
-                      ? '写下这段图片对应的文字说明、摘录或参考要点…'
-                      : '粘贴或写下想长期留存的文字、书摘、灵感片段…'
-                }
-                value={draft.comment}
-                onChange={(e) => setDraft({ ...draft, comment: e.target.value })}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
-              />
-            </div>
-
-            {draft.kind === 'link' && (
+            {draft.kind === 'note' && (
               <div className="cz-mold-field is-full">
-                <label className="cz-mold-field-label">
-                  封面图（可选，自动识别或上传/粘贴截图）
+                <label className="cz-mold-field-label" htmlFor={`bm-comment-${cardId}`}>
+                  摘录 / 文字内容 *
                 </label>
-                <div className="cz-bm-url-row">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
-                    multiple
-                    className="cz-sr-only"
-                    aria-label="选择收藏图片"
-                    onChange={(e) => {
-                      if (e.target.files?.length) {
-                        void handleUploadFiles(e.target.files);
-                      }
-                    }}
+                <textarea
+                  id={`bm-comment-${cardId}`}
+                  className="cz-mold-textarea"
+                  rows={4}
+                  maxLength={4000}
+                  autoFocus
+                  placeholder="粘贴或写下想长期留存的文字、书摘、灵感片段…"
+                  value={draft.comment}
+                  onChange={(e) => setDraft({ ...draft, comment: e.target.value })}
+                  onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
+                />
+                {infoMsg && <p className="cz-bm-info-hint">{infoMsg}</p>}
+              </div>
+            )}
+          </div>
+
+          {showOptionalFields && (
+            <div
+              id={`bm-optional-${cardId}`}
+              className="cz-mold-form-grid cz-bm-optional-fields"
+            >
+              <div className="cz-mold-field">
+                <label className="cz-mold-field-label" htmlFor={`bm-title-${cardId}`}>
+                  标题
+                </label>
+                <input
+                  id={`bm-title-${cardId}`}
+                  type="text"
+                  className="cz-mold-input"
+                  placeholder={profile.titlePlaceholder}
+                  maxLength={160}
+                  value={draft.title}
+                  onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                  onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
+                />
+              </div>
+
+              <div className="cz-mold-field">
+                <label className="cz-mold-field-label" htmlFor={`bm-sub-${cardId}`}>
+                  {profile.subtitleLabel}
+                </label>
+                <input
+                  id={`bm-sub-${cardId}`}
+                  type="text"
+                  className="cz-mold-input"
+                  placeholder={profile.subtitlePlaceholder}
+                  maxLength={160}
+                  value={draft.subtitle}
+                  onChange={(e) => setDraft({ ...draft, subtitle: e.target.value })}
+                  onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
+                />
+              </div>
+
+              {draft.kind !== 'note' && (
+                <div className="cz-mold-field is-full">
+                  <label className="cz-mold-field-label" htmlFor={`bm-comment-${cardId}`}>
+                    {draft.kind === 'link' ? '简介 / 收藏理由' : '配文 / 灵感笔记'}
+                  </label>
+                  <textarea
+                    id={`bm-comment-${cardId}`}
+                    className="cz-mold-textarea"
+                    rows={draft.kind === 'link' ? 2 : 4}
+                    maxLength={4000}
+                    placeholder={
+                      draft.kind === 'link'
+                        ? '记一句核心价值或为什么收藏这个网页（可选）'
+                        : '写下这段图片对应的文字说明、摘录或参考要点…'
+                    }
+                    value={draft.comment}
+                    onChange={(e) => setDraft({ ...draft, comment: e.target.value })}
+                    onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
                   />
-                  <input
-                    type="url"
-                    className="cz-mold-input"
-                    aria-label="外部图片链接"
-                    placeholder="https://... 或点右侧上传 / 直接 Cmd+V 粘贴截图"
-                    value={draft.imageUrlInput}
-                    onChange={(e) => setDraft({ ...draft, imageUrlInput: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddExternalImageUrl();
-                      } else {
-                        handleEditorKeyDown(e, () => setDraft(null));
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="cz-mold-pill-btn is-ghost"
-                    disabled={uploadingImage || draft.images.length >= MAX_IMAGES_PER_ITEM}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    {uploadingImage ? (
-                      <Loader2 size={13} className="cz-spin" aria-hidden="true" />
-                    ) : (
-                      <Upload size={13} aria-hidden="true" />
-                    )}
-                    <span>{uploadingImage ? '上传中…' : '上传图片'}</span>
-                  </button>
-                  {draft.imageUrlInput.trim() && (
+                </div>
+              )}
+
+              {draft.kind === 'link' && (
+                <div className="cz-mold-field is-full">
+                  <label className="cz-mold-field-label">
+                    封面图（可选，自动识别或上传/粘贴截图）
+                  </label>
+                  <div className="cz-bm-url-row">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      multiple
+                      className="cz-sr-only"
+                      aria-label="选择收藏图片"
+                      onChange={(e) => {
+                        if (e.target.files?.length) {
+                          void handleUploadFiles(e.target.files);
+                        }
+                      }}
+                    />
+                    <input
+                      type="url"
+                      className="cz-mold-input"
+                      aria-label="外部图片链接"
+                      placeholder="https://... 或点右侧上传 / 直接 Cmd+V 粘贴截图"
+                      value={draft.imageUrlInput}
+                      onChange={(e) => setDraft({ ...draft, imageUrlInput: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddExternalImageUrl();
+                        } else {
+                          handleEditorKeyDown(e, closeDraft);
+                        }
+                      }}
+                    />
                     <button
                       type="button"
                       className="cz-mold-pill-btn is-ghost"
-                      onClick={handleAddExternalImageUrl}
+                      disabled={uploadingImage || draft.images.length >= MAX_IMAGES_PER_ITEM}
+                      onClick={() => fileInputRef.current?.click()}
                     >
-                      <Plus size={13} aria-hidden="true" />
-                      <span>添加</span>
+                      {uploadingImage ? (
+                        <Loader2 size={13} className="cz-spin" aria-hidden="true" />
+                      ) : (
+                        <Upload size={13} aria-hidden="true" />
+                      )}
+                      <span>{uploadingImage ? '上传中…' : '上传图片'}</span>
                     </button>
-                  )}
-                </div>
-                {draft.images.length > 0 && (
-                  <div className="cz-bm-thumb-strip" aria-label="已选图片预览">
-                    {draft.images.map((imgUrl, idx) => (
-                      <div key={imgUrl} className="cz-bm-thumb-item">
-                        <img src={imgUrl} alt={`已选图片 ${idx + 1}`} />
-                        {idx === 0 ? (
-                          <span className="cz-bm-thumb-badge">封面</span>
-                        ) : (
+                    {draft.imageUrlInput.trim() && (
+                      <button
+                        type="button"
+                        className="cz-mold-pill-btn is-ghost"
+                        onClick={handleAddExternalImageUrl}
+                      >
+                        <Plus size={13} aria-hidden="true" />
+                        <span>添加</span>
+                      </button>
+                    )}
+                  </div>
+                  {draft.images.length > 0 && (
+                    <div className="cz-bm-thumb-strip" aria-label="已选图片预览">
+                      {draft.images.map((imgUrl, idx) => (
+                        <div key={imgUrl} className="cz-bm-thumb-item">
+                          <img src={imgUrl} alt={`已选图片 ${idx + 1}`} />
+                          {idx === 0 ? (
+                            <span className="cz-bm-thumb-badge">封面</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="cz-bm-thumb-cover-btn"
+                              title="设为封面"
+                              onClick={() => handleSetDraftCover(imgUrl)}
+                            >
+                              设封面
+                            </button>
+                          )}
                           <button
                             type="button"
-                            className="cz-bm-thumb-cover-btn"
-                            title="设为封面"
-                            onClick={() => handleSetDraftCover(imgUrl)}
+                            className="cz-bm-thumb-remove"
+                            aria-label="移除这张图片"
+                            onClick={() => handleRemoveDraftImage(imgUrl)}
                           >
-                            设封面
+                            <X size={12} />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className="cz-bm-thumb-remove"
-                          aria-label="移除这张图片"
-                          onClick={() => handleRemoveDraftImage(imgUrl)}
-                        >
-                          <X size={12} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
-            {draft.kind !== 'link' && (
-              <div className="cz-mold-field is-full">
-                <label className="cz-mold-field-label" htmlFor={`bm-source-url-${cardId}`}>
-                  来源链接（可选）
+              {draft.kind !== 'link' && (
+                <div className="cz-mold-field is-full">
+                  <label className="cz-mold-field-label" htmlFor={`bm-source-url-${cardId}`}>
+                    来源链接（可选）
+                  </label>
+                  <input
+                    id={`bm-source-url-${cardId}`}
+                    type="url"
+                    className="cz-mold-input"
+                    placeholder="https://...（可选，记录原网页出处）"
+                    value={draft.url}
+                    onChange={(e) => setDraft({ ...draft, url: e.target.value })}
+                    onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
+                  />
+                </div>
+              )}
+
+              <div className="cz-mold-field">
+                <label className="cz-mold-field-label" htmlFor={`bm-tags-${cardId}`}>
+                  标签
                 </label>
                 <input
-                  id={`bm-source-url-${cardId}`}
-                  type="url"
+                  id={`bm-tags-${cardId}`}
+                  type="text"
                   className="cz-mold-input"
-                  placeholder="https://...（可选，记录原网页出处）"
-                  value={draft.url}
-                  onChange={(e) => setDraft({ ...draft, url: e.target.value })}
-                  onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
+                  placeholder={profile.tagsPlaceholder}
+                  value={draft.tags}
+                  onChange={(e) => setDraft({ ...draft, tags: e.target.value })}
+                  onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
                 />
               </div>
-            )}
 
-            <div className="cz-mold-field">
-              <label className="cz-mold-field-label" htmlFor={`bm-tags-${cardId}`}>
-                标签
-              </label>
-              <input
-                id={`bm-tags-${cardId}`}
-                type="text"
-                className="cz-mold-input"
-                placeholder={profile.tagsPlaceholder}
-                value={draft.tags}
-                onChange={(e) => setDraft({ ...draft, tags: e.target.value })}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
-              />
-            </div>
+              <div className="cz-mold-field">
+                <label className="cz-mold-field-label" htmlFor={`bm-status-${cardId}`}>
+                  分组 / 状态
+                </label>
+                <input
+                  id={`bm-status-${cardId}`}
+                  type="text"
+                  className="cz-mold-input"
+                  maxLength={24}
+                  value={draft.status}
+                  onChange={(e) => setDraft({ ...draft, status: e.target.value })}
+                  onKeyDown={(e) => handleEditorKeyDown(e, closeDraft)}
+                />
+              </div>
 
-            <div className="cz-mold-field">
-              <label className="cz-mold-field-label" htmlFor={`bm-status-${cardId}`}>
-                分组 / 状态
-              </label>
-              <input
-                id={`bm-status-${cardId}`}
-                type="text"
-                className="cz-mold-input"
-                maxLength={24}
-                value={draft.status}
-                onChange={(e) => setDraft({ ...draft, status: e.target.value })}
-                onKeyDown={(e) => handleEditorKeyDown(e, () => setDraft(null))}
-              />
-            </div>
-
-            <div className="cz-mold-field is-full">
-              <div className="cz-mold-chip-row" role="group" aria-label="快捷分类选择">
-                {profile.statusOptions.map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    className={`cz-mold-chip${draft.status === st ? ' is-active' : ''}`}
-                    onClick={() => setDraft({ ...draft, status: st })}
-                  >
-                    {st}
-                  </button>
-                ))}
+              <div className="cz-mold-field is-full">
+                <div className="cz-mold-chip-row" role="group" aria-label="快捷分类选择">
+                  {profile.statusOptions.map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      className={`cz-mold-chip${draft.status === st ? ' is-active' : ''}`}
+                      onClick={() => setDraft({ ...draft, status: st })}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           <div className="cz-mold-form-actions">
             <button
               type="button"
+              className={`cz-mold-pill-btn is-ghost cz-bm-optional-toggle is-push-left${showOptionalFields ? ' is-active' : ''}`}
+              aria-expanded={showOptionalFields}
+              aria-controls={`bm-optional-${cardId}`}
+              onClick={() => setShowOptionalFields((prev) => !prev)}
+            >
+              {showOptionalFields ? (
+                <ChevronUp size={13} aria-hidden="true" />
+              ) : (
+                <ChevronDown size={13} aria-hidden="true" />
+              )}
+              <span>{showOptionalFields ? '收起选填项' : '展开选填项'}</span>
+              {!showOptionalFields && filledOptionalCount > 0 && (
+                <span className="cz-bm-optional-badge cz-mono-num">
+                  已填 {filledOptionalCount} 项
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               className="cz-mold-pill-btn"
-              onClick={() => {
-                setDraft(null);
-                setErrorMsg(null);
-                setInfoMsg(null);
-              }}
+              onClick={closeDraft}
             >
               取消
             </button>

@@ -1574,6 +1574,26 @@ button.cz-gallery-status.is-clickable:hover:not(:disabled) {
   background: #dc2626;
 }
 
+.cz-bm-optional-fields {
+  padding-top: 10px;
+  border-top: 1px dashed color-mix(in srgb, var(--cz-border-subtle) 92%, transparent);
+}
+
+.cz-bm-optional-toggle {
+  color: var(--cz-text-muted);
+}
+
+.cz-bm-optional-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--cz-card-accent, var(--cz-accent-primary));
+  background: color-mix(in srgb, var(--cz-card-accent, var(--cz-accent-primary)) 12%, transparent);
+}
+
 /* Filters */
 .cz-bm-filters {
   display: flex;
