@@ -95,10 +95,12 @@ export const BUDDY_PACK_IDS: ReadonlySet<string> = new Set([
   'core-focus',
   'core-review',
   'core-inbox',
+  'core-obsidian',
   'core-subscriptions',
   'core-memo',
   'core-reading-digest',
-  'core-energy-lab'
+  'core-energy-lab',
+  'core-pomodoro'
 ]);
 
 const OFFICIAL_CANONICAL_ICON_ID: Readonly<Record<string, PackIconId>> = {

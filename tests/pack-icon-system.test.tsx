@@ -32,6 +32,7 @@ import {
   formatModuleDesignSpecForPrompt
 } from '../core/prompts/module-design-spec.js';
 import {
+  BUDDY_PACK_IDS,
   CURATED_GLYPH_MAP,
   PackMark,
   resolvePackIconComponent
@@ -468,10 +469,15 @@ describe('Track 3: 3-Tier PackMark Fallback & Unified Component Rendering', () =
     expect(tier3?.querySelector('svg')).toBeTruthy();
     expect(tier3?.textContent).toBe('');
 
-    // Official core-focus keeps signature CSS 3D buddy
-    rerender(<PackMark id="core-focus" />);
-    const buddy = container.querySelector('.buddy.core-focus');
-    expect(buddy?.getAttribute('data-icon-tier')).toBe('buddy');
+    // Official core plugins render signature 3D CSS mini-buddies (including Obsidian & Pomodoro)
+    for (const buddyId of ['core-focus', 'core-obsidian', 'core-pomodoro'] as const) {
+      expect(BUDDY_PACK_IDS.has(buddyId)).toBe(true);
+      rerender(<PackMark id={buddyId} />);
+      const buddy = container.querySelector(`.buddy.${buddyId}`);
+      expect(buddy?.getAttribute('data-icon-tier')).toBe('buddy');
+      expect(buddy?.querySelector('i')).toBeTruthy();
+      expect(buddy?.querySelector('b')).toBeTruthy();
+    }
   });
 
   it('unifies custom pack icons across PackManagerDrawer, DeepCabinDrawer, and WorkbenchSidebar', () => {
