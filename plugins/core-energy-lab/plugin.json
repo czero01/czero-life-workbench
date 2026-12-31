@@ -2,16 +2,16 @@
   "schemaVersion": "2.0.0",
   "id": "core-energy-lab",
   "name": "健康与精力",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "category": "official",
   "icon": "wellness",
   "accentToken": "sage",
-  "description": "随手记录每天的睡眠、运动和精力打分，直观看到最近两周的状态变化。",
+  "description": "随手记录跑步、深蹲等运动打卡与时间点，自定义运动项目与目标，通过饼图、趋势曲线与每日日历多维查看运动与精力变化。",
   "author": "C-Zero LifeOS",
   "crossPackLinks": [
     {
       "targetPackId": "core-focus",
-      "relation": "状态好的时候集中推进重要待办，累的时候安排轻松事项"
+      "relation": "结合运动打卡与精力状态安排高强度专注时段，累的时候切换轻松事项"
     }
   ],
   "connectorRefs": ["local-docs"],
@@ -20,38 +20,39 @@
     "navLabel": "健康与精力",
     "navOrder": 13,
     "workspace": {
-      "kind": "molds"
+      "kind": "builtin",
+      "builtinKey": "energy-lab"
     },
     "bentoCards": [
       {
         "id": "energy-trend",
-        "title": "精力状态",
-        "subtitle": "每日精力打分（1–10 分）",
+        "title": "运动与精力趋势",
+        "subtitle": "近 14 天运动打卡 · 精力状态",
         "mold": "metric-trend",
         "dataFile": "energy-trend.json",
         "defaultSize": "2x1",
         "homeFeatured": true,
-        "description": "记录每天的精力评分与简短备注，观察睡眠、饮食和运动对状态的影响。"
+        "description": "同步展示最近两周的运动打卡或精力趋势曲线，点击进入完整运动打卡与多维统计工作区。"
       }
     ],
     "quickPrompts": [
       {
         "id": "log-today-energy",
-        "label": "记一下今天的状态",
-        "description": "一句话记录昨晚睡眠、运动和今天精力",
-        "prompt": "帮我记录今天的睡眠和精力打分，我顺便告诉你今天运动或饮食的情况。"
+        "label": "记一下今天的运动与状态",
+        "description": "一句话记录跑步、深蹲等运动量和今天精力",
+        "prompt": "帮我记录今天的运动打卡和精力打分，我告诉你刚才做了什么运动、数量或公里数以及身体感觉。"
       },
       {
         "id": "review-energy-pattern",
-        "label": "看看最近状态起伏原因",
-        "description": "找出让自己精力更好或犯困的规律",
-        "prompt": "帮我看看最近两周的精力曲线和备注，总结一下什么习惯让我状态最好、什么容易让我犯困。"
+        "label": "复盘最近运动与精力规律",
+        "description": "结合近期打卡趋势，优化下一周的运动节奏",
+        "prompt": "帮我看看最近两周的运动打卡记录和精力变化，总结我的运动习惯，并给我安排一个容易坚持的下周运动建议。"
       }
     ],
     "kb": {
       "enabled": true,
       "defaultSourceType": "energy-note",
-      "defaultTags": ["健康与精力"]
+      "defaultTags": ["健康与精力", "运动打卡"]
     },
     "settingsSchema": [
       {
@@ -59,7 +60,7 @@
         "label": "日常精力参考线",
         "type": "number",
         "defaultValue": 7.5,
-        "description": "曲线图上用来对照的日常理想精力分（1–10）"
+        "description": "精力曲线上用来对照的日常理想精力分（1–10）"
       }
     ]
   },

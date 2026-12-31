@@ -103,7 +103,10 @@ describe('4 curated single-card official plugins — manifests, defaults, plain-
       expect(manifest.id).toBe(pluginId);
       expect(manifest.category).toBe('official');
       expect(manifest.slots.nav).toBe('pack');
-      if (pluginId === 'core-memo') {
+      if (pluginId === 'core-energy-lab') {
+        expect(manifest.slots.workspace?.kind).toBe('builtin');
+        expect(manifest.slots.workspace?.builtinKey).toBe('energy-lab');
+      } else if (pluginId === 'core-memo') {
         expect(manifest.slots.workspace?.kind).toBe('builtin');
         expect(manifest.slots.workspace?.builtinKey).toBe('memo-board');
       } else {

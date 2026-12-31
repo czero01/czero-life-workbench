@@ -13,6 +13,7 @@
     "core/kb/**/*.ts",
     "core/connectors/**/*.ts",
     "core/plugins/**/*.ts",
+    "core/energy/**/*.ts",
     "core/vault/**/*.ts",
     "core/sync/**/*.ts",
     "core/notifications/**/*.ts",

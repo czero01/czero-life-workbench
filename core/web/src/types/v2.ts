@@ -1008,4 +1008,5 @@ export interface V2SseCounters {
   weather?: number;
   deskPreferences?: number;
   obsidian?: number;
+  energy?: number;
 }

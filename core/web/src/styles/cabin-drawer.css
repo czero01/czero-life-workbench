@@ -200,6 +200,14 @@ html:has(.cabin-overlay) { overflow: hidden; }
 }
 .cabin-workspace-frame { height: 100%; min-height: 300px; }
 .cabin-workspace-frame:has(+ .cabin-summary-link) { height: calc(100% - 32px); }
+.cabin-workspace-frame[data-workspace-flow="scroll"],
+.cabin-workspace-frame[data-workspace-flow="scroll"]:has(+ .cabin-summary-link) {
+  height: auto;
+  min-height: 0;
+}
+.cabin-workspace-frame[data-workspace-flow="scroll"] .cz-plugin-host.is-drawer {
+  height: auto;
+}
 .cabin-summary-link {
   display: flex;
   align-items: center;

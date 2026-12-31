@@ -98,6 +98,7 @@ import {
 import { detectLanInfo } from './lan.js';
 import { handleNotificationApiRequest } from './notification-routes.js';
 import { handleObsidianApiRequest } from './obsidian-routes.js';
+import { handleEnergyApiRequest } from './energy-routes.js';
 import { handlePackIconRequest } from './pack-icon-routes.js';
 import { handlePluginApiRequest } from './plugin-routes.js';
 import { resetWorkbenchSpace } from './space-reset.js';
@@ -1307,6 +1308,29 @@ export function createWorkbenchServer(
         resolveRemoteAddress: options.resolveRemoteAddress
       });
       if (handledObsidian) {
+        return;
+      }
+      const handledEnergy = await handleEnergyApiRequest({
+        req,
+        res,
+        method,
+        pathname,
+        spaceDir,
+        ensureInitializedSpace: async () => {
+          if (!hasInitializedSpace(spaceDir)) {
+            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+          }
+        },
+        broadcastEvent,
+        broadcastWorkbenchUpdate: (reason, relPath = null) => {
+          watcher?.scheduleBroadcast(reason, relPath);
+        },
+        onDataMutated: (reason) => {
+          feishuSyncManager.markDirty(reason);
+        },
+        resolveRemoteAddress: options.resolveRemoteAddress
+      });
+      if (handledEnergy) {
         return;
       }
       const handledPlugin = await handlePluginApiRequest({

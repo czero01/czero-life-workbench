@@ -41,7 +41,16 @@ import '../styles/plugins.css';
 
 const LazyObsidianWorkspace = React.lazy(() => import('./obsidian/ObsidianWorkspace.js'));
 const LazyPomodoroWorkspace = React.lazy(() => import('./pomodoro/PomodoroWorkspace.js'));
+const LazyEnergyLabWorkspace = React.lazy(() => import('./energy/EnergyLabWorkspace.js'));
 const LazyMemoWorkspace = React.lazy(() => import('./memo/MemoWorkspace.js'));
+
+export interface PluginQuickPromptPayload {
+  packId: string;
+  packName: string;
+  promptId: string;
+  label: string;
+  prompt: string;
+}
 
 export interface PluginWorkspaceHostProps {
   plugin: ResolvedPlugin;
@@ -49,6 +58,7 @@ export interface PluginWorkspaceHostProps {
   variant?: 'cabin' | 'drawer';
   toolsPopoverId?: string;
   obsidianTick?: number;
+  energyTick?: number;
   onOpenPluginManager?: () => void;
   onOpenNotifications?: () => void;
   onAskInChat?: (snippet: AttachedKbSnippet) => void;
@@ -56,6 +66,7 @@ export interface PluginWorkspaceHostProps {
   onDataMutated?: () => void;
   onToggleItem?: MoldToggleHandler;
   onMutateCard?: MoldMutationHandler;
+  onTriggerQuickPrompt?: (payload: PluginQuickPromptPayload) => void;
   actionContext?: MoldActionContext;
 }
 
@@ -118,6 +129,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   variant = 'cabin',
   toolsPopoverId,
   obsidianTick = 0,
+  energyTick = 0,
   onOpenPluginManager,
   onOpenNotifications,
   onAskInChat,
@@ -125,6 +137,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   onDataMutated,
   onToggleItem,
   onMutateCard,
+  onTriggerQuickPrompt,
   actionContext
 }) => {
   const [health, setHealth] = useState<PluginHealthResult | null>(null);
@@ -544,6 +557,26 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             pack={pack}
             onMutateCard={onMutateCard}
             onOpenNotifications={onOpenNotifications}
+          />
+        </Suspense>
+      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'energy-lab' ? (
+        <Suspense
+          fallback={
+            <div className="cz-plugin-stage">
+              <div className="cz-plugin-frame-loading" aria-live="polite">
+                <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                <span>正在加载健康与精力运动打卡工作区…</span>
+              </div>
+            </div>
+          }
+        >
+          <LazyEnergyLabWorkspace
+            plugin={plugin}
+            pack={pack}
+            variant={variant}
+            energyTick={energyTick}
+            onDataMutated={onDataMutated}
+            onTriggerQuickPrompt={onTriggerQuickPrompt}
           />
         </Suspense>
       ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'memo-board' ? (

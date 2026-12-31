@@ -105,13 +105,14 @@ function computeNiceAxisBounds(
   const rawMin = Math.min(...values);
   const rawMax = Math.max(...values);
   const rawSpan = rawMax - rawMin;
-  const paddedMin = isPureBar && !hasNegative
+  const rawPaddedMin = isPureBar && !hasNegative
     ? 0
     : rawSpan === 0
       ? rawMin === 0
         ? 0
         : rawMin - Math.max(Math.abs(rawMin) * 0.15, 1)
       : rawMin - rawSpan * 0.18;
+  const paddedMin = !hasNegative ? Math.max(0, rawPaddedMin) : rawPaddedMin;
   const paddedMax =
     rawSpan === 0
       ? rawMax === 0
@@ -137,7 +138,9 @@ function computeNiceAxisBounds(
 
   const roundClean = (n: number): number => Number(n.toPrecision(10));
   const min =
-    isPureBar && !hasNegative ? 0 : roundClean(Math.floor(paddedMin / step) * step);
+    !hasNegative && paddedMin <= 0
+      ? 0
+      : roundClean(Math.floor(paddedMin / step) * step);
   let max = roundClean(Math.ceil(paddedMax / step) * step);
   if (max <= min) {
     max = roundClean(min + step * safeSplits);

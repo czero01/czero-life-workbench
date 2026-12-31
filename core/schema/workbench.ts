@@ -218,7 +218,7 @@ export function buildCrossPackSynergyHints(
       targetPackId: hasFocus ? 'core-focus' : 'core-energy-lab',
       severity: 'info',
       message:
-        '健康与精力联动：结合近两周精力评分趋势安排 core-focus 高负荷任务时段，状态偏低时优先处理轻松事务。'
+        '健康与精力联动：结合近期运动打卡记录与精力评分趋势安排 core-focus 高负荷任务时段，状态偏低时优先处理轻松事务并适当活动恢复。'
     });
   }
 

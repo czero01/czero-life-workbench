@@ -1128,6 +1128,7 @@ export const App: React.FC = () => {
                 variant="cabin"
                 toolsPopoverId={pluginToolsId}
                 obsidianTick={v2Events.obsidian ?? 0}
+                energyTick={v2Events.energy ?? 0}
                 onOpenPluginManager={() => openPackManager(activePlugin.id)}
                 onOpenNotifications={() => navigate('notifications')}
                 onAskInChat={handleAttachSnippetAndOpenChat}
@@ -1137,6 +1138,7 @@ export const App: React.FC = () => {
                   toggleChecklistItem(packId, cardId, itemId, nextChecked)
                 }
                 onMutateCard={upsertCardData}
+                onTriggerQuickPrompt={handleTriggerQuickPrompt}
                 actionContext={moldActionContext}
               />
             ) : (
@@ -1247,6 +1249,7 @@ export const App: React.FC = () => {
           allPacks={enabledPacks}
           initialCardId={selectedCabin?.cardId}
           origin={selectedCabin?.origin}
+          energyTick={v2Events.energy ?? 0}
           onClose={closeSelectedCabin}
           onSwitchPack={packId => {
             hashSyncModeRef.current = 'push';
@@ -1254,6 +1257,7 @@ export const App: React.FC = () => {
           }}
           onOpenPluginCabin={(pluginId) => navigate(`plugin:${pluginId}`)}
           onOpenPluginManager={() => openPackManager(selectedPackPlugin?.id)}
+          onDataMutated={handleV2DataMutated}
           onToggleItem={(packId, cardId, itemId, nextChecked) =>
             toggleChecklistItem(packId, cardId, itemId, nextChecked)
           }

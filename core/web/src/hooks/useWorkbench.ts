@@ -200,7 +200,8 @@ export function useWorkbench(): UseWorkbenchResult {
       notifications: (prev.notifications ?? 0) + 1,
       weather: (prev.weather ?? 0) + 1,
       deskPreferences: (prev.deskPreferences ?? 0) + 1,
-      obsidian: (prev.obsidian ?? 0) + 1
+      obsidian: (prev.obsidian ?? 0) + 1,
+      energy: (prev.energy ?? 0) + 1
     }));
   }, [refresh]);
 
@@ -351,6 +352,13 @@ export function useWorkbench(): UseWorkbenchResult {
         obsidian: (prev.obsidian ?? 0) + 1
       }));
     };
+    const handleEnergyUpdated = () => {
+      markActivity();
+      setV2Events((prev) => ({
+        ...prev,
+        energy: (prev.energy ?? 0) + 1
+      }));
+    };
     const handleHeartbeat = () => {
       markActivity();
       if (!liveConnectedRef.current) {
@@ -378,6 +386,7 @@ export function useWorkbench(): UseWorkbenchResult {
       eventSource.removeEventListener('weather-updated', handleWeatherUpdated);
       eventSource.removeEventListener('desk-preferences-updated', handleDeskPreferencesUpdated);
       eventSource.removeEventListener('obsidian-updated', handleObsidianUpdated);
+      eventSource.removeEventListener('energy-updated', handleEnergyUpdated);
       eventSource.removeEventListener('heartbeat', handleHeartbeat);
       eventSource.close();
       eventSource = null;
@@ -419,6 +428,7 @@ export function useWorkbench(): UseWorkbenchResult {
       next.addEventListener('weather-updated', handleWeatherUpdated);
       next.addEventListener('desk-preferences-updated', handleDeskPreferencesUpdated);
       next.addEventListener('obsidian-updated', handleObsidianUpdated);
+      next.addEventListener('energy-updated', handleEnergyUpdated);
       next.addEventListener('heartbeat', handleHeartbeat);
     };
 

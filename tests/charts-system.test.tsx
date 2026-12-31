@@ -121,6 +121,25 @@ describe('Unified ECharts Chart System (Layer 1 + Layer 2 + Layer 3)', () => {
     expect(yAxis.max).toBe(10);
     expect(yAxis.interval).toBe(2.5);
 
+    // Non-negative line series containing 0 must never drop below 0 on Y-axis
+    const zeroBasedLineOpt = buildTrendChartOption(
+      {
+        kind: 'trend',
+        chartType: 'line',
+        metricName: '每日打卡',
+        unit: '次',
+        points: [
+          { date: '12-28', value: 0 },
+          { date: '12-29', value: 2 },
+          { date: '12-30', value: 3 }
+        ]
+      },
+      tokens
+    );
+    const zeroLineYAxis = zeroBasedLineOpt.yAxis as { min: number; max: number };
+    expect(zeroLineYAxis.min).toBe(0);
+    expect(zeroLineYAxis.max).toBeGreaterThanOrEqual(3);
+
     // Verify C-Zero ECharts official theme standard enforces editorial defaults
     expect(CZERO_CHART_STYLE_STANDARD.geometry.axisLineVisible).toBe(false);
     expect(CZERO_CHART_STYLE_STANDARD.forbiddenAntiPatterns.length).toBeGreaterThanOrEqual(4);

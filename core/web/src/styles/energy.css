@@ -1,0 +1,1484 @@
+/* =========================================================
+   Official Energy Lab & Workout Check-in Workspace
+   ========================================================= */
+
+.cz-energy-wrap {
+  --energy-accent: var(--cz-pack-sage, #359463);
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 12px;
+}
+
+.cz-energy-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 220px;
+  color: var(--cz-text-secondary);
+  font-size: 0.9rem;
+}
+
+/* Topbar */
+.cz-energy-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 14px 18px;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--energy-accent) 22%, var(--cz-border-subtle));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--energy-accent) 8%, var(--cz-bg-surface)) 0%,
+    var(--cz-bg-surface) 72%
+  );
+}
+
+.cz-energy-topbar-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cz-energy-topbar-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 680;
+  color: var(--energy-accent);
+}
+
+.cz-energy-topbar-intro p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.cz-energy-topbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cz-energy-home-sync-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  font-size: 0.78rem;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-home-sync-select select {
+  border: 0;
+  background: transparent;
+  color: var(--cz-text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+/* Jarvis Quick Prompts Strip */
+.cz-energy-jarvis-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--energy-accent) 18%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--energy-accent) 4%, var(--cz-bg-surface));
+}
+
+.cz-energy-jarvis-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--energy-accent);
+}
+
+.cz-energy-jarvis-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1;
+}
+
+.cz-energy-jarvis-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--energy-accent) 22%, var(--cz-border-subtle));
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  font-size: 0.78rem;
+  font-weight: 550;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 140ms ease, background-color 140ms ease;
+}
+
+.cz-energy-jarvis-pill:hover {
+  border-color: var(--energy-accent);
+  background: color-mix(in srgb, var(--energy-accent) 8%, var(--cz-bg-surface));
+  transform: translateY(-1px);
+}
+
+/* KPI Strip */
+.cz-energy-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.cz-energy-kpi-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  text-align: left;
+  font-family: inherit;
+  min-width: 0;
+}
+
+.cz-energy-kpi-card.is-highlight {
+  border-color: color-mix(in srgb, var(--energy-accent) 36%, var(--cz-border-subtle));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--energy-accent) 7%, var(--cz-bg-surface)) 0%,
+    var(--cz-bg-surface) 100%
+  );
+}
+
+.cz-energy-kpi-card.is-interactive {
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.cz-energy-kpi-card.is-interactive:hover {
+  border-color: color-mix(in srgb, var(--energy-accent) 52%, var(--cz-border-subtle));
+  transform: translateY(-1px);
+}
+
+.cz-energy-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-kpi-value {
+  font-size: 1.55rem;
+  font-weight: 740;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-kpi-value small {
+  font-size: 0.78rem;
+  font-weight: 550;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-kpi-placeholder {
+  font-size: 1.05rem;
+  font-weight: 650;
+  color: var(--energy-accent);
+}
+
+.cz-energy-kpi-sub {
+  font-size: 0.74rem;
+  color: var(--cz-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Status Banner */
+.cz-energy-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+  font-weight: 550;
+}
+
+.cz-energy-banner.is-ok {
+  color: color-mix(in srgb, #15803d 92%, var(--cz-text-primary));
+  background: color-mix(in srgb, #16a34a 11%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, #16a34a 32%, var(--cz-border-subtle));
+}
+
+.cz-energy-banner.is-error {
+  color: #dc2626;
+  background: color-mix(in srgb, #dc2626 9%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, #dc2626 32%, var(--cz-border-subtle));
+}
+
+.cz-energy-banner-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-energy-undo-btn,
+.cz-energy-banner button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Quick Check-in Studio Card */
+.cz-energy-checkin-card,
+.cz-energy-card,
+.cz-energy-manager {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 18px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+}
+
+.cz-energy-checkin-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cz-energy-checkin-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-checkin-title svg {
+  color: var(--energy-accent);
+}
+
+.cz-energy-checkin-title h3 {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 680;
+}
+
+.cz-energy-checkin-today-badge {
+  font-size: 0.8rem;
+  color: var(--cz-text-secondary);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--cz-bg-surface-muted);
+}
+
+.cz-energy-checkin-today-badge strong {
+  color: var(--cz-text-primary);
+}
+
+/* Exercise Pills */
+.cz-energy-exercise-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cz-energy-ex-pill {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 45%, var(--cz-bg-surface));
+  color: var(--cz-text-secondary);
+  font-size: 0.85rem;
+  font-weight: 560;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.cz-energy-ex-pill:hover {
+  border-color: color-mix(in srgb, var(--ex-color, var(--energy-accent)) 52%, var(--cz-border-subtle));
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-ex-pill.is-active {
+  border-color: var(--ex-color, var(--energy-accent));
+  background: color-mix(in srgb, var(--ex-color, var(--energy-accent)) 11%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+  font-weight: 660;
+}
+
+.cz-energy-ex-pill.is-add {
+  border-style: dashed;
+  background: transparent;
+  color: var(--cz-text-muted);
+}
+
+.cz-energy-ex-pill.is-add:hover {
+  color: var(--cz-text-primary);
+  border-color: var(--energy-accent);
+}
+
+.cz-energy-ex-pill-done {
+  font-size: 0.72rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ex-color, var(--energy-accent)) 16%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-ex-pill-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: var(--ex-color, var(--energy-accent));
+  opacity: 0.75;
+}
+
+.cz-energy-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.cz-energy-dot.is-sm {
+  width: 8px;
+  height: 8px;
+}
+
+.cz-energy-dot.is-xs {
+  width: 7px;
+  height: 7px;
+}
+
+/* 1-Click Instant Presets */
+.cz-energy-instant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 56%, var(--cz-bg-surface));
+}
+
+.cz-energy-instant-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-instant-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cz-energy-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ex-color, var(--energy-accent)) 40%, var(--cz-border-subtle));
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  font-size: 0.84rem;
+  font-weight: 660;
+  cursor: pointer;
+  transition: transform 120ms ease, background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cz-energy-preset-btn svg {
+  color: var(--ex-color, var(--energy-accent));
+}
+
+.cz-energy-preset-btn:hover:not(:disabled) {
+  border-color: var(--ex-color, var(--energy-accent));
+  background: color-mix(in srgb, var(--ex-color, var(--energy-accent)) 12%, var(--cz-bg-surface));
+  box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--ex-color, var(--energy-accent)) 45%, transparent);
+  transform: translateY(-1px);
+}
+
+.cz-energy-preset-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Custom Amount & Timestamp Form */
+.cz-energy-custom-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.cz-energy-custom-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 110px;
+  min-width: 0;
+}
+
+.cz-energy-custom-field.is-amount {
+  flex: 1.1 1 124px;
+}
+
+.cz-energy-custom-field.is-time {
+  flex: 1.25 1 146px;
+}
+
+.cz-energy-custom-field.is-duration {
+  flex: 0.75 1 88px;
+}
+
+.cz-energy-custom-field.is-note {
+  flex: 2 1 180px;
+}
+
+.cz-energy-custom-field label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-custom-field input,
+.cz-energy-custom-field select,
+.cz-energy-field input,
+.cz-energy-field select,
+.cz-energy-compact-field input,
+.cz-energy-compact-field select {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 35%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+  font-size: 0.85rem;
+  font-family: inherit;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.cz-energy-custom-field input:focus,
+.cz-energy-field input:focus,
+.cz-energy-compact-field input:focus,
+.cz-energy-field select:focus,
+.cz-energy-compact-field select:focus {
+  outline: none;
+  border-color: var(--energy-accent);
+  background: var(--cz-bg-surface);
+}
+
+.cz-energy-input-suffix {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.cz-energy-input-suffix input {
+  padding-right: 42px;
+}
+
+.cz-energy-input-suffix span {
+  position: absolute;
+  right: 10px;
+  font-size: 0.76rem;
+  color: var(--cz-text-muted);
+  pointer-events: none;
+}
+
+.cz-energy-time-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cz-energy-time-wrap input {
+  flex: 1;
+}
+
+.cz-energy-now-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 36px;
+  padding: 0 9px;
+  border-radius: 10px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-secondary);
+  font-size: 0.74rem;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cz-energy-now-btn:hover {
+  border-color: var(--energy-accent);
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-submit-btn {
+  height: 36px;
+  padding-inline: 16px;
+  white-space: nowrap;
+}
+
+/* Exercise Manager Panel */
+.cz-energy-manager-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cz-energy-manager-head h3 {
+  margin: 0 0 3px;
+  font-size: 0.96rem;
+}
+
+.cz-energy-manager-head p {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.cz-energy-manager-head-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.cz-energy-ex-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--energy-accent) 28%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--energy-accent) 4%, var(--cz-bg-surface));
+}
+
+.cz-energy-ex-form-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.88rem;
+}
+
+.cz-energy-ex-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.cz-energy-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-unit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.cz-energy-mini-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-secondary);
+  font-size: 0.74rem;
+  font-weight: 550;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.cz-energy-mini-chip:hover {
+  border-color: var(--energy-accent);
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-mini-chip.is-active {
+  border-color: var(--energy-accent);
+  background: color-mix(in srgb, var(--energy-accent) 13%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+  font-weight: 650;
+}
+
+.cz-energy-color-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.cz-energy-color-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-color-swatches {
+  display: flex;
+  gap: 7px;
+}
+
+.cz-energy-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cz-energy-swatch.is-selected {
+  box-shadow: 0 0 0 2px var(--cz-bg-surface), 0 0 0 4px var(--cz-text-primary);
+}
+
+.cz-energy-inline-error {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #dc2626;
+}
+
+.cz-energy-ex-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cz-energy-ex-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cz-energy-ex-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 35%, var(--cz-bg-surface));
+}
+
+.cz-energy-ex-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cz-energy-ex-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.88rem;
+}
+
+.cz-energy-ex-row-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-preset-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--cz-bg-surface);
+  border: 1px solid var(--cz-border-subtle);
+  font-size: 0.72rem;
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--cz-bg-surface-muted);
+  color: var(--cz-text-secondary);
+  font-size: 0.72rem;
+  font-weight: 550;
+}
+
+.cz-energy-tag.is-mono {
+  font-family: var(--cz-font-mono);
+}
+
+.cz-energy-ex-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cz-energy-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--cz-text-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cz-energy-icon-btn:hover {
+  background: var(--cz-bg-surface-muted);
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-icon-btn.is-danger:hover {
+  background: color-mix(in srgb, #dc2626 12%, transparent);
+  color: #dc2626;
+}
+
+.cz-energy-danger-btn {
+  color: #dc2626;
+  border-color: color-mix(in srgb, #dc2626 40%, var(--cz-border-subtle));
+}
+
+/* Section Headers & Segmented Controls */
+.cz-energy-analytics,
+.cz-energy-daily-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cz-energy-section-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-inline: 2px;
+}
+
+.cz-energy-section-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cz-energy-section-title-group h3 {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 680;
+}
+
+.cz-energy-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--energy-accent) 42%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--energy-accent) 11%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cz-energy-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface-muted);
+}
+
+.cz-energy-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--cz-text-secondary);
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 0.78rem;
+  font-weight: 560;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.cz-energy-segmented.is-compact .cz-energy-seg-btn {
+  padding: 3px 8px;
+  font-size: 0.74rem;
+}
+
+.cz-energy-seg-btn.is-active {
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  font-weight: 660;
+  box-shadow: 0 1px 2px rgba(24, 20, 14, 0.08);
+}
+
+/* Charts Grid */
+.cz-energy-charts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.cz-energy-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cz-energy-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-card-title svg {
+  color: var(--energy-accent);
+}
+
+.cz-energy-card-title h4 {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 660;
+}
+
+.cz-energy-trend-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-energy-chart-type-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface-muted);
+}
+
+.cz-energy-icon-toggle {
+  width: 26px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cz-text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.cz-energy-icon-toggle.is-active {
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  box-shadow: 0 1px 2px rgba(24, 20, 14, 0.08);
+}
+
+.cz-energy-exercise-trend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cz-energy-chart-stage {
+  width: 100%;
+  min-height: 224px;
+}
+
+.cz-energy-chart-hint {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-energy-empty-chart {
+  flex: 1;
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  border-radius: 12px;
+  border: 1px dashed var(--cz-border-subtle);
+  padding: 18px;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-empty-chart p {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.cz-energy-empty-chart span {
+  font-size: 0.76rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-energy-subtotal-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--cz-border-subtle);
+}
+
+.cz-energy-subtotal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 45%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+  font-size: 0.77rem;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.cz-energy-subtotal-chip:hover,
+.cz-energy-subtotal-chip.is-active {
+  border-color: var(--energy-accent);
+  background: color-mix(in srgb, var(--energy-accent) 10%, var(--cz-bg-surface));
+}
+
+.cz-energy-subtotal-name {
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-subtotal-chip small {
+  color: var(--cz-text-muted);
+}
+
+/* Time-of-Day Distribution Bar */
+.cz-energy-timeslot-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+}
+
+.cz-energy-timeslot-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-timeslot-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.cz-energy-timeslot-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cz-energy-timeslot-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.78rem;
+}
+
+.cz-energy-timeslot-meta small {
+  color: var(--cz-text-muted);
+  font-size: 0.7rem;
+}
+
+.cz-energy-timeslot-meta span {
+  margin-left: auto;
+  font-weight: 650;
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-timeslot-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--cz-bg-surface-muted);
+  overflow: hidden;
+}
+
+.cz-energy-timeslot-track span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--energy-accent);
+  transition: width 220ms ease;
+}
+
+/* Daily Calendar + Timeline Grid */
+.cz-energy-daily-grid {
+  display: grid;
+  grid-template-columns: minmax(270px, 0.88fr) minmax(0, 1.22fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.cz-energy-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cz-energy-cal-head strong {
+  font-size: 0.92rem;
+}
+
+.cz-energy-cal-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cz-energy-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--cz-text-muted);
+}
+
+.cz-energy-cal-cells {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.cz-energy-cal-cell {
+  position: relative;
+  aspect-ratio: 1;
+  min-height: 36px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 52%, var(--cz-bg-surface));
+  color: var(--cz-text-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  transition: border-color 120ms ease, transform 120ms ease, background-color 120ms ease;
+}
+
+.cz-energy-cal-cell.is-outside {
+  opacity: 0.4;
+}
+
+.cz-energy-cal-cell.is-level-1 {
+  background: color-mix(in srgb, var(--energy-accent) 18%, var(--cz-bg-surface));
+}
+
+.cz-energy-cal-cell.is-level-2 {
+  background: color-mix(in srgb, var(--energy-accent) 34%, var(--cz-bg-surface));
+}
+
+.cz-energy-cal-cell.is-level-3 {
+  background: color-mix(in srgb, var(--energy-accent) 56%, var(--cz-bg-surface));
+  color: #ffffff;
+}
+
+.cz-energy-cal-cell.is-level-4 {
+  background: var(--energy-accent);
+  color: #ffffff;
+}
+
+.cz-energy-cal-cell.is-today {
+  border-color: color-mix(in srgb, var(--energy-accent) 68%, var(--cz-text-primary));
+}
+
+.cz-energy-cal-cell.is-selected {
+  border-color: var(--cz-text-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--energy-accent) 30%, transparent);
+  transform: scale(1.04);
+}
+
+.cz-energy-cal-day {
+  font-size: 0.78rem;
+  font-weight: 620;
+  line-height: 1.1;
+}
+
+.cz-energy-cal-count {
+  font-size: 0.64rem;
+  font-weight: 700;
+  opacity: 0.9;
+  line-height: 1;
+}
+
+.cz-energy-cal-energy-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--energy-accent);
+  opacity: 0.65;
+}
+
+.cz-energy-cal-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  font-size: 0.7rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-energy-cal-legend i {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+.cz-energy-cal-legend i.is-level-0 {
+  background: var(--cz-bg-surface-muted);
+}
+.cz-energy-cal-legend i.is-level-1 {
+  background: color-mix(in srgb, var(--energy-accent) 20%, var(--cz-bg-surface));
+}
+.cz-energy-cal-legend i.is-level-2 {
+  background: color-mix(in srgb, var(--energy-accent) 38%, var(--cz-bg-surface));
+}
+.cz-energy-cal-legend i.is-level-3 {
+  background: color-mix(in srgb, var(--energy-accent) 62%, var(--cz-bg-surface));
+}
+.cz-energy-cal-legend i.is-level-4 {
+  background: var(--energy-accent);
+}
+
+/* Selected Day Card & Timeline */
+.cz-energy-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cz-energy-day-head h4 {
+  margin: 0 0 3px;
+  font-size: 0.98rem;
+  font-weight: 700;
+}
+
+.cz-energy-day-head p {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.cz-energy-day-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.cz-energy-day-subtotals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.cz-energy-day-sub-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 52%, var(--cz-bg-surface));
+  font-size: 0.78rem;
+}
+
+.cz-energy-day-sub-pill small {
+  color: var(--cz-text-muted);
+}
+
+.cz-energy-day-energy-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--energy-accent) 8%, var(--cz-bg-surface));
+  font-size: 0.8rem;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-day-energy-note svg {
+  color: var(--energy-accent);
+  flex: none;
+}
+
+.cz-energy-day-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 150px;
+  padding: 20px;
+  border-radius: 12px;
+  border: 1px dashed var(--cz-border-subtle);
+  text-align: center;
+  color: var(--cz-text-muted);
+}
+
+.cz-energy-day-empty p {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.cz-energy-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cz-energy-timeline-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 32%, var(--cz-bg-surface));
+}
+
+.cz-energy-timeline-item.is-editing {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.cz-energy-timeline-time {
+  flex: none;
+  width: 44px;
+  font-size: 0.82rem;
+  font-weight: 680;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-timeline-rail {
+  width: 4px;
+  align-self: stretch;
+  min-height: 22px;
+  border-radius: 999px;
+  background: var(--item-color, var(--energy-accent));
+  flex: none;
+}
+
+.cz-energy-timeline-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cz-energy-timeline-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.88rem;
+}
+
+.cz-energy-timeline-amount {
+  font-weight: 720;
+  color: var(--cz-text-primary);
+}
+
+.cz-energy-timeline-note {
+  margin: 0;
+  font-size: 0.77rem;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-timeline-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+/* Inline Editor Panels */
+.cz-energy-inline-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--energy-accent) 28%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--energy-accent) 5%, var(--cz-bg-surface));
+}
+
+.cz-energy-inline-panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.cz-energy-compact-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 105px;
+  min-width: 0;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--cz-text-secondary);
+}
+
+.cz-energy-compact-field.is-grow {
+  flex: 2 1 180px;
+}
+
+.cz-energy-inline-panel-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@container (max-width: 820px) {
+  .cz-energy-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cz-energy-charts-grid,
+  .cz-energy-daily-grid {
+    grid-template-columns: 1fr;
+  }
+  .cz-energy-ex-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cz-energy-timeslot-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 520px) {
+  .cz-energy-ex-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 960px) {
+  .cz-energy-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cz-energy-charts-grid,
+  .cz-energy-daily-grid {
+    grid-template-columns: 1fr;
+  }
+  .cz-energy-ex-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cz-energy-timeslot-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .cz-energy-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cz-energy-ex-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

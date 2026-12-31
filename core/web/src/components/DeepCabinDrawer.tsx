@@ -45,10 +45,12 @@ export interface DeepCabinDrawerProps {
   allPacks: ResolvedPack[];
   initialCardId?: string;
   origin?: CabinOrigin;
+  energyTick?: number;
   onClose: () => void;
   onSwitchPack: (packId: string) => void;
   onOpenPluginCabin?: (pluginId: string) => void;
   onOpenPluginManager?: () => void;
+  onDataMutated?: () => void;
   onToggleItem: MoldToggleHandler;
   onMutateCard?: MoldMutationHandler;
   actionContext?: MoldActionContext;
@@ -108,10 +110,12 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   allPacks,
   initialCardId,
   origin,
+  energyTick = 0,
   onClose: dismiss,
   onSwitchPack,
   onOpenPluginCabin,
   onOpenPluginManager,
+  onDataMutated,
   onToggleItem,
   onMutateCard,
   actionContext,
@@ -509,15 +513,27 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
           )}
 
           {workspace && (
-            <div className="cabin-workspace-frame" hidden={!!query}>
+            <div
+              className="cabin-workspace-frame"
+              data-workspace-flow={
+                workspace.effectiveWorkspace?.kind === 'builtin' &&
+                workspace.effectiveWorkspace.builtinKey !== 'obsidian-notes'
+                  ? 'scroll'
+                  : undefined
+              }
+              hidden={!!query}
+            >
               <PluginWorkspaceHost
                 plugin={workspace}
                 pack={pack}
                 variant="drawer"
                 toolsPopoverId={pluginToolsId}
+                energyTick={energyTick}
                 onOpenPluginManager={onOpenPluginManager}
+                onDataMutated={onDataMutated}
                 onToggleItem={onToggleItem}
                 onMutateCard={onMutateCard}
+                onTriggerQuickPrompt={onTriggerQuickPrompt}
                 actionContext={drawerActionContext}
               />
             </div>

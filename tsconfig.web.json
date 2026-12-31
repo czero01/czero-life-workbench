@@ -16,6 +16,8 @@
     "core/molds/**/*.tsx",
     "core/theme-runtime/**/*.ts",
     "core/theme-runtime/**/*.tsx",
+    "core/energy/types.ts",
+    "core/energy/analytics.ts",
     "core/schema/**/*.ts"
   ]
 }
