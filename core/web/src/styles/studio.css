@@ -581,8 +581,10 @@ button svg { flex-shrink: 0; }
 .bento-card .cz-md-mood-dot { display:none; }
 .bento-card .cz-md-content { font-size:14px; line-height:1.65; color:#454643; }
 .bento-card .cz-md-list { padding:0; gap:10px; margin:0; list-style:none; }
-.bento-card .cz-md-list li { position:relative; padding-left:16px; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
-.bento-card .cz-md-list li:before { content:''; width:5px; height:5px; border-radius:50%; background:var(--cz-card-accent); position:absolute; left:1px; top:.67em; }
+.bento-card .cz-md-list li { position:relative; display:flex; align-items:flex-start; gap:10px; padding-left:1px; }
+.bento-card .cz-md-list li:before { display:none; }
+.bento-card .cz-md-list .cz-md-list-bullet { margin-top:.67em; }
+.bento-card .cz-md-list .cz-md-list-text { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 .bento-card .cz-checklist-mold { gap:11px; }
 .bento-card .cz-checklist-progress { display:flex; flex-direction:row; gap:12px; align-items:center; }
 .bento-card .cz-checklist-progress-meta { order:1; }

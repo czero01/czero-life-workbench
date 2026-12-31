@@ -2222,14 +2222,33 @@ body.cz-is-dragging-card * {
 
 .cz-md-list {
   margin: 6px 0;
-  padding-left: 18px;
+  padding-left: 4px;
+  list-style: none;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.cz-md-list li::marker {
-  color: var(--cz-card-accent, var(--cz-accent-primary));
+.cz-md-list-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cz-md-list-bullet {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--cz-card-accent, var(--cz-accent-primary));
+  flex-shrink: 0;
+  margin-top: 0.72em;
+}
+
+.cz-md-list-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .cz-md-quote {

@@ -544,6 +544,8 @@
 .cz-checklist-item:focus-within .cz-mold-row-actions,
 .cz-checklist-group-header:hover .cz-mold-row-actions,
 .cz-checklist-group-header:focus-within .cz-mold-row-actions,
+.cz-md-list-item:hover .cz-mold-row-actions,
+.cz-md-list-item:focus-within .cz-mold-row-actions,
 .cz-recipe-step:hover .cz-mold-row-actions,
 .cz-recipe-step:focus-within .cz-mold-row-actions,
 .cz-gallery-item:hover .cz-mold-row-actions,
@@ -749,6 +751,35 @@
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
+}
+
+.cz-md-list-item.is-deletable {
+  border-radius: 9px;
+  transition: background-color var(--cz-transition);
+}
+
+.cz-md-item-actions {
+  margin-left: auto;
+  margin-top: -1px;
+}
+
+.cz-cabin-card .cz-md-list-item.is-deletable {
+  padding: 4px 6px 4px 8px;
+  margin-inline: -8px -6px;
+}
+
+.cz-cabin-card .cz-md-list-item.is-deletable:hover,
+.cz-cabin-card .cz-md-list-item.is-deletable:focus-within {
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 72%, transparent);
+}
+
+.cz-cabin-card .cz-md-list-item .cz-md-item-actions {
+  opacity: 0.55;
+}
+
+.cz-cabin-card .cz-md-list-item:hover .cz-md-item-actions,
+.cz-cabin-card .cz-md-list-item:focus-within .cz-md-item-actions {
+  opacity: 1;
 }
 
 .cz-md-quickbar-wrap {

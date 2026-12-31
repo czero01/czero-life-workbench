@@ -79,26 +79,94 @@ function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[
   return parts;
 }
 
-function renderMarkdownBlocks(content: string, compact: boolean): React.ReactNode[] {
+function toPlainMarkdownLabel(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\(https?:\/\/[^)\s]+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+}
+
+export function removeMarkdownLine(content: string, lineIndex: number): string {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  if (lineIndex < 0 || lineIndex >= lines.length) return content;
+  const nextLines = lines.filter((_, idx) => idx !== lineIndex);
+  if (nextLines.every((line) => line.trim().length === 0)) {
+    return '';
+  }
+  return nextLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^(?:[ \t]*\n)+/, '')
+    .replace(/(?:\n[ \t]*)+$/, '');
+}
+
+interface MarkdownBlockRenderOptions {
+  canEdit?: boolean;
+  saving?: boolean;
+  onDeleteLine?: (lineIndex: number) => void;
+}
+
+function renderMarkdownBlocks(
+  content: string,
+  compact: boolean,
+  options?: MarkdownBlockRenderOptions
+): React.ReactNode[] {
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const blocks: React.ReactNode[] = [];
-  let listItems: string[] = [];
+  let listItems: Array<{ text: string; lineIndex: number }> = [];
   let blockKey = 0;
+  const canDelete = Boolean(options?.canEdit && options?.onDeleteLine);
+  const saving = Boolean(options?.saving);
 
   const flushList = () => {
     if (listItems.length === 0) return;
     const key = `list-${blockKey++}`;
     blocks.push(
       <ul key={key} className="cz-md-list">
-        {(compact ? listItems.slice(0, 3) : listItems).map((item, idx) => (
-          <li key={`${key}-${idx}`}>{renderInlineMarkdown(item, `${key}-${idx}`)}</li>
-        ))}
+        {(compact ? listItems.slice(0, 3) : listItems).map((item) => {
+          const itemKey = `${key}-${item.lineIndex}`;
+          const labelText = toPlainMarkdownLabel(item.text) || '此条记录';
+          return (
+            <li
+              key={itemKey}
+              className={`cz-md-list-item${canDelete ? ' is-deletable' : ''}`}
+            >
+              <span className="cz-md-list-bullet" aria-hidden="true" />
+              <span className="cz-md-list-text">
+                {renderInlineMarkdown(item.text, itemKey)}
+              </span>
+              {canDelete && (
+                <span
+                  className="cz-mold-row-actions cz-md-item-actions"
+                  onClick={stopCardEvent}
+                  onPointerDown={stopCardEvent}
+                >
+                  <button
+                    type="button"
+                    className="cz-mold-icon-btn is-danger"
+                    aria-label={`删除 ${labelText}`}
+                    title="删除"
+                    disabled={saving}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      options?.onDeleteLine?.(item.lineIndex);
+                    }}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                  </button>
+                </span>
+              )}
+            </li>
+          );
+        })}
       </ul>
     );
     listItems = [];
   };
 
-  for (const rawLine of lines) {
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const rawLine = lines[lineIndex];
     const trimmed = rawLine.trim();
     if (!trimmed) {
       flushList();
@@ -106,7 +174,10 @@ function renderMarkdownBlocks(content: string, compact: boolean): React.ReactNod
     }
 
     if (/^[-*]\s+/.test(trimmed)) {
-      listItems.push(trimmed.replace(/^[-*]\s+/, ''));
+      listItems.push({
+        text: trimmed.replace(/^[-*]\s+/, ''),
+        lineIndex
+      });
       continue;
     }
 
@@ -240,6 +311,17 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
       updatedAt: new Date().toISOString()
     });
     if (ok) setQuickLine('');
+  };
+
+  const handleDeleteLine = async (lineIndex: number) => {
+    if (saving || !canEdit) return;
+    const nextContent = removeMarkdownLine(displayContent, lineIndex);
+    if (nextContent === displayContent) return;
+    await commit({
+      ...data,
+      content: nextContent,
+      updatedAt: new Date().toISOString()
+    });
   };
 
   const handleSaveFullEdit = async (e: React.FormEvent) => {
@@ -518,7 +600,13 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
             </div>
           ) : (
             <div className={`cz-md-content${compact ? ' is-compact' : ''}`}>
-              {renderMarkdownBlocks(displayContent, compact)}
+              {renderMarkdownBlocks(displayContent, compact, {
+                canEdit,
+                saving,
+                onDeleteLine: (lineIndex) => {
+                  void handleDeleteLine(lineIndex);
+                }
+              })}
             </div>
           )}
 

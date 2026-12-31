@@ -42,6 +42,7 @@
   .bento-card .cz-checklist-meta-row { max-width: 100%; }
   .bento-card .cz-checklist-item-row { gap: 6px; }
   .bento-card .cz-checklist-item-row .cz-mold-icon-btn { width: 32px; height: 36px; }
+  .cz-md-item-actions .cz-mold-icon-btn { width: 32px; height: 32px; }
   .cz-main.cz-v2-cabin { padding-top: 12px; gap: 16px; }
   .cz-cabin-page-title { font-size: clamp(24px, 6.6vw, 28px); line-height: 1.3; letter-spacing: -.025em; }
   .cz-cabin-page-desc { text-wrap: pretty; margin: 6px 0 0; }

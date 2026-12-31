@@ -369,6 +369,103 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(3));
       expect((onMutateCard.mock.calls[2][3] as MarkdownNotePayload).content).toBe('');
     });
+
+    it('supports deleting individual bullet items while preserving headings, other items, and metadata', async () => {
+      const onMutateCard = vi.fn<MoldMutationHandler>().mockResolvedValue(undefined);
+      const initialData: MarkdownNotePayload = {
+        title: '灵感记录',
+        content: '## 闪念\n- 123123\n- **重点**想法\n- 123123',
+        tags: ['灵感'],
+        mood: '专注',
+        pinnedQuote: '先记下来'
+      };
+
+      const { rerender } = render(
+        <MoldRenderer
+          packId="core-inbox"
+          card={makeCard({
+            id: 'quick-inbox',
+            title: '灵感记录',
+            mold: 'markdown-note',
+            data: initialData
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+
+      // Delete the second duplicate item ("123123") by exact line index
+      const dupDeleteButtons = screen.getAllByLabelText('删除 123123');
+      expect(dupDeleteButtons).toHaveLength(2);
+      fireEvent.click(dupDeleteButtons[1]);
+
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(1));
+      const afterFirstDelete = onMutateCard.mock.calls[0][3] as MarkdownNotePayload;
+      expect(afterFirstDelete.content).toBe('## 闪念\n- 123123\n- **重点**想法');
+      expect(afterFirstDelete.tags).toEqual(['灵感']);
+      expect(afterFirstDelete.mood).toBe('专注');
+      expect(afterFirstDelete.pinnedQuote).toBe('先记下来');
+
+      // Delete markdown-formatted bullet item using plain-text aria-label
+      rerender(
+        <MoldRenderer
+          packId="core-inbox"
+          card={makeCard({
+            id: 'quick-inbox',
+            title: '灵感记录',
+            mold: 'markdown-note',
+            data: afterFirstDelete
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+      fireEvent.click(screen.getByLabelText('删除 重点想法'));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(2));
+      const afterSecondDelete = onMutateCard.mock.calls[1][3] as MarkdownNotePayload;
+      expect(afterSecondDelete.content).toBe('## 闪念\n- 123123');
+
+      // Deleting the sole bullet item resets content to empty string
+      rerender(
+        <MoldRenderer
+          packId="core-inbox"
+          card={makeCard({
+            id: 'quick-inbox',
+            title: '灵感记录',
+            mold: 'markdown-note',
+            data: {
+              title: '灵感记录',
+              content: '- 123123',
+              tags: []
+            }
+          })}
+          compact={false}
+          onMutateCard={onMutateCard}
+        />
+      );
+      fireEvent.click(screen.getByLabelText('删除 123123'));
+      await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(3));
+      expect((onMutateCard.mock.calls[2][3] as MarkdownNotePayload).content).toBe('');
+
+      // Read-only mode hides delete buttons
+      rerender(
+        <MoldRenderer
+          packId="core-inbox"
+          card={makeCard({
+            id: 'quick-inbox',
+            title: '灵感记录',
+            mold: 'markdown-note',
+            data: {
+              title: '灵感记录',
+              content: '- 123123',
+              tags: []
+            }
+          })}
+          compact={false}
+        />
+      );
+      expect(screen.queryByLabelText('删除 123123')).toBeNull();
+    });
   });
 
   describe('3. HeatmapStreakMold', () => {
