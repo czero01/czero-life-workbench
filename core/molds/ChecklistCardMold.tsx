@@ -29,6 +29,8 @@ import {
   handleEditorKeyDown,
   resolveEffectivePackCategory,
   stopCardEvent,
+  toMobileQuickPlaceholder,
+  useIsMobileViewport,
   type MoldActionContext,
   type MoldAestheticContext,
   type MoldMutationHandler
@@ -198,6 +200,7 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const quickInputRef = useRef<HTMLInputElement | null>(null);
+  const isMobile = useIsMobileViewport();
 
   const preferredDefaultGroup =
     groups.find((g) => g.id === 'todo' || g.label.trim() === '待处理') ?? groups[0];
@@ -1382,7 +1385,7 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
               ref={quickInputRef}
               type="text"
               className="cz-mold-quickinput"
-              placeholder={profile.quickAddPlaceholder}
+              placeholder={isMobile ? toMobileQuickPlaceholder(profile.quickAddPlaceholder) : profile.quickAddPlaceholder}
               aria-label="添加待办"
               value={newText}
               maxLength={200}
@@ -1407,7 +1410,7 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
               disabled={saving}
             >
               <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
-              <span>{compact ? '添加' : '添加待办'}</span>
+              <span>{compact || isMobile ? '添加' : '添加待办'}</span>
             </button>
           </form>
 

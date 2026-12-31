@@ -4,7 +4,19 @@
     --cz-text-muted: #706b65;
     --pocket-row: 42px;
   }
-  .bar-tools { gap: clamp(5px, 1.8vw, 10px); }
+  .bar-inner {
+    gap: 10px;
+    align-items: center;
+  }
+  .brand {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .brand img { flex-shrink: 0; }
+  .bar-tools {
+    flex-shrink: 0;
+    gap: clamp(5px, 1.8vw, 10px);
+  }
   .bar-tools .cz-topbar-sync-badge.is-compact {
     position: relative;
     width: 40px;
@@ -294,9 +306,67 @@
     min-width: 0;
     max-width: 100%;
   }
-  .cz-mold-quickinput::placeholder { font-size: 13px; text-overflow: ellipsis; }
-  .cz-mold-quickbar { min-height: 44px; }
-  .cz-mold-quicksubmit { width: 34px; height: 34px; }
+  .cz-mold-quickinput::placeholder,
+  .cz-memo-card-quick-input::placeholder {
+    font-size: 13px;
+    text-overflow: ellipsis;
+  }
+  .cz-mold-quickbar {
+    min-height: 44px;
+    gap: 6px;
+    padding: 4px 4px 4px 12px;
+  }
+  .cz-mold-quicksubmit {
+    width: auto;
+    min-width: 34px;
+    height: 34px;
+    padding: 0 10px;
+    gap: 3px;
+    font-size: 12.5px;
+  }
+  .cz-mold-quicksubmit svg,
+  .cz-memo-card-quick-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+  .cz-cabin-card .cz-mold-quickbar {
+    min-height: 46px;
+    padding: 5px 5px 5px 12px;
+  }
+  .cz-cabin-card .cz-mold-quicksubmit {
+    width: auto;
+    height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+  .cz-md-quickbar-wrap { gap: 6px; }
+  .cz-md-edit-btn {
+    min-height: 44px;
+    width: 42px;
+    padding: 0;
+  }
+  .cz-md-edit-btn > span { display: none; }
+  .cz-memo-card-quick {
+    min-height: 44px;
+    gap: 6px;
+    padding: 4px 4px 4px 5px;
+  }
+  .cz-memo-card-cat-select {
+    height: 34px;
+    padding: 0 4px 0 7px;
+    max-width: 72px;
+  }
+  .cz-memo-card-quick-input {
+    height: 34px;
+    padding: 0 2px;
+    font-size: 16px;
+  }
+  .cz-memo-card-quick-btn {
+    height: 34px;
+    padding: 0 10px;
+    gap: 3px;
+    font-size: 12.5px;
+  }
   .cz-md-quickbar-wrap .cz-mold-pill-btn, .cz-kanban-col-addbtn { min-height: 40px; }
   .cz-kanban-col-actions .cz-mold-icon-btn, .cz-kanban-card-actions .cz-mold-icon-btn { height: 34px; width: 32px; }
   .cz-kanban-col-header { flex-wrap: wrap; }
@@ -311,8 +381,30 @@
   .cz-plugin-host .cz-btn, .cz-plugin-offline-actions .cz-btn { min-height: 40px; }
 }
 
-@media (max-width: 389px) {
+@media (max-width: 520px) {
   .cz-desk-layout:not([data-cabin="desk"]) .brand span { display: none; }
+  .brand { font-size: 18.5px; letter-spacing: -0.6px; }
+  .brand span { font-size: 14.5px; margin-left: 4px; }
+  .brand img { width: 24px; height: 24px; margin-right: 7px; }
+  .bar-tools { gap: 6px; }
+  .bar-tools .tool-icon,
+  .bar-tools .profile-trigger span,
+  .bar-tools .ask-button,
+  .bar-tools .cz-topbar-sync-badge.is-compact {
+    width: 36px;
+    height: 36px;
+  }
+  .bar-tools .tool-icon svg,
+  .bar-tools .ask-button svg,
+  .bar-tools .cz-topbar-sync-badge.is-compact svg {
+    width: 17px;
+    height: 17px;
+  }
+  .bar-tools .ask-button b { translate: 12px -12px; }
+  .profile-trigger::after { width: 10px; height: 10px; }
+}
+
+@media (max-width: 389px) {
   .cz-empty-kb-card { padding-block: 16px; }
   .obs-mode-switch button svg { display: none; }
   .obs-shell .obs-jarvis-btn span { display: none; }
@@ -324,12 +416,27 @@
   .cz-sources .cz-cabin-head-actions .cz-btn { font-size: 13px; }
   .cz-vault-inline-tools .cz-btn { font-size: 12px; }
 }
+@media (max-width: 359px) {
+  .brand span { display: none; }
+  .brand { font-size: 17px; }
+  .brand img { width: 22px; height: 22px; margin-right: 6px; }
+  .bar-tools { gap: 4px; }
+  .bar-tools .tool-icon,
+  .bar-tools .profile-trigger span,
+  .bar-tools .ask-button,
+  .bar-tools .cz-topbar-sync-badge.is-compact {
+    width: 34px;
+    height: 34px;
+  }
+  .cz-mold-quicksubmit,
+  .cz-memo-card-quick-btn {
+    padding: 0 8.5px;
+    font-size: 12px;
+  }
+}
 @media (max-width: 349px) {
   .j-tools :is(.j-engine, .j-model-pill) { padding-inline: 4px; }
   .j-tools .j-model-pill:not(.j-depth-pill) > svg:first-child, .j-tools .j-engine svg { display: none; }
-  .brand { font-size: 18px; }
-  .brand img { width: 23px; height: 23px; margin-right: 6px; }
-  .bar-tools { gap: 5px; }
   .cz-subbar-right .board-action { font-size: 12px; gap: 4px; }
   .cz-kb-search-row .cz-btn.is-primary { padding-inline: 8px; }
 }

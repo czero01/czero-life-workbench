@@ -14,6 +14,8 @@ import {
   parseTagList,
   resolveEffectivePackCategory,
   stopCardEvent,
+  toMobileQuickPlaceholder,
+  useIsMobileViewport,
   type MoldActionContext,
   type MoldAestheticContext,
   type MoldMutationHandler
@@ -260,6 +262,7 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
   const [reviewLocalBusy, setReviewLocalBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const quickInputRef = useRef<HTMLInputElement | null>(null);
+  const isMobile = useIsMobileViewport();
 
   const reviewBusy = reviewLocalBusy || Boolean(actionContext?.reviewBusy);
   const suppressReviewBar = Boolean(actionContext?.suppressReviewBar);
@@ -621,7 +624,7 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
                   ref={quickInputRef}
                   type="text"
                   className="cz-mold-quickinput"
-                  placeholder={profile.quickPlaceholder}
+                  placeholder={isMobile ? toMobileQuickPlaceholder(profile.quickPlaceholder) : profile.quickPlaceholder}
                   aria-label={profile.quickAriaLabel}
                   value={quickLine}
                   disabled={saving}
@@ -635,7 +638,7 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
                   disabled={saving}
                 >
                   <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
-                  <span>{compact ? '记下' : '记一条灵感'}</span>
+                  <span>{compact || isMobile ? '记下' : '记一条灵感'}</span>
                 </button>
               </form>
               <button

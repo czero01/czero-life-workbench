@@ -195,11 +195,3 @@
 @media (max-width: 720px) {
   .cz-main.cz-settings { gap: 14px; padding-block: 12px 36px; }
 }
-
-@media (max-width: 445px) {
-  [data-cabin="autopilot"] .brand span { display: none; }
-  [data-cabin="autopilot"] .bar-tools { gap: 4px; }
-}
-@media (max-width: 362px) {
-  [data-cabin="autopilot"] .bar-inner .brand { font-size: 0; }
-}

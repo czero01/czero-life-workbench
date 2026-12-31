@@ -81,7 +81,8 @@ export default defineConfig({
             'tests/notifications-ui.test.tsx',
             'tests/mcp-upgrade-banner-ui.test.tsx',
             'tests/updater-ui.test.tsx',
-            'tests/bookmarks-ui.test.tsx'
+            'tests/bookmarks-ui.test.tsx',
+            'tests/mobile-polish.test.tsx'
           ]
         }
       }

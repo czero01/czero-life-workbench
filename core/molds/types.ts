@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import type React from 'react';
 import type { CardTone, PackAestheticStyle, PackManifest } from '../schema/pack.js';
 
@@ -176,4 +177,39 @@ export function handleEditorKeyDown(
     e.stopPropagation();
     onCancel();
   }
+}
+
+const MOBILE_VIEWPORT_QUERY = '(max-width: 720px)';
+
+function matchesMobileViewport(): boolean {
+  return globalThis.matchMedia?.(MOBILE_VIEWPORT_QUERY).matches ?? false;
+}
+
+function subscribeMobileViewport(update: () => void): () => void {
+  const media = globalThis.matchMedia?.(MOBILE_VIEWPORT_QUERY);
+  media?.addEventListener('change', update);
+  return () => media?.removeEventListener('change', update);
+}
+
+export function useIsMobileViewport(): boolean {
+  return useSyncExternalStore(
+    subscribeMobileViewport,
+    matchesMobileViewport,
+    () => false
+  );
+}
+
+/**
+ * Condense desktop quick-input placeholders (leading `+` and `，回车保存…` hints)
+ * so narrow mobile cards stay airy without awkward mid-word truncation.
+ */
+export function toMobileQuickPlaceholder(raw: string): string {
+  const shortened = raw
+    .trim()
+    .replace(/^[+＋]\s*/, '')
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/[，,]\s*回车保存[….]*$/, '')
+    .replace(/[….\s]+$/, '')
+    .trim();
+  return shortened ? `${shortened}…` : raw;
 }

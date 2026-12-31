@@ -137,6 +137,12 @@ html:has(.cabin-overlay) { overflow: hidden; }
   pointer-events: none;
 }
 .cabin-search:focus-within kbd { display: none; }
+.cabin-tools-end {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+  flex: none;
+}
 .cabin-tools :is(.cabin-fullscreen, .cabin-close), .cabin-search button {
   justify-content: center;
   width: 36px;
@@ -224,13 +230,6 @@ html:has(.cabin-overlay) { overflow: hidden; }
 }
 .cabin-summary-link:hover { color: var(--cz-text-primary); }
 .cabin-workspace-results { margin: 0 6px; font-size: 13px; color: var(--soft-ink); }
-@media (max-width: 720px) {
-  [data-workspace] .cabin-tools { padding-block: 0 6px; gap: 3px; }
-  [data-workspace] .cabin-workspace-title { font-size: 14px; }
-  [data-workspace] .cabin-tools:has(input:focus, input:not(:placeholder-shown)) .cabin-workspace-title {
-    display: none;
-  }
-}
 
 .cabin-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; align-items: start; }
 .cabin-cards:empty { display: none; }
@@ -851,20 +850,83 @@ html:has(.cabin-overlay) { overflow: hidden; }
     border: 0;
     border-radius: 26px 26px 0 0;
   }
-  .cabin-tools { padding-block: 0 5px; gap: 6px; }
-  .cabin-tools .cabin-switch-trigger { min-height: 40px; padding-inline: 6px; }
-  .cabin-tools :is(.cabin-fullscreen, .cabin-close) { width: 38px; height: 38px; }
+  .cabin-tools,
+  [data-workspace] .cabin-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding-block: 0 8px;
+  }
+  .cabin-switcher,
+  .cabin-workspace-label {
+    grid-row: 1;
+    grid-column: 1;
+    justify-self: start;
+    min-width: 0;
+    max-width: 100%;
+    z-index: 3;
+  }
+  .cabin-tools .cabin-switch-trigger {
+    min-height: 38px;
+    max-width: 100%;
+    padding-inline: 4px 8px;
+    gap: 7px;
+  }
+  .cabin-tools .cabin-switch-trigger > svg:last-child { flex-shrink: 0; }
+  [data-workspace] .cabin-workspace-title { font-size: 16px; }
+  .cabin-tools-end {
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: end;
+    gap: 6px;
+  }
+  .cabin-tools :is(.cabin-fullscreen, .cabin-close, .cabin-workspace-action) {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+  }
+  .cabin-tools .cabin-workspace-action {
+    background: color-mix(in srgb, var(--cz-bg-surface) 78%, transparent);
+    box-shadow: 0 1px 3px #2516060d, 0 0 0 1px #25160608;
+  }
   .cabin-search kbd { display: none; }
-  .cabin-search { width: 40px; }
-  .cabin-search input { padding: 0; height: 40px; font-size: 16px; cursor: pointer; }
-  .cabin-search input::placeholder { color: transparent; }
-  .cabin-search input:focus::placeholder { color: var(--cz-text-muted); }
-  .cabin-search input:focus, .cabin-search input:not(:placeholder-shown) { padding: 0 34px; cursor: text; }
-  .cabin-tools:has(.cabin-search :is(input:focus, input:not(:placeholder-shown))) .cabin-switch-trigger > span:not(.pack-icon, .buddy),
+  .cabin-search {
+    grid-row: 2;
+    grid-column: 1;
+    width: 100%;
+    min-width: 0;
+    margin-left: 0;
+  }
+  .cabin-tools:not(:has(.cz-ai-actions)) .cabin-search { grid-column: 1 / -1; }
+  .cabin-search > svg { left: 11px; width: 15px; height: 15px; }
+  .cabin-search input {
+    height: 34px;
+    padding: 0 12px 0 32px;
+    border-radius: 999px;
+    border-color: color-mix(in srgb, var(--cz-border-subtle) 88%, transparent);
+    background: color-mix(in srgb, var(--cz-bg-surface) 84%, transparent);
+    font-size: 16px;
+    cursor: text;
+  }
+  .cabin-search input::placeholder { color: var(--cz-text-muted); font-size: 12.5px; }
+  .cabin-search input:not(:placeholder-shown) { padding-right: 32px; }
+  .cabin-search button { width: 28px; height: 28px; right: 3px; }
+  .cabin-tools .cz-ai-actions {
+    grid-row: 2;
+    grid-column: 2;
+    justify-self: end;
+  }
   .cabin-tools:has(.cabin-search :is(input:focus, input:not(:placeholder-shown))) .cz-ai-actions {
     display: none;
   }
-  .cabin-search:focus-within, .cabin-search:has(input:not(:placeholder-shown)) { flex: 1; }
+  .cabin-tools:has(.cabin-search :is(input:focus, input:not(:placeholder-shown))) .cabin-search {
+    grid-column: 1 / -1;
+  }
+  .cabin-search:focus-within,
+  .cabin-search:has(input:not(:placeholder-shown)) {
+    width: 100%;
+  }
   .cz-cabin-drawer .cz-panel-body.cabin-content {
     gap: 13px;
     scrollbar-width: none;

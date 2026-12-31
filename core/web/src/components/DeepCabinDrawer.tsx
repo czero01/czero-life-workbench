@@ -1,3 +1,4 @@
+import { useMobileLayout } from '../hooks/useMobileLayout.js';
 import { usePackSwipe } from '../hooks/usePackSwipe.js';
 import { SheetHandle } from './SheetHandle.js';
 import { transitionCabin, type CabinOrigin } from './cabinMotion.js';
@@ -128,6 +129,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
 }) => {
   const [keyword, setKeyword] = useState('');
   const [choosing, setChoosing] = useState(false);
+  const mobile = useMobileLayout();
   const drawer = useRef<HTMLElement>(null);
   const switcher = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -376,7 +378,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             <input
               ref={search}
               type="search"
-              placeholder="搜索当前板块"
+              placeholder={mobile ? '搜索板块' : '搜索当前板块'}
               value={keyword}
               onChange={event => setKeyword(event.target.value)}
               aria-label="关键词筛选分舱卡片"
@@ -395,34 +397,36 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             ariaLabel={`${packTitle} AI 快捷指令`}
             onTriggerQuickPrompt={onTriggerQuickPrompt}
           />
-          {workspace && !query && (
-            <button
-              type="button"
-              className="cabin-workspace-action"
-              title="插件操作"
-              aria-label="插件操作"
-              popoverTarget={pluginToolsId}
-            >
-              <Ellipsis size={19} aria-hidden="true" />
+          <div className="cabin-tools-end">
+            {workspace && !query && (
+              <button
+                type="button"
+                className="cabin-workspace-action"
+                title="插件操作"
+                aria-label="插件操作"
+                popoverTarget={pluginToolsId}
+              >
+                <Ellipsis size={19} aria-hidden="true" />
+              </button>
+            )}
+            {workspace && onOpenPluginCabin && (
+              <button
+                type="button"
+                className="cabin-fullscreen"
+                title="全屏打开"
+                aria-label="全屏打开"
+                onClick={() => {
+                  dismiss();
+                  onOpenPluginCabin(workspace.id);
+                }}
+              >
+                <Maximize2 size={16} aria-hidden="true" />
+              </button>
+            )}
+            <button type="button" className="cabin-close" aria-label="关闭分舱" onClick={onClose}>
+              <X size={19} />
             </button>
-          )}
-          {workspace && onOpenPluginCabin && (
-            <button
-              type="button"
-              className="cabin-fullscreen"
-              title="全屏打开"
-              aria-label="全屏打开"
-              onClick={() => {
-                dismiss();
-                onOpenPluginCabin(workspace.id);
-              }}
-            >
-              <Maximize2 size={16} aria-hidden="true" />
-            </button>
-          )}
-          <button type="button" className="cabin-close" aria-label="关闭分舱" onClick={onClose}>
-            <X size={19} />
-          </button>
+          </div>
         </header>
 
         <div className="cz-panel-body cabin-content" ref={content} key={pack.manifest.id} {...swipe}>

@@ -14,6 +14,7 @@ import {
   buildMoldSurfaceAttributes,
   generateSafeId,
   stopCardEvent,
+  useIsMobileViewport,
   type MoldAestheticContext,
   type MoldMutationHandler
 } from './types.js';
@@ -44,6 +45,7 @@ export const MemoCardMold: React.FC<MemoCardMoldProps> = ({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const quickInputRef = useRef<HTMLInputElement | null>(null);
+  const isMobile = useIsMobileViewport();
 
   const allItems = data.items ?? [];
 
@@ -238,7 +240,7 @@ export const MemoCardMold: React.FC<MemoCardMoldProps> = ({
             type="text"
             className="cz-memo-card-quick-input"
             aria-label="快速记录备忘"
-            placeholder="随手记一条备忘，回车保存…"
+            placeholder={isMobile ? '记一条备忘…' : '随手记一条备忘，回车保存…'}
             value={quickText}
             maxLength={160}
             disabled={saving}
