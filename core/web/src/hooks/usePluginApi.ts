@@ -276,3 +276,70 @@ export function buildPluginIngestCurlExample(
 
   return `curl -X POST "${origin}${plugin.ingestEndpoint}" \\\n  -H "Authorization: Bearer ${token}" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(sampleBody, null, 2)}'`;
 }
+
+export interface PluginNotifyRequestPayload {
+  title: string;
+  body: string;
+  level?: 'info' | 'success' | 'warning' | 'urgent';
+  category?: string;
+  url?: string;
+  dedupeKey?: string;
+  cooldownMs?: number;
+  channels?: Array<'browser' | 'desktop' | 'bark' | 'ntfy' | 'feishu' | 'wecom' | 'dingtalk'>;
+  force?: boolean;
+  delayMs?: number;
+  scheduleId?: string;
+}
+
+export interface PluginNotifyResponse {
+  ok: boolean;
+  pluginId: string;
+  scheduled: boolean;
+  sentCount?: number;
+  failedCount?: number;
+  suppressed?: boolean;
+  suppressedReason?: string;
+  schedule?: {
+    scheduleId: string;
+    title: string;
+    deliverAt: string;
+    delayMs: number;
+  };
+}
+
+export async function sendPluginNotificationApi(
+  pluginId: string,
+  payload: PluginNotifyRequestPayload
+): Promise<PluginNotifyResponse> {
+  const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '调用插件内核通知失败'));
+  }
+  return (await res.json()) as PluginNotifyResponse;
+}
+
+export async function cancelPluginNotificationApi(
+  pluginId: string,
+  scheduleId: string
+): Promise<{ ok: true; pluginId: string; scheduleId: string; cancelled: boolean }> {
+  const res = await fetch(
+    `/api/plugins/${encodeURIComponent(pluginId)}/notify/${encodeURIComponent(scheduleId)}`,
+    {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' }
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '取消插件定时通知失败'));
+  }
+  return (await res.json()) as {
+    ok: true;
+    pluginId: string;
+    scheduleId: string;
+    cancelled: boolean;
+  };
+}

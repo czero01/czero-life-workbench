@@ -34,6 +34,12 @@ export const PLUGIN_HTTP_FROZEN_ROUTES = {
   readScopedKbDoc: 'GET /api/plugins/:id/kb/docs/:docId'
 } as const;
 
+export const PLUGIN_HTTP_NOTIFICATION_ROUTES = {
+  notify: 'POST /api/plugins/:id/notify',
+  listScheduledNotify: 'GET /api/plugins/:id/notify',
+  cancelNotify: 'DELETE /api/plugins/:id/notify/:scheduleId'
+} as const;
+
 export const PLUGIN_HTTP_CAPABILITY_FLAGS = {
   ingest: true,
   localMedia: true,
@@ -41,7 +47,8 @@ export const PLUGIN_HTTP_CAPABILITY_FLAGS = {
   eventBusPull: true,
   eventBusWebhook: true,
   scopedKbRead: true,
-  opaqueCursor: true
+  opaqueCursor: true,
+  notificationsSend: true
 } as const;
 
 export type PluginHttpCapabilityFlags = typeof PLUGIN_HTTP_CAPABILITY_FLAGS;

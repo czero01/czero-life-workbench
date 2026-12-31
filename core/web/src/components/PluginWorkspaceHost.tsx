@@ -28,6 +28,7 @@ import { PackMark } from './PackMark.js';
 import '../styles/plugins.css';
 
 const LazyObsidianWorkspace = React.lazy(() => import('./obsidian/ObsidianWorkspace.js'));
+const LazyPomodoroWorkspace = React.lazy(() => import('./pomodoro/PomodoroWorkspace.js'));
 
 export interface PluginWorkspaceHostProps {
   plugin: ResolvedPlugin;
@@ -36,6 +37,7 @@ export interface PluginWorkspaceHostProps {
   toolsPopoverId?: string;
   obsidianTick?: number;
   onOpenPluginManager?: () => void;
+  onOpenNotifications?: () => void;
   onAskInChat?: (snippet: AttachedKbSnippet) => void;
   onOpenConnectors?: (connectorId?: string) => void;
   onDataMutated?: () => void;
@@ -98,6 +100,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   toolsPopoverId,
   obsidianTick = 0,
   onOpenPluginManager,
+  onOpenNotifications,
   onAskInChat,
   onOpenConnectors,
   onDataMutated,
@@ -379,6 +382,24 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
             onOpenConnectors={onOpenConnectors}
             onOpenPluginManager={onOpenPluginManager}
             onDataMutated={onDataMutated}
+          />
+        </Suspense>
+      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'pomodoro-timer' ? (
+        <Suspense
+          fallback={
+            <div className="cz-plugin-stage">
+              <div className="cz-plugin-frame-loading" aria-live="polite">
+                <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                <span>正在加载番茄专注工作区…</span>
+              </div>
+            </div>
+          }
+        >
+          <LazyPomodoroWorkspace
+            plugin={plugin}
+            pack={pack}
+            onMutateCard={onMutateCard}
+            onOpenNotifications={onOpenNotifications}
           />
         </Suspense>
       ) : hasExternalWorkspace && plugin.workspaceSrc ? (

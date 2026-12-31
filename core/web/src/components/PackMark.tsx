@@ -32,6 +32,7 @@ import {
   Shapes,
   Sprout,
   Target,
+  Timer,
   Wallet,
   Wrench,
   type LucideIcon
@@ -84,6 +85,7 @@ export const packIcons: Readonly<Record<string, LucideIcon>> = {
   'core-reading-digest': BookMarked,
   'core-energy-lab': HeartPulse,
   'core-projects': FolderKanban,
+  'core-pomodoro': Timer,
   'pack-chef': ChefHat,
   'pack-fitness': Dumbbell,
   'pack-learning': BookOpen,
@@ -114,6 +116,7 @@ const OFFICIAL_CANONICAL_ICON_ID: Readonly<Record<string, PackIconId>> = {
   'core-reading-digest': 'reading',
   'core-energy-lab': 'wellness',
   'core-projects': 'craft',
+  'core-pomodoro': 'calendar',
   'pack-chef': 'cooking',
   'pack-fitness': 'fitness',
   'pack-learning': 'reading',

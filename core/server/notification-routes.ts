@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ZodError } from 'zod';
+import { ZodError, z } from 'zod';
 import {
   NotificationError,
   NotificationSendInputSchema,
@@ -7,7 +7,15 @@ import {
   NotificationsConfigPatchSchema,
   type NotificationHub
 } from '../notifications/index.js';
+import { safeIdSchema } from '../schema/index.js';
 import { assertLocalOrLanRequest, readJsonBody } from './http-utils.js';
+
+const CheckCountdownsInputSchema = z
+  .object({
+    packId: safeIdSchema.optional(),
+    force: z.boolean().optional()
+  })
+  .optional();
 
 export interface NotificationRouteContext {
   req: IncomingMessage;
@@ -140,6 +148,29 @@ export async function handleNotificationApiRequest(
       }
       const result = await notificationHub.send(parsed.data);
       sendNotificationJson(res, 200, result);
+      return true;
+    }
+
+    // POST /api/notifications/check-countdowns
+    if (method === 'POST' && pathname === '/api/notifications/check-countdowns') {
+      const raw = await readJsonBody(req);
+      const parsed = CheckCountdownsInputSchema.safeParse(raw ?? {});
+      if (!parsed.success) {
+        sendNotificationError(
+          res,
+          400,
+          'VALIDATION_ERROR',
+          parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+          { issues: parsed.error.issues }
+        );
+        return true;
+      }
+      const report = await notificationHub.checkCountdownAlerts(parsed.data);
+      const status = await notificationHub.getStatus();
+      sendNotificationJson(res, 200, {
+        ...report,
+        status
+      });
       return true;
     }
 

@@ -663,9 +663,224 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
 
     const firstRun = await hub.checkCountdownAlerts();
     const secondRun = await hub.checkCountdownAlerts();
-    expect(firstRun).toBe(1);
-    expect(secondRun).toBe(0); // deduped for today
+    expect(firstRun.sentCount).toBe(1);
+    expect(firstRun.matchedCount).toBe(1);
+    expect(secondRun.sentCount).toBe(0); // deduped for today
     expect(sentTitles[0]).toContain('域名续费');
+
+    // Respects core-subscriptions advanceNoticeDays (5 days) when event is 3 days ahead & force re-triggers
+    await fs.writeFile(
+      path.join(dataDir, 'renewal-calendar.json'),
+      JSON.stringify({
+        title: '订阅与到期',
+        events: [
+          {
+            id: 'sub-3days',
+            label: 'iCloud 云空间',
+            targetDate: '2027-01-03',
+            severity: 'warning'
+          }
+        ]
+      }),
+      'utf-8'
+    );
+    const advanceRun = await hub.checkCountdownAlerts({ packId: 'core-subscriptions' });
+    expect(advanceRun.matchedCount).toBe(1);
+    expect(advanceRun.sentCount).toBe(1);
+    expect(advanceRun.matches[0].daysLeft).toBe(3);
+    expect(advanceRun.matches[0].advanceNoticeDays).toBe(5);
+
+    // Force check bypasses daily dedupe for manual testing
+    const forcedRun = await hub.checkCountdownAlerts({
+      packId: 'core-subscriptions',
+      force: true
+    });
+    expect(forcedRun.sentCount).toBe(1);
+  });
+
+  it('exposes Kernel Plugin Notification API (/api/plugins/:id/notify) with strict notifications:send permission, scheduling, and Pomodoro + Subscriptions integration', async () => {
+    const receivedBodies: Array<{ url: string; body: string }> = [];
+    const mockFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = String(url);
+      receivedBodies.push({ url: urlStr, body: String(init?.body ?? '') });
+      return makeJsonResponse({ code: 0, errcode: 0, msg: 'success', errmsg: 'ok' });
+    }) as unknown as typeof fetch;
+
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      spaceDir: tmpDir,
+      repoRoot: REPO_ROOT,
+      disableScheduler: true,
+      disableFeishuSyncBackground: true,
+      disableUpdaterBackground: true,
+      notificationFetch: mockFetch
+    });
+
+    const port = await server.start();
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      // Enable DingTalk so we observe external kernel delivery
+      await fetch(`${base}/api/notifications/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channels: { dingtalk: { enabled: true } },
+          secrets: {
+            dingtalkWebhookUrl: 'https://oapi.dingtalk.com/robot/send?access_token=dt-kernel-test'
+          }
+        })
+      });
+
+      // 1. Register a custom plugin WITHOUT notifications:send -> MUST be denied (403)
+      const regDenied = await fetch(`${base}/api/plugins`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'silent-plugin',
+          name: '无通知权限插件',
+          description: '未申请 notifications:send 权限',
+          slots: {
+            nav: 'pack',
+            workspace: { kind: 'molds' },
+            bentoCards: [{ id: 'note', title: '记录', mold: 'markdown-note' }]
+          },
+          permissions: ['cards:write:self']
+        })
+      });
+      expect(regDenied.status).toBe(201);
+      const deniedMeta = (await regDenied.json()) as { ingestToken: string };
+
+      const forbiddenRes = await fetch(`${base}/api/plugins/silent-plugin/notify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CZero-Plugin-Token': deniedMeta.ingestToken
+        },
+        body: JSON.stringify({ title: '越权通知', body: '不应发送' })
+      });
+      expect(forbiddenRes.status).toBe(403);
+
+      // 2. Register a custom plugin WITH notifications:send -> token auth succeeds + capabilities exposes notificationsSend
+      const regAllowed = await fetch(`${base}/api/plugins`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'alert-plugin',
+          name: '告警插件',
+          description: '申请了 notifications:send 权限',
+          slots: {
+            nav: 'pack',
+            workspace: { kind: 'molds' },
+            bentoCards: [{ id: 'note', title: '告警记录', mold: 'markdown-note' }]
+          },
+          permissions: ['cards:write:self', 'notifications:send']
+        })
+      });
+      expect(regAllowed.status).toBe(201);
+      const allowedMeta = (await regAllowed.json()) as { ingestToken: string };
+
+      const capsRes = await fetch(`${base}/api/plugins/alert-plugin/capabilities`, {
+        headers: { 'X-CZero-Plugin-Token': allowedMeta.ingestToken }
+      });
+      expect(capsRes.status).toBe(200);
+      const capsJson = (await capsRes.json()) as { features: { notificationsSend: boolean } };
+      expect(capsJson.features.notificationsSend).toBe(true);
+
+      const allowedSend = await fetch(`${base}/api/plugins/alert-plugin/notify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CZero-Plugin-Token': allowedMeta.ingestToken
+        },
+        body: JSON.stringify({
+          title: '第三方插件告警',
+          body: '通过内核接口发送成功',
+          level: 'warning',
+          force: true
+        })
+      });
+      expect(allowedSend.status).toBe(200);
+      const allowedSendJson = (await allowedSend.json()) as {
+        ok: boolean;
+        sentCount: number;
+        scheduled: boolean;
+      };
+      expect(allowedSendJson.ok).toBe(true);
+      expect(allowedSendJson.scheduled).toBe(false);
+      expect(allowedSendJson.sentCount).toBe(2); // browser + dingtalk
+
+      // 3. Enable official core-pomodoro plugin -> test first-party immediate + scheduled + cancel
+      const enablePomo = await fetch(`${base}/api/plugins/core-pomodoro`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true })
+      });
+      expect(enablePomo.status).toBe(200);
+
+      // Schedule a Pomodoro timer notification
+      const schedRes = await fetch(`${base}/api/plugins/core-pomodoro/notify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: '🍅 番茄专注完成',
+          body: '25 分钟专注结束',
+          level: 'success',
+          delayMs: 15_000,
+          scheduleId: 'active-timer',
+          force: true
+        })
+      });
+      expect(schedRes.status).toBe(200);
+      const schedJson = (await schedRes.json()) as {
+        ok: boolean;
+        scheduled: boolean;
+        schedule: { scheduleId: string };
+      };
+      expect(schedJson.scheduled).toBe(true);
+      expect(schedJson.schedule.scheduleId).toBe('active-timer');
+
+      // List scheduled timers for core-pomodoro
+      const listRes = await fetch(`${base}/api/plugins/core-pomodoro/notify`);
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as {
+        scheduled: Array<{ scheduleId: string }>;
+      };
+      expect(listJson.scheduled.map((s) => s.scheduleId)).toEqual(['active-timer']);
+
+      // Cancel scheduled timer (e.g. user paused Pomodoro)
+      const cancelRes = await fetch(`${base}/api/plugins/core-pomodoro/notify/active-timer`, {
+        method: 'DELETE'
+      });
+      expect(cancelRes.status).toBe(200);
+      const cancelJson = (await cancelRes.json()) as { cancelled: boolean };
+      expect(cancelJson.cancelled).toBe(true);
+
+      // 4. Enable core-subscriptions & call /api/notifications/check-countdowns endpoint
+      const enableSub = await fetch(`${base}/api/plugins/core-subscriptions`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true })
+      });
+      expect(enableSub.status).toBe(200);
+
+      const checkSubRes = await fetch(`${base}/api/notifications/check-countdowns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ packId: 'core-subscriptions', force: true })
+      });
+      expect(checkSubRes.status).toBe(200);
+      const checkSubJson = (await checkSubRes.json()) as {
+        ok: boolean;
+        checkedPacks: number;
+        checkedEvents: number;
+      };
+      expect(checkSubJson.ok).toBe(true);
+      expect(checkSubJson.checkedPacks).toBe(1);
+      expect(checkSubJson.checkedEvents).toBeGreaterThanOrEqual(1);
+    } finally {
+      await server.close();
+    }
   });
 
   it('serves /api/notifications endpoints and fans out across Feishu + WeCom + DingTalk', async () => {

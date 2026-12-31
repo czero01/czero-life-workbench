@@ -83,7 +83,8 @@ export const PLUGIN_PERMISSIONS = [
   'workbench:read',
   'media:write:self',
   'media:read',
-  'events:consume'
+  'events:consume',
+  'notifications:send'
 ] as const;
 export const PluginPermissionSchema = z.enum(PLUGIN_PERMISSIONS);
 export type PluginPermission = z.infer<typeof PluginPermissionSchema>;

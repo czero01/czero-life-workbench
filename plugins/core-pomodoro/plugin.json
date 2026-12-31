@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-pomodoro",
+  "name": "番茄专注",
+  "version": "1.0.0",
+  "category": "official",
+  "icon": "calendar",
+  "accentToken": "coral",
+  "description": "极简番茄钟专注工作区，支持自定义专注/休息时长、5 秒快速体验、自动记录每日专注打卡，并通过内核通知接口准时推送至浏览器、桌面与手机。",
+  "author": "C-Zero LifeOS",
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-focus",
+      "relation": "从今日要事中挑一件启动 25 分钟番茄专注"
+    },
+    {
+      "targetPackId": "core-energy-lab",
+      "relation": "结合精力状态安排高强度专注与短休息节奏"
+    }
+  ],
+  "connectorRefs": [],
+  "slots": {
+    "nav": "primary",
+    "navLabel": "番茄专注",
+    "navOrder": 15,
+    "workspace": {
+      "kind": "builtin",
+      "builtinKey": "pomodoro-timer"
+    },
+    "bentoCards": [
+      {
+        "id": "pomodoro-log",
+        "title": "专注番茄记录",
+        "subtitle": "每日专注次数 · 打卡热力图",
+        "mold": "heatmap-streak",
+        "dataFile": "pomodoro-log.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "记录每天完成的番茄专注次数与连续专注天数，点击进入完整番茄钟工作区。"
+      }
+    ],
+    "quickPrompts": [
+      {
+        "id": "pick-next-pomodoro",
+        "label": "帮我挑一件最适合现在专注的事",
+        "description": "从今日待办里挑一件 25 分钟内能推进的关键任务",
+        "prompt": "结合我今天的待办事项，帮我挑选一件最适合立刻开一个 25 分钟番茄钟推进的任务，并把这一轮的具体完成标准说清楚。"
+      },
+      {
+        "id": "review-focus-rhythm",
+        "label": "复盘我最近的专注节奏",
+        "description": "根据番茄打卡记录给出明天的时间块建议",
+        "prompt": "看看我最近的番茄专注打卡记录，帮我总结专注节奏，并给出明天合理安排 3 到 4 个专注时间块的建议。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "pomodoro-session",
+      "defaultTags": ["番茄专注"]
+    },
+    "settingsSchema": [
+      {
+        "key": "focusMinutes",
+        "label": "默认专注时长（分钟）",
+        "type": "number",
+        "defaultValue": 25,
+        "description": "每轮专注番茄的默认分钟数"
+      },
+      {
+        "key": "shortBreakMinutes",
+        "label": "短休息时长（分钟）",
+        "type": "number",
+        "defaultValue": 5,
+        "description": "每轮专注结束后的短休息时长"
+      },
+      {
+        "key": "longBreakMinutes",
+        "label": "长休息时长（分钟）",
+        "type": "number",
+        "defaultValue": 15,
+        "description": "连续完成 4 个番茄后的长休息时长"
+      },
+      {
+        "key": "notifyOnBreakEnd",
+        "label": "休息结束也发送多端通知",
+        "type": "boolean",
+        "defaultValue": true,
+        "description": "开启后短休/长休结束时同样通过内核通知中心提醒回到专注"
+      }
+    ]
+  },
+  "permissions": ["cards:write:self", "kb:write:self", "notifications:send"]
+}

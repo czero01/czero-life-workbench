@@ -487,6 +487,45 @@ export async function handlePluginApiRequest(
     }
   }
 
+  // Kernel Plugin Notification routes (capability: notifications:send):
+  // - POST   /api/plugins/:id/notify              (immediate or delayed via delayMs + scheduleId)
+  // - GET    /api/plugins/:id/notify              (list active scheduled timers owned by this plugin)
+  // - DELETE /api/plugins/:id/notify/:scheduleId  (cancel scheduled notification timer)
+  if (tail === 'notify' || tail.startsWith('notify/')) {
+    applyLoopbackCorsIfAllowed(req, res);
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return true;
+    }
+    const token = extractIngestToken(req);
+    const localAccess = assertLocalOrLanRequest(req, { resolveRemoteAddress });
+    const auth = {
+      token,
+      trustedFirstPartyLocal: localAccess.ok
+    };
+
+    if (tail === 'notify' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const outcome = await pluginManager.sendPluginNotification(pluginId, auth, body);
+      sendJson(res, 200, outcome);
+      return true;
+    }
+
+    if (tail === 'notify' && method === 'GET') {
+      const outcome = await pluginManager.listPluginScheduledNotifications(pluginId, auth);
+      sendJson(res, 200, outcome);
+      return true;
+    }
+
+    if (tail.startsWith('notify/') && method === 'DELETE') {
+      const scheduleId = safeDecodeSegment(tail.slice('notify/'.length));
+      const outcome = await pluginManager.cancelPluginNotification(pluginId, auth, scheduleId);
+      sendJson(res, 200, outcome);
+      return true;
+    }
+  }
+
   // OPTIONS / POST /api/plugins/:id/ingest
   if (tail === 'ingest') {
     applyLoopbackCorsIfAllowed(req, res);

@@ -8,6 +8,8 @@ import type {
 } from '../core/notifications/types.js';
 import { NotificationsSettingsPanel } from '../core/web/src/components/NotificationsSettingsPanel.js';
 import { NotificationToastHost } from '../core/web/src/components/NotificationToastHost.js';
+import { PomodoroWorkspace } from '../core/web/src/components/pomodoro/PomodoroWorkspace.js';
+import type { ResolvedPlugin } from '../core/schema/plugin.js';
 
 function makeSnapshot(
   overrides: Partial<NotificationsStatusSnapshot> = {}
@@ -271,5 +273,126 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /关闭通知/ }));
     expect(screen.queryByText('测试浏览器提醒')).not.toBeInTheDocument();
+  });
+
+  it('PomodoroWorkspace schedules & cancels kernel plugin notifications and supports 5-second quick test', async () => {
+    const notifyCalls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url === '/api/notifications/status') {
+        return new Response(JSON.stringify({ ok: true, status: makeSnapshot() }), { status: 200 });
+      }
+      if (url.startsWith('/api/plugins/core-pomodoro/notify')) {
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+        notifyCalls.push({ method, url, body });
+        if (method === 'DELETE') {
+          return new Response(
+            JSON.stringify({ ok: true, pluginId: 'core-pomodoro', scheduleId: 'active-timer', cancelled: true }),
+            { status: 200 }
+          );
+        }
+        if (body?.delayMs) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              pluginId: 'core-pomodoro',
+              scheduled: true,
+              schedule: {
+                scheduleId: 'active-timer',
+                title: String(body.title),
+                deliverAt: new Date(Date.now() + Number(body.delayMs)).toISOString(),
+                delayMs: Number(body.delayMs)
+              }
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            pluginId: 'core-pomodoro',
+            scheduled: false,
+            sentCount: 1,
+            failedCount: 0,
+            suppressed: false
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const mockPlugin = {
+      id: 'core-pomodoro',
+      source: 'official',
+      enabled: true,
+      hasIngestToken: false,
+      ingestEndpoint: '/api/plugins/core-pomodoro/ingest',
+      healthEndpoint: '/api/plugins/core-pomodoro/health',
+      effectiveNav: 'primary',
+      effectiveNavLabel: '番茄专注',
+      effectiveNavOrder: 15,
+      effectiveWorkspace: { kind: 'builtin', builtinKey: 'pomodoro-timer' },
+      workspaceSrc: null,
+      externalUrl: null,
+      cardCount: 1,
+      settings: {
+        focusMinutes: 25,
+        shortBreakMinutes: 5,
+        longBreakMinutes: 15,
+        notifyOnBreakEnd: true
+      },
+      manifest: {
+        schemaVersion: '2.0.0',
+        id: 'core-pomodoro',
+        name: '番茄专注',
+        version: '1.0.0',
+        category: 'official',
+        icon: 'calendar',
+        accentToken: 'coral',
+        description: '番茄专注',
+        crossPackLinks: [],
+        connectorRefs: [],
+        slots: {
+          nav: 'primary',
+          navOrder: 15,
+          workspace: { kind: 'builtin', builtinKey: 'pomodoro-timer' },
+          bentoCards: [],
+          settingsSchema: [],
+          quickPrompts: []
+        },
+        permissions: ['cards:write:self', 'kb:write:self', 'notifications:send']
+      }
+    } as unknown as ResolvedPlugin;
+
+    render(<PomodoroWorkspace plugin={mockPlugin} />);
+
+    // Select 5-second quick test preset -> clock shows 00:05
+    fireEvent.click(screen.getByRole('button', { name: /5 秒快速体验/ }));
+    expect(screen.getByText('00:05')).toBeInTheDocument();
+
+    // Start -> schedules kernel notification with delayMs=5000
+    fireEvent.click(screen.getByRole('button', { name: /开始专注/ }));
+    await waitFor(() => {
+      expect(notifyCalls.some((c) => c.method === 'POST' && c.body?.delayMs === 5000)).toBe(true);
+    });
+
+    // Pause -> cancels kernel scheduled notification
+    fireEvent.click(screen.getByRole('button', { name: /暂停/ }));
+    await waitFor(() => {
+      expect(
+        notifyCalls.some(
+          (c) => c.method === 'DELETE' && c.url === '/api/plugins/core-pomodoro/notify/active-timer'
+        )
+      ).toBe(true);
+    });
+
+    // Immediate test notification button -> calls POST /api/plugins/core-pomodoro/notify
+    fireEvent.click(screen.getByRole('button', { name: /立即试推一条通知/ }));
+    await waitFor(() => {
+      expect(screen.getByText(/已通过插件内核接口/)).toBeInTheDocument();
+    });
   });
 });

@@ -378,6 +378,43 @@ export interface NotificationDispatchResult {
   suppressedReason?: string;
 }
 
+export interface ScheduledNotificationView {
+  scheduleId: string;
+  title: string;
+  level: NotificationLevel;
+  category: string;
+  source: string;
+  delayMs: number;
+  deliverAt: string;
+  createdAt: string;
+}
+
+export interface CountdownCheckMatch {
+  packId: string;
+  packName: string;
+  cardId: string;
+  eventId: string;
+  label: string;
+  targetDate: string;
+  daysLeft: number;
+  advanceNoticeDays: number;
+  timingText: string;
+  sent: boolean;
+  sentChannels: number;
+  failedChannels: number;
+  suppressedReason?: string;
+}
+
+export interface CountdownCheckReport {
+  ok: true;
+  checkedPacks: number;
+  checkedEvents: number;
+  matchedCount: number;
+  sentCount: number;
+  skippedCount: number;
+  matches: CountdownCheckMatch[];
+}
+
 export class NotificationError extends Error {
   readonly code: string;
   readonly statusCode: number;

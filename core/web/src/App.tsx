@@ -1145,6 +1145,7 @@ export const App: React.FC = () => {
                 toolsPopoverId={pluginToolsId}
                 obsidianTick={v2Events.obsidian ?? 0}
                 onOpenPluginManager={() => openPackManager(activePlugin.id)}
+                onOpenNotifications={() => navigate('notifications')}
                 onAskInChat={handleAttachSnippetAndOpenChat}
                 onOpenConnectors={handleOpenConnectors}
                 onDataMutated={handleV2DataMutated}

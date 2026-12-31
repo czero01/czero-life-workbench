@@ -10,6 +10,7 @@ import {
 import {
   atomicWriteJson,
   listAvailablePacks,
+  listAvailablePluginsWithWarnings,
   readCardDataFile,
   resolveSafeChild,
   withSpaceLock,
@@ -47,6 +48,8 @@ import {
   NotificationsConfigSchema,
   type BrowserNotificationAlertEvent,
   type ChannelReadinessView,
+  type CountdownCheckMatch,
+  type CountdownCheckReport,
   type FeishuSyncReuseStatus,
   type MaskedNotificationSecretView,
   type NotificationChannelDelivery,
@@ -60,7 +63,8 @@ import {
   type NotificationsConfig,
   type NotificationsConfigPatch,
   type NotificationsStatusSnapshot,
-  type QuietHoursConfig
+  type QuietHoursConfig,
+  type ScheduledNotificationView
 } from './types.js';
 
 const MAX_HISTORY_ENTRIES = 60;
@@ -164,6 +168,10 @@ export class NotificationHub {
   private readonly onBrowserNotification?: NotificationHubOptions['onBrowserNotification'];
   private readonly nowFn: () => Date;
   private readonly onStatusChanged?: NotificationHubOptions['onStatusChanged'];
+  private readonly scheduledTimers = new Map<
+    string,
+    { timer: NodeJS.Timeout; meta: ScheduledNotificationView }
+  >();
 
   constructor(options: NotificationHubOptions) {
     this.spaceDir = options.spaceDir;
@@ -1050,17 +1058,123 @@ export class NotificationHub {
     });
   }
 
-  async checkCountdownAlerts(): Promise<number> {
-    const config = await this.readConfig();
-    if (!config.enabled || !config.triggers.countdownAlerts) {
-      return 0;
+  dispose(): void {
+    for (const entry of this.scheduledTimers.values()) {
+      clearTimeout(entry.timer);
     }
-    const hasAnyEnabled = NOTIFICATION_CHANNEL_IDS.some((id) => config.channels[id].enabled);
-    if (!hasAnyEnabled) {
-      return 0;
+    this.scheduledTimers.clear();
+  }
+
+  scheduleNotification(params: {
+    scheduleId: string;
+    delayMs: number;
+    input: NotificationSendInput;
+  }): ScheduledNotificationView {
+    const cleanId = params.scheduleId.trim();
+    if (!cleanId || cleanId.length > 160) {
+      throw new NotificationError('VALIDATION_ERROR', '无效的定时通知 ID。', 400);
+    }
+    const delayMs = Math.round(params.delayMs);
+    if (!Number.isFinite(delayMs) || delayMs < 1000 || delayMs > 24 * 60 * 60 * 1000) {
+      throw new NotificationError(
+        'VALIDATION_ERROR',
+        '定时通知延迟时间需在 1 秒至 24 小时之间。',
+        400
+      );
+    }
+    const parsedInput = NotificationSendInputSchema.safeParse(params.input);
+    if (!parsedInput.success) {
+      throw new NotificationError(
+        'VALIDATION_ERROR',
+        parsedInput.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+        400,
+        { issues: parsedInput.error.issues }
+      );
     }
 
-    // Read enabled packs from my-space/layout.json
+    const existing = this.scheduledTimers.get(cleanId);
+    if (existing) {
+      clearTimeout(existing.timer);
+      this.scheduledTimers.delete(cleanId);
+    }
+
+    const createdDate = this.now();
+    const deliverAt = new Date(createdDate.getTime() + delayMs).toISOString();
+    const meta: ScheduledNotificationView = {
+      scheduleId: cleanId,
+      title: parsedInput.data.title,
+      level: parsedInput.data.level,
+      category: parsedInput.data.category,
+      source: parsedInput.data.source,
+      delayMs,
+      deliverAt,
+      createdAt: createdDate.toISOString()
+    };
+
+    const timer = setTimeout(() => {
+      this.scheduledTimers.delete(cleanId);
+      void this.send(parsedInput.data).catch(() => undefined);
+    }, delayMs);
+    timer.unref?.();
+
+    this.scheduledTimers.set(cleanId, { timer, meta });
+    return meta;
+  }
+
+  cancelScheduledNotification(scheduleId: string): boolean {
+    const cleanId = scheduleId.trim();
+    const existing = this.scheduledTimers.get(cleanId);
+    if (!existing) {
+      return false;
+    }
+    clearTimeout(existing.timer);
+    this.scheduledTimers.delete(cleanId);
+    return true;
+  }
+
+  listScheduledNotifications(prefix?: string): ScheduledNotificationView[] {
+    const out: ScheduledNotificationView[] = [];
+    for (const { meta } of this.scheduledTimers.values()) {
+      if (!prefix || meta.scheduleId.startsWith(prefix)) {
+        out.push(meta);
+      }
+    }
+    return out.sort((a, b) => a.deliverAt.localeCompare(b.deliverAt));
+  }
+
+  async checkCountdownAlerts(options?: {
+    packId?: string;
+    force?: boolean;
+  }): Promise<CountdownCheckReport> {
+    const force = Boolean(options?.force);
+    const filterPackId = options?.packId?.trim() || undefined;
+    const config = await this.readConfig();
+    if (!force && (!config.enabled || !config.triggers.countdownAlerts)) {
+      return {
+        ok: true,
+        checkedPacks: 0,
+        checkedEvents: 0,
+        matchedCount: 0,
+        sentCount: 0,
+        skippedCount: 0,
+        matches: []
+      };
+    }
+
+    const hasAnyEnabled = NOTIFICATION_CHANNEL_IDS.some((id) => config.channels[id].enabled);
+    if (!hasAnyEnabled) {
+      return {
+        ok: true,
+        checkedPacks: 0,
+        checkedEvents: 0,
+        matchedCount: 0,
+        sentCount: 0,
+        skippedCount: 0,
+        matches: []
+      };
+    }
+
+    // Read enabled packs from my-space/layout.json (when filterPackId is omitted)
     let enabledPacks: Set<string> | null = null;
     try {
       const layoutRaw = await fs.readFile(resolveSafeChild(this.spaceDir, 'layout.json'), 'utf-8');
@@ -1069,20 +1183,69 @@ export class NotificationHub {
         enabledPacks = new Set(layout.enabledPacks);
       }
     } catch {
-      return 0;
+      if (!filterPackId) {
+        return {
+          ok: true,
+          checkedPacks: 0,
+          checkedEvents: 0,
+          matchedCount: 0,
+          sentCount: 0,
+          skippedCount: 0,
+          matches: []
+        };
+      }
+    }
+
+    // Resolve plugin effective settings (e.g. core-subscriptions advanceNoticeDays)
+    const advanceDaysByPlugin = new Map<string, number>();
+    try {
+      const { plugins } = await listAvailablePluginsWithWarnings(this.repoRoot, this.spaceDir);
+      for (const lookup of plugins) {
+        const schemaField = lookup.manifest.slots.settingsSchema.find(
+          (f) => f.key === 'advanceNoticeDays'
+        );
+        const stateVal = lookup.state?.settings?.advanceNoticeDays;
+        const candidate =
+          typeof stateVal === 'number'
+            ? stateVal
+            : typeof schemaField?.defaultValue === 'number'
+              ? schemaField.defaultValue
+              : undefined;
+        if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 0) {
+          advanceDaysByPlugin.set(lookup.manifest.id, Math.min(90, Math.floor(candidate)));
+        }
+      }
+    } catch {
+      // Fallback to default 1-day advance window
     }
 
     const packs = await listAvailablePacks(this.repoRoot, this.spaceDir);
     const todayYmd = formatLocalYmd(this.now());
-    let triggered = 0;
+    let checkedPacks = 0;
+    let checkedEvents = 0;
+    let matchedCount = 0;
+    let sentCount = 0;
+    let skippedCount = 0;
+    const matches: CountdownCheckMatch[] = [];
 
     for (const pack of packs) {
-      if (enabledPacks && !enabledPacks.has(pack.manifest.id)) {
+      const packId = pack.manifest.id;
+      if (filterPackId && packId !== filterPackId) {
         continue;
       }
-      for (const card of pack.manifest.cards) {
-        if (card.mold !== 'countdown-alert') continue;
-        const dataPath = resolveSafeChild(this.spaceDir, 'data', pack.manifest.id, card.dataFile);
+      if (!filterPackId && enabledPacks && !enabledPacks.has(packId)) {
+        continue;
+      }
+
+      const countdownCards = pack.manifest.cards.filter((c) => c.mold === 'countdown-alert');
+      if (countdownCards.length === 0) continue;
+      checkedPacks += 1;
+
+      const advanceNoticeDays =
+        advanceDaysByPlugin.get(packId) ?? (packId === 'core-subscriptions' ? 5 : 1);
+
+      for (const card of countdownCards) {
+        const dataPath = resolveSafeChild(this.spaceDir, 'data', packId, card.dataFile);
         if (!fsSync.existsSync(dataPath)) continue;
 
         let payload: CountdownAlertPayload;
@@ -1093,6 +1256,7 @@ export class NotificationHub {
         }
 
         for (const event of payload.events ?? []) {
+          checkedEvents += 1;
           const daysLeft = diffCalendarDays(event.targetDate, todayYmd);
           if (daysLeft === null) continue;
 
@@ -1101,41 +1265,89 @@ export class NotificationHub {
           if (daysLeft === 0) {
             level = event.severity === 'urgent' ? 'urgent' : 'warning';
             timingText = '今天到期';
-          } else if (daysLeft === 1) {
-            level = event.severity === 'urgent' ? 'warning' : 'info';
-            timingText = '明天到期（还剩 1 天）';
-          } else if (daysLeft < 0 && daysLeft >= -3 && event.severity === 'urgent') {
+          } else if (daysLeft > 0 && daysLeft <= advanceNoticeDays) {
+            if (daysLeft === 1) {
+              level = event.severity === 'urgent' ? 'urgent' : 'warning';
+              timingText = '明天到期（还剩 1 天）';
+            } else {
+              level =
+                event.severity === 'urgent' || daysLeft <= 3
+                  ? 'warning'
+                  : 'info';
+              timingText = `还有 ${daysLeft} 天到期`;
+            }
+          } else if (
+            daysLeft < 0 &&
+            daysLeft >= -7 &&
+            (event.severity === 'urgent' || packId === 'core-subscriptions')
+          ) {
             level = 'urgent';
             timingText = `已逾期 ${Math.abs(daysLeft)} 天`;
           }
 
           if (!level) continue;
+          matchedCount += 1;
 
           const bodyLines = [
             `板块：${pack.manifest.name} · ${card.title}`,
             `目标日期：${event.targetDate}（${timingText}）`
           ];
+          if (event.category) {
+            bodyLines.push(`分类：${event.category}`);
+          }
           if (event.note) {
             bodyLines.push(`备注：${event.note}`);
           }
 
+          const titlePrefix =
+            packId === 'core-subscriptions' ? '订阅到期提醒' : `${pack.manifest.name}提醒`;
+
           const res = await this.send({
-            title: `倒计时提醒：${event.label}（${timingText}）`,
+            title: `${titlePrefix}：${event.label}（${timingText}）`,
             body: bodyLines.join('\n'),
             level,
-            category: 'countdown',
-            source: 'scheduler',
-            dedupeKey: `countdown:${pack.manifest.id}:${card.id}:${event.id}:${todayYmd}`,
-            cooldownMs: COUNTDOWN_ALERT_COOLDOWN_MS
+            category: packId === 'core-subscriptions' ? 'subscription-renewal' : 'countdown',
+            source: `plugin:${packId}`,
+            dedupeKey: `plugin:${packId}:countdown:${card.id}:${event.id}:${todayYmd}`,
+            cooldownMs: COUNTDOWN_ALERT_COOLDOWN_MS,
+            force
           });
-          if (!res.suppressed && res.sentCount > 0) {
-            triggered += 1;
+
+          const sent = !res.suppressed && res.sentCount > 0;
+          if (sent) {
+            sentCount += 1;
+          } else {
+            skippedCount += 1;
           }
+
+          matches.push({
+            packId,
+            packName: pack.manifest.name,
+            cardId: card.id,
+            eventId: event.id,
+            label: event.label,
+            targetDate: event.targetDate,
+            daysLeft,
+            advanceNoticeDays,
+            timingText,
+            sent,
+            sentChannels: res.sentCount,
+            failedChannels: res.failedCount,
+            ...(res.suppressedReason ? { suppressedReason: res.suppressedReason } : {})
+          });
         }
       }
     }
 
-    return triggered;
+    return {
+      ok: true,
+      checkedPacks,
+      checkedEvents,
+      matchedCount,
+      sentCount,
+      skippedCount,
+      matches
+    };
   }
 }
 

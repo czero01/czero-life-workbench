@@ -7,6 +7,13 @@ import type { IngestDocumentsFn, IngestedDocument } from '../connectors/types.js
 import { deriveDocId, type KbDocumentDetail, type KnowledgeBase, type StoredDocument } from '../kb/index.js';
 import { upsertCardData } from '../mcp-server/store.js';
 import {
+  NotificationChannelIdSchema,
+  NotificationLevelSchema,
+  type NotificationDispatchResult,
+  type NotificationHub,
+  type ScheduledNotificationView
+} from '../notifications/index.js';
+import {
   AccentTokenSchema,
   type AnyMoldPayload,
   type BentoCardPlacement,
@@ -269,11 +276,42 @@ export interface PluginIngestResult {
   emittedEventIds?: string[];
 }
 
+export const PluginNotifyInputSchema = z.object({
+  title: z.string().trim().min(1, '通知标题不能为空').max(120),
+  body: z.string().trim().min(1, '通知内容不能为空').max(4000),
+  level: NotificationLevelSchema.default('info'),
+  category: z.string().trim().max(64).optional(),
+  url: z
+    .string()
+    .trim()
+    .max(512)
+    .refine((v) => !v || isHttpOrHttpsUrl(v), 'url must be http:// or https://')
+    .optional(),
+  dedupeKey: z.string().trim().max(120).optional(),
+  cooldownMs: z.number().int().min(0).max(7 * 24 * 60 * 60 * 1000).optional(),
+  channels: z.array(NotificationChannelIdSchema).min(1).optional(),
+  force: z.boolean().default(false),
+  delayMs: z.number().int().min(1000).max(24 * 60 * 60 * 1000).optional(),
+  scheduleId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9._-]{1,80}$/, 'scheduleId must contain letters, digits, ".", "_", or "-"')
+    .optional()
+});
+
+export type PluginNotifyInput = z.input<typeof PluginNotifyInputSchema>;
+
+export interface PluginNotifyAuthContext {
+  token?: string | null;
+  trustedFirstPartyLocal?: boolean;
+}
+
 export interface PluginManagerOptions {
   repoRoot: string;
   spaceDir: string;
   ingestDocuments: IngestDocumentsFn;
   kb?: KnowledgeBase;
+  notificationHub?: NotificationHub;
   fetchFn?: typeof fetch;
   maxMediaBytes?: number;
   webhookTimeoutMs?: number;
@@ -395,6 +433,7 @@ export class PluginManager {
   private readonly spaceDir: string;
   private readonly ingestDocuments: IngestDocumentsFn;
   private readonly kb?: KnowledgeBase;
+  private readonly notificationHub?: NotificationHub;
   private readonly fetchFn: typeof fetch;
   readonly mediaStore: PluginMediaStore;
   readonly eventBus: PluginEventBus;
@@ -404,6 +443,7 @@ export class PluginManager {
     this.spaceDir = path.resolve(options.spaceDir);
     this.ingestDocuments = options.ingestDocuments;
     this.kb = options.kb;
+    this.notificationHub = options.notificationHub;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
     this.mediaStore = createPluginMediaStore({
       spaceDir: this.spaceDir,
@@ -1433,6 +1473,179 @@ export class PluginManager {
       // fallback below
     }
     return '2.0.0';
+  }
+
+  private async authorizeNotificationPlugin(
+    pluginId: string,
+    auth: PluginNotifyAuthContext
+  ): Promise<PluginLookupResult> {
+    let lookup: PluginLookupResult;
+    if (auth.token && auth.token.trim().length > 0) {
+      lookup = await this.authenticatePlugin(pluginId, auth.token);
+    } else if (auth.trustedFirstPartyLocal) {
+      const validId = safeIdSchema.parse(pluginId);
+      const found = await this.getPluginLookup(validId);
+      if (!found) {
+        throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${validId}" was not found.`, {
+          statusCode: 404
+        });
+      }
+      if (!found.enabled) {
+        throw new SpaceOperationError(
+          'PLUGIN_DISABLED',
+          `Plugin "${validId}" is currently disabled.`,
+          { statusCode: 403 }
+        );
+      }
+      const wsKind = found.manifest.slots.workspace?.kind ?? 'molds';
+      const isTrustedFirstParty =
+        found.source === 'official' || wsKind === 'builtin' || wsKind === 'molds';
+      if (!isTrustedFirstParty) {
+        throw new SpaceOperationError(
+          'UNAUTHORIZED',
+          `External plugin "${validId}" must authenticate with X-CZero-Plugin-Token to send notifications.`,
+          { statusCode: 401 }
+        );
+      }
+      lookup = found;
+    } else {
+      throw new SpaceOperationError(
+        'UNAUTHORIZED',
+        'Missing plugin token (X-CZero-Plugin-Token or Authorization: Bearer).',
+        { statusCode: 401 }
+      );
+    }
+
+    if (!lookup.manifest.permissions.includes('notifications:send')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${lookup.manifest.id}" does not have "notifications:send" permission.`,
+        { statusCode: 403 }
+      );
+    }
+    return lookup;
+  }
+
+  async sendPluginNotification(
+    pluginId: string,
+    auth: PluginNotifyAuthContext,
+    rawBody: unknown
+  ): Promise<
+    | ({
+        ok: true;
+        pluginId: string;
+        scheduled: true;
+        schedule: ScheduledNotificationView;
+      })
+    | ({
+        pluginId: string;
+        scheduled: false;
+      } & NotificationDispatchResult)
+  > {
+    if (!this.notificationHub) {
+      throw new SpaceOperationError(
+        'NOTIFICATIONS_UNAVAILABLE',
+        'Kernel NotificationHub is not configured on this server.',
+        { statusCode: 503 }
+      );
+    }
+    const lookup = await this.authorizeNotificationPlugin(pluginId, auth);
+    const parsed = PluginNotifyInputSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+        { statusCode: 400 }
+      );
+    }
+    const input = parsed.data;
+    const hubInput = {
+      title: input.title,
+      body: input.body,
+      level: input.level,
+      category: input.category || lookup.manifest.id,
+      source: `plugin:${lookup.manifest.id}`,
+      ...(input.url ? { url: input.url } : {}),
+      ...(input.dedupeKey ? { dedupeKey: `plugin:${lookup.manifest.id}:${input.dedupeKey}` } : {}),
+      ...(input.cooldownMs !== undefined ? { cooldownMs: input.cooldownMs } : {}),
+      ...(input.channels ? { channels: input.channels } : {}),
+      force: input.force
+    };
+
+    if (typeof input.delayMs === 'number' && input.delayMs > 0) {
+      const localKey = input.scheduleId ?? `timer-${randomUUID().slice(0, 8)}`;
+      const namespacedScheduleId = `plugin:${lookup.manifest.id}:${localKey}`;
+      const schedule = this.notificationHub.scheduleNotification({
+        scheduleId: namespacedScheduleId,
+        delayMs: input.delayMs,
+        input: hubInput
+      });
+      return {
+        ok: true,
+        pluginId: lookup.manifest.id,
+        scheduled: true,
+        schedule: {
+          ...schedule,
+          scheduleId: localKey
+        }
+      };
+    }
+
+    const result = await this.notificationHub.send(hubInput);
+    return {
+      pluginId: lookup.manifest.id,
+      scheduled: false,
+      ...result
+    };
+  }
+
+  async cancelPluginNotification(
+    pluginId: string,
+    auth: PluginNotifyAuthContext,
+    rawScheduleId: string
+  ): Promise<{ ok: true; pluginId: string; scheduleId: string; cancelled: boolean }> {
+    if (!this.notificationHub) {
+      throw new SpaceOperationError(
+        'NOTIFICATIONS_UNAVAILABLE',
+        'Kernel NotificationHub is not configured on this server.',
+        { statusCode: 503 }
+      );
+    }
+    const lookup = await this.authorizeNotificationPlugin(pluginId, auth);
+    const cleanScheduleId = rawScheduleId.trim();
+    const cancelled = this.notificationHub.cancelScheduledNotification(
+      `plugin:${lookup.manifest.id}:${cleanScheduleId}`
+    );
+    return {
+      ok: true,
+      pluginId: lookup.manifest.id,
+      scheduleId: cleanScheduleId,
+      cancelled
+    };
+  }
+
+  async listPluginScheduledNotifications(
+    pluginId: string,
+    auth: PluginNotifyAuthContext
+  ): Promise<{ ok: true; pluginId: string; scheduled: ScheduledNotificationView[] }> {
+    if (!this.notificationHub) {
+      throw new SpaceOperationError(
+        'NOTIFICATIONS_UNAVAILABLE',
+        'Kernel NotificationHub is not configured on this server.',
+        { statusCode: 503 }
+      );
+    }
+    const lookup = await this.authorizeNotificationPlugin(pluginId, auth);
+    const prefix = `plugin:${lookup.manifest.id}:`;
+    const list = this.notificationHub.listScheduledNotifications(prefix).map((item) => ({
+      ...item,
+      scheduleId: item.scheduleId.slice(prefix.length)
+    }));
+    return {
+      ok: true,
+      pluginId: lookup.manifest.id,
+      scheduled: list
+    };
   }
 
   async getCapabilities(

@@ -260,11 +260,31 @@ export function createWorkbenchServer(
     hasInitializedSpace: () => hasInitializedSpace(spaceDir)
   });
 
+  const notificationHub = createNotificationHub({
+    spaceDir,
+    repoRoot,
+    fetchFn: options.notificationFetch,
+    execFileFn: options.notificationExecFile,
+    getLocalWorkbenchUrl: () => `http://127.0.0.1:${boundPort}/#notifications`,
+    onBrowserNotification: (alert) => {
+      broadcastEvent('notification-alert', alert);
+      let activeCount = 0;
+      for (const client of sseClients) {
+        if (!client.writableEnded) activeCount += 1;
+      }
+      return activeCount;
+    },
+    onStatusChanged: (meta) => {
+      broadcastEvent('notifications-updated', meta);
+    }
+  });
+
   const pluginManager = createPluginManager({
     repoRoot,
     spaceDir,
     ingestDocuments,
     kb,
+    notificationHub,
     fetchFn: options.pluginFetch
   });
 
@@ -295,25 +315,6 @@ export function createWorkbenchServer(
       watcher?.scheduleBroadcast(reason, 'plugins');
     },
     onRestartRequested: options.onRestartRequested
-  });
-
-  const notificationHub = createNotificationHub({
-    spaceDir,
-    repoRoot,
-    fetchFn: options.notificationFetch,
-    execFileFn: options.notificationExecFile,
-    getLocalWorkbenchUrl: () => `http://127.0.0.1:${boundPort}/#notifications`,
-    onBrowserNotification: (alert) => {
-      broadcastEvent('notification-alert', alert);
-      let activeCount = 0;
-      for (const client of sseClients) {
-        if (!client.writableEnded) activeCount += 1;
-      }
-      return activeCount;
-    },
-    onStatusChanged: (meta) => {
-      broadcastEvent('notifications-updated', meta);
-    }
   });
 
   const feishuSyncManager = createFeishuSyncManager({
@@ -1366,6 +1367,7 @@ export function createWorkbenchServer(
     weatherRoutes.stopBackgroundRefresh();
     updaterManager.stopBackgroundTasks();
     feishuSyncManager.stopBackgroundTasks();
+    notificationHub.dispose();
     vaultManager.lockAndZero('shutdown');
     scheduler.stop();
     await pluginManager.flushBusDispatches().catch(() => undefined);

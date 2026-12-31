@@ -63,5 +63,5 @@
       }
     ]
   },
-  "permissions": ["cards:write:self", "kb:write:self"]
+  "permissions": ["cards:write:self", "kb:write:self", "notifications:send"]
 }

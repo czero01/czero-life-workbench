@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { BellRing, CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CountdownAlertPayload } from '../schema/molds.js';
 import {
   getCountdownAlertProfile,
@@ -104,6 +104,11 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
 
   const [draft, setDraft] = useState<CountdownDraft | null>(null);
   const [saving, setSaving] = useState(false);
+  const [checkingNotify, setCheckingNotify] = useState(false);
+  const [notifyFeedback, setNotifyFeedback] = useState<{
+    type: 'ok' | 'info' | 'error';
+    text: string;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const commit = async (nextData: CountdownAlertPayload): Promise<boolean> => {
@@ -231,6 +236,63 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
     await commit({ ...data, events: nextEvents });
   };
 
+  const handleCheckDueNotifications = async () => {
+    if (!packId || checkingNotify) return;
+    setCheckingNotify(true);
+    setNotifyFeedback(null);
+    try {
+      const res = await fetch('/api/notifications/check-countdowns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ packId, force: true })
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        matchedCount?: number;
+        sentCount?: number;
+        matches?: Array<{
+          label: string;
+          timingText: string;
+          sentChannels: number;
+          advanceNoticeDays: number;
+        }>;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        throw new Error(json?.error?.message || `触发到期提醒失败 (${res.status})`);
+      }
+      const matched = json.matchedCount ?? 0;
+      const sent = json.sentCount ?? 0;
+      if (matched === 0) {
+        setNotifyFeedback({
+          type: 'info',
+          text: '当前暂无进入提前提醒窗口的到期项（可新增或将某项日期改到未来 5 天内再点此立即测试推送）。'
+        });
+      } else if (sent > 0) {
+        const preview = (json.matches ?? [])
+          .slice(0, 2)
+          .map((m) => `「${m.label}」${m.timingText}`)
+          .join('、');
+        setNotifyFeedback({
+          type: 'ok',
+          text: `✓ 已触发 ${sent} 条到期提醒（${preview}${matched > 2 ? ' 等' : ''}），请查收浏览器/桌面/手机通知。`
+        });
+      } else {
+        setNotifyFeedback({
+          type: 'info',
+          text: `检测到 ${matched} 项临近到期，但当前未启用可用通知通道，请在「设置 → 多端消息通知」开启。`
+        });
+      }
+    } catch (err) {
+      setNotifyFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : '检查到期提醒失败'
+      });
+    } finally {
+      setCheckingNotify(false);
+    }
+  };
+
   return (
     <div className="cz-mold cz-countdown-mold" data-mold="countdown-alert" {...surfaceAttrs}>
       {canEdit && (allEvents.length > 0 || draft) && (
@@ -243,7 +305,29 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
             <Plus size={13} />
             <span>添加倒计时</span>
           </button>
+          {allEvents.length > 0 && (
+            <button
+              type="button"
+              className="cz-mold-pill-btn is-ghost"
+              disabled={checkingNotify || saving}
+              title="按提前提醒天数立即检查到期事项并通过内核通知中心推送"
+              onClick={() => void handleCheckDueNotifications()}
+            >
+              <BellRing size={13} />
+              <span>{checkingNotify ? '检查推送中…' : '检查并推送到期提醒'}</span>
+            </button>
+          )}
         </div>
+      )}
+
+      {notifyFeedback && (
+        <p
+          className={notifyFeedback.type === 'error' ? 'cz-mold-error' : 'cz-muted-text'}
+          style={{ margin: '0 0 8px', fontSize: '0.8rem', lineHeight: 1.45 }}
+          role="status"
+        >
+          {notifyFeedback.text}
+        </p>
       )}
 
       {errorMsg && (
