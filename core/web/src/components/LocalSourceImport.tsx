@@ -1,4 +1,4 @@
-import { ChevronDown, Download, FolderOpen, FolderPlus, Import, RefreshCw, ShieldCheck } from 'lucide-react';
+import { CalendarDays, ChevronDown, Download, ExternalLink, FileSpreadsheet, FolderOpen, FolderPlus, Import, LockKeyhole, RefreshCw, ShieldCheck, Upload } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   checkLocalPath,
@@ -39,15 +39,117 @@ interface LocalSourceImportProps {
   hasDraft: boolean;
 }
 
+interface DetectedBillFile {
+  name: string;
+  location: string;
+  provider: 'wechat-pay' | 'alipay' | 'generic';
+}
+
+interface DetectedCalendarFile {
+  name: string;
+  location: string;
+}
+
 interface Scan {
   total: number;
   billCount: number;
   billScanId?: string;
+  detectedBills: DetectedBillFile[];
+  detectedCalendars: DetectedCalendarFile[];
   pending: number;
   limited: boolean;
   limitedSources: string[];
   batchSize: number;
   bySource: Record<string, number>;
+}
+
+type CalendarBillPlatformId = 'wechat-bill' | 'alipay-bill' | 'ics-calendar' | 'caldav';
+
+interface CalendarBillPlatformGuide {
+  id: CalendarBillPlatformId;
+  category: 'bill' | 'calendar';
+  categoryLabel: string;
+  name: string;
+  formats: string;
+  title: string;
+  subtitle: string;
+  steps: string[];
+  uploadLabel?: string;
+  advancedLabel?: string;
+  externalLink?: { label: string; url: string };
+  tip?: string;
+}
+
+const CALENDAR_BILL_PLATFORMS: readonly CalendarBillPlatformGuide[] = [
+  {
+    id: 'wechat-bill',
+    category: 'bill',
+    categoryLabel: '账单',
+    name: '微信支付账单',
+    formats: '.xlsx / .csv · 加密保存',
+    title: '导入微信支付账单',
+    subtitle: '支持新版 .xlsx 与 .csv，使用与「密钥库」相同的主密码本机加密保存，不落盘明文。',
+    steps: [
+      '打开手机微信 →「我」→「服务」→「钱包」→ 右上角「账单」',
+      '点右上角「常见问题」→「下载账单」→「用于个人对账」',
+      '用微信发来的 6 位解压密码解压邮箱压缩包，得到 .xlsx（或 .csv）文件'
+    ],
+    uploadLabel: '选择微信账单文件',
+    tip: '已解压到下载、桌面或微信文件夹的账单，也会自动出现在下方检测结果中。'
+  },
+  {
+    id: 'alipay-bill',
+    category: 'bill',
+    categoryLabel: '账单',
+    name: '支付宝账单',
+    formats: '.csv / .xlsx · 加密保存',
+    title: '导入支付宝账单',
+    subtitle: '自动兼容 GBK 编码与表头说明，同样使用密钥库主密码本机 AES-256-GCM 加密保存。',
+    steps: [
+      '打开手机支付宝 →「我的」→「账单」',
+      '点右上角「开具交易流水证明」→「用于个人对账」',
+      '下载并解压得到 .csv（或 .xlsx）文件后直接选择上传'
+    ],
+    uploadLabel: '选择支付宝账单文件',
+    tip: '导入后可在左侧「密钥库 → 加密账单」查看统计，并随时开关 AI 读取授权。'
+  },
+  {
+    id: 'ics-calendar',
+    category: 'calendar',
+    categoryLabel: '日历',
+    name: 'ICS 日历',
+    formats: 'Apple / 飞书 / Google',
+    title: '导入或订阅 ICS 日历',
+    subtitle: '支持本地导出的 .ics / .ical 文件，也支持只读 https://...ics 订阅链接定时同步。',
+    steps: [
+      '在 Apple 日历、飞书日历、钉钉或 Google 日历中导出 .ics 文件，或复制只读订阅链接',
+      '本地 .ics 文件可直接点下方按钮上传；在线订阅链接点「填写订阅链接」保存即可自动更新'
+    ],
+    uploadLabel: '选择 .ics 日历文件',
+    advancedLabel: '填写 ICS 订阅链接'
+  },
+  {
+    id: 'caldav',
+    category: 'calendar',
+    categoryLabel: '日历',
+    name: 'CalDAV 日历',
+    formats: 'iCloud 等专用密码',
+    title: '连接 CalDAV 只读日历',
+    subtitle: '适用于 iCloud、Fastmail、Nextcloud 等支持 CalDAV 协议的日历服务。',
+    steps: [
+      '以 iCloud 为例，登录 Apple 账号管理页面',
+      '进入「登录与安全」→「App 专用密码」生成一个专用密码（非登录密码）',
+      '点击下方按钮展开配置，填写 CalDAV 服务器地址、用户名与专用密码'
+    ],
+    advancedLabel: '填写 CalDAV 配置',
+    externalLink: { label: '打开 Apple 账号页面', url: 'https://account.apple.com' }
+  }
+];
+
+function billProviderLabel(provider: DetectedBillFile['provider']): string {
+  if (provider === 'wechat-pay') return '微信支付';
+  if (provider === 'alipay') return '支付宝';
+  return '账单文件';
 }
 
 interface FolderListItem {
@@ -113,6 +215,12 @@ async function scanLocal(connectorId: string, settings: Record<string, unknown>)
     total,
     billCount: Number(details?.billCount ?? 0),
     billScanId: typeof details?.billScanId === 'string' ? details.billScanId : undefined,
+    detectedBills: Array.isArray(details?.detectedBills)
+      ? (details.detectedBills as DetectedBillFile[])
+      : [],
+    detectedCalendars: Array.isArray(details?.detectedCalendars)
+      ? (details.detectedCalendars as DetectedCalendarFile[])
+      : [],
     pending: Number(details?.pendingCount ?? total),
     limited: details?.scanLimitReached === true,
     limitedSources: Array.isArray(details?.limitedSources) ? details.limitedSources.map(String) : [],
@@ -138,6 +246,13 @@ export function LocalSourceImport({
   const stop = useRef(false);
   const agent = connectorId === 'agent-logs';
   const docs = connectorId === 'local-docs';
+  const calBills = connectorId === 'calendar-bills';
+  const initialPlatform: CalendarBillPlatformId =
+    entryId === 'alipay-bill' || entryId === 'ics-calendar' || entryId === 'caldav'
+      ? entryId
+      : 'wechat-bill';
+  const [activePlatformId, setActivePlatformId] = useState<CalendarBillPlatformId>(initialPlatform);
+  const platformTouchedRef = useRef(Boolean(entryId));
   const info = LOCAL_SOURCES[connectorId];
   const dirs = useMemo(
     () => (Array.isArray(settings.directories) ? (settings.directories as string[]).map(String).filter(Boolean) : []),
@@ -319,7 +434,15 @@ export function LocalSourceImport({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void scanLocal(connectorId, JSON.parse(scanKey)).then(
-        (res) => { if (!cancelled) setScan(res); },
+        (res) => {
+          if (cancelled) return;
+          setScan(res);
+          if (calBills && !platformTouchedRef.current && res.detectedBills.length > 0) {
+            const firstProvider = res.detectedBills[0]?.provider;
+            if (firstProvider === 'alipay') setActivePlatformId('alipay-bill');
+            else if (firstProvider === 'wechat-pay') setActivePlatformId('wechat-bill');
+          }
+        },
         (err) => { if (!cancelled) setScanError(err instanceof Error ? err.message : String(err)); }
       );
     }, 200);
@@ -399,7 +522,10 @@ export function LocalSourceImport({
   const days = Math.max(0, Number(settings.lookbackDays ?? 90));
   const scope = agent ? (days > 0 ? `最近 ${days} 天` : '全部时间')
     : docs ? (dirs.length > 0 ? `已选 ${dirs.length} 个文件夹` : '本机文件夹')
+    : calBills ? (settings.discoverExports ? '本机自动检测（下载、文档、桌面与微信文件）' : '已设置的本地导入目录')
     : settings.discoverExports ? '下载、文档和桌面' : '已设置的文件夹';
+  const activePlatform =
+    CALENDAR_BILL_PLATFORMS.find((p) => p.id === activePlatformId) ?? CALENDAR_BILL_PLATFORMS[0];
   const sources = Object.entries(scan?.bySource ?? {}).filter(([, count]) => count > 0).map(([id, count]) => {
     const label = docs ? id.split(/[/\\]/).pop() : id;
     return `${label} ${count.toLocaleString()}${docs ? ' 份' : ' 个'}`;
@@ -548,6 +674,89 @@ export function LocalSourceImport({
             </p>}
           </div>
         )}
+        {calBills && !result && (
+          <section className="cz-calbills-panel" aria-label="支持的日历与账单平台及导入指引">
+            <div className="cz-calbills-head">
+              <span className="cz-calbills-title">支持的账单与日历</span>
+              <small className="cz-calbills-subtitle">点击平台查看导出与导入步骤</small>
+            </div>
+            <div className="cz-calbills-tabs" role="tablist" aria-label="日历与账单支持平台">
+              {CALENDAR_BILL_PLATFORMS.map((platform) => {
+                const isActive = platform.id === activePlatform.id;
+                const Icon = platform.category === 'bill' ? FileSpreadsheet : CalendarDays;
+                return (
+                  <button
+                    key={platform.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`cz-calbills-tab${isActive ? ' is-active' : ''}`}
+                    onClick={() => {
+                      platformTouchedRef.current = true;
+                      setActivePlatformId(platform.id);
+                    }}
+                  >
+                    <span className="cz-calbills-tab-top">
+                      <Icon size={14} aria-hidden="true" />
+                      <strong>{platform.name}</strong>
+                      <em className={`cz-calbills-kind is-${platform.category}`}>{platform.categoryLabel}</em>
+                    </span>
+                    <small>{platform.formats}</small>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="cz-calbills-guide" role="tabpanel" aria-label={activePlatform.title}>
+              <div className="cz-calbills-guide-head">
+                <strong>{activePlatform.title}</strong>
+                <p>{activePlatform.subtitle}</p>
+              </div>
+              <ol className="cz-calbills-steps">
+                {activePlatform.steps.map((stepText, idx) => (
+                  <li key={idx}>
+                    <span className="cz-calbills-step-num cz-mono-num">{idx + 1}</span>
+                    <span>{stepText}</span>
+                  </li>
+                ))}
+              </ol>
+              <div className="cz-calbills-guide-actions">
+                {activePlatform.uploadLabel && onUpload && (
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact is-primary"
+                    disabled={saving}
+                    onClick={onUpload}
+                  >
+                    <Upload size={13} aria-hidden="true" />
+                    {activePlatform.uploadLabel}
+                  </button>
+                )}
+                {activePlatform.advancedLabel && (
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact"
+                    disabled={saving}
+                    onClick={() => setAdvanced(true)}
+                  >
+                    {activePlatform.advancedLabel}
+                  </button>
+                )}
+                {activePlatform.externalLink && (
+                  <a
+                    href={activePlatform.externalLink.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="cz-btn cz-btn-compact cz-btn-ghost"
+                  >
+                    {activePlatform.externalLink.label}
+                    <ExternalLink size={12} aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+              {activePlatform.tip && <p className="cz-calbills-tip">{activePlatform.tip}</p>}
+            </div>
+          </section>
+        )}
         <section className="cz-session-preview" role="status" aria-live="polite">
           <div className="cz-session-preview-head">
             <span>{scope}</span>
@@ -577,10 +786,27 @@ export function LocalSourceImport({
           ) : !scan ? (
             <h3 className="cz-wizard-step-heading">{agent ? '正在查找本机的 AI 会话…' : '正在检测本机文件…'}</h3>
           ) : !scan.total && hasBills ? (
-            <h3 className="cz-wizard-step-heading">发现 {scan.billCount} 份账单</h3>
+            <>
+              <h3 className="cz-wizard-step-heading">发现 <strong className="cz-mono-num">{scan.billCount}</strong> 份账单</h3>
+              {scan.detectedBills.length > 0 && (
+                <ul className="cz-detected-files" aria-label="本机检测到的账单文件">
+                  {scan.detectedBills.map((file, idx) => (
+                    <li key={`${file.name}-${idx}`} className="cz-detected-file-row">
+                      <span className={`cz-detected-provider is-${file.provider}`}>
+                        {billProviderLabel(file.provider)}
+                      </span>
+                      <span className="cz-detected-file-name" title={file.name}>{file.name}</span>
+                      <small className="cz-detected-file-loc">来自 {file.location}</small>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           ) : scan.total === 0 ? (
             <>
-              <h3 className="cz-wizard-step-heading">{agent ? '暂未发现会话' : '暂未发现可导入的文件'}</h3>
+              <h3 className="cz-wizard-step-heading">
+                {agent ? '暂未发现会话' : calBills ? '本机暂未自动检测到账单或日历文件' : '暂未发现可导入的文件'}
+              </h3>
               {agent && agentBreakdown.length > 0 && (
                 <div className="cz-session-breakdown" role="list" aria-label="各应用检测到的会话数">
                   {agentBreakdown.map((item) => (
@@ -591,13 +817,39 @@ export function LocalSourceImport({
                   ))}
                 </div>
               )}
-              <p className="cz-wizard-step-desc">{online ? "可以直接同步已设置的在线来源。" : info.hint}</p>
+              <p className="cz-wizard-step-desc">
+                {online
+                  ? '可以直接同步已设置的在线来源。'
+                  : calBills
+                    ? '按上方对应平台的步骤导出文件后，点击「选择账单文件」或「选择文件」即可导入。'
+                    : info.hint}
+              </p>
             </>
           ) : (
             <>
               <h3 className="cz-wizard-step-heading">
                 发现{scan.limited ? '至少' : ''} <strong className="cz-mono-num">{scan.total.toLocaleString()}</strong> {info.unit}
               </h3>
+              {calBills && (scan.detectedCalendars.length > 0 || scan.detectedBills.length > 0) && (
+                <ul className="cz-detected-files" aria-label="本机检测到的日历与账单文件">
+                  {scan.detectedCalendars.map((file, idx) => (
+                    <li key={`cal-${file.name}-${idx}`} className="cz-detected-file-row">
+                      <span className="cz-detected-provider is-calendar">ICS 日历</span>
+                      <span className="cz-detected-file-name" title={file.name}>{file.name}</span>
+                      <small className="cz-detected-file-loc">来自 {file.location}</small>
+                    </li>
+                  ))}
+                  {scan.detectedBills.map((file, idx) => (
+                    <li key={`bill-${file.name}-${idx}`} className="cz-detected-file-row">
+                      <span className={`cz-detected-provider is-${file.provider}`}>
+                        {billProviderLabel(file.provider)}
+                      </span>
+                      <span className="cz-detected-file-name" title={file.name}>{file.name}</span>
+                      <small className="cz-detected-file-loc">来自 {file.location}</small>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {agent && agentBreakdown.length > 0 && (
                 <div className="cz-session-breakdown" role="list" aria-label="各应用检测到的会话数">
                   {agentBreakdown.map((item) => (
@@ -614,7 +866,9 @@ export function LocalSourceImport({
                   ))}
                 </div>
               )}
-              {!docs && !agent && sources.length > 0 && <p className="cz-wizard-step-desc">{sources.join('　·　')}</p>}
+              {!docs && !agent && !(calBills && scan.detectedCalendars.length > 0) && sources.length > 0 && (
+                <p className="cz-wizard-step-desc">{sources.join('　·　')}</p>
+              )}
               {agent && scan.limited && (
                 <p className="cz-wiz-help">
                   {limitedSourceLabels.length > 0
@@ -635,9 +889,14 @@ export function LocalSourceImport({
               </p>
             </>
           )}
-          {hasBills && <p className="cz-wizard-step-desc">
-            {scan?.total ? `另有 ${scan.billCount} 份账单。` : ''}账单单独加密保存，需解锁密钥库。
-          </p>}
+          {hasBills && (
+            <p className="cz-wizard-step-desc cz-bill-lock-note">
+              <LockKeyhole size={13} aria-hidden="true" />
+              <span>
+                {scan?.total ? `另有 ${scan.billCount} 份账单。` : ''}账单采用与密钥库相同的主密码本机加密保存，点击下方「加密导入账单」即可一键导入。
+              </span>
+            </p>
+          )}
         </section>
         {docs && !result && !finding && (
           <section className="cz-local-folders" role="group" aria-label="选择要同步的文件夹">

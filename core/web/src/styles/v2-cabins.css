@@ -3129,6 +3129,7 @@
 .cz-session-preview {
   display: grid;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .cz-session-preview-head {
@@ -3218,6 +3219,7 @@
 
 /* Multi-folder selector for local-docs (aligned with onboarding wizard list style) */
 .cz-local-folders {
+  flex-shrink: 0;
   border: 1px solid var(--cz-border-subtle);
   border-radius: 12px;
   background: var(--cz-bg-surface);
@@ -3424,4 +3426,263 @@
 .cz-local-folders-error {
   font-size: 0.76rem;
   color: var(--cz-accent-primary);
+}
+
+/* Calendar & personal bills platform selector, guides, and detected file list */
+.cz-calbills-panel {
+  flex-shrink: 0;
+  border: 1px solid var(--cz-border-subtle);
+  border-radius: 12px;
+  background: var(--cz-bg-surface);
+  overflow: hidden;
+}
+
+.cz-calbills-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 55%, var(--cz-bg-surface));
+}
+
+.cz-calbills-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-calbills-subtitle {
+  font-size: 0.74rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-calbills-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  padding: 9px 10px;
+}
+
+.cz-calbills-tab {
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cz-calbills-tab:hover {
+  background: var(--cz-bg-surface-muted);
+}
+
+.cz-calbills-tab.is-active {
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--cz-accent-primary) 7%, var(--cz-bg-surface));
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--cz-accent-primary) 12%, transparent);
+}
+
+.cz-calbills-tab-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cz-calbills-tab-top svg {
+  flex-shrink: 0;
+  color: var(--cz-text-secondary);
+}
+
+.cz-calbills-tab.is-active .cz-calbills-tab-top svg {
+  color: var(--cz-accent-primary);
+}
+
+.cz-calbills-tab-top strong {
+  font-size: 0.83rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-calbills-kind {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.cz-calbills-kind.is-bill {
+  color: var(--cz-pack-sage);
+  background: color-mix(in srgb, var(--cz-pack-sage) 13%, var(--cz-bg-surface));
+}
+
+.cz-calbills-kind.is-calendar {
+  color: #397ad4;
+  background: color-mix(in srgb, #397ad4 12%, var(--cz-bg-surface));
+}
+
+.cz-calbills-tab small {
+  font-size: 0.72rem;
+  color: var(--cz-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-calbills-guide {
+  display: grid;
+  gap: 10px;
+  padding: 11px 12px 12px;
+  border-top: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 36%, var(--cz-bg-surface));
+}
+
+.cz-calbills-guide-head {
+  display: grid;
+  gap: 3px;
+}
+
+.cz-calbills-guide-head strong {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-calbills-guide-head p {
+  margin: 0;
+  font-size: 0.77rem;
+  line-height: 1.5;
+  color: var(--cz-text-secondary);
+}
+
+.cz-calbills-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.cz-calbills-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--cz-text-primary);
+}
+
+.cz-calbills-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+  font-size: 0.7rem;
+  font-weight: 650;
+  color: var(--cz-accent-primary);
+  background: color-mix(in srgb, var(--cz-accent-primary) 13%, var(--cz-bg-surface));
+}
+
+.cz-calbills-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cz-calbills-tip {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--cz-text-muted);
+}
+
+.cz-detected-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.cz-detected-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 55%, var(--cz-bg-surface));
+  font-size: 0.8rem;
+}
+
+.cz-detected-provider {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.cz-detected-provider.is-wechat-pay {
+  color: #15803d;
+  background: color-mix(in srgb, #16a34a 13%, var(--cz-bg-surface));
+}
+
+.cz-detected-provider.is-alipay {
+  color: #1d4ed8;
+  background: color-mix(in srgb, #2563eb 13%, var(--cz-bg-surface));
+}
+
+.cz-detected-provider.is-generic {
+  color: var(--cz-text-secondary);
+  background: color-mix(in srgb, var(--cz-text-muted) 12%, var(--cz-bg-surface));
+}
+
+.cz-detected-provider.is-calendar {
+  color: #b45309;
+  background: color-mix(in srgb, #f59e0b 14%, var(--cz-bg-surface));
+}
+
+.cz-detected-file-name {
+  min-width: 0;
+  font-weight: 550;
+  color: var(--cz-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-detected-file-loc {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 0.73rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-bill-lock-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-bill-lock-note svg {
+  flex-shrink: 0;
+  color: var(--cz-pack-sage);
 }

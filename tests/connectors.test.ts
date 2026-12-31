@@ -1036,6 +1036,15 @@ describe('9. calendar-bills Connector (ICS Calendar + WeChat UTF-8 BOM & Alipay 
     await fs.writeFile(path.join(inboxDir, 'wechat.csv'), wechatBuf);
 
     const manager = new ConnectorManager({ spaceDir });
+    const previewRes = await manager.testConnector('calendar-bills');
+    expect(previewRes.ok).toBe(true);
+    expect(previewRes.details?.detectedBills).toEqual([
+      { name: 'wechat.csv', location: '指定文件夹', provider: 'wechat-pay' }
+    ]);
+    expect(previewRes.details?.detectedCalendars).toEqual([
+      { name: 'work.ics', location: '指定文件夹' }
+    ]);
+
     const { docs, ingest } = createMemoryIngestor();
     const syncRes = await manager.syncConnector('calendar-bills', { ingestDocuments: ingest });
     expect(syncRes.ok).toBe(true);

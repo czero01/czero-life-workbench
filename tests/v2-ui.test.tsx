@@ -2151,10 +2151,58 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       const { settings } = calls[0].body as { settings: Record<string, unknown> };
       expect(settings.discoverExports).toBe(true);
       if (id === 'calendar-bills') expect(settings.icsUrls).toBe('');
+      // Supported calendar & bill platforms and step-by-step guides are immediately visible
+      expect(within(dialog).getByRole('tab', { name: /微信支付账单/ }).getAttribute('aria-selected')).toBe('true');
+      expect(within(dialog).getByText(/导入微信支付账单/)).toBeTruthy();
+      expect(within(dialog).getByText(/用于个人对账/)).toBeTruthy();
+      expect(within(dialog).getByRole('button', { name: '选择微信账单文件' })).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('tab', { name: /支付宝账单/ }));
+      expect(within(dialog).getByText(/导入支付宝账单/)).toBeTruthy();
+      expect(within(dialog).getByText(/开具交易流水证明/)).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('tab', { name: /CalDAV 日历/ }));
+      expect(within(dialog).getByText(/连接 CalDAV 只读日历/)).toBeTruthy();
+      expect(within(dialog).getByRole('button', { name: '填写 CalDAV 配置' })).toBeTruthy();
       fireEvent.click(within(dialog).getByRole('button', { name: '高级选项' }));
       expect(within(dialog).getByLabelText('后台增量拉取频率')).toBeTruthy();
     }
   );
+
+  it('7b. lists detected bill provider, filename, and location in calendar-bills modal', async () => {
+    const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
+    const net = installMockNetwork(state);
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr === '/api/connectors/calendar-bills/test') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            details: {
+              totalMatched: 0,
+              pendingCount: 0,
+              billCount: 1,
+              billScanId: 'scan-bill-1',
+              detectedBills: [
+                { name: '微信支付账单(202612).xlsx', location: '微信文件', provider: 'wechat-pay' }
+              ],
+              detectedCalendars: []
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return baseFetch(input, init);
+    }) as typeof fetch;
+    restoreNetwork = net.restore;
+
+    render(<ConnectorsHub sseTick={0} initialConnectorId="calendar-bills" />);
+    const dialog = await screen.findByRole('dialog', { name: '同步日历与账单' });
+    const detectedList = await within(dialog).findByRole('list', { name: '本机检测到的账单文件' });
+    expect(detectedList.textContent).toContain('微信支付');
+    expect(detectedList.textContent).toContain('微信支付账单(202612).xlsx');
+    expect(detectedList.textContent).toContain('来自 微信文件');
+    expect(within(dialog).getByRole('button', { name: '加密导入账单' })).toBeTruthy();
+  });
 
   it('8. validates local-docs folder step, loads common-dirs quick chips, live-checks path, and closes wizard on Escape', async () => {
     const state = createDefaultMockState(

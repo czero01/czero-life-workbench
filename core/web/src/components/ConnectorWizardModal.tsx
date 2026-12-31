@@ -1308,9 +1308,10 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
               renderField(field, activeEntry.configStep?.fieldOverrides?.[field.key])
             )}
             {schedule}
-            {entrySpec?.entries.filter((entry) => entry.guideStep).map((entry) => (
-              <React.Fragment key={entry.id}>{renderGuide(entry)}</React.Fragment>
-            ))}
+            {connector.id !== 'calendar-bills' &&
+              entrySpec?.entries.filter((entry) => entry.guideStep).map((entry) => (
+                <React.Fragment key={entry.id}>{renderGuide(entry)}</React.Fragment>
+              ))}
           </LocalSourceImport>
         )}
 

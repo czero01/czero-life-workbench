@@ -18,6 +18,12 @@ import { calendarEventsToDocuments, parseIcsCalendar } from './ics-parser.js';
 
 const PROTECTED_CAL_SEGMENTS = new Set(['.vault', '.secrets', '.ssh', '.gnupg', '.aws']);
 
+function inferBillProviderFromName(filename: string): 'wechat-pay' | 'alipay' | 'generic' {
+  if (/微信|wechat/i.test(filename)) return 'wechat-pay';
+  if (/支付宝|alipay/i.test(filename)) return 'alipay';
+  return 'generic';
+}
+
 function resolveImportDir(settings: Record<string, unknown>, spaceDir: string): string {
   const raw = typeof settings.importDir === 'string' ? settings.importDir.trim() : '';
   if (!raw) return path.join(spaceDir, 'inbox', 'calendar-bills');
@@ -183,6 +189,15 @@ export const calendarBillsAdapter: ConnectorAdapter = {
         ...exportPreview(calendars, context.cursor),
         billCount: bills.length,
         billScanId: previewBills(context.spaceDir, bills),
+        detectedBills: bills.slice(0, 12).map((file) => ({
+          name: file.name,
+          location: file.location,
+          provider: inferBillProviderFromName(file.name)
+        })),
+        detectedCalendars: calendars.slice(0, 12).map((file) => ({
+          name: file.name,
+          location: file.location
+        })),
         importDir,
         localFileCount: localFiles.length,
         remoteUrlCount: icsUrls.length,

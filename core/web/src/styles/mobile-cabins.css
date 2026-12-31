@@ -67,6 +67,9 @@
   .cz-folder-hint { margin-left: 23px; flex-basis: calc(100% - 23px); max-width: 100%; }
   .cz-local-folders-head { flex-wrap: wrap; }
   .cz-local-folders-add-row { flex-direction: column; align-items: stretch; }
+  .cz-calbills-tabs { grid-template-columns: 1fr; }
+  .cz-detected-file-row { flex-wrap: wrap; }
+  .cz-detected-file-loc { margin-left: 0; }
   .cz-onboard-interests button, .cz-onboard-step-tab { min-height: 38px; }
   .cz-onboard-modal .cz-onboard-close { width: 40px; height: 40px; }
 
