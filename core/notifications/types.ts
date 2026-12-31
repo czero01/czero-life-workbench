@@ -6,7 +6,6 @@ export const NOTIFICATIONS_HISTORY_FILE = 'history.json' as const;
 export const NOTIFICATIONS_SECRET_ID = 'notifications' as const;
 
 export const DEFAULT_FEISHU_API_BASE = 'https://open.feishu.cn' as const;
-export const DEFAULT_WECOM_API_BASE = 'https://qyapi.weixin.qq.com' as const;
 
 export const NOTIFICATION_CHANNEL_IDS = ['feishu', 'wecom', 'dingtalk'] as const;
 export const NotificationChannelIdSchema = z.enum(NOTIFICATION_CHANNEL_IDS);
@@ -27,7 +26,6 @@ export const NOTIFICATION_SECRET_KEYS = [
   'feishuWebhookUrl',
   'feishuWebhookSecret',
   'wecomWebhookUrl',
-  'wecomCorpSecret',
   'dingtalkWebhookUrl',
   'dingtalkWebhookSecret'
 ] as const;
@@ -90,21 +88,9 @@ export const FeishuChannelConfigSchema = z
 
 export type FeishuChannelConfig = z.infer<typeof FeishuChannelConfigSchema>;
 
-export const WecomNotificationModeSchema = z.enum(['webhook', 'app']);
-export type WecomNotificationMode = z.infer<typeof WecomNotificationModeSchema>;
-
-export const WecomAppMsgTypeSchema = z.enum(['text', 'textcard', 'markdown']);
-export type WecomAppMsgType = z.infer<typeof WecomAppMsgTypeSchema>;
-
 export const WecomChannelConfigSchema = z
   .object({
-    enabled: z.boolean().default(false),
-    mode: WecomNotificationModeSchema.default('webhook'),
-    corpId: z.string().trim().max(128).default(''),
-    agentId: z.string().trim().max(32).default(''),
-    toUser: z.string().trim().max(256).default('@all'),
-    msgType: WecomAppMsgTypeSchema.default('text'),
-    apiBaseUrl: HttpUrlSchema.default(DEFAULT_WECOM_API_BASE)
+    enabled: z.boolean().default(false)
   })
   .passthrough();
 
@@ -167,7 +153,6 @@ export const NotificationsSecretsPatchSchema = z
     feishuWebhookUrl: z.union([OptionalHttpUrlSchema, z.null()]).optional(),
     feishuWebhookSecret: z.union([z.string().trim().max(256), z.null()]).optional(),
     wecomWebhookUrl: z.union([OptionalHttpUrlSchema, z.null()]).optional(),
-    wecomCorpSecret: z.union([z.string().trim().max(256), z.null()]).optional(),
     dingtalkWebhookUrl: z.union([OptionalHttpUrlSchema, z.null()]).optional(),
     dingtalkWebhookSecret: z.union([z.string().trim().max(256), z.null()]).optional()
   })

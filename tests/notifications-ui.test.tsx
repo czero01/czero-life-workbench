@@ -33,13 +33,7 @@ function makeSnapshot(
           receiveIdType: 'open_id'
         },
         wecom: {
-          enabled: false,
-          mode: 'webhook',
-          corpId: '',
-          agentId: '',
-          toUser: '@all',
-          msgType: 'text',
-          apiBaseUrl: 'https://qyapi.weixin.qq.com'
+          enabled: false
         },
         dingtalk: {
           enabled: false,
@@ -51,7 +45,6 @@ function makeSnapshot(
       feishuWebhookUrl: { hasSecret: false, maskedPreview: '' },
       feishuWebhookSecret: { hasSecret: false, maskedPreview: '' },
       wecomWebhookUrl: { hasSecret: false, maskedPreview: '' },
-      wecomCorpSecret: { hasSecret: false, maskedPreview: '' },
       dingtalkWebhookUrl: { hasSecret: false, maskedPreview: '' },
       dingtalkWebhookSecret: { hasSecret: false, maskedPreview: '' }
     },
@@ -182,11 +175,10 @@ describe('NotificationsSettingsPanel UI', () => {
       expect(screen.getByText(/已复用飞书同步应用私聊直发/)).toBeInTheDocument();
     });
 
-    // Switch to WeCom tab -> App mode shows trusted IP & personal WeChat note
+    // Switch to WeCom tab -> webhook-only (no self-built app mode)
     fireEvent.click(screen.getByRole('tab', { name: /企业微信/ }));
-    fireEvent.click(screen.getByRole('radio', { name: /自建应用/ }));
-    expect(screen.getByText(/企业可信 IP/)).toBeInTheDocument();
-    expect(screen.getByLabelText(/企业 ID \(CorpID\)/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/企业微信群机器人 Webhook URL/)).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /自建应用/ })).not.toBeInTheDocument();
 
     // Switch to DingTalk tab
     fireEvent.click(screen.getByRole('tab', { name: /钉钉/ }));

@@ -27,7 +27,7 @@ import {
 } from '../sync/types.js';
 import { sendDingtalkWebhook } from './channels/dingtalk.js';
 import { sendFeishuAppMessage, sendFeishuWebhook } from './channels/feishu.js';
-import { sendWecomAppMessage, sendWecomWebhook } from './channels/wecom.js';
+import { sendWecomWebhook } from './channels/wecom.js';
 import {
   NOTIFICATION_CHANNEL_IDS,
   NOTIFICATION_LEVEL_PRIORITY,
@@ -323,18 +323,10 @@ export class NotificationHub {
       }
     }
 
-    // 2. WeCom
+    // 2. WeCom (group bot webhook only)
     const wecomMissing: string[] = [];
-    if (config.channels.wecom.mode === 'app') {
-      if (!config.channels.wecom.corpId.trim()) wecomMissing.push('企业 ID (CorpID)');
-      if (!secrets.wecomCorpSecret) wecomMissing.push('自建应用 Secret');
-      if (!/^\d+$/.test(config.channels.wecom.agentId.trim())) {
-        wecomMissing.push('应用 AgentId（纯数字）');
-      }
-    } else {
-      if (!secrets.wecomWebhookUrl) {
-        wecomMissing.push('企业微信群机器人 Webhook URL');
-      }
+    if (!secrets.wecomWebhookUrl) {
+      wecomMissing.push('企业微信群机器人 Webhook URL');
     }
 
     // 3. DingTalk
@@ -353,7 +345,7 @@ export class NotificationHub {
       wecom: {
         enabled: config.channels.wecom.enabled,
         ready: wecomMissing.length === 0,
-        mode: config.channels.wecom.mode,
+        mode: 'webhook',
         missingFields: wecomMissing
       },
       dingtalk: {
@@ -603,31 +595,6 @@ export class NotificationHub {
     }
 
     if (channelId === 'wecom') {
-      const wc = config.channels.wecom;
-      if (wc.mode === 'app') {
-        const corpSecret = secrets.wecomCorpSecret?.trim() ?? '';
-        if (!wc.corpId.trim() || !corpSecret || !wc.agentId.trim()) {
-          return {
-            channelId: 'wecom',
-            mode: 'app',
-            ok: false,
-            durationMs: 0,
-            error: '企业微信自建应用配置不完整（需填写 CorpID、CorpSecret 与 AgentId）。'
-          };
-        }
-        return sendWecomAppMessage({
-          corpId: wc.corpId.trim(),
-          corpSecret,
-          agentId: wc.agentId.trim(),
-          toUser: wc.toUser.trim() || '@all',
-          msgType: wc.msgType,
-          apiBaseUrl: wc.apiBaseUrl,
-          payload: { title, body, level, category, url },
-          fetchFn: this.fetchFn,
-          nowMs: nowDate.getTime()
-        });
-      }
-
       const webhookUrl = secrets.wecomWebhookUrl?.trim() ?? '';
       if (!webhookUrl) {
         return {

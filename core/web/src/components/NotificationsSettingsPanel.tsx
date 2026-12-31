@@ -18,9 +18,7 @@ import type {
   NotificationChannelId,
   NotificationLevel,
   NotificationsConfigPatch,
-  NotificationsStatusSnapshot,
-  WecomAppMsgType,
-  WecomNotificationMode
+  NotificationsStatusSnapshot
 } from '../../../notifications/types.js';
 import {
   clearNotificationHistoryApi,
@@ -46,7 +44,7 @@ const CHANNEL_META: Record<
   },
   wecom: {
     label: '企业微信',
-    shortDesc: '群机器人 Webhook / 自建应用（可直达个人微信）'
+    shortDesc: '群机器人 Webhook（不受企业可信 IP 限制）'
   },
   dingtalk: {
     label: '钉钉',
@@ -95,13 +93,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
   // WeCom draft
   const [wecomEnabled, setWecomEnabled] = useState(false);
-  const [wecomMode, setWecomMode] = useState<WecomNotificationMode>('webhook');
   const [wecomWebhookUrl, setWecomWebhookUrl] = useState('');
-  const [wecomCorpId, setWecomCorpId] = useState('');
-  const [wecomCorpSecret, setWecomCorpSecret] = useState('');
-  const [wecomAgentId, setWecomAgentId] = useState('');
-  const [wecomToUser, setWecomToUser] = useState('@all');
-  const [wecomMsgType, setWecomMsgType] = useState<WecomAppMsgType>('text');
 
   // DingTalk draft
   const [dingtalkEnabled, setDingtalkEnabled] = useState(false);
@@ -147,11 +139,6 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       setFeishuReceiveIdType(cfg.channels.feishu.receiveIdType ?? 'open_id');
 
       setWecomEnabled(cfg.channels.wecom.enabled);
-      setWecomMode(cfg.channels.wecom.mode);
-      setWecomCorpId(cfg.channels.wecom.corpId ?? '');
-      setWecomAgentId(cfg.channels.wecom.agentId ?? '');
-      setWecomToUser(cfg.channels.wecom.toUser || '@all');
-      setWecomMsgType(cfg.channels.wecom.msgType ?? 'text');
 
       setDingtalkEnabled(cfg.channels.dingtalk.enabled);
       setDingtalkKeyword(cfg.channels.dingtalk.keyword ?? '');
@@ -160,7 +147,6 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
         setFeishuWebhookUrl('');
         setFeishuWebhookSecret('');
         setWecomWebhookUrl('');
-        setWecomCorpSecret('');
         setDingtalkWebhookUrl('');
         setDingtalkWebhookSecret('');
       }
@@ -207,16 +193,10 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     if (channelId === 'wecom') {
       const secrets: NonNullable<NotificationsConfigPatch['secrets']> = {};
       if (wecomWebhookUrl.trim()) secrets.wecomWebhookUrl = wecomWebhookUrl.trim();
-      if (wecomCorpSecret.trim()) secrets.wecomCorpSecret = wecomCorpSecret.trim();
       return {
         channels: {
           wecom: {
-            enabled: wecomEnabled,
-            mode: wecomMode,
-            corpId: wecomCorpId.trim(),
-            agentId: wecomAgentId.trim(),
-            toUser: wecomToUser.trim() || '@all',
-            msgType: wecomMsgType
+            enabled: wecomEnabled
           }
         },
         ...(Object.keys(secrets).length > 0 ? { secrets } : {})
@@ -807,10 +787,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
         <div className="cz-ntf-card" role="tabpanel" aria-label="企业微信通知配置">
           <div className="cz-ntf-card-head">
             <h4 className="cz-ntf-card-title">
-              <span>企业微信通知</span>
-              <span className="cz-badge">
-                {wecomMode === 'app' ? '自建应用（可直达个人微信）' : '群机器人 Webhook'}
-              </span>
+              <span>企业微信群机器人</span>
+              <span className="cz-badge">Webhook · 无可信 IP 限制</span>
             </h4>
             <label className="cz-ntf-switch">
               <input
@@ -822,163 +800,42 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
             </label>
           </div>
 
-          <div className="cz-ntf-mode-row" role="radiogroup" aria-label="企业微信推送方式">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={wecomMode === 'webhook'}
-              className={`cz-ntf-mode-btn${wecomMode === 'webhook' ? ' is-active' : ''}`}
-              onClick={() => setWecomMode('webhook')}
-            >
-              <span>群机器人 Webhook（推荐 · 无可信 IP 限制）</span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={wecomMode === 'app'}
-              className={`cz-ntf-mode-btn${wecomMode === 'app' ? ' is-active' : ''}`}
-              onClick={() => setWecomMode('app')}
-            >
-              <span>自建应用（配合「微信插件」进个人微信）</span>
-            </button>
+          <div className="cz-ntf-note">
+            在企业微信群聊右上角 → 添加群机器人 → 复制 Webhook 地址粘贴到下方即可使用，<strong>不受企业可信 IP 限制</strong>，家庭动态宽带与笔记本切换网络均可稳定送达。
           </div>
 
-          {wecomMode === 'webhook' ? (
-            <>
-              <div className="cz-ntf-note">
-                在企业微信群聊右上角 → 添加群机器人 → 复制 Webhook 地址即可使用，<strong>不受企业可信 IP 限制</strong>，家庭宽带 / 笔记本切换网络也能稳定送达。
-              </div>
-              <div className="cz-ntf-form-grid">
-                <div className="cz-ntf-field is-full">
-                  <label className="cz-ntf-field-label" htmlFor="ntf-wecom-webhook">
-                    <span>企业微信群机器人 Webhook URL</span>
-                    {secrets?.wecomWebhookUrl.hasSecret && (
-                      <span className="cz-ntf-secret-tag cz-mono-num">
-                        <span>已保存：{secrets.wecomWebhookUrl.maskedPreview}</span>
-                        <button
-                          type="button"
-                          className="cz-ntf-secret-clear"
-                          onClick={() => void handleClearSecret('wecomWebhookUrl', '企微 Webhook URL')}
-                        >
-                          清除
-                        </button>
-                      </span>
-                    )}
-                  </label>
-                  <input
-                    id="ntf-wecom-webhook"
-                    className="cz-ntf-input"
-                    type="password"
-                    autoComplete="off"
-                    value={wecomWebhookUrl}
-                    onChange={(e) => setWecomWebhookUrl(e.target.value)}
-                    placeholder={
-                      secrets?.wecomWebhookUrl.hasSecret
-                        ? '已保存，留空保持不变；输入新地址则覆盖'
-                        : 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'
-                    }
-                  />
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="cz-ntf-note is-warn">
-                <strong>直达个人微信须知：</strong>
-                <ol>
-                  <li>在企业微信管理后台 → 我的企业 → 微信插件中扫码关注后，应用消息可直接出现在个人微信中；</li>
-                  <li><strong>消息格式请保持「纯文本 (text)」</strong>（个人微信插件不支持直接渲染企微 Markdown 消息）；</li>
-                  <li><strong>注意可信 IP 限制：</strong>新建的企微自建应用通常要求配置「企业可信 IP」。若家庭宽带动态 IP 触发 <code>errcode 60020</code>，建议改用不受 IP 限制的「群机器人 Webhook」。</li>
-                </ol>
-              </div>
-              <div className="cz-ntf-form-grid">
-                <div className="cz-ntf-field">
-                  <label className="cz-ntf-field-label" htmlFor="ntf-wecom-corpid">
-                    <span>企业 ID (CorpID)</span>
-                  </label>
-                  <input
-                    id="ntf-wecom-corpid"
-                    className="cz-ntf-input"
-                    type="text"
-                    value={wecomCorpId}
-                    onChange={(e) => setWecomCorpId(e.target.value)}
-                    placeholder="例如 ww1234567890abcdef"
-                  />
-                </div>
-                <div className="cz-ntf-field">
-                  <label className="cz-ntf-field-label" htmlFor="ntf-wecom-agentid">
-                    <span>应用 AgentId（纯数字）</span>
-                  </label>
-                  <input
-                    id="ntf-wecom-agentid"
-                    className="cz-ntf-input"
-                    type="text"
-                    value={wecomAgentId}
-                    onChange={(e) => setWecomAgentId(e.target.value)}
-                    placeholder="例如 1000002"
-                  />
-                </div>
-                <div className="cz-ntf-field is-full">
-                  <label className="cz-ntf-field-label" htmlFor="ntf-wecom-secret">
-                    <span>自建应用 Secret (CorpSecret)</span>
-                    {secrets?.wecomCorpSecret.hasSecret && (
-                      <span className="cz-ntf-secret-tag cz-mono-num">
-                        <span>已保存：{secrets.wecomCorpSecret.maskedPreview}</span>
-                        <button
-                          type="button"
-                          className="cz-ntf-secret-clear"
-                          onClick={() => void handleClearSecret('wecomCorpSecret', '企微应用 Secret')}
-                        >
-                          清除
-                        </button>
-                      </span>
-                    )}
-                  </label>
-                  <input
-                    id="ntf-wecom-secret"
-                    className="cz-ntf-input"
-                    type="password"
-                    autoComplete="off"
-                    value={wecomCorpSecret}
-                    onChange={(e) => setWecomCorpSecret(e.target.value)}
-                    placeholder={
-                      secrets?.wecomCorpSecret.hasSecret
-                        ? '已保存，留空保持不变'
-                        : '粘贴自建应用详情页的 Secret'
-                    }
-                  />
-                </div>
-                <div className="cz-ntf-field">
-                  <label className="cz-ntf-field-label" htmlFor="ntf-wecom-touser">
-                    <span>接收成员 (ToUser)</span>
-                  </label>
-                  <input
-                    id="ntf-wecom-touser"
-                    className="cz-ntf-input"
-                    type="text"
-                    value={wecomToUser}
-                    onChange={(e) => setWecomToUser(e.target.value)}
-                    placeholder="@all 或指定账号 ID（多人用 | 分隔）"
-                  />
-                </div>
-                <div className="cz-ntf-field">
-                  <label className="cz-ntf-field-label" htmlFor="ntf-wecom-msgtype">
-                    <span>消息格式</span>
-                  </label>
-                  <select
-                    id="ntf-wecom-msgtype"
-                    className="cz-ntf-select"
-                    value={wecomMsgType}
-                    onChange={(e) => setWecomMsgType(e.target.value as WecomAppMsgType)}
-                  >
-                    <option value="text">纯文本 text（推荐 · 个人微信直接可读）</option>
-                    <option value="textcard">文本卡片 textcard（需配外部访问链接，否则自动降级纯文本）</option>
-                    <option value="markdown">Markdown（仅企业微信 App 内可见）</option>
-                  </select>
-                </div>
-              </div>
-            </>
-          )}
+          <div className="cz-ntf-form-grid">
+            <div className="cz-ntf-field is-full">
+              <label className="cz-ntf-field-label" htmlFor="ntf-wecom-webhook">
+                <span>企业微信群机器人 Webhook URL</span>
+                {secrets?.wecomWebhookUrl.hasSecret && (
+                  <span className="cz-ntf-secret-tag cz-mono-num">
+                    <span>已保存：{secrets.wecomWebhookUrl.maskedPreview}</span>
+                    <button
+                      type="button"
+                      className="cz-ntf-secret-clear"
+                      onClick={() => void handleClearSecret('wecomWebhookUrl', '企微 Webhook URL')}
+                    >
+                      清除
+                    </button>
+                  </span>
+                )}
+              </label>
+              <input
+                id="ntf-wecom-webhook"
+                className="cz-ntf-input"
+                type="password"
+                autoComplete="off"
+                value={wecomWebhookUrl}
+                onChange={(e) => setWecomWebhookUrl(e.target.value)}
+                placeholder={
+                  secrets?.wecomWebhookUrl.hasSecret
+                    ? '已保存，留空保持不变；输入新地址则覆盖'
+                    : 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'
+                }
+              />
+            </div>
+          </div>
 
           <div className="cz-ntf-actions-row">
             <span className="cz-ntf-help">

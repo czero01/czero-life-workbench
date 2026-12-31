@@ -10,7 +10,6 @@ import {
 import {
   appendDingtalkSignatureToUrl,
   clearFeishuTenantTokenCache,
-  clearWecomAccessTokenCache,
   computeDingtalkWebhookSign,
   computeFeishuWebhookSign,
   createNotificationHub,
@@ -18,7 +17,6 @@ import {
   sendDingtalkWebhook,
   sendFeishuAppMessage,
   sendFeishuWebhook,
-  sendWecomAppMessage,
   sendWecomWebhook
 } from '../core/notifications/index.js';
 import { createWorkbenchServer } from '../core/server/app.js';
@@ -37,7 +35,6 @@ function makeJsonResponse(body: unknown, status = 200): Response {
 describe('Notification Channels (Feishu, WeCom, DingTalk)', () => {
   beforeEach(() => {
     clearFeishuTenantTokenCache();
-    clearWecomAccessTokenCache();
   });
 
   it('computes Feishu webhook HMAC-SHA256 signature per official spec and sends interactive card', async () => {
@@ -166,7 +163,7 @@ describe('Notification Channels (Feishu, WeCom, DingTalk)', () => {
     expect(r3.errorHint).toContain('cli_a1b2c3d4');
   });
 
-  it('sends WeCom group webhook and self-built app messages with 42001 retry and 60020 hint', async () => {
+  it('sends WeCom group webhook markdown and provides actionable hint on invalid webhook key (93000)', async () => {
     const webhookFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as {
         msgtype: string;
@@ -188,68 +185,19 @@ describe('Notification Channels (Feishu, WeCom, DingTalk)', () => {
       fetchFn: webhookFetch
     });
     expect(w1.ok).toBe(true);
+    expect(w1.mode).toBe('webhook');
 
-    // Self-built app: textcard without URL gracefully falls back to text; retries once on 42001
-    let tokenCount = 0;
-    let sendCount = 0;
-    let lastBody: Record<string, unknown> = {};
-    const appFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      const u = String(url);
-      if (u.includes('/cgi-bin/gettoken')) {
-        tokenCount += 1;
-        return makeJsonResponse({
-          errcode: 0,
-          access_token: `wc-tok-${tokenCount}`,
-          expires_in: 7200
-        });
-      }
-      sendCount += 1;
-      lastBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-      if (sendCount === 1) {
-        return makeJsonResponse({ errcode: 42001, errmsg: 'access_token expired' });
-      }
-      return makeJsonResponse({ errcode: 0, errmsg: 'ok' });
-    }) as unknown as typeof fetch;
+    const failFetch = vi.fn(async () =>
+      makeJsonResponse({ errcode: 93000, errmsg: 'invalid webhook url' })
+    ) as unknown as typeof fetch;
 
-    const w2 = await sendWecomAppMessage({
-      corpId: 'ww123456',
-      corpSecret: 'wc-secret-001',
-      agentId: '1000002',
-      toUser: 'zhangsan',
-      msgType: 'textcard',
-      payload: {
-        title: '个人微信提醒',
-        body: '无外网 URL 时自动降级纯文本',
-        level: 'info',
-        category: 'general'
-      },
-      fetchFn: appFetch
-    });
-    expect(w2.ok).toBe(true);
-    expect(tokenCount).toBe(2);
-    expect(sendCount).toBe(2);
-    expect(lastBody.msgtype).toBe('text');
-    expect(lastBody.agentid).toBe(1000002);
-    expect(lastBody.touser).toBe('zhangsan');
-
-    // Trusted IP 60020 hint
-    clearWecomAccessTokenCache();
-    const ipFailFetch = vi.fn(async (url: string | URL | Request) => {
-      if (String(url).includes('/cgi-bin/gettoken')) {
-        return makeJsonResponse({ errcode: 0, access_token: 'wc-tok-ip', expires_in: 7200 });
-      }
-      return makeJsonResponse({ errcode: 60020, errmsg: 'not allow to access from your ip' });
-    }) as unknown as typeof fetch;
-
-    const w3 = await sendWecomAppMessage({
-      corpId: 'ww123456',
-      corpSecret: 'wc-secret-001',
-      agentId: '1000002',
+    const w2 = await sendWecomWebhook({
+      webhookUrl: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecom-bad-key',
       payload: { title: '测试', body: '内容', level: 'info', category: 'test' },
-      fetchFn: ipFailFetch
+      fetchFn: failFetch
     });
-    expect(w3.ok).toBe(false);
-    expect(w3.errorHint).toContain('企业可信 IP');
+    expect(w2.ok).toBe(false);
+    expect(w2.errorHint).toContain('Webhook 地址无效');
   });
 
   it('computes DingTalk HMAC-SHA256 signature, auto-prepends keyword, and sends actionCard when URL set', async () => {
@@ -305,7 +253,6 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
 
   beforeEach(async () => {
     clearFeishuTenantTokenCache();
-    clearWecomAccessTokenCache();
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'czero-ntf-test-'));
   });
 
@@ -419,7 +366,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
     const updated = await hub.updateConfig({
       quietHours: { enabled: true, start: '23:00', end: '08:00', allowUrgent: true },
       channels: {
-        wecom: { enabled: true, mode: 'webhook' }
+        wecom: { enabled: true }
       },
       secrets: {
         wecomWebhookUrl: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=secret-wecom-9999'
@@ -589,7 +536,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
         body: JSON.stringify({
           channels: {
             feishu: { enabled: true, mode: 'webhook' },
-            wecom: { enabled: true, mode: 'webhook' },
+            wecom: { enabled: true },
             dingtalk: { enabled: true, keyword: 'C-Zero' }
           },
           secrets: {
