@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -206,8 +206,8 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
 
     // 4. ntfy tab + random private topic generator
     fireEvent.click(screen.getByRole('tab', { name: /ntfy/ }));
-    fireEvent.click(screen.getByRole('button', { name: /生成随机私密 Topic/ }));
-    const topicInput = screen.getByLabelText(/私密订阅频道/) as HTMLInputElement;
+    fireEvent.click(screen.getByRole('button', { name: /生成随机频道名/ }));
+    const topicInput = screen.getByLabelText(/订阅频道名/) as HTMLInputElement;
     expect(topicInput.value).toMatch(/^czero-[a-z0-9]{16}$/);
 
     // 5. Feishu tab -> 1-click reuse Feishu Sync App + test send
@@ -235,6 +235,83 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     fireEvent.click(screen.getByRole('tab', { name: /钉钉/ }));
     expect(screen.getByLabelText(/钉钉群机器人 Webhook URL/)).toBeInTheDocument();
     expect(screen.getByLabelText(/自定义关键词/)).toBeInTheDocument();
+  });
+
+  it('guides first-time users through all five channels without saving or sending', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ status: makeSnapshot() }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<NotificationsSettingsPanel />);
+    await screen.findByRole('tab', { name: /Bark/ });
+    for (const [channel, start, setup, field] of [
+      ['Bark', 'App Store', '复制按钮', 'ntf-bark-key'],
+      ['ntfy', 'Google Play', '生成随机频道名', 'ntf-ntfy-topic'],
+      ['飞书', '群机器人', '签名校验', 'ntf-feishu-webhook'],
+      ['企业微信', '管理聊天信息', '自定义消息推送', 'ntf-wecom-webhook'],
+      ['钉钉', '智能群助手', '自定义关键词', 'ntf-dingtalk-webhook']
+    ]) {
+      fireEvent.click(screen.getByRole('tab', { name: new RegExp(channel) }));
+      const guide = screen.getByRole('region', { name: '新手设置指引' });
+      const next = () => fireEvent.click(within(guide).getByRole('button', { name: '下一步' }));
+      expect(guide).toHaveTextContent(start);
+      expect(within(guide).getByRole('link')).toHaveAttribute('href', expect.stringMatching(/^https:/));
+      next();
+      expect(guide).toHaveTextContent(setup);
+      next();
+      fireEvent.click(within(guide).getByRole('button', { name: /去填|核对频道名/ }));
+      expect(document.activeElement?.id).toBe(field);
+      next();
+      expect(guide).toHaveTextContent('C-Zero LifeOS 多端通知测试');
+      expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeDisabled();
+      fireEvent.click(within(guide).getByRole('button', { name: '补全配置' }));
+      expect(document.activeElement?.id).toBe(field);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps separate progress for group and personal Feishu setup and returns to the current step', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: makeSnapshot() })));
+    render(<NotificationsSettingsPanel />);
+    fireEvent.click(await screen.findByRole('tab', { name: /飞书/ }));
+    fireEvent.click(screen.getByRole('button', { name: /填写地址/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /私聊自己/ }));
+    expect(screen.getByRole('link', { name: '前往同步与访问' })).toHaveAttribute('href', '#feishu-sync');
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    expect(screen.getByText(/im:message:send_as_bot/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: /发到群聊/ }));
+    expect(screen.getByRole('button', { name: /填写地址/ })).toHaveAttribute('aria-current', 'step');
+    fireEvent.click(screen.getByRole('tab', { name: /Bark/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /飞书/ }));
+    fireEvent.click(screen.getByRole('button', { name: '上一步' }));
+    expect(screen.getByRole('button', { name: /添加机器人/ })).toHaveAttribute('aria-current', 'step');
+  });
+
+  it('keeps saved credentials usable and catches an incomplete replacement Bark URL', async () => {
+    const status = makeSnapshot();
+    status.config.channels.bark.enabled = true;
+    status.secrets.barkDeviceKey.hasSecret = true;
+    Object.assign(status.readiness.bark, { enabled: true, ready: true, missingFields: [] });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status })));
+    render(<NotificationsSettingsPanel />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Bark/ }));
+    const toggle = screen.getByRole('button', { name: /设置指引/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const test = screen.getByRole('button', { name: '保存并发送测试' });
+    expect(test).toBeEnabled();
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: /验证通知/ }));
+    fireEvent.click(screen.getByRole('button', { name: '去测试' }));
+    expect(test).toHaveFocus();
+    fireEvent.change(screen.getByLabelText(/Bark 推送地址或 Device Key/), { target: { value: 'https://api.day.app/' } });
+    expect(test).toBeDisabled();
+    expect(screen.getByText(/地址中缺少设备密钥/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存配置' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: /钉钉/ }));
+    const webhook = screen.getByLabelText(/钉钉群机器人 Webhook URL/);
+    fireEvent.change(webhook, { target: { value: 'misplaced-key' } });
+    expect(screen.getByText(/请复制完整的机器人网址/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存配置' })).toBeDisabled();
+    fireEvent.change(webhook, { target: { value: 'https://example.org/hook' } });
+    expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeEnabled();
   });
 
   it('renders in-app toast and invokes browser native Notification when granted', () => {
