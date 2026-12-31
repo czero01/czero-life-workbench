@@ -1084,7 +1084,10 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       const sync = sidebar.getByRole('button', { name: /飞书云空间同步/ });
       fireEvent.click(sync);
       expect(window.location.hash).toBe('#feishu-sync');
-      expect(sidebar.getByRole('tab', { name: '设置', selected: true })).toBeTruthy();
+      expect(sidebar.queryByRole('tab', { name: '设置' })).toBeNull();
+      expect(
+        sidebar.getByRole('tablist', { name: '四大工作舱导航' }).getAttribute('data-has-active')
+      ).toBe('false');
       expect(document.getElementById('feishu-sync')).toBeNull();
       gate.resolve();
       const panel = await screen.findByRole('region', { name: '飞书云空间同步' });
@@ -1111,7 +1114,8 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     const startUrl = window.location.href;
     try {
       render(<App />);
-      fireEvent.click(await screen.findByRole('tab', { name: '设置' }));
+      fireEvent.click(await screen.findByRole('button', { name: '个人菜单' }));
+      fireEvent.click(screen.getByRole('button', { name: '设置' }));
       const sync = await screen.findByRole('button', { name: /飞书云空间同步：/ });
       expect(screen.queryByRole('region', { name: '数据空间与重置' })).toBeNull();
       fireEvent.click(sync);
@@ -1360,22 +1364,28 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     }
   });
 
-  it('keeps the former footer shortcuts in the profile menu and returns home from there', async () => {
+  it('places Settings inside the profile menu and omits the redundant C-Zero LifeOS shortcut', async () => {
     const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
     restoreNetwork = installMockNetwork(state).restore;
     render(React.createElement(App));
     const profile = await screen.findByRole('button', { name: '个人菜单' });
-    const shortcuts = ['C-Zero LifeOS', 'AI 一键开箱', '新手引导'];
+    expect(screen.queryByRole('tab', { name: '设置' })).toBeNull();
+    const shortcuts = ['设置', 'AI 一键开箱', '新手引导'];
     for (const name of shortcuts) expect(screen.queryByText(name)).toBeNull();
 
     fireEvent.click(screen.getByRole('tab', { name: '知识库' }));
     expect(screen.getByRole('tab', { name: '知识库', selected: true })).toBeTruthy();
     fireEvent.click(profile);
     const menu = within(profile.parentElement!);
+    expect(menu.queryByRole('button', { name: 'C-Zero LifeOS' })).toBeNull();
     for (const name of shortcuts) expect(menu.getByRole('button', { name })).toBeTruthy();
-    fireEvent.click(menu.getByRole('button', { name: 'C-Zero LifeOS' }));
-    expect(screen.getByRole('tab', { name: '工作台', selected: true })).toBeTruthy();
+    fireEvent.click(menu.getByRole('button', { name: '设置' }));
+    expect(await screen.findByRole('heading', { name: '工作台设置' })).toBeTruthy();
     expect(profile.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(profile);
+    expect(
+      within(profile.parentElement!).getByRole('button', { name: '设置' }).getAttribute('aria-current')
+    ).toBe('page');
   });
 
   it('guides the user through real controls without changing tabs or writing data', async () => {
@@ -1406,16 +1416,16 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.click(ui.getByRole('button', { name: '上一步' }));
     expect(highlighted()?.getAttribute('data-tour')).toBe('layout');
     next();
-    for (const name of ['连接器', '知识库', '设置']) {
+    for (const name of ['连接器', '知识库']) {
       next();
       expect(highlighted()).toBe(screen.getByRole('tab', { name }));
     }
-    expect(ui.getByRole('heading', { name: '工作台设置' })).toBeTruthy();
-    expect(ui.getByText(/复制 MCP 客户端配置/, { selector: 'p' })).toBeTruthy();
-    expect(await ui.findByText(/Codex \/ OpenCode/)).toBeTruthy();
     next();
-    expect(ui.getByLabelText('第 7 步，共 7 步')).toBeTruthy();
+    expect(ui.getByLabelText('第 6 步，共 6 步')).toBeTruthy();
     expect(highlighted()).toBe(screen.getByRole('button', { name: '个人菜单' }));
+    expect(ui.getByRole('heading', { name: '快捷入口与工作台设置' })).toBeTruthy();
+    expect(ui.getByText(/MCP 客户端配置/, { selector: 'p' })).toBeTruthy();
+    expect(await ui.findByText(/Codex \/ OpenCode/)).toBeTruthy();
     fireEvent.click(ui.getByRole('button', { name: '完成' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(highlighted()).toBeNull();
@@ -2073,8 +2083,9 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     restoreNetwork = net.restore;
 
     render(React.createElement(App));
-    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
-    fireEvent.click(within(nav).getByRole('tab', { name: '设置' }));
+    await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    fireEvent.click(screen.getByRole('button', { name: '个人菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
 
     fireEvent.click(await screen.findByRole('button', { name: '系统与数据' }));
     await waitFor(() => {

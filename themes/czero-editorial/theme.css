@@ -20,7 +20,7 @@
     border-color: var(--cz-border-subtle);
   }
   & :is(.cz-filter-pill, .tool-icon, .profile-trigger) { color: var(--cz-text-secondary); }
-  & :is(.cz-filter-pill:hover, .cz-filter-pill.is-active, .menu-sheet button:hover,
+  & :is(.cz-filter-pill:hover, .cz-filter-pill.is-active, .menu-sheet button:hover, .menu-sheet button.is-active,
         .tool-icon:hover, .cz-connector-card .cz-btn:not(.is-primary):hover) {
     background: var(--cz-editorial-highlight);
     color: var(--cz-text-primary);

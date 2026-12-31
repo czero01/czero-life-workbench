@@ -8,7 +8,6 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Search,
-  Settings,
   Sparkles
 } from 'lucide-react';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -64,15 +63,10 @@ const steps = {
     title: '搜索知识库原文',
     text: '用关键词查找邮件和笔记，或开启本地语义检索，换个说法也能搜到。工作台会根据电脑配置预选模型。'
   },
-  autopilot: {
-    icon: Settings,
-    title: '工作台设置',
-    text: '在这里管理外观主题、飞书云同步，检查运行环境和本机 AI 引擎，或复制 MCP 客户端配置。'
-  },
   profile: {
     icon: CircleUserRound,
-    title: '快捷入口与主题外观',
-    text: '点头像可修改昵称、切换主题外观、管理插件、重新打开开箱引导，也能随时重看新手引导。'
+    title: '快捷入口与工作台设置',
+    text: '点头像可进入设置（飞书同步、本机 AI 引擎与 MCP 客户端配置）、修改昵称、切换主题外观、管理插件、重新打开开箱引导，也能随时重看新手引导。'
   }
 };
 
@@ -162,7 +156,7 @@ export const FirstRunTourModal: React.FC<FirstRunTourModalProps> = ({
   const order: (keyof typeof steps)[] = ['jarvis'];
   if (activeCabin === 'desk') order.push('layout', 'packs');
   else order.push('desk');
-  order.push('connectors', 'knowledge', 'autopilot', 'profile');
+  order.push('connectors', 'knowledge', 'profile');
 
   const [index, setIndex] = useState(0);
   const id = order[index];
@@ -372,7 +366,7 @@ export const FirstRunTourModal: React.FC<FirstRunTourModalProps> = ({
               {error && <small role="alert">{error}</small>}
             </>
           )}
-          {id === 'autopilot' && readiness && <small>{readiness}</small>}
+          {id === 'profile' && readiness && <small>{readiness}</small>}
           <div className="cz-guide-footer">
             <div
               className="cz-guide-progress"

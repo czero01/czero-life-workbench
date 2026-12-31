@@ -60,8 +60,7 @@ const tabs = [
   { id: 'desk', label: '工作台', ariaLabel: '工作台', title: '工作台', icon: LayoutGrid },
   { id: 'knowledge', label: '知识库', ariaLabel: '知识库', title: '知识库', icon: BookOpen },
   { id: 'connectors', label: '数据源', ariaLabel: '连接器', title: '数据源（连接器）', icon: Cable },
-  { id: 'vault', label: '密钥库', ariaLabel: '密钥库', title: '本地加密密钥库 · AI 物理隔离不可读', icon: LockKeyhole },
-  { id: 'autopilot', label: '设置', ariaLabel: '设置', title: '设置', icon: Settings }
+  { id: 'vault', label: '密钥库', ariaLabel: '密钥库', title: '本地加密密钥库 · AI 物理隔离不可读', icon: LockKeyhole }
 ] as const;
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -310,12 +309,17 @@ export const TopBar: React.FC<TopBarProps> = ({
           {onOpenEditNickname && (
             <button type="button" onClick={onOpenEditNickname}><UserRoundPen />修改昵称</button>
           )}
-          <button type="button" onClick={() => onChangeCabin?.('desk')} title="返回工作台">
-            <img src="/mark.svg" width="17" height="17" alt="" />C-Zero LifeOS
-          </button>
           {onOpenProfileAppearance && (
             <button type="button" onClick={onOpenProfileAppearance}><Palette />主题外观</button>
           )}
+          <button
+            type="button"
+            className={activeCabin === 'autopilot' ? 'is-active' : undefined}
+            aria-current={activeCabin === 'autopilot' ? 'page' : undefined}
+            onClick={() => onChangeCabin?.('autopilot')}
+          >
+            <Settings />设置
+          </button>
           {onOpenZeroBarrierOnboarding && (
             <button type="button" onClick={() => onOpenZeroBarrierOnboarding(1)}>
               <Sparkles />AI 一键开箱

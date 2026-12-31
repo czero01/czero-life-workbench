@@ -435,6 +435,8 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     expect(within(menuSheet).queryByRole('button', { name: /清空示例数据 · 从零开始/ })).toBeNull();
     expect(menuSheet.querySelector('.menu-packs')).toBeNull();
     expect(within(menuSheet).queryByRole('button', { name: /个人资料/ })).toBeNull();
+    expect(within(menuSheet).queryByRole('button', { name: 'C-Zero LifeOS' })).toBeNull();
+    expect(within(menuSheet).getByRole('button', { name: '设置' })).toBeTruthy();
 
     // Open Nickname modal from Profile Menu -> only nickname field exists (no bio / greeting)
     fireEvent.click(within(menuSheet).getByRole('button', { name: '修改昵称' }));

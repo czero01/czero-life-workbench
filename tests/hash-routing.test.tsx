@@ -574,16 +574,17 @@ describe('App hash routing persistence across browser refresh and history naviga
       within(navAfterVaultReload).getByRole('tab', { name: '密钥库', selected: true })
     ).toBeTruthy();
 
-    // 4. Settings (Autopilot) cabin -> refresh stays on Settings
-    fireEvent.click(within(navAfterVaultReload).getByRole('tab', { name: '设置' }));
+    // 4. Settings (Autopilot) cabin via profile menu -> refresh stays on Settings
+    expect(within(navAfterVaultReload).queryByRole('tab', { name: '设置' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '个人菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(window.location.hash).toBe('#autopilot');
 
     view.unmount();
     view = render(<App />);
     const navAfterSettingsReload = await screen.findByRole('tablist', { name: '四大工作舱导航' });
-    expect(
-      within(navAfterSettingsReload).getByRole('tab', { name: '设置', selected: true })
-    ).toBeTruthy();
+    expect(navAfterSettingsReload.getAttribute('data-has-active')).toBe('false');
+    expect(await screen.findByRole('heading', { name: '工作台设置' })).toBeTruthy();
 
     // 5. Primary Plugin cabin -> refresh stays on Plugin workspace
     fireEvent.click(within(navAfterSettingsReload).getByRole('tab', { name: '创作工作台' }));
@@ -689,7 +690,8 @@ describe('App hash routing persistence across browser refresh and history naviga
     window.history.replaceState(null, '', '/#feishu-sync');
     let view = render(<App />);
     let nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
-    expect(within(nav).getByRole('tab', { name: '设置', selected: true })).toBeTruthy();
+    expect(nav.getAttribute('data-has-active')).toBe('false');
+    expect(await screen.findByRole('heading', { name: '工作台设置' })).toBeTruthy();
     expect(window.location.hash).toBe('#feishu-sync');
 
     // #notifications stays in Settings with #notifications hash intact
@@ -697,7 +699,8 @@ describe('App hash routing persistence across browser refresh and history naviga
     window.history.replaceState(null, '', '/#notifications');
     view = render(<App />);
     nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
-    expect(within(nav).getByRole('tab', { name: '设置', selected: true })).toBeTruthy();
+    expect(nav.getAttribute('data-has-active')).toBe('false');
+    expect(await screen.findByRole('heading', { name: '工作台设置' })).toBeTruthy();
     expect(window.location.hash).toBe('#notifications');
     expect(await screen.findByRole('tabpanel', { name: '浏览器通知配置' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: '飞书云空间同步' })).toBeNull();

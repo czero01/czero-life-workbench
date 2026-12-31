@@ -939,8 +939,9 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     expect(screen.queryByRole('region', { name: '新手快速上手清单' })).toBeNull();
     expect(document.querySelector('[aria-label="本地 AI 智能体一键开箱引导"]')).toBeNull();
 
-    // Navigate to Settings cabin where the onboarding actions now live
-    fireEvent.click(screen.getByRole('tab', { name: '设置' }));
+    // Navigate to Settings cabin via profile menu where the onboarding actions now live
+    fireEvent.click(screen.getByRole('button', { name: '个人菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(await screen.findByRole('button', { name: /接入知识库/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /定制工作台/ })).toBeTruthy();
 
@@ -1459,7 +1460,8 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     expect(screen.queryByRole('dialog', { name: 'AI 零门槛开箱引导' })).toBeNull();
 
     // Triggering a clean-start reset from Settings resets the guard and auto-opens onboarding again upon returning to Desk
-    fireEvent.click(screen.getByRole('tab', { name: '设置' }));
+    fireEvent.click(screen.getByRole('button', { name: '个人菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
     fireEvent.click(await screen.findByRole('button', { name: '系统与数据' }));
     const resetRegion = await screen.findByRole('region', { name: '数据空间与重置' });
     fireEvent.click(within(resetRegion).getByRole('button', { name: '清空示例数据 · 从零开始' }));
