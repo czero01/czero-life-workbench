@@ -278,7 +278,7 @@ describe('MemoCardMold homepage card', () => {
 });
 
 describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () => {
-  it('filters by category/tag/search, edits and saves memos, and splits memo into focus todo', async () => {
+  it('collapses optional fields by default, filters/edits memos, splits into focus todo, and creates memos via confirm-to-dismiss modal', async () => {
     const onMutateCard = vi.fn().mockResolvedValue(undefined);
     const onSplitToFocus = vi.fn().mockResolvedValue(undefined);
     const { plugin, pack } = await buildResolvedMemoFixture(buildSampleMemoData());
@@ -293,14 +293,31 @@ describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () =>
       />
     );
 
+    // Optional fields in detail editor are collapsed by default
+    expect(screen.queryByLabelText('备忘标签')).toBeNull();
+    expect(screen.queryByLabelText('备忘摘要')).toBeNull();
+    expect(screen.queryByLabelText('备忘来源')).toBeNull();
+
+    // Expanding optional fields reveals tags, summary, and source
+    const detailOptionalToggle = screen.getByRole('button', { name: /更多选填项/ });
+    expect(detailOptionalToggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(detailOptionalToggle);
+    expect(detailOptionalToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByLabelText('备忘标签')).toBeTruthy();
+    expect(screen.getByLabelText('备忘摘要')).toBeTruthy();
+    expect(screen.getByLabelText('备忘来源')).toBeTruthy();
+
     // Filter to 人脉
     const categoryBar = screen.getByRole('group', { name: '备忘分类筛选' });
     fireEvent.click(within(categoryBar).getByRole('button', { name: /人脉/ }));
     expect(screen.getByText('林远航 · 产品合作伙伴')).toBeTruthy();
     expect(screen.queryByText('每周三团队同步固定议程')).toBeNull();
 
-    // Select contact memo and split to focus
+    // Selecting another memo resets optional fields back to collapsed
     fireEvent.click(screen.getByText('林远航 · 产品合作伙伴'));
+    expect(screen.queryByLabelText('备忘标签')).toBeNull();
+
+    // Split selected memo to focus
     fireEvent.click(screen.getByRole('button', { name: /转入待办/ }));
     await waitFor(() => {
       expect(onSplitToFocus).toHaveBeenCalledWith({
@@ -309,26 +326,51 @@ describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () =>
       });
     });
 
+    // Preview mode renders a clean reading view without form inputs
+    fireEvent.click(screen.getByRole('tab', { name: /预览/ }));
+    expect(screen.getByLabelText('备忘正文预览')).toBeTruthy();
+    expect(screen.queryByLabelText('备忘标题')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /编辑/ }));
+
     // Switch to 已归档 view
     fireEvent.click(within(categoryBar).getByRole('button', { name: /已归档/ }));
     expect(screen.getByText('去年年终总结草稿')).toBeTruthy();
 
-    // Create new memo and save
+    // Click "+ 新建备忘" -> opens modal dialog with optional fields collapsed by default
     fireEvent.click(screen.getByRole('button', { name: /新建备忘/ }));
-    fireEvent.change(screen.getByLabelText('备忘标题'), {
+    const dialog = screen.getByRole('dialog', { name: '新建备忘' });
+    expect(within(dialog).queryByLabelText('新建备忘标签')).toBeNull();
+    expect(within(dialog).queryByLabelText('新建备忘摘要')).toBeNull();
+    expect(within(dialog).queryByLabelText('新建备忘来源')).toBeNull();
+
+    // Submitting with empty title shows inline validation and keeps modal open
+    fireEvent.click(within(dialog).getByRole('button', { name: /确认新建/ }));
+    expect(within(dialog).getByRole('alert').textContent).toContain('请先填写备忘标题');
+    expect(screen.getByRole('dialog', { name: '新建备忘' })).toBeTruthy();
+
+    // Expand optional fields inside modal, fill memo fields, and confirm
+    fireEvent.click(within(dialog).getByRole('button', { name: /更多选填项/ }));
+    expect(within(dialog).getByLabelText('新建备忘标签')).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('新建备忘标题'), {
       target: { value: '下周出差打包清单' }
     });
-    fireEvent.change(screen.getByLabelText('备忘正文'), {
+    fireEvent.change(within(dialog).getByLabelText('新建备忘正文'), {
       target: { value: '- 身份证与充电器\n- 转换插头' }
     });
-    fireEvent.click(screen.getByRole('button', { name: /保存更改/ }));
+    fireEvent.change(within(dialog).getByLabelText('新建备忘标签'), {
+      target: { value: '出差 清单' }
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: /确认新建/ }));
 
     await waitFor(() => {
       expect(onMutateCard).toHaveBeenCalled();
+      // Modal disappears after confirm succeeds
+      expect(screen.queryByRole('dialog', { name: '新建备忘' })).toBeNull();
     });
     const lastPayload = onMutateCard.mock.calls.at(-1)?.[3] as GalleryShelfPayload;
     expect(lastPayload.items[0].title).toBe('下周出差打包清单');
     expect(lastPayload.items[0].comment).toContain('转换插头');
+    expect(lastPayload.items[0].tags).toEqual(['出差', '清单']);
   });
 
   it('exposes the unified top-right 2-button AI bar in cabin mode and copies single+multi+platform-import prompt in one click', async () => {
@@ -375,7 +417,7 @@ describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () =>
     expect(feishuPrompt).toContain('飞书导入');
   });
 
-  it('renders a single unified empty stage without duplicate left/right empty panes when there are 0 memos', async () => {
+  it('renders a single unified empty stage and opens the create modal with Escape/Cancel dismiss when there are 0 memos', async () => {
     const onMutateCard = vi.fn().mockResolvedValue(undefined);
     const { plugin, pack } = await buildResolvedMemoFixture({
       title: '备忘录',
@@ -399,13 +441,20 @@ describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () =>
     expect(screen.queryByLabelText('备忘列表')).toBeNull();
     expect(screen.queryByRole('group', { name: '备忘分类筛选' })).toBeNull();
 
-    // Clicking "写完整 Markdown 备忘" opens a single-column editor without empty list pane beside it
-    fireEvent.click(screen.getByRole('button', { name: /写完整 Markdown 备忘/ }));
-    expect(screen.getByLabelText('备忘标题')).toBeTruthy();
-    expect(screen.queryByLabelText('备忘列表')).toBeNull();
+    // Clicking "新建第一条备忘" opens the create modal dialog over the empty stage
+    fireEvent.click(screen.getByRole('button', { name: /新建第一条备忘/ }));
+    const dialog = screen.getByRole('dialog', { name: '新建备忘' });
+    expect(within(dialog).getByLabelText('新建备忘标题')).toBeTruthy();
 
-    // Canceling returns to the single unified empty stage
-    fireEvent.click(screen.getByRole('button', { name: /取消/ }));
+    // Canceling closes the modal cleanly and returns to the unified empty stage
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog', { name: '新建备忘' })).toBeNull();
     expect(screen.getByLabelText('备忘录空状态')).toBeTruthy();
+
+    // Re-open via topbar button and dismiss with Escape
+    fireEvent.click(screen.getByRole('button', { name: /^新建备忘$/ }));
+    expect(screen.getByRole('dialog', { name: '新建备忘' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '新建备忘' })).toBeNull();
   });
 });

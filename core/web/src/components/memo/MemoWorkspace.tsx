@@ -2,6 +2,8 @@ import {
   Archive,
   ArchiveRestore,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Download,
   Eye,
@@ -11,12 +13,15 @@ import {
   Pin,
   PinOff,
   Plus,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Tag,
   Trash2,
   X
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   MEMO_PRESET_CATEGORIES,
   formatMemoDateShort,
@@ -50,7 +55,7 @@ export interface MemoWorkspaceProps {
 type CategoryFilter = '__all__' | '__pinned__' | '__archived__' | string;
 
 interface MemoDraft {
-  id: string | null;
+  id: string;
   title: string;
   subtitle: string;
   status: string;
@@ -64,7 +69,19 @@ interface MemoDraft {
   updatedAt?: string;
 }
 
+interface CreateMemoDraft {
+  title: string;
+  status: string;
+  customCategory: string;
+  comment: string;
+  tags: string;
+  subtitle: string;
+  source: string;
+  pinned: boolean;
+}
+
 const CUSTOM_CATEGORY_VALUE = '__custom__';
+const DEFAULT_MEMO_SOURCE = '手动记录';
 
 function readStringSetting(plugin: ResolvedPlugin, key: string, fallback: string): string {
   const raw =
@@ -183,7 +200,7 @@ function itemToDraft(item: MemoItem): MemoDraft {
     subtitle: item.subtitle ?? '',
     status: isPreset ? item.status : CUSTOM_CATEGORY_VALUE,
     customCategory: isPreset ? '' : item.status,
-    source: item.source ?? '手动记录',
+    source: item.source ?? DEFAULT_MEMO_SOURCE,
     tags: (item.tags ?? []).join(' '),
     comment: item.comment ?? '',
     pinned: Boolean(item.pinned),
@@ -193,19 +210,17 @@ function itemToDraft(item: MemoItem): MemoDraft {
   };
 }
 
-function buildEmptyDraft(defaultCategory: string): MemoDraft {
+function buildCreateDraft(defaultCategory: string, pinned = false): CreateMemoDraft {
   const isPreset = (MEMO_PRESET_CATEGORIES as readonly string[]).includes(defaultCategory);
   return {
-    id: null,
     title: '',
-    subtitle: '',
     status: isPreset ? defaultCategory : CUSTOM_CATEGORY_VALUE,
     customCategory: isPreset ? '' : defaultCategory,
-    source: '手动记录',
-    tags: '',
     comment: '',
-    pinned: false,
-    archived: false
+    tags: '',
+    subtitle: '',
+    source: '',
+    pinned
   };
 }
 
@@ -238,6 +253,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
 }) => {
   const defaultCategory = readStringSetting(plugin, 'defaultCategory', '日常');
   const showArchivedInSearch = readBooleanSetting(plugin, 'showArchivedInSearch', false);
+  const accentToken = pack?.accentOverride ?? plugin.manifest.accentToken ?? 'plum';
 
   const memoCard = useMemo(
     () => pack?.cards.find((c) => c.id === 'memo-list') ?? pack?.cards[0] ?? null,
@@ -279,9 +295,17 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   });
   const [dirty, setDirty] = useState(false);
   const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit');
+  const [detailOptionalOpen, setDetailOptionalOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const [quickTitle, setQuickTitle] = useState('');
+  // Create-memo modal state (completely isolated from selected detail draft)
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [createDraft, setCreateDraft] = useState<CreateMemoDraft>(() =>
+    buildCreateDraft(defaultCategory)
+  );
+  const [createOptionalOpen, setCreateOptionalOpen] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
   const [saving, setSaving] = useState(false);
   const [splitBusy, setSplitBusy] = useState(false);
   const [statusNotice, setStatusNotice] = useState<{
@@ -294,7 +318,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   const [copiedMemoId, setCopiedMemoId] = useState<string | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const quickTitleInputRef = useRef<HTMLInputElement | null>(null);
+  const createTitleInputRef = useRef<HTMLInputElement | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
   const flashNotice = useCallback((kind: 'ok' | 'error', text: string) => {
@@ -325,10 +349,6 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         setDraft(itemToDraft(matched));
         return;
       }
-    }
-    if (draft && draft.id === null) {
-      // User explicitly clicked "+ 新建备忘"
-      return;
     }
     const firstActive = sortMemoItems(
       allItems.filter((it) => !it.archived),
@@ -427,18 +447,24 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   ]);
 
   const persistItems = useCallback(
-    async (nextItems: MemoItem[]): Promise<boolean> => {
-      if (!onMutateCard) return false;
+    async (
+      nextItems: MemoItem[],
+      options?: { suppressNotice?: boolean }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!onMutateCard) return { ok: false, error: '当前处于只读模式' };
       setSaving(true);
       try {
         await onMutateCard(packId, cardId, 'replace', {
           ...cardData,
           items: nextItems
         });
-        return true;
+        return { ok: true };
       } catch (err) {
-        flashNotice('error', err instanceof Error ? err.message : '保存失败，请重试');
-        return false;
+        const msg = err instanceof Error ? err.message : '保存失败，请重试';
+        if (!options?.suppressNotice) {
+          flashNotice('error', msg);
+        }
+        return { ok: false, error: msg };
       } finally {
         setSaving(false);
       }
@@ -450,82 +476,146 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     setSelectedId(item.id);
     setDraft(itemToDraft(item));
     setDirty(false);
+    setDetailOptionalOpen(false);
     setConfirmDeleteId(null);
     setEditorMode('edit');
   }, []);
 
-  const startCreateMemo = useCallback(() => {
+  const openCreateModal = useCallback(() => {
+    if (!canEdit) return;
     const initialCat =
       categoryFilter !== '__all__' &&
       categoryFilter !== '__pinned__' &&
       categoryFilter !== '__archived__'
         ? categoryFilter
         : defaultCategory;
-    setSelectedId(null);
-    setDraft(buildEmptyDraft(initialCat));
-    setDirty(true);
-    setConfirmDeleteId(null);
-    setEditorMode('edit');
-    window.setTimeout(() => titleInputRef.current?.focus(), 0);
-  }, [categoryFilter, defaultCategory]);
+    setCreateDraft(buildCreateDraft(initialCat, categoryFilter === '__pinned__'));
+    setCreateOptionalOpen(false);
+    setCreateError(null);
+    setCreateModalOpen(true);
+    window.setTimeout(() => createTitleInputRef.current?.focus(), 0);
+  }, [canEdit, categoryFilter, defaultCategory]);
 
-  const cancelCreateMemo = useCallback(() => {
-    setDirty(false);
-    setConfirmDeleteId(null);
-    const firstActive = sortMemoItems(
-      allItems.filter((it) => !it.archived),
-      sortMode
-    )[0];
-    if (firstActive) {
-      setSelectedId(firstActive.id);
-      setDraft(itemToDraft(firstActive));
-    } else {
-      setSelectedId(null);
-      setDraft(null);
-    }
-  }, [allItems, sortMode]);
+  const closeCreateModal = useCallback(() => {
+    if (saving) return;
+    setCreateModalOpen(false);
+    setCreateError(null);
+  }, [saving]);
 
-  const handleQuickAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = quickTitle.trim();
-    if (!raw) {
-      quickTitleInputRef.current?.focus();
-      return;
-    }
-    if (!canEdit || saving) return;
-
-    const category =
-      categoryFilter !== '__all__' &&
-      categoryFilter !== '__pinned__' &&
-      categoryFilter !== '__archived__'
-        ? categoryFilter
-        : defaultCategory;
-    const nowIso = new Date().toISOString();
-    const nextItem: MemoItem = {
-      id: generateSafeId('memo'),
-      title: raw.slice(0, 160),
-      status: category,
-      pinned: categoryFilter === '__pinned__',
-      archived: false,
-      source: '手动记录',
-      tags: tagFilter ? [tagFilter] : [],
-      createdAt: nowIso,
-      updatedAt: nowIso
+  // Capture-phase Escape handler so closing the create modal never dismisses DeepCabinDrawer underneath
+  useEffect(() => {
+    if (!createModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeCreateModal();
+      }
     };
-    const ok = await persistItems([nextItem, ...allItems]);
-    if (ok) {
-      setQuickTitle('');
-      selectMemo(nextItem);
-      flashNotice('ok', `已记入「${category}」备忘`);
-    }
-  };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [closeCreateModal, createModalOpen]);
 
-  const resolveDraftCategory = (d: MemoDraft): string => {
-    if (d.status === CUSTOM_CATEGORY_VALUE) {
-      return d.customCategory.trim().slice(0, 24) || defaultCategory;
-    }
-    return d.status.trim().slice(0, 24) || defaultCategory;
-  };
+  const resolveCategoryValue = useCallback(
+    (status: string, customCategory: string): string => {
+      if (status === CUSTOM_CATEGORY_VALUE) {
+        return customCategory.trim().slice(0, 24) || defaultCategory;
+      }
+      return status.trim().slice(0, 24) || defaultCategory;
+    },
+    [defaultCategory]
+  );
+
+  const handleConfirmCreateMemo = useCallback(
+    async (e?: React.FormEvent) => {
+      e?.preventDefault();
+      if (!canEdit || saving) return;
+      const title = createDraft.title.trim().slice(0, 160);
+      if (!title) {
+        setCreateError('请先填写备忘标题');
+        createTitleInputRef.current?.focus();
+        return;
+      }
+
+      setCreateError(null);
+      const nowIso = new Date().toISOString();
+      const category = resolveCategoryValue(createDraft.status, createDraft.customCategory);
+      const tags = parseTagList(createDraft.tags, 24);
+      const subtitle = createDraft.subtitle.trim().slice(0, 160);
+      const comment = createDraft.comment.trim().slice(0, 8000);
+      const source = createDraft.source.trim().slice(0, 40) || DEFAULT_MEMO_SOURCE;
+
+      const nextItem: MemoItem = {
+        id: generateSafeId('memo'),
+        title,
+        ...(subtitle ? { subtitle } : {}),
+        status: category,
+        ...(comment ? { comment } : {}),
+        tags,
+        pinned: createDraft.pinned,
+        archived: false,
+        source,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+
+      const res = await persistItems([nextItem, ...allItems], { suppressNotice: true });
+      if (!res.ok) {
+        setCreateError(res.error ?? '保存失败，请重试');
+        return;
+      }
+
+      // Close modal immediately after successful confirmation
+      setCreateModalOpen(false);
+      setCreateError(null);
+
+      // Ensure active filters do not hide the newly created memo
+      if (
+        categoryFilter === '__archived__' ||
+        (categoryFilter === '__pinned__' && !nextItem.pinned) ||
+        (categoryFilter !== '__all__' &&
+          categoryFilter !== '__pinned__' &&
+          categoryFilter !== nextItem.status)
+      ) {
+        setCategoryFilter('__all__');
+      }
+      if (tagFilter && !nextItem.tags.includes(tagFilter)) {
+        setTagFilter(null);
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        const matches = [
+          nextItem.title,
+          nextItem.subtitle ?? '',
+          nextItem.comment ?? '',
+          nextItem.status,
+          nextItem.source ?? '',
+          ...nextItem.tags
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+        if (!matches) setSearchQuery('');
+      }
+
+      selectMemo(nextItem);
+      flashNotice('ok', `已新建「${category}」备忘`);
+    },
+    [
+      allItems,
+      canEdit,
+      categoryFilter,
+      createDraft,
+      flashNotice,
+      persistItems,
+      resolveCategoryValue,
+      saving,
+      searchQuery,
+      selectMemo,
+      tagFilter
+    ]
+  );
 
   const handleSaveDraft = useCallback(async () => {
     if (!draft || !canEdit || saving) return;
@@ -537,13 +627,12 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     }
 
     const nowIso = new Date().toISOString();
-    const category = resolveDraftCategory(draft);
-    const id = draft.id ?? generateSafeId('memo');
-    const existing = draft.id ? allItems.find((it) => it.id === draft.id) : undefined;
+    const category = resolveCategoryValue(draft.status, draft.customCategory);
+    const existing = allItems.find((it) => it.id === draft.id);
 
     const nextItem: MemoItem = {
       ...(existing ?? {}),
-      id,
+      id: draft.id,
       title,
       ...(draft.subtitle.trim() ? { subtitle: draft.subtitle.trim().slice(0, 160) } : {}),
       status: category,
@@ -561,50 +650,60 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     if (!draft.source.trim()) delete nextItem.source;
 
     const nextItems = existing
-      ? allItems.map((it) => (it.id === id ? nextItem : it))
+      ? allItems.map((it) => (it.id === draft.id ? nextItem : it))
       : [nextItem, ...allItems];
 
-    const ok = await persistItems(nextItems);
-    if (ok) {
-      setSelectedId(id);
+    const res = await persistItems(nextItems);
+    if (res.ok) {
+      setSelectedId(draft.id);
       setDraft(itemToDraft(nextItem));
       setDirty(false);
-      flashNotice('ok', existing ? '备忘已保存' : '已创建新备忘');
+      flashNotice('ok', '备忘已保存');
     }
-  }, [allItems, canEdit, defaultCategory, draft, flashNotice, persistItems, saving]);
+  }, [allItems, canEdit, draft, flashNotice, persistItems, resolveCategoryValue, saving]);
+
+  const handleResetDraft = useCallback(() => {
+    if (!draft) return;
+    const original = allItems.find((it) => it.id === draft.id);
+    if (original) {
+      setDraft(itemToDraft(original));
+      setDirty(false);
+    }
+  }, [allItems, draft]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && draft && dirty) {
+      if (
+        !createModalOpen &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 's' &&
+        draft &&
+        dirty
+      ) {
         e.preventDefault();
         void handleSaveDraft();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dirty, draft, handleSaveDraft]);
+  }, [createModalOpen, dirty, draft, handleSaveDraft]);
 
   const handleTogglePinSelected = async () => {
     if (!draft) return;
     const nextPinned = !draft.pinned;
-    if (!draft.id) {
-      setDraft({ ...draft, pinned: nextPinned });
-      setDirty(true);
-      return;
-    }
     const nowIso = new Date().toISOString();
     const nextItems = allItems.map((it) =>
       it.id === draft.id ? { ...it, pinned: nextPinned, updatedAt: nowIso } : it
     );
-    const ok = await persistItems(nextItems);
-    if (ok) {
+    const res = await persistItems(nextItems);
+    if (res.ok) {
       setDraft((prev) => (prev ? { ...prev, pinned: nextPinned, updatedAt: nowIso } : prev));
       flashNotice('ok', nextPinned ? '已置顶备忘' : '已取消置顶');
     }
   };
 
   const handleToggleArchiveSelected = async () => {
-    if (!draft || !draft.id) return;
+    if (!draft) return;
     const nextArchived = !draft.archived;
     const nowIso = new Date().toISOString();
     const nextItems = allItems.map((it) =>
@@ -617,8 +716,8 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
           }
         : it
     );
-    const ok = await persistItems(nextItems);
-    if (ok) {
+    const res = await persistItems(nextItems);
+    if (res.ok) {
       setDraft((prev) =>
         prev
           ? {
@@ -636,10 +735,11 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   const handleDeleteSelected = async (id: string) => {
     if (!canEdit || saving) return;
     const nextItems = allItems.filter((it) => it.id !== id);
-    const ok = await persistItems(nextItems);
-    if (ok) {
+    const res = await persistItems(nextItems);
+    if (res.ok) {
       setConfirmDeleteId(null);
       setDirty(false);
+      setDetailOptionalOpen(false);
       const nextActive = sortMemoItems(
         nextItems.filter((it) => !it.archived),
         sortMode
@@ -676,10 +776,10 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   const handleCopySingleMarkdown = async () => {
     if (!draft) return;
     const tempItem: MemoItem = {
-      id: draft.id ?? 'memo-draft',
+      id: draft.id,
       title: draft.title.trim() || '未命名备忘',
       subtitle: draft.subtitle.trim() || undefined,
-      status: resolveDraftCategory(draft),
+      status: resolveCategoryValue(draft.status, draft.customCategory),
       comment: draft.comment.trim() || undefined,
       tags: parseTagList(draft.tags, 24),
       pinned: draft.pinned,
@@ -739,6 +839,283 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     }
   };
 
+  const createOptionalFilledCount = useMemo(() => {
+    let count = 0;
+    if (createDraft.tags.trim()) count += 1;
+    if (createDraft.subtitle.trim()) count += 1;
+    if (createDraft.source.trim()) count += 1;
+    if (createDraft.pinned) count += 1;
+    return count;
+  }, [createDraft.pinned, createDraft.source, createDraft.subtitle, createDraft.tags]);
+
+  const draftResolvedCategory = draft
+    ? resolveCategoryValue(draft.status, draft.customCategory)
+    : defaultCategory;
+  const draftParsedTags = useMemo(
+    () => (draft ? parseTagList(draft.tags, 24) : []),
+    [draft?.tags]
+  );
+  const draftCustomSource =
+    draft && draft.source.trim() && draft.source.trim() !== DEFAULT_MEMO_SOURCE
+      ? draft.source.trim()
+      : '';
+  const draftHasOptionalValues = Boolean(
+    draft && (draftParsedTags.length > 0 || draft.subtitle.trim() || draftCustomSource)
+  );
+
+  const modalAccentStyle = useMemo(
+    () =>
+      ({
+        '--memo-accent': `var(--cz-pack-${accentToken}, var(--cz-pack-plum, #bc5586))`
+      }) as React.CSSProperties,
+    [accentToken]
+  );
+
+  const createModalNode = createModalOpen ? (
+    <div
+      className="cz-memo-modal-backdrop"
+      style={modalAccentStyle}
+      role="presentation"
+      onClick={closeCreateModal}
+    >
+      <div
+        className="cz-memo-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cz-memo-create-modal-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="cz-memo-modal-header">
+          <div>
+            <h3 id="cz-memo-create-modal-title">新建备忘</h3>
+            <p>填写标题即可确认保存，其他内容均可在需要时补充</p>
+          </div>
+          <button
+            type="button"
+            className="cz-memo-close-x"
+            aria-label="关闭新建备忘弹窗"
+            disabled={saving}
+            onClick={closeCreateModal}
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        </header>
+
+        <form
+          className="cz-memo-modal-form"
+          noValidate
+          onSubmit={(e) => void handleConfirmCreateMemo(e)}
+        >
+          <div className="cz-memo-modal-body">
+            {createError && (
+              <div className="cz-memo-notice is-error" role="alert">
+                {createError}
+              </div>
+            )}
+
+            <label className="cz-memo-modal-field">
+              <span className="cz-memo-field-label">
+                <span>备忘标题</span>
+                <em className="cz-memo-required-badge">必填</em>
+              </span>
+              <input
+                ref={createTitleInputRef}
+                type="text"
+                className="cz-memo-modal-title-input"
+                value={createDraft.title}
+                maxLength={160}
+                placeholder="输入备忘标题，回车可直接确认…"
+                aria-label="新建备忘标题"
+                disabled={saving}
+                onChange={(e) => {
+                  setCreateDraft({ ...createDraft, title: e.target.value });
+                  if (createError) setCreateError(null);
+                }}
+              />
+            </label>
+
+            <div className="cz-memo-modal-field">
+              <span className="cz-memo-field-label">
+                <span>分类</span>
+              </span>
+              <div className="cz-memo-modal-cat-pills" role="group" aria-label="选择新建备忘分类">
+                {MEMO_PRESET_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={`cz-memo-modal-cat-pill${createDraft.status === cat ? ' is-active' : ''}`}
+                    aria-pressed={createDraft.status === cat}
+                    disabled={saving}
+                    onClick={() => setCreateDraft({ ...createDraft, status: cat })}
+                  >
+                    {cat}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`cz-memo-modal-cat-pill${
+                    createDraft.status === CUSTOM_CATEGORY_VALUE ? ' is-active' : ''
+                  }`}
+                  aria-pressed={createDraft.status === CUSTOM_CATEGORY_VALUE}
+                  disabled={saving}
+                  onClick={() =>
+                    setCreateDraft({ ...createDraft, status: CUSTOM_CATEGORY_VALUE })
+                  }
+                >
+                  自定义…
+                </button>
+              </div>
+              {createDraft.status === CUSTOM_CATEGORY_VALUE && (
+                <input
+                  type="text"
+                  className="cz-memo-modal-input"
+                  value={createDraft.customCategory}
+                  maxLength={24}
+                  placeholder="输入自定义分类名，如：理财、家庭、项目"
+                  aria-label="自定义分类名"
+                  disabled={saving}
+                  onChange={(e) =>
+                    setCreateDraft({ ...createDraft, customCategory: e.target.value })
+                  }
+                />
+              )}
+            </div>
+
+            <label className="cz-memo-modal-field">
+              <span className="cz-memo-field-label">
+                <span>备忘内容</span>
+                <span className="cz-memo-optional-hint">选填 · 支持 Markdown</span>
+              </span>
+              <textarea
+                className="cz-memo-modal-textarea"
+                value={createDraft.comment}
+                maxLength={8000}
+                rows={3}
+                placeholder="写下详细内容（可选，支持 Markdown 列表、**加粗** 与链接）…"
+                aria-label="新建备忘正文"
+                disabled={saving}
+                onChange={(e) => setCreateDraft({ ...createDraft, comment: e.target.value })}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleConfirmCreateMemo();
+                  }
+                }}
+              />
+            </label>
+
+            {/* Collapsed-by-default optional metadata inside create modal */}
+            <div className="cz-memo-optional-box">
+              <button
+                type="button"
+                className={`cz-memo-optional-toggle${createOptionalOpen ? ' is-open' : ''}`}
+                aria-expanded={createOptionalOpen}
+                aria-controls="cz-memo-create-optional-fields"
+                onClick={() => setCreateOptionalOpen((prev) => !prev)}
+              >
+                <span className="cz-memo-optional-toggle-left">
+                  {createOptionalOpen ? (
+                    <ChevronDown size={14} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={14} aria-hidden="true" />
+                  )}
+                  <SlidersHorizontal size={13} aria-hidden="true" />
+                  <span>更多选填项</span>
+                </span>
+                <span className="cz-memo-optional-summary">
+                  {createOptionalFilledCount > 0 ? (
+                    <span className="cz-memo-optional-count">
+                      已填 {createOptionalFilledCount} 项
+                    </span>
+                  ) : (
+                    <span>标签、摘要、来源、置顶</span>
+                  )}
+                </span>
+              </button>
+
+              {createOptionalOpen && (
+                <div id="cz-memo-create-optional-fields" className="cz-memo-optional-panel">
+                  <div className="cz-memo-meta-grid">
+                    <label className="cz-memo-meta-field is-wide">
+                      <span>标签（空格或逗号分隔）</span>
+                      <input
+                        type="text"
+                        value={createDraft.tags}
+                        placeholder="如：重要 跟进 客户"
+                        aria-label="新建备忘标签"
+                        disabled={saving}
+                        onChange={(e) => setCreateDraft({ ...createDraft, tags: e.target.value })}
+                      />
+                    </label>
+
+                    <label className="cz-memo-meta-field is-wide">
+                      <span>一句话摘要（可选）</span>
+                      <input
+                        type="text"
+                        value={createDraft.subtitle}
+                        maxLength={160}
+                        placeholder="一句话摘要或核心背景"
+                        aria-label="新建备忘摘要"
+                        disabled={saving}
+                        onChange={(e) =>
+                          setCreateDraft({ ...createDraft, subtitle: e.target.value })
+                        }
+                      />
+                    </label>
+
+                    <label className="cz-memo-meta-field">
+                      <span>来源</span>
+                      <input
+                        type="text"
+                        value={createDraft.source}
+                        maxLength={40}
+                        placeholder={`默认：${DEFAULT_MEMO_SOURCE}`}
+                        aria-label="新建备忘来源"
+                        disabled={saving}
+                        onChange={(e) => setCreateDraft({ ...createDraft, source: e.target.value })}
+                      />
+                    </label>
+
+                    <label className="cz-memo-pin-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={createDraft.pinned}
+                        disabled={saving}
+                        onChange={(e) =>
+                          setCreateDraft({ ...createDraft, pinned: e.target.checked })
+                        }
+                      />
+                      <Pin size={13} aria-hidden="true" />
+                      <span>创建后置顶</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <footer className="cz-memo-modal-footer">
+            <span className="cz-memo-modal-shortcut">⌘↵ 快捷确认</span>
+            <div className="cz-memo-modal-footer-actions">
+              <button
+                type="button"
+                className="cz-memo-icon-btn"
+                disabled={saving}
+                onClick={closeCreateModal}
+              >
+                取消
+              </button>
+              <button type="submit" className="cz-memo-primary-btn" disabled={saving}>
+                <Check size={14} aria-hidden="true" />
+                <span>{saving ? '保存中…' : '确认新建'}</span>
+              </button>
+            </div>
+          </footer>
+        </form>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div
       className={`cz-memo-workspace${variant === 'drawer' ? ' is-drawer' : ''}`}
@@ -782,7 +1159,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
             <button
               type="button"
               className="cz-memo-primary-btn is-hero"
-              onClick={startCreateMemo}
+              onClick={openCreateModal}
             >
               <Plus size={17} strokeWidth={2.5} aria-hidden="true" />
               <span>新建备忘</span>
@@ -899,58 +1276,32 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Main Content: single unified empty stage when board has 0 memos & no active draft */}
-      {allItems.length === 0 && !draft ? (
+      {/* Main Content: single unified empty stage when board has 0 memos */}
+      {allItems.length === 0 ? (
         <section className="cz-memo-empty-stage" aria-label="备忘录空状态">
           <div className="cz-memo-empty-emblem" aria-hidden="true">
             <NotebookPen size={26} />
           </div>
           <h3>备忘录还是空的</h3>
           <p>
-            支持 Markdown 正文、分类置顶与一键转入今日待办；也可复制 AI 提示词口述记录，或批量导入飞书、苹果备忘录、Flomo 的内容。
+            点击「新建备忘」在弹窗里快速记录，支持分类置顶、Markdown 正文与一键转入今日待办；也可复制 AI 提示词口述录入或批量导入外部备忘。
           </p>
-
-          {canEdit && (
-            <form
-              className="cz-memo-empty-quick"
-              onSubmit={(e) => void handleQuickAdd(e)}
-            >
-              <input
-                ref={quickTitleInputRef}
-                type="text"
-                value={quickTitle}
-                onChange={(e) => setQuickTitle(e.target.value)}
-                placeholder="快速记一条标题，回车立即保存…"
-                aria-label="工作区快速新建备忘"
-                maxLength={160}
-                disabled={saving}
-              />
-              <button
-                type="submit"
-                disabled={saving}
-                aria-label="快速添加"
-              >
-                <Plus size={15} strokeWidth={2.5} aria-hidden="true" />
-                <span>添加</span>
-              </button>
-            </form>
-          )}
 
           <div className="cz-memo-empty-links">
             {canEdit && (
               <button
                 type="button"
-                className="cz-memo-icon-btn"
-                onClick={startCreateMemo}
+                className="cz-memo-primary-btn is-hero"
+                onClick={openCreateModal}
               >
-                <FileEdit size={14} aria-hidden="true" />
-                <span>写完整 Markdown 备忘</span>
+                <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
+                <span>新建第一条备忘</span>
               </button>
             )}
             {primaryWritePrompt && (
               <button
                 type="button"
-                className="cz-memo-icon-btn"
+                className="cz-memo-icon-btn is-tall"
                 onClick={() => void handleCopyUnifiedPrompt()}
               >
                 {copiedUnifiedPrompt ? (
@@ -964,128 +1315,101 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
           </div>
         </section>
       ) : (
-        <div
-          className={`cz-memo-split${allItems.length === 0 ? ' is-single-editor' : ''}`}
-        >
-          {/* Left List Pane — only shown once at least one memo exists */}
-          {allItems.length > 0 && (
-            <section className="cz-memo-list-pane" aria-label="备忘列表">
-              {canEdit && categoryFilter !== '__archived__' && (
-                <form className="cz-memo-inline-add" onSubmit={(e) => void handleQuickAdd(e)}>
-                  <input
-                    ref={quickTitleInputRef}
-                    type="text"
-                    value={quickTitle}
-                    onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder="快速记一条标题，回车保存…"
-                    aria-label="工作区快速新建备忘"
-                    maxLength={160}
-                    disabled={saving}
-                  />
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    aria-label="快速添加"
-                  >
-                    <Plus size={15} strokeWidth={2.5} aria-hidden="true" />
-                    <span>添加</span>
-                  </button>
-                </form>
-              )}
-
-              {filteredItems.length === 0 ? (
-                <div className="cz-memo-list-empty is-compact">
-                  <p>
-                    {categoryFilter === '__archived__'
-                      ? '暂无已归档备忘'
-                      : searchQuery || tagFilter || categoryFilter !== '__all__'
-                        ? '没有符合条件的备忘'
-                        : '当前没有活跃备忘'}
-                  </p>
-                  <div className="cz-memo-list-empty-actions">
-                    {(searchQuery || tagFilter || categoryFilter !== '__all__') && (
+        <div className="cz-memo-split">
+          {/* Left List Pane */}
+          <section className="cz-memo-list-pane" aria-label="备忘列表">
+            {filteredItems.length === 0 ? (
+              <div className="cz-memo-list-empty is-compact">
+                <p>
+                  {categoryFilter === '__archived__'
+                    ? '暂无已归档备忘'
+                    : searchQuery || tagFilter || categoryFilter !== '__all__'
+                      ? '没有符合条件的备忘'
+                      : '当前没有活跃备忘'}
+                </p>
+                <div className="cz-memo-list-empty-actions">
+                  {(searchQuery || tagFilter || categoryFilter !== '__all__') && (
+                    <button
+                      type="button"
+                      className="cz-memo-icon-btn"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setTagFilter(null);
+                        setCategoryFilter('__all__');
+                      }}
+                    >
+                      查看全部
+                    </button>
+                  )}
+                  {categoryFilter === '__all__' &&
+                    !searchQuery &&
+                    !tagFilter &&
+                    archivedItems.length > 0 && (
                       <button
                         type="button"
                         className="cz-memo-icon-btn"
-                        onClick={() => {
-                          setSearchQuery('');
-                          setTagFilter(null);
-                          setCategoryFilter('__all__');
-                        }}
+                        onClick={() => setCategoryFilter('__archived__')}
                       >
-                        查看全部
+                        查看已归档 ({archivedItems.length})
                       </button>
                     )}
-                    {categoryFilter === '__all__' &&
-                      !searchQuery &&
-                      !tagFilter &&
-                      archivedItems.length > 0 && (
-                        <button
-                          type="button"
-                          className="cz-memo-icon-btn"
-                          onClick={() => setCategoryFilter('__archived__')}
-                        >
-                          查看已归档 ({archivedItems.length})
-                        </button>
-                      )}
-                  </div>
                 </div>
-              ) : (
-                <ul className="cz-memo-items">
-                  {filteredItems.map((item) => {
-                    const isSelected = selectedId === item.id && draft?.id === item.id;
-                    const preview = item.subtitle?.trim() || stripMarkdownPreview(item.comment, 96);
-                    const timeText = formatMemoDateShort(item.updatedAt ?? item.createdAt);
-                    const tone = getMemoCategoryTone(item.status);
-                    return (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          className={`cz-memo-item-btn${isSelected ? ' is-selected' : ''}${
-                            item.pinned ? ' is-pinned' : ''
-                          }`}
-                          onClick={() => selectMemo(item)}
-                        >
-                          <div className="cz-memo-item-head">
-                            <span className="cz-memo-cat-badge" data-tone={tone}>
-                              {item.status}
+              </div>
+            ) : (
+              <ul className="cz-memo-items">
+                {filteredItems.map((item) => {
+                  const isSelected = selectedId === item.id && draft?.id === item.id;
+                  const preview = item.subtitle?.trim() || stripMarkdownPreview(item.comment, 96);
+                  const timeText = formatMemoDateShort(item.updatedAt ?? item.createdAt);
+                  const tone = getMemoCategoryTone(item.status);
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        className={`cz-memo-item-btn${isSelected ? ' is-selected' : ''}${
+                          item.pinned ? ' is-pinned' : ''
+                        }`}
+                        onClick={() => selectMemo(item)}
+                      >
+                        <div className="cz-memo-item-head">
+                          <span className="cz-memo-cat-badge" data-tone={tone}>
+                            {item.status}
+                          </span>
+                          {item.pinned && (
+                            <span className="cz-memo-pin-tag" title="已置顶">
+                              <Pin size={11} aria-hidden="true" />
                             </span>
-                            {item.pinned && (
-                              <span className="cz-memo-pin-tag" title="已置顶">
-                                <Pin size={11} aria-hidden="true" />
-                              </span>
-                            )}
-                            {item.source && (
-                              <span className="cz-memo-source-pill">{item.source}</span>
-                            )}
-                            {timeText && (
-                              <span className="cz-memo-item-time cz-mono-num">{timeText}</span>
-                            )}
-                          </div>
-                          <strong className="cz-memo-item-title">{item.title}</strong>
-                          {preview && <p className="cz-memo-item-preview">{preview}</p>}
-                          {item.tags && item.tags.length > 0 && (
-                            <div className="cz-memo-item-tags">
-                              {item.tags.slice(0, 3).map((t) => (
-                                <span key={t}>#{t}</span>
-                              ))}
-                            </div>
                           )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-          )}
+                          {item.source && item.source !== DEFAULT_MEMO_SOURCE && (
+                            <span className="cz-memo-source-pill">{item.source}</span>
+                          )}
+                          {timeText && (
+                            <span className="cz-memo-item-time cz-mono-num">{timeText}</span>
+                          )}
+                        </div>
+                        <strong className="cz-memo-item-title">{item.title}</strong>
+                        {preview && <p className="cz-memo-item-preview">{preview}</p>}
+                        {item.tags && item.tags.length > 0 && (
+                          <div className="cz-memo-item-tags">
+                            {item.tags.slice(0, 3).map((t) => (
+                              <span key={t}>#{t}</span>
+                            ))}
+                          </div>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
 
           {/* Right Detail / Editor Pane */}
           <section className="cz-memo-editor-pane" aria-label="备忘详情编辑">
             {!draft ? (
               <div className="cz-memo-editor-empty is-quiet">
                 <NotebookPen size={22} aria-hidden="true" />
-                <p>从左侧选择一条备忘查看，或点击右上角「新建备忘」。</p>
+                <p>从左侧选择一条备忘查看或编辑，或点击右上角「新建备忘」。</p>
               </div>
             ) : (
               <div className="cz-memo-editor-inner">
@@ -1114,260 +1438,386 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                   </div>
 
                   <div className="cz-memo-editor-actions">
-                    {!draft.id && (
+                    {canEdit && (
+                      <button
+                        type="button"
+                        className={`cz-memo-tool-btn${draft.pinned ? ' is-active' : ''}`}
+                        onClick={() => void handleTogglePinSelected()}
+                        title={draft.pinned ? '取消置顶' : '置顶备忘'}
+                      >
+                        {draft.pinned ? (
+                          <PinOff size={13} aria-hidden="true" />
+                        ) : (
+                          <Pin size={13} aria-hidden="true" />
+                        )}
+                        <span>{draft.pinned ? '取消置顶' : '置顶'}</span>
+                      </button>
+                    )}
+
+                    {actionContext?.onSplitToFocus && draft.title.trim() && (
                       <button
                         type="button"
                         className="cz-memo-tool-btn"
-                        onClick={cancelCreateMemo}
+                        disabled={splitBusy}
+                        onClick={() => void handleSplitToFocus()}
+                        title="把这条备忘拆解进今日待办"
                       >
-                        <X size={13} aria-hidden="true" />
-                        <span>取消</span>
+                        <ListChecks size={13} aria-hidden="true" />
+                        <span>{splitBusy ? '转入中…' : '转入待办'}</span>
                       </button>
                     )}
-                  {canEdit && (
-                    <button
-                      type="button"
-                      className={`cz-memo-tool-btn${draft.pinned ? ' is-active' : ''}`}
-                      onClick={() => void handleTogglePinSelected()}
-                      title={draft.pinned ? '取消置顶' : '置顶备忘'}
-                    >
-                      {draft.pinned ? (
-                        <PinOff size={13} aria-hidden="true" />
-                      ) : (
-                        <Pin size={13} aria-hidden="true" />
-                      )}
-                      <span>{draft.pinned ? '取消置顶' : '置顶'}</span>
-                    </button>
-                  )}
 
-                  {actionContext?.onSplitToFocus && draft.title.trim() && (
                     <button
                       type="button"
                       className="cz-memo-tool-btn"
-                      disabled={splitBusy}
-                      onClick={() => void handleSplitToFocus()}
-                      title="把这条备忘拆解进今日待办"
+                      onClick={() => void handleCopySingleMarkdown()}
+                      title="复制当前备忘为 Markdown"
                     >
-                      <ListChecks size={13} aria-hidden="true" />
-                      <span>{splitBusy ? '转入中…' : '转入待办'}</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    className="cz-memo-tool-btn"
-                    onClick={() => void handleCopySingleMarkdown()}
-                    title="复制当前备忘为 Markdown"
-                  >
-                    {copiedMemoId ? (
-                      <Check size={13} aria-hidden="true" />
-                    ) : (
-                      <Copy size={13} aria-hidden="true" />
-                    )}
-                    <span>{copiedMemoId ? '已复制' : '复制'}</span>
-                  </button>
-
-                  {canEdit && draft.id && (
-                    <button
-                      type="button"
-                      className="cz-memo-tool-btn"
-                      onClick={() => void handleToggleArchiveSelected()}
-                      title={draft.archived ? '从归档恢复' : '移入归档'}
-                    >
-                      {draft.archived ? (
-                        <ArchiveRestore size={13} aria-hidden="true" />
+                      {copiedMemoId ? (
+                        <Check size={13} aria-hidden="true" />
                       ) : (
-                        <Archive size={13} aria-hidden="true" />
+                        <Copy size={13} aria-hidden="true" />
                       )}
-                      <span>{draft.archived ? '恢复' : '归档'}</span>
+                      <span>{copiedMemoId ? '已复制' : '复制'}</span>
                     </button>
-                  )}
 
-                  {canEdit && draft.id && (
-                    confirmDeleteId === draft.id ? (
-                      <span className="cz-memo-confirm-del">
-                        <button
-                          type="button"
-                          className="cz-memo-tool-btn is-danger"
-                          disabled={saving}
-                          onClick={() => void handleDeleteSelected(draft.id!)}
-                        >
-                          确认删除
-                        </button>
-                        <button
-                          type="button"
-                          className="cz-memo-tool-btn"
-                          onClick={() => setConfirmDeleteId(null)}
-                        >
-                          取消
-                        </button>
-                      </span>
-                    ) : (
+                    {canEdit && (
                       <button
                         type="button"
-                        className="cz-memo-tool-btn is-danger-ghost"
-                        onClick={() => setConfirmDeleteId(draft.id)}
-                        title="删除备忘"
+                        className="cz-memo-tool-btn"
+                        onClick={() => void handleToggleArchiveSelected()}
+                        title={draft.archived ? '从归档恢复' : '移入归档'}
                       >
-                        <Trash2 size={13} aria-hidden="true" />
-                        <span>删除</span>
+                        {draft.archived ? (
+                          <ArchiveRestore size={13} aria-hidden="true" />
+                        ) : (
+                          <Archive size={13} aria-hidden="true" />
+                        )}
+                        <span>{draft.archived ? '恢复' : '归档'}</span>
                       </button>
-                    )
-                  )}
-                </div>
-              </div>
-
-              <div className="cz-memo-editor-fields">
-                <input
-                  ref={titleInputRef}
-                  type="text"
-                  className="cz-memo-title-input"
-                  value={draft.title}
-                  readOnly={!canEdit}
-                  maxLength={160}
-                  placeholder="输入备忘标题…"
-                  aria-label="备忘标题"
-                  onChange={(e) => {
-                    setDraft({ ...draft, title: e.target.value });
-                    setDirty(true);
-                  }}
-                />
-
-                <div className="cz-memo-meta-grid">
-                  <label className="cz-memo-meta-field">
-                    <span>分类</span>
-                    <select
-                      value={draft.status}
-                      disabled={!canEdit}
-                      aria-label="选择备忘分类"
-                      onChange={(e) => {
-                        setDraft({ ...draft, status: e.target.value });
-                        setDirty(true);
-                      }}
-                    >
-                      {MEMO_PRESET_CATEGORIES.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                      <option value={CUSTOM_CATEGORY_VALUE}>自定义分类…</option>
-                    </select>
-                  </label>
-
-                  {draft.status === CUSTOM_CATEGORY_VALUE && (
-                    <label className="cz-memo-meta-field">
-                      <span>自定义分类名</span>
-                      <input
-                        type="text"
-                        value={draft.customCategory}
-                        readOnly={!canEdit}
-                        maxLength={24}
-                        placeholder="如：理财、家庭、项目"
-                        onChange={(e) => {
-                          setDraft({ ...draft, customCategory: e.target.value });
-                          setDirty(true);
-                        }}
-                      />
-                    </label>
-                  )}
-
-                  <label className="cz-memo-meta-field">
-                    <span>来源</span>
-                    <input
-                      type="text"
-                      value={draft.source}
-                      readOnly={!canEdit}
-                      maxLength={40}
-                      placeholder="如：手动记录 / 飞书导入 / 口述录入"
-                      onChange={(e) => {
-                        setDraft({ ...draft, source: e.target.value });
-                        setDirty(true);
-                      }}
-                    />
-                  </label>
-
-                  <label className="cz-memo-meta-field is-wide">
-                    <span>标签（空格或逗号分隔）</span>
-                    <input
-                      type="text"
-                      value={draft.tags}
-                      readOnly={!canEdit}
-                      placeholder="如：重要 跟进 客户"
-                      onChange={(e) => {
-                        setDraft({ ...draft, tags: e.target.value });
-                        setDirty(true);
-                      }}
-                    />
-                  </label>
-                </div>
-
-                <input
-                  type="text"
-                  className="cz-memo-subtitle-input"
-                  value={draft.subtitle}
-                  readOnly={!canEdit}
-                  maxLength={160}
-                  placeholder="一句话摘要或核心背景（可选）"
-                  aria-label="备忘摘要"
-                  onChange={(e) => {
-                    setDraft({ ...draft, subtitle: e.target.value });
-                    setDirty(true);
-                  }}
-                />
-
-                {editorMode === 'edit' ? (
-                  <textarea
-                    className="cz-memo-body-textarea"
-                    value={draft.comment}
-                    readOnly={!canEdit}
-                    maxLength={8000}
-                    rows={11}
-                    placeholder="写下详细备忘内容（支持 Markdown 标题、列表、**加粗**、引用与链接）…"
-                    aria-label="备忘正文"
-                    onChange={(e) => {
-                      setDraft({ ...draft, comment: e.target.value });
-                      setDirty(true);
-                    }}
-                  />
-                ) : (
-                  <div className="cz-memo-body-preview" aria-label="备忘正文预览">
-                    {draft.comment.trim() ? (
-                      renderMemoMarkdown(draft.comment)
-                    ) : (
-                      <p className="cz-memo-preview-empty">暂无正文内容</p>
                     )}
-                  </div>
-                )}
-              </div>
 
-              <footer className="cz-memo-editor-footer">
-                <div className="cz-memo-editor-meta-info cz-mono-num">
-                  <span>{draft.comment.length} / 8000 字</span>
-                  {draft.updatedAt && (
-                    <span>更新于 {formatMemoDateShort(draft.updatedAt)}</span>
-                  )}
+                    {canEdit &&
+                      (confirmDeleteId === draft.id ? (
+                        <span className="cz-memo-confirm-del">
+                          <button
+                            type="button"
+                            className="cz-memo-tool-btn is-danger"
+                            disabled={saving}
+                            onClick={() => void handleDeleteSelected(draft.id)}
+                          >
+                            确认删除
+                          </button>
+                          <button
+                            type="button"
+                            className="cz-memo-tool-btn"
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            取消
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="cz-memo-tool-btn is-danger-ghost"
+                          onClick={() => setConfirmDeleteId(draft.id)}
+                          title="删除备忘"
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                          <span>删除</span>
+                        </button>
+                      ))}
+                  </div>
                 </div>
 
-                {canEdit && (
-                  <div className="cz-memo-editor-save-bar">
-                    {dirty && <span className="cz-memo-dirty-dot">未保存更改</span>}
-                    <button
-                      type="button"
-                      className="cz-memo-primary-btn"
-                      disabled={saving || !dirty}
-                      onClick={() => void handleSaveDraft()}
-                    >
-                      <Check size={14} aria-hidden="true" />
-                      <span>{saving ? '保存中…' : '保存更改'}</span>
-                    </button>
+                {editorMode === 'preview' ? (
+                  <div className="cz-memo-reading-view" aria-label="备忘正文预览">
+                    <h2 className="cz-memo-reading-title">{draft.title.trim() || '未命名备忘'}</h2>
+                    <div className="cz-memo-reading-meta">
+                      <span
+                        className="cz-memo-cat-badge"
+                        data-tone={getMemoCategoryTone(draftResolvedCategory)}
+                      >
+                        {draftResolvedCategory}
+                      </span>
+                      {draft.pinned && (
+                        <span className="cz-memo-reading-pill is-accent">
+                          <Pin size={11} aria-hidden="true" />
+                          <span>已置顶</span>
+                        </span>
+                      )}
+                      {draft.archived && <span className="cz-memo-reading-pill">已归档</span>}
+                      {draft.source.trim() && (
+                        <span className="cz-memo-reading-pill">{draft.source.trim()}</span>
+                      )}
+                      {draft.updatedAt && (
+                        <span className="cz-memo-reading-time cz-mono-num">
+                          更新于 {formatMemoDateShort(draft.updatedAt)}
+                        </span>
+                      )}
+                    </div>
+
+                    {draftParsedTags.length > 0 && (
+                      <div className="cz-memo-reading-tags">
+                        {draftParsedTags.map((t) => (
+                          <span key={t}>#{t}</span>
+                        ))}
+                      </div>
+                    )}
+
+                    {draft.subtitle.trim() && (
+                      <p className="cz-memo-reading-summary">{draft.subtitle.trim()}</p>
+                    )}
+
+                    <div className="cz-memo-body-preview is-reading">
+                      {draft.comment.trim() ? (
+                        renderMemoMarkdown(draft.comment)
+                      ) : (
+                        <div className="cz-memo-preview-empty-block">
+                          <p className="cz-memo-preview-empty">暂无详细正文内容</p>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="cz-memo-tool-btn"
+                              onClick={() => setEditorMode('edit')}
+                            >
+                              <FileEdit size={13} aria-hidden="true" />
+                              <span>去编辑补充内容</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="cz-memo-editor-fields">
+                    <input
+                      ref={titleInputRef}
+                      type="text"
+                      className="cz-memo-title-input"
+                      value={draft.title}
+                      readOnly={!canEdit}
+                      maxLength={160}
+                      placeholder="输入备忘标题…"
+                      aria-label="备忘标题"
+                      onChange={(e) => {
+                        setDraft({ ...draft, title: e.target.value });
+                        setDirty(true);
+                      }}
+                    />
+
+                    {/* Compact primary meta row: category + updated timestamp */}
+                    <div className="cz-memo-compact-meta-row">
+                      <label className="cz-memo-inline-select">
+                        <span>分类</span>
+                        <select
+                          value={draft.status}
+                          disabled={!canEdit}
+                          aria-label="选择备忘分类"
+                          onChange={(e) => {
+                            setDraft({ ...draft, status: e.target.value });
+                            setDirty(true);
+                          }}
+                        >
+                          {MEMO_PRESET_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                          <option value={CUSTOM_CATEGORY_VALUE}>自定义分类…</option>
+                        </select>
+                      </label>
+
+                      {draft.status === CUSTOM_CATEGORY_VALUE && (
+                        <input
+                          type="text"
+                          className="cz-memo-inline-custom-cat"
+                          value={draft.customCategory}
+                          readOnly={!canEdit}
+                          maxLength={24}
+                          placeholder="自定义分类名"
+                          aria-label="自定义分类名"
+                          onChange={(e) => {
+                            setDraft({ ...draft, customCategory: e.target.value });
+                            setDirty(true);
+                          }}
+                        />
+                      )}
+
+                      {draft.updatedAt && (
+                        <span className="cz-memo-compact-time cz-mono-num">
+                          更新于 {formatMemoDateShort(draft.updatedAt)}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Collapsed-by-default optional fields (tags, summary, source) */}
+                    <div className="cz-memo-optional-box">
+                      <button
+                        type="button"
+                        className={`cz-memo-optional-toggle${detailOptionalOpen ? ' is-open' : ''}`}
+                        aria-expanded={detailOptionalOpen}
+                        aria-controls="cz-memo-detail-optional-fields"
+                        onClick={() => setDetailOptionalOpen((prev) => !prev)}
+                      >
+                        <span className="cz-memo-optional-toggle-left">
+                          {detailOptionalOpen ? (
+                            <ChevronDown size={14} aria-hidden="true" />
+                          ) : (
+                            <ChevronRight size={14} aria-hidden="true" />
+                          )}
+                          <SlidersHorizontal size={13} aria-hidden="true" />
+                          <span>更多选填项</span>
+                        </span>
+
+                        <span className="cz-memo-optional-summary">
+                          {draftHasOptionalValues ? (
+                            <span className="cz-memo-optional-pills">
+                              {draftCustomSource && (
+                                <span className="cz-memo-optional-pill">{draftCustomSource}</span>
+                              )}
+                              {draftParsedTags.slice(0, 2).map((t) => (
+                                <span key={t} className="cz-memo-optional-pill">
+                                  #{t}
+                                </span>
+                              ))}
+                              {draftParsedTags.length > 2 && (
+                                <span className="cz-memo-optional-pill">
+                                  +{draftParsedTags.length - 2}
+                                </span>
+                              )}
+                              {draft.subtitle.trim() && (
+                                <span
+                                  className="cz-memo-optional-pill"
+                                  title={draft.subtitle.trim()}
+                                >
+                                  含摘要
+                                </span>
+                              )}
+                            </span>
+                          ) : (
+                            <span>标签、摘要、来源（可选）</span>
+                          )}
+                        </span>
+                      </button>
+
+                      {detailOptionalOpen && (
+                        <div
+                          id="cz-memo-detail-optional-fields"
+                          className="cz-memo-optional-panel"
+                        >
+                          <div className="cz-memo-meta-grid">
+                            <label className="cz-memo-meta-field is-wide">
+                              <span>标签（空格或逗号分隔）</span>
+                              <input
+                                type="text"
+                                value={draft.tags}
+                                readOnly={!canEdit}
+                                placeholder="如：重要 跟进 客户"
+                                aria-label="备忘标签"
+                                onChange={(e) => {
+                                  setDraft({ ...draft, tags: e.target.value });
+                                  setDirty(true);
+                                }}
+                              />
+                            </label>
+
+                            <label className="cz-memo-meta-field is-wide">
+                              <span>一句话摘要（可选）</span>
+                              <input
+                                type="text"
+                                value={draft.subtitle}
+                                readOnly={!canEdit}
+                                maxLength={160}
+                                placeholder="一句话摘要或核心背景（可选）"
+                                aria-label="备忘摘要"
+                                onChange={(e) => {
+                                  setDraft({ ...draft, subtitle: e.target.value });
+                                  setDirty(true);
+                                }}
+                              />
+                            </label>
+
+                            <label className="cz-memo-meta-field is-wide">
+                              <span>来源</span>
+                              <input
+                                type="text"
+                                value={draft.source}
+                                readOnly={!canEdit}
+                                maxLength={40}
+                                placeholder="如：手动记录 / 飞书导入 / 口述录入"
+                                aria-label="备忘来源"
+                                onChange={(e) => {
+                                  setDraft({ ...draft, source: e.target.value });
+                                  setDirty(true);
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <textarea
+                      className="cz-memo-body-textarea"
+                      value={draft.comment}
+                      readOnly={!canEdit}
+                      maxLength={8000}
+                      rows={7}
+                      placeholder="写下详细备忘内容（可选，支持 Markdown 标题、列表、**加粗**、引用与链接）…"
+                      aria-label="备忘正文"
+                      onChange={(e) => {
+                        setDraft({ ...draft, comment: e.target.value });
+                        setDirty(true);
+                      }}
+                    />
                   </div>
                 )}
-              </footer>
-            </div>
-          )}
-        </section>
-      </div>
+
+                <footer className="cz-memo-editor-footer">
+                  <div className="cz-memo-editor-meta-info cz-mono-num">
+                    <span>{draft.comment.length} / 8000 字</span>
+                    {canEdit && dirty && <span className="cz-memo-shortcut-hint">⌘S 快捷保存</span>}
+                  </div>
+
+                  {canEdit && (
+                    <div className="cz-memo-editor-save-bar">
+                      {dirty && (
+                        <>
+                          <span className="cz-memo-dirty-dot">未保存更改</span>
+                          <button
+                            type="button"
+                            className="cz-memo-tool-btn"
+                            disabled={saving}
+                            onClick={handleResetDraft}
+                          >
+                            <RotateCcw size={12} aria-hidden="true" />
+                            <span>还原</span>
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="cz-memo-primary-btn"
+                        disabled={saving || !dirty}
+                        onClick={() => void handleSaveDraft()}
+                      >
+                        <Check size={14} aria-hidden="true" />
+                        <span>{saving ? '保存中…' : '保存更改'}</span>
+                      </button>
+                    </div>
+                  )}
+                </footer>
+              </div>
+            )}
+          </section>
+        </div>
       )}
+
+      {createModalNode &&
+        (typeof document !== 'undefined'
+          ? createPortal(createModalNode, document.body)
+          : createModalNode)}
     </div>
   );
 };
