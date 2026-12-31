@@ -275,6 +275,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
   // History, sync and focus events refresh status even while a form is being edited.
   const previousConfig = useRef<NotificationsStatusSnapshot['config'] | null>(null);
+  const mutationSeqRef = useRef(0);
   const hydrateFromSnapshot = useCallback(
     (snap: NotificationsStatusSnapshot, savedChannel?: NotificationChannelId) => {
       setStatus(snap);
@@ -300,40 +301,68 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
         setTriggerConnectorErrors(cfg.triggers.connectorSyncErrors);
         setTriggerFeishuSyncAlerts(cfg.triggers.feishuSyncAlerts);
       }
-      const changed = (id: NotificationChannelId) => !prev || id === savedChannel ||
-        JSON.stringify(prev.channels[id]) !== JSON.stringify(cfg.channels[id]);
-      if (changed('browser')) {
+      const fieldChanged = <T,>(
+        id: NotificationChannelId,
+        select: (channels: NotificationsStatusSnapshot['config']['channels']) => T
+      ) => !prev || id === savedChannel || select(prev.channels) !== select(cfg.channels);
+      if (fieldChanged('browser', (c) => c.browser.enabled)) {
         setBrowserEnabled(cfg.channels.browser.enabled);
+      }
+      if (fieldChanged('browser', (c) => c.browser.toastInForeground)) {
         setBrowserToastInForeground(cfg.channels.browser.toastInForeground);
+      }
+      if (fieldChanged('browser', (c) => c.browser.nativePopup)) {
         setBrowserNativePopup(cfg.channels.browser.nativePopup);
       }
-      if (changed('desktop')) {
+      if (fieldChanged('desktop', (c) => c.desktop.enabled)) {
         setDesktopEnabled(cfg.channels.desktop.enabled);
+      }
+      if (fieldChanged('desktop', (c) => c.desktop.sound)) {
         setDesktopSound(cfg.channels.desktop.sound);
       }
-      if (changed('bark')) {
+      if (fieldChanged('bark', (c) => c.bark.enabled)) {
         setBarkEnabled(cfg.channels.bark.enabled);
+      }
+      if (fieldChanged('bark', (c) => c.bark.serverUrl)) {
         setBarkServerUrl(cfg.channels.bark.serverUrl || 'https://api.day.app');
+      }
+      if (fieldChanged('bark', (c) => c.bark.group)) {
         setBarkGroup(cfg.channels.bark.group || 'C-Zero LifeOS');
+      }
+      if (fieldChanged('bark', (c) => c.bark.sound)) {
         setBarkSound(cfg.channels.bark.sound ?? '');
+      }
+      if (fieldChanged('bark', (c) => c.bark.levelMode)) {
         setBarkLevelMode(cfg.channels.bark.levelMode ?? 'auto');
       }
-      if (changed('ntfy')) {
+      if (fieldChanged('ntfy', (c) => c.ntfy.enabled)) {
         setNtfyEnabled(cfg.channels.ntfy.enabled);
+      }
+      if (fieldChanged('ntfy', (c) => c.ntfy.serverUrl)) {
         setNtfyServerUrl(cfg.channels.ntfy.serverUrl || 'https://ntfy.sh');
+      }
+      if (fieldChanged('ntfy', (c) => c.ntfy.topic)) {
         setNtfyTopic(cfg.channels.ntfy.topic ?? '');
       }
-      if (changed('feishu')) {
+      if (fieldChanged('feishu', (c) => c.feishu.enabled)) {
         setFeishuEnabled(cfg.channels.feishu.enabled);
+      }
+      if (fieldChanged('feishu', (c) => c.feishu.mode)) {
         setFeishuMode(cfg.channels.feishu.mode);
+      }
+      if (fieldChanged('feishu', (c) => c.feishu.receiveId)) {
         setFeishuReceiveId(cfg.channels.feishu.receiveId ?? '');
+      }
+      if (fieldChanged('feishu', (c) => c.feishu.receiveIdType)) {
         setFeishuReceiveIdType(cfg.channels.feishu.receiveIdType ?? 'open_id');
       }
-      if (changed('wecom')) {
+      if (fieldChanged('wecom', (c) => c.wecom.enabled)) {
         setWecomEnabled(cfg.channels.wecom.enabled);
       }
-      if (changed('dingtalk')) {
+      if (fieldChanged('dingtalk', (c) => c.dingtalk.enabled)) {
         setDingtalkEnabled(cfg.channels.dingtalk.enabled);
+      }
+      if (fieldChanged('dingtalk', (c) => c.dingtalk.keyword)) {
         setDingtalkKeyword(cfg.channels.dingtalk.keyword ?? '');
       }
       if (savedChannel === 'bark') {
@@ -368,8 +397,11 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
   useEffect(() => {
     let obsolete = false;
+    const mutationAtStart = mutationSeqRef.current;
     void fetchNotificationsStatus().then((snap) => {
-      if (!obsolete) hydrateFromSnapshot(snap);
+      if (!obsolete && mutationAtStart === mutationSeqRef.current) {
+        hydrateFromSnapshot(snap);
+      }
     }).catch((err) => {
       if (obsolete) return;
       setFeedback({
@@ -540,6 +572,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     channelId: NotificationChannelId,
     silentSuccess = false
   ): Promise<NotificationsStatusSnapshot | null> => {
+    mutationSeqRef.current += 1;
     setSaving(true);
     setFeedback(null);
     try {
@@ -572,6 +605,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     const saved = await handleSaveChannel(channelId, true);
     if (!saved) return;
 
+    mutationSeqRef.current += 1;
     setTestingChannel(channelId);
     setFeedback(null);
     try {
@@ -607,6 +641,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   };
 
   const handleOneClickReuseFeishuSync = async () => {
+    mutationSeqRef.current += 1;
     setSaving(true);
     setFeedback(null);
     try {
@@ -621,7 +656,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           }
         }
       });
-      hydrateFromSnapshot(snap);
+      hydrateFromSnapshot(snap, 'feishu');
       setFeedback({
         type: 'ok',
         text: '✓ 已启用并复用飞书同步应用凭据！请确认飞书开放平台已开启「机器人」能力与「im:message:send_as_bot」权限，再点「保存并发送测试」。'
@@ -640,6 +675,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     key: keyof NonNullable<NotificationsConfigPatch['secrets']>,
     label: string
   ) => {
+    mutationSeqRef.current += 1;
     setSaving(true);
     setFeedback(null);
     try {
@@ -667,6 +703,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   };
 
   const handleToggleMaster = async (next: boolean) => {
+    mutationSeqRef.current += 1;
     setMasterEnabled(next);
     setSaving(true);
     setFeedback(null);
@@ -688,7 +725,93 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     }
   };
 
+  const setChannelEnabledDraft = (channelId: NotificationChannelId, value: boolean) => {
+    switch (channelId) {
+      case 'browser':
+        setBrowserEnabled(value);
+        break;
+      case 'desktop':
+        setDesktopEnabled(value);
+        break;
+      case 'bark':
+        setBarkEnabled(value);
+        break;
+      case 'ntfy':
+        setNtfyEnabled(value);
+        break;
+      case 'feishu':
+        setFeishuEnabled(value);
+        break;
+      case 'wecom':
+        setWecomEnabled(value);
+        break;
+      case 'dingtalk':
+        setDingtalkEnabled(value);
+        break;
+    }
+  };
+
+  const handleToggleChannelEnabled = async (
+    channelId: NotificationChannelId,
+    next: boolean
+  ) => {
+    mutationSeqRef.current += 1;
+    setChannelEnabledDraft(channelId, next);
+
+    // Turning off a configured channel should not unexpectedly auto-expand its setup guide.
+    if (!next && channelId !== 'browser' && channelId !== 'desktop') {
+      const targetGuideId: GuideId =
+        channelId === 'feishu' && feishuMode === 'feishu-sync-app' ? 'feishu-app' : channelId;
+      const reuse = status?.feishuSyncReuse;
+      const lastAppDelivery = status?.recentHistory
+        .flatMap((entry) => entry.deliveries)
+        .find((delivery) => delivery.channelId === 'feishu' && delivery.mode === 'feishu-sync-app');
+      const currentDefaultStep = targetGuideId === 'feishu-app' && reuse?.available ? 1 : 0;
+      const currentDefaultExpanded =
+        !status?.readiness[channelId]?.ready ||
+        !status.readiness[channelId].enabled ||
+        (channelId === 'feishu' && status.config.channels.feishu.mode !== feishuMode) ||
+        (targetGuideId === 'feishu-app' && Boolean(lastAppDelivery && !lastAppDelivery.ok));
+      setGuidePositions((prev) =>
+        prev[targetGuideId]
+          ? prev
+          : { ...prev, [targetGuideId]: { step: currentDefaultStep, expanded: currentDefaultExpanded } }
+      );
+    }
+
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const channelPatch: NonNullable<NotificationsConfigPatch['channels']> =
+        channelId === 'feishu' &&
+        next &&
+        feishuMode === 'feishu-sync-app' &&
+        status?.feishuSyncReuse.available
+          ? { feishu: { enabled: true, mode: 'feishu-sync-app' } }
+          : { [channelId]: { enabled: next } };
+      const snap = await updateNotificationsConfig({ channels: channelPatch });
+      hydrateFromSnapshot(snap);
+      setFeedback({
+        channelId,
+        type: 'ok',
+        text: next
+          ? `✓ 已开启${CHANNEL_META[channelId].label}推送`
+          : `已关闭${CHANNEL_META[channelId].label}推送`
+      });
+    } catch (err) {
+      setChannelEnabledDraft(channelId, !next);
+      setFeedback({
+        channelId,
+        type: 'error',
+        text: err instanceof Error ? err.message : `更新${CHANNEL_META[channelId].label}推送开关失败`
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleTestAllEnabled = async () => {
+    mutationSeqRef.current += 1;
     setTestingChannel('all');
     setFeedback(null);
     try {
@@ -729,6 +852,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   };
 
   const handleSaveGlobalPolicy = async () => {
+    mutationSeqRef.current += 1;
     setSaving(true);
     setFeedback(null);
     try {
@@ -761,6 +885,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   };
 
   const handleCancelReminder = async (id: string, deliverAt: string) => {
+    mutationSeqRef.current += 1;
     setSaving(true);
     try {
       const result = await cancelScheduledReminder(id, deliverAt);
@@ -776,6 +901,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   };
 
   const handleClearHistory = async () => {
+    mutationSeqRef.current += 1;
     setSaving(true);
     try {
       const snap = await clearNotificationHistoryApi();
@@ -915,7 +1041,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
             <input
               type="checkbox"
               checked={masterEnabled}
-              disabled={saving}
+              disabled={saving || testingChannel !== null}
               onChange={(e) => void handleToggleMaster(e.target.checked)}
             />
             <span>自动通知</span>
@@ -1005,7 +1131,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
             </div>
             <label className="cz-ntf-switch">
               <input type="checkbox" aria-label="启用浏览器推送" checked={browserEnabled}
-                onChange={(e) => setBrowserEnabled(e.target.checked)} />
+                disabled={saving || testingChannel !== null}
+                onChange={(e) => void handleToggleChannelEnabled('browser', e.target.checked)} />
             </label>
           </div>
 
@@ -1043,7 +1170,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           </div>
           <div className="cz-ntf-actions-row">
             <span className="cz-ntf-help">{noBrowserOutput ? '请至少选择一种提醒方式。'
-              : !browserEnabled ? '保存后将关闭此通道。' : !masterEnabled ? '自动通知已暂停。' : ''}</span>
+              : !browserEnabled ? '此通道已关闭，开启后才会接收提醒。' : !masterEnabled ? '自动通知已暂停。' : ''}</span>
             <div className="cz-ntf-btn-group">
               <button
                 type="button"
@@ -1084,7 +1211,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               <input
                 type="checkbox"
                 checked={desktopEnabled}
-                onChange={(e) => setDesktopEnabled(e.target.checked)}
+                disabled={saving || testingChannel !== null}
+                onChange={(e) => void handleToggleChannelEnabled('desktop', e.target.checked)}
               />
               <span>启用桌面通知</span>
             </label>
@@ -1157,7 +1285,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               <input
                 type="checkbox"
                 checked={barkEnabled}
-                onChange={(e) => setBarkEnabled(e.target.checked)}
+                disabled={saving || testingChannel !== null}
+                onChange={(e) => void handleToggleChannelEnabled('bark', e.target.checked)}
               />
               <span>启用 Bark 推送</span>
             </label>
@@ -1318,7 +1447,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               <input
                 type="checkbox"
                 checked={ntfyEnabled}
-                onChange={(e) => setNtfyEnabled(e.target.checked)}
+                disabled={saving || testingChannel !== null}
+                onChange={(e) => void handleToggleChannelEnabled('ntfy', e.target.checked)}
               />
               <span>启用 ntfy 推送</span>
             </label>
@@ -1455,7 +1585,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               <input
                 type="checkbox"
                 checked={feishuEnabled}
-                onChange={(e) => setFeishuEnabled(e.target.checked)}
+                disabled={saving || testingChannel !== null}
+                onChange={(e) => void handleToggleChannelEnabled('feishu', e.target.checked)}
               />
               <span>启用飞书推送</span>
             </label>
@@ -1687,7 +1818,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               <input
                 type="checkbox"
                 checked={wecomEnabled}
-                onChange={(e) => setWecomEnabled(e.target.checked)}
+                disabled={saving || testingChannel !== null}
+                onChange={(e) => void handleToggleChannelEnabled('wecom', e.target.checked)}
               />
               <span>启用企微推送</span>
             </label>
@@ -1763,7 +1895,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               <input
                 type="checkbox"
                 checked={dingtalkEnabled}
-                onChange={(e) => setDingtalkEnabled(e.target.checked)}
+                disabled={saving || testingChannel !== null}
+                onChange={(e) => void handleToggleChannelEnabled('dingtalk', e.target.checked)}
               />
               <span>启用钉钉推送</span>
             </label>

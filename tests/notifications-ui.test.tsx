@@ -656,4 +656,140 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
       expect(screen.getByText(/已通过插件内核接口/)).toBeInTheDocument();
     });
   });
+
+  it('persists channel enable toggles immediately, clears the tab dot, keeps setup guide collapsed, and preserves unsaved drafts', async () => {
+    const initial = makeSnapshot();
+    initial.config.enabled = false;
+    initial.config.channels.feishu = {
+      enabled: true,
+      mode: 'feishu-sync-app',
+      receiveId: '',
+      receiveIdType: 'open_id'
+    };
+    initial.readiness.feishu = {
+      enabled: true,
+      ready: true,
+      mode: 'feishu-sync-app',
+      missingFields: []
+    };
+    initial.enabledChannelCount = 2;
+    initial.readyChannelCount = 2;
+
+    let current = structuredClone(initial);
+    const putPayloads: Array<Record<string, unknown>> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url === '/api/notifications/status' && method === 'GET') {
+        return Response.json({ ok: true, status: current });
+      }
+      if (url === '/api/notifications/config' && method === 'PUT') {
+        const patch = JSON.parse(String(init?.body ?? '{}')) as {
+          channels?: Partial<Record<string, { enabled?: boolean; mode?: 'webhook' | 'feishu-sync-app' }>>;
+        };
+        putPayloads.push(patch);
+        for (const [id, chPatch] of Object.entries(patch.channels ?? {})) {
+          if (!chPatch) continue;
+          const channelId = id as keyof typeof current.config.channels;
+          current = structuredClone(current);
+          Object.assign(current.config.channels[channelId], chPatch);
+          if (typeof chPatch.enabled === 'boolean') {
+            current.readiness[channelId].enabled = chPatch.enabled;
+          }
+          if (channelId === 'feishu' && chPatch.mode) {
+            current.readiness.feishu.mode = chPatch.mode;
+          }
+          current.enabledChannelCount = Object.values(current.readiness).filter((r) => r.enabled).length;
+          current.readyChannelCount = Object.values(current.readiness).filter((r) => r.enabled && r.ready).length;
+        }
+        return Response.json({ ok: true, status: current });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = render(<NotificationsSettingsPanel />);
+    const feishuTab = await screen.findByRole('tab', { name: '飞书，已启用' });
+    fireEvent.click(feishuTab);
+
+    // Setup guide starts collapsed for an enabled & ready Feishu channel
+    const guideToggle = screen.getByRole('button', { name: /设置指引/ });
+    expect(guideToggle).toHaveAttribute('aria-expanded', 'false');
+
+    // Toggle Feishu OFF directly without clicking "保存配置"
+    const feishuSwitch = screen.getByRole('checkbox', { name: /启用飞书推送/ });
+    expect(feishuSwitch).toBeChecked();
+    fireEvent.click(feishuSwitch);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '飞书，未启用' })).toBeInTheDocument();
+    });
+    expect(feishuSwitch).not.toBeChecked();
+    expect(putPayloads[0]).toEqual({ channels: { feishu: { enabled: false } } });
+    // Turning off an already-configured channel keeps the setup guide collapsed
+    expect(screen.getByRole('button', { name: /设置指引/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('已关闭飞书推送')).toBeInTheDocument();
+
+    // Toggling ntfy ON preserves an unsaved topic draft typed before toggling
+    fireEvent.click(screen.getByRole('tab', { name: /ntfy/ }));
+    const topicInput = screen.getByLabelText(/订阅频道名/) as HTMLInputElement;
+    fireEvent.change(topicInput, { target: { value: 'czero-draft-topic-01' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /启用 ntfy 推送/ }));
+    await waitFor(() => {
+      expect(screen.getByText('✓ 已开启ntfy推送')).toBeInTheDocument();
+    });
+    expect(topicInput.value).toBe('czero-draft-topic-01');
+    expect(putPayloads[1]).toEqual({ channels: { ntfy: { enabled: true } } });
+
+    // Re-mounting (simulating reload) still reflects Feishu as disabled
+    view.unmount();
+    render(<NotificationsSettingsPanel />);
+    const reloadedFeishuTab = await screen.findByRole('tab', { name: '飞书，未启用' });
+    fireEvent.click(reloadedFeishuTab);
+    expect(screen.getByRole('checkbox', { name: /启用飞书推送/ })).not.toBeChecked();
+  });
+
+  it('rolls back channel toggle state when saving fails', async () => {
+    const initial = makeSnapshot();
+    initial.config.channels.feishu = {
+      enabled: true,
+      mode: 'feishu-sync-app',
+      receiveId: '',
+      receiveIdType: 'open_id'
+    };
+    initial.readiness.feishu = {
+      enabled: true,
+      ready: true,
+      mode: 'feishu-sync-app',
+      missingFields: []
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url === '/api/notifications/status' && method === 'GET') {
+        return Response.json({ ok: true, status: initial });
+      }
+      if (url === '/api/notifications/config' && method === 'PUT') {
+        return Response.json({ ok: false, error: { message: '磁盘写入失败' } }, { status: 500 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<NotificationsSettingsPanel />);
+    fireEvent.click(await screen.findByRole('tab', { name: '飞书，已启用' }));
+
+    const feishuSwitch = screen.getByRole('checkbox', { name: /启用飞书推送/ });
+    expect(feishuSwitch).toBeChecked();
+    fireEvent.click(feishuSwitch);
+
+    await waitFor(() => {
+      expect(screen.getByText('磁盘写入失败')).toBeInTheDocument();
+    });
+    expect(feishuSwitch).toBeChecked();
+    expect(screen.getByRole('tab', { name: '飞书，已启用' })).toBeInTheDocument();
+  });
 });
+
