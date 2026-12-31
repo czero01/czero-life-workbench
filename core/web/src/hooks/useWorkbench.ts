@@ -145,6 +145,7 @@ export function useWorkbench(): UseWorkbenchResult {
     vault: 0,
     agents: 0,
     updater: 0,
+    notifications: 0,
     weather: 0,
     deskPreferences: 0
   });
@@ -192,6 +193,7 @@ export function useWorkbench(): UseWorkbenchResult {
       vault: (prev.vault ?? 0) + 1,
       agents: (prev.agents ?? 0) + 1,
       updater: (prev.updater ?? 0) + 1,
+      notifications: (prev.notifications ?? 0) + 1,
       weather: (prev.weather ?? 0) + 1,
       deskPreferences: (prev.deskPreferences ?? 0) + 1,
       obsidian: (prev.obsidian ?? 0) + 1
@@ -302,6 +304,13 @@ export function useWorkbench(): UseWorkbenchResult {
         updater: (prev.updater ?? 0) + 1
       }));
     };
+    const handleNotificationsUpdated = () => {
+      markActivity();
+      setV2Events((prev) => ({
+        ...prev,
+        notifications: (prev.notifications ?? 0) + 1
+      }));
+    };
     const handleWeatherUpdated = () => {
       markActivity();
       setV2Events((prev) => ({
@@ -345,6 +354,7 @@ export function useWorkbench(): UseWorkbenchResult {
       eventSource.removeEventListener('vault-updated', handleVaultUpdated);
       eventSource.removeEventListener('agent-updated', handleAgentUpdated);
       eventSource.removeEventListener('updater-updated', handleUpdaterUpdated);
+      eventSource.removeEventListener('notifications-updated', handleNotificationsUpdated);
       eventSource.removeEventListener('weather-updated', handleWeatherUpdated);
       eventSource.removeEventListener('desk-preferences-updated', handleDeskPreferencesUpdated);
       eventSource.removeEventListener('obsidian-updated', handleObsidianUpdated);
@@ -384,6 +394,7 @@ export function useWorkbench(): UseWorkbenchResult {
       next.addEventListener('vault-updated', handleVaultUpdated);
       next.addEventListener('agent-updated', handleAgentUpdated);
       next.addEventListener('updater-updated', handleUpdaterUpdated);
+      next.addEventListener('notifications-updated', handleNotificationsUpdated);
       next.addEventListener('weather-updated', handleWeatherUpdated);
       next.addEventListener('desk-preferences-updated', handleDeskPreferencesUpdated);
       next.addEventListener('obsidian-updated', handleObsidianUpdated);

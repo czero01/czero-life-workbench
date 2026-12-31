@@ -1,0 +1,182 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ZodError } from 'zod';
+import {
+  NotificationError,
+  NotificationSendInputSchema,
+  NotificationTestInputSchema,
+  NotificationsConfigPatchSchema,
+  type NotificationHub
+} from '../notifications/index.js';
+import { assertLocalOrLanRequest, readJsonBody } from './http-utils.js';
+
+export interface NotificationRouteContext {
+  req: IncomingMessage;
+  res: ServerResponse;
+  method: string;
+  pathname: string;
+  notificationHub: NotificationHub;
+  onConfigMutated?: () => void;
+  resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
+}
+
+function sendNotificationJson(
+  res: ServerResponse,
+  statusCode: number,
+  data: unknown
+): void {
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store, private, max-age=0',
+    Pragma: 'no-cache',
+    Expires: '0',
+    'X-Content-Type-Options': 'nosniff'
+  });
+  res.end(JSON.stringify(data));
+}
+
+function sendNotificationError(
+  res: ServerResponse,
+  statusCode: number,
+  code: string,
+  message: string,
+  details?: Record<string, unknown>
+): void {
+  sendNotificationJson(res, statusCode, {
+    ok: false,
+    error: {
+      code,
+      message,
+      ...(details ? { details } : {})
+    }
+  });
+}
+
+export async function handleNotificationApiRequest(
+  ctx: NotificationRouteContext
+): Promise<boolean> {
+  const { req, res, method, pathname, notificationHub, onConfigMutated, resolveRemoteAddress } =
+    ctx;
+
+  if (pathname !== '/api/notifications' && !pathname.startsWith('/api/notifications/')) {
+    return false;
+  }
+
+  const access = assertLocalOrLanRequest(req, { resolveRemoteAddress });
+  if (!access.ok) {
+    sendNotificationError(res, access.status, access.code, access.message);
+    return true;
+  }
+
+  try {
+    // GET /api/notifications/status
+    if (method === 'GET' && pathname === '/api/notifications/status') {
+      const status = await notificationHub.getStatus();
+      sendNotificationJson(res, 200, {
+        ok: true,
+        status
+      });
+      return true;
+    }
+
+    // PUT /api/notifications/config
+    if (method === 'PUT' && pathname === '/api/notifications/config') {
+      const raw = await readJsonBody(req);
+      const parsed = NotificationsConfigPatchSchema.safeParse(raw ?? {});
+      if (!parsed.success) {
+        sendNotificationError(
+          res,
+          400,
+          'VALIDATION_ERROR',
+          parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+          { issues: parsed.error.issues }
+        );
+        return true;
+      }
+      const status = await notificationHub.updateConfig(parsed.data);
+      onConfigMutated?.();
+      sendNotificationJson(res, 200, {
+        ok: true,
+        status
+      });
+      return true;
+    }
+
+    // POST /api/notifications/test
+    if (method === 'POST' && pathname === '/api/notifications/test') {
+      const raw = await readJsonBody(req);
+      const parsed = NotificationTestInputSchema.safeParse(raw ?? {});
+      if (!parsed.success) {
+        sendNotificationError(
+          res,
+          400,
+          'VALIDATION_ERROR',
+          parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+          { issues: parsed.error.issues }
+        );
+        return true;
+      }
+      const result = await notificationHub.testChannel(parsed.data);
+      const status = await notificationHub.getStatus();
+      sendNotificationJson(res, 200, {
+        ...result,
+        status
+      });
+      return true;
+    }
+
+    // POST /api/notifications/send
+    if (method === 'POST' && pathname === '/api/notifications/send') {
+      const raw = await readJsonBody(req);
+      const parsed = NotificationSendInputSchema.safeParse(raw ?? {});
+      if (!parsed.success) {
+        sendNotificationError(
+          res,
+          400,
+          'VALIDATION_ERROR',
+          parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+          { issues: parsed.error.issues }
+        );
+        return true;
+      }
+      const result = await notificationHub.send(parsed.data);
+      sendNotificationJson(res, 200, result);
+      return true;
+    }
+
+    // DELETE /api/notifications/history
+    if (method === 'DELETE' && pathname === '/api/notifications/history') {
+      const status = await notificationHub.clearHistory();
+      sendNotificationJson(res, 200, {
+        ok: true,
+        status
+      });
+      return true;
+    }
+
+    sendNotificationError(
+      res,
+      404,
+      'NOT_FOUND',
+      `Unknown notification endpoint: ${method} ${pathname}`
+    );
+    return true;
+  } catch (err) {
+    if (err instanceof NotificationError) {
+      sendNotificationError(res, err.statusCode, err.code, err.message, err.details);
+      return true;
+    }
+    if (err instanceof ZodError) {
+      sendNotificationError(res, 400, 'VALIDATION_ERROR', err.message, {
+        issues: err.issues
+      });
+      return true;
+    }
+    sendNotificationError(
+      res,
+      500,
+      'NOTIFICATION_INTERNAL_ERROR',
+      err instanceof Error ? err.message : String(err)
+    );
+    return true;
+  }
+}

@@ -6,6 +6,7 @@ import {
 import { useTheme } from '../../../theme-runtime/index.js';
 import { useMobileLayout } from '../hooks/useMobileLayout.js';
 import { FeishuSyncPanel, resolveFeishuSyncBadgeInfo, type FeishuSyncBadgeSummary } from './FeishuSyncPanel.js';
+import { NotificationsSettingsPanel } from './NotificationsSettingsPanel.js';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
 import { UpdaterSettingsPanel } from './UpdaterSettingsPanel.js';
 import {
@@ -14,7 +15,7 @@ import {
   type VaultLanPolicyResponse
 } from '../hooks/useVaultApi.js';
 import {
-  Activity, ArrowRight, ArrowUpCircle, Bot, ChevronDown, Cloud, CodeXml, Link2, Monitor, Moon,
+  Activity, ArrowRight, ArrowUpCircle, Bell, Bot, ChevronDown, Cloud, CodeXml, Link2, Monitor, Moon,
   Palette, Puzzle, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Sun, Wifi, WifiOff,
   type LucideIcon
 } from 'lucide-react';
@@ -51,6 +52,7 @@ export interface AutopilotMcpHubProps {
   vaultTick?: number;
   agentTick?: number;
   updaterTick?: number;
+  notificationTick?: number;
   vaultUnlocked?: boolean;
   onFeishuSyncStatusChange?: (snapshot: FeishuSyncStatusSnapshot) => void;
   onOpenChatWithAdapter?: (adapterId: CliAdapterId) => void;
@@ -134,6 +136,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   vaultTick = 0,
   agentTick = 0,
   updaterTick = 0,
+  notificationTick = 0,
   vaultUnlocked = false,
   onFeishuSyncStatusChange,
   onOpenChatWithAdapter,
@@ -166,6 +169,10 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [notificationSummary, setNotificationSummary] = useState<{
+    enabledCount: number;
+    readyCount: number;
+  } | null>(null);
 
   const [selectedThemeId, setSelectedThemeId] = useState(activeTheme ?? '');
   const [selectedColorMode, setSelectedColorMode] = useState<'light' | 'dark' | 'system'>(
@@ -430,7 +437,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
       <div className="cz-cabin-page-head">
         <div>
           <h2 className="cz-cabin-page-title">工作台设置</h2>
-          <p className="cz-cabin-page-desc">管理主题外观和飞书同步，检查运行环境和本机 AI 引擎，配置 MCP 客户端。</p>
+          <p className="cz-cabin-page-desc">管理主题外观、飞书同步与多端通知，检查运行环境和本机 AI 引擎，配置 MCP 客户端。</p>
         </div>
 
         <div className="cz-cabin-head-actions">
@@ -633,6 +640,27 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
               vaultUnlocked={vaultUnlocked}
               onStatusChange={onFeishuSyncStatusChange}
               onWorkbenchMutated={onWorkbenchMutated}
+            />
+          </SettingsGroup>
+
+          {/* Multi-Channel IM Notifications (Feishu / WeCom / DingTalk) */}
+          <SettingsGroup
+            title="多端消息通知"
+            label="多端消息通知"
+            icon={Bell}
+            panel="full"
+            status={
+              notificationSummary
+                ? notificationSummary.readyCount > 0
+                  ? `已就绪 ${notificationSummary.readyCount} 通道`
+                  : '未配置'
+                : undefined
+            }
+          >
+            <NotificationsSettingsPanel
+              notificationTick={notificationTick}
+              syncTick={syncTick}
+              onStatusSummaryChange={setNotificationSummary}
             />
           </SettingsGroup>
 

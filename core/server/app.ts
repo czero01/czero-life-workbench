@@ -20,6 +20,10 @@ import {
 } from '../kb/index.js';
 import { createCustomPack, upsertCardData } from '../mcp-server/store.js';
 import {
+  type NotificationHub,
+  createNotificationHub
+} from '../notifications/index.js';
+import {
   type ObsidianVaultService,
   createObsidianVaultService
 } from '../obsidian/index.js';
@@ -81,6 +85,7 @@ import {
   sendJson
 } from './http-utils.js';
 import { detectLanInfo } from './lan.js';
+import { handleNotificationApiRequest } from './notification-routes.js';
 import { handleObsidianApiRequest } from './obsidian-routes.js';
 import { handlePackIconRequest } from './pack-icon-routes.js';
 import { handlePluginApiRequest } from './plugin-routes.js';
@@ -114,6 +119,7 @@ export interface CreateWorkbenchServerOptions {
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
   pluginFetch?: typeof fetch;
   feishuSyncFetch?: typeof fetch;
+  notificationFetch?: typeof fetch;
   weatherFetch?: typeof fetch;
   disableFeishuSyncBackground?: boolean;
   updaterFetch?: typeof fetch;
@@ -144,6 +150,7 @@ export interface WorkbenchServerHandle {
   vaultManager: VaultSessionManager;
   feishuSyncManager: FeishuSyncManager;
   updaterManager: UpdaterManager;
+  notificationHub: NotificationHub;
 }
 
 const ChecklistToggleRequestSchema = z.object({
@@ -188,6 +195,8 @@ export function createWorkbenchServer(
   let boundPort = Number.isFinite(configuredPort) ? configuredPort : 4310;
   let watcher: SpaceWatcherHandle | null = null;
   let keepaliveTimer: NodeJS.Timeout | null = null;
+  let notificationCountdownTimer: NodeJS.Timeout | null = null;
+  let notificationCountdownBootTimer: NodeJS.Timeout | null = null;
   const sseClients = new Set<ServerResponse>();
   const activeChatAborts = new Set<AbortController>();
 
@@ -282,6 +291,15 @@ export function createWorkbenchServer(
     onRestartRequested: options.onRestartRequested
   });
 
+  const notificationHub = createNotificationHub({
+    spaceDir,
+    repoRoot,
+    fetchFn: options.notificationFetch,
+    onStatusChanged: (meta) => {
+      broadcastEvent('notifications-updated', meta);
+    }
+  });
+
   const feishuSyncManager = createFeishuSyncManager({
     spaceDir,
     getPort: () => boundPort,
@@ -303,6 +321,24 @@ export function createWorkbenchServer(
         lastSyncAt: snapshot.sync.lastSyncAt,
         timestamp: new Date().toISOString()
       });
+      if (snapshot.sync.state === 'conflict' && snapshot.sync.conflict) {
+        void notificationHub
+          .notifyFeishuSyncAlert({
+            state: 'conflict',
+            message: snapshot.sync.conflict.message
+          })
+          .catch(() => undefined);
+      } else if (
+        snapshot.token.state === 'refresh_expired' ||
+        snapshot.sync.state === 'token_expired'
+      ) {
+        void notificationHub
+          .notifyFeishuSyncAlert({
+            state: 'token_expired',
+            message: '飞书云空间同步授权令牌已过期，请回到电脑端工作台重新授权。'
+          })
+          .catch(() => undefined);
+      }
     },
     onSpaceMutated: (reason) => {
       watcher?.scheduleBroadcast(reason, null);
@@ -364,6 +400,14 @@ export function createWorkbenchServer(
     },
     onEvent: (event) => {
       broadcastEvent('scheduler-event', event);
+      if (event.type === 'connector_sync_failed') {
+        void notificationHub
+          .notifyConnectorSyncError({
+            connectorId: event.outcome.connectorId,
+            error: event.outcome.error ?? event.outcome.summary ?? '未知同步异常'
+          })
+          .catch(() => undefined);
+      }
     }
   });
 
@@ -982,6 +1026,20 @@ export function createWorkbenchServer(
       if (handledSync) {
         return;
       }
+      const handledNotifications = await handleNotificationApiRequest({
+        req,
+        res,
+        method,
+        pathname,
+        notificationHub,
+        onConfigMutated: () => {
+          feishuSyncManager.markDirty('notifications-config');
+        },
+        resolveRemoteAddress: options.resolveRemoteAddress
+      });
+      if (handledNotifications) {
+        return;
+      }
       const handledUpdater = await handleUpdaterApiRequest({
         req,
         res,
@@ -1194,6 +1252,12 @@ export function createWorkbenchServer(
             relPath: normalizedRel,
             timestamp: evt.timestamp
           });
+        } else if (normalizedRel.startsWith('notifications/')) {
+          broadcastEvent('notifications-updated', {
+            reason: evt.reason,
+            relPath: normalizedRel,
+            timestamp: evt.timestamp
+          });
         }
       }
     });
@@ -1247,6 +1311,17 @@ export function createWorkbenchServer(
       feishuSyncManager.startBackgroundTasks();
     }
 
+    if (!options.disableScheduler && !process.env.VITEST) {
+      notificationCountdownTimer = setInterval(() => {
+        void notificationHub.checkCountdownAlerts().catch(() => undefined);
+      }, 15 * 60 * 1000);
+      notificationCountdownTimer.unref?.();
+      notificationCountdownBootTimer = setTimeout(() => {
+        void notificationHub.checkCountdownAlerts().catch(() => undefined);
+      }, 15_000);
+      notificationCountdownBootTimer.unref?.();
+    }
+
     if (
       options.disableUpdaterBackground === false ||
       (!options.disableScheduler &&
@@ -1278,6 +1353,14 @@ export function createWorkbenchServer(
     if (keepaliveTimer) {
       clearInterval(keepaliveTimer);
       keepaliveTimer = null;
+    }
+    if (notificationCountdownTimer) {
+      clearInterval(notificationCountdownTimer);
+      notificationCountdownTimer = null;
+    }
+    if (notificationCountdownBootTimer) {
+      clearTimeout(notificationCountdownBootTimer);
+      notificationCountdownBootTimer = null;
     }
 
     for (const client of sseClients) {
@@ -1324,6 +1407,7 @@ export function createWorkbenchServer(
     scheduler,
     vaultManager,
     feishuSyncManager,
-    updaterManager
+    updaterManager,
+    notificationHub
   };
 }

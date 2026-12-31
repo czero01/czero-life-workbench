@@ -69,7 +69,11 @@ export const App: React.FC = () => {
   // Cabin Navigation (including strictly local-only AI-isolated Vault cabin & dynamic plugin cabins)
   const [activeCabin, setActiveCabin] = useState<CabinId>(() => {
     if (window.location.hash === '#vault') return 'vault';
-    if (window.location.hash === '#autopilot' || window.location.hash === '#feishu-sync') {
+    if (
+      window.location.hash === '#autopilot' ||
+      window.location.hash === '#feishu-sync' ||
+      window.location.hash === '#notifications'
+    ) {
       return 'autopilot';
     }
     if (window.location.hash.startsWith('#plugin/')) {
@@ -349,7 +353,8 @@ export const App: React.FC = () => {
         setActiveCabin('vault');
       } else if (
         window.location.hash === '#autopilot' ||
-        window.location.hash === '#feishu-sync'
+        window.location.hash === '#feishu-sync' ||
+        window.location.hash === '#notifications'
       ) {
         setSelectedCabin(null);
         setActiveCabin('autopilot');
@@ -952,6 +957,7 @@ export const App: React.FC = () => {
               vaultTick={v2Events.vault ?? 0}
               agentTick={v2Events.agents ?? 0}
               updaterTick={v2Events.updater ?? 0}
+              notificationTick={v2Events.notifications ?? 0}
               vaultUnlocked={Boolean(vaultSessionToken)}
               onFeishuSyncStatusChange={handleFeishuSyncSnapshot}
               onOpenChatWithAdapter={(adapterId) => {

@@ -15,6 +15,7 @@
     "core/plugins/**/*.ts",
     "core/vault/**/*.ts",
     "core/sync/**/*.ts",
+    "core/notifications/**/*.ts",
     "core/prompts/**/*.ts",
     "core/agent-bridge/**/*.ts",
     "core/scheduler/**/*.ts",

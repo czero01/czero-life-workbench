@@ -36,6 +36,7 @@ export default defineConfig({
             'tests/official-core-plugins.test.ts',
             'tests/obsidian-plugin.test.ts',
             'tests/feishu-sync.test.ts',
+            'tests/notifications.test.ts',
             'tests/updater-and-compatibility.test.ts',
             'tests/updater-mcp-resilience.test.ts'
           ]
@@ -65,6 +66,7 @@ export default defineConfig({
             'tests/plugins-ui.test.tsx',
             'tests/obsidian-ui.test.tsx',
             'tests/feishu-sync-ui.test.tsx',
+            'tests/notifications-ui.test.tsx',
             'tests/mcp-upgrade-banner-ui.test.tsx',
             'tests/updater-ui.test.tsx'
           ]
