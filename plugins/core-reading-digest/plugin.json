@@ -1,23 +1,23 @@
 {
   "schemaVersion": "2.0.0",
   "id": "core-reading-digest",
-  "name": "收藏与精读",
+  "name": "收藏夹",
   "version": "1.0.0",
   "category": "official",
-  "icon": "reading",
+  "icon": "collection",
   "accentToken": "teal",
-  "description": "挑出最值得看的好文章、书单与播客，看完顺手划掉，不让收藏夹吃灰。",
+  "description": "随手收藏外部网页链接、参考图片与文字摘录，按分类和标签整理，随时点击打开回看。",
   "author": "C-Zero LifeOS",
   "crossPackLinks": [
     {
       "targetPackId": "core-inbox",
-      "relation": "读完产生的想法与摘录可随手记入灵感记录"
+      "relation": "看到的好内容产生的延伸想法可随手记入灵感记录"
     }
   ],
   "connectorRefs": ["industry-radar", "local-docs"],
   "slots": {
     "nav": "pack",
-    "navLabel": "收藏与精读",
+    "navLabel": "收藏夹",
     "navOrder": 12,
     "workspace": {
       "kind": "molds"
@@ -25,41 +25,41 @@
     "bentoCards": [
       {
         "id": "daily-picks",
-        "title": "收藏与精读",
-        "subtitle": "待看精选 · 已读",
-        "mold": "checklist-card",
+        "title": "收藏夹",
+        "subtitle": "网页链接 · 图文 · 摘录",
+        "mold": "gallery-shelf",
         "dataFile": "daily-picks.json",
         "defaultSize": "2x1",
         "homeFeatured": true,
-        "description": "每天只留几条最想看的内容，看完勾选归档。"
+        "description": "保存外部网址、参考图片与文字摘录，支持粘贴截图、自动识别网页标题和一键跳转原链接。"
       }
     ],
     "quickPrompts": [
       {
-        "id": "pick-today-reads",
-        "label": "帮我挑今天最值得看的 3 篇",
-        "description": "从近期资讯和旧收藏里筛出精华",
-        "prompt": "帮我从最近的资讯和收藏笔记里，挑出今天最值得看的 3 篇放进收藏与精读。"
+        "id": "save-bookmark",
+        "label": "帮我收一条链接或图文",
+        "description": "发网址、文章或摘录，自动整理标题和标签",
+        "prompt": "我有一条网页链接或图文摘录想放进收藏夹，待会发给你，帮我提炼标题、一句话简介和合适标签并保存进去。"
       },
       {
-        "id": "summarize-read",
-        "label": "总结刚看完的一篇文章",
-        "description": "提炼 3 条核心收获并帮你归档",
-        "prompt": "我刚看完一篇文章，发给你内容或链接，帮我提炼 3 条核心收获并记下来。"
+        "id": "organize-bookmarks",
+        "label": "帮我梳理收藏夹重点",
+        "description": "按主题归类已有收藏，挑出最值得回看的几条",
+        "prompt": "帮我看看收藏夹里保存的网址和图文摘录，按主题归类并挑出最近最值得回看的 3 条。"
       }
     ],
     "kb": {
       "enabled": true,
       "defaultSourceType": "reading-note",
-      "defaultTags": ["收藏与精读"]
+      "defaultTags": ["收藏夹"]
     },
     "settingsSchema": [
       {
-        "key": "dailyPickLimit",
-        "label": "每日精读上限",
-        "type": "number",
-        "defaultValue": 3,
-        "description": "每天最多推荐几条，避免看不完产生负担"
+        "key": "autoFetchLinkPreview",
+        "label": "自动识别网页标题与封面",
+        "type": "boolean",
+        "defaultValue": true,
+        "description": "粘贴外部网址时自动拉取网页标题、简介和预览图"
       }
     ]
   },

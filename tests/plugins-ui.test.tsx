@@ -1011,7 +1011,7 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
       'core-focus',
       'core-inbox',
       'core-subscriptions',
-      'core-people-crm',
+      'core-memo',
       'core-reading-digest',
       'core-energy-lab'
     ] as const;

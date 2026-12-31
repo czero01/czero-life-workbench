@@ -41,6 +41,7 @@ import '../styles/plugins.css';
 
 const LazyObsidianWorkspace = React.lazy(() => import('./obsidian/ObsidianWorkspace.js'));
 const LazyPomodoroWorkspace = React.lazy(() => import('./pomodoro/PomodoroWorkspace.js'));
+const LazyMemoWorkspace = React.lazy(() => import('./memo/MemoWorkspace.js'));
 
 export interface PluginWorkspaceHostProps {
   plugin: ResolvedPlugin;
@@ -543,6 +544,25 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             pack={pack}
             onMutateCard={onMutateCard}
             onOpenNotifications={onOpenNotifications}
+          />
+        </Suspense>
+      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'memo-board' ? (
+        <Suspense
+          fallback={
+            <div className="cz-plugin-stage">
+              <div className="cz-plugin-frame-loading" aria-live="polite">
+                <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                <span>正在加载备忘录工作区…</span>
+              </div>
+            </div>
+          }
+        >
+          <LazyMemoWorkspace
+            plugin={plugin}
+            pack={pack}
+            variant={variant}
+            onMutateCard={onMutateCard}
+            actionContext={actionContext}
           />
         </Suspense>
       ) : hasExternalWorkspace && resolvedWorkspaceSrc ? (

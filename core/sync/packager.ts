@@ -43,6 +43,7 @@ export const CLOUD_FILE_NAMES = {
 } as const;
 
 const MAX_PACK_ICON_BYTES = 512 * 1024;
+const MAX_CARD_ASSET_SYNC_BYTES = 8 * 1024 * 1024;
 
 export const CoreSnapshotBundleSchema = z.object({
   format: z.literal('czero-core-snapshot-v1'),
@@ -147,6 +148,22 @@ function isAllowedPackIconRelPath(
     return false;
   }
   return /\.(png|jpe?g|webp|svg)$/i.test(segs[2]);
+}
+
+function isAllowedCardAssetRelPath(
+  relPath: string,
+  extraExcludedExtensions?: readonly string[]
+): boolean {
+  const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!norm || norm.includes('..')) return false;
+  if (shouldExcludeFromFeishuSync(norm, { extraExcludedExtensions }).excluded) {
+    return false;
+  }
+  const segs = norm.split('/');
+  if (segs.length !== 3 || segs[0] !== 'assets' || segs[1] !== 'card-assets') {
+    return false;
+  }
+  return /\.(png|jpe?g|webp|gif)$/i.test(segs[2]);
 }
 
 function countItemsInDataContent(relPath: string, content: string): number {
@@ -315,6 +332,23 @@ export async function buildCoreSnapshotBundle(
     }
   }
 
+  // assets/card-assets/* (collection / bookmark uploaded images)
+  const cardAssetsDir = resolveSafeChild(spaceDir, 'assets', 'card-assets');
+  if (fsSync.existsSync(cardAssetsDir)) {
+    const entries = await fs.readdir(cardAssetsDir, { withFileTypes: true });
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!entry.isFile() || entry.name.startsWith('.')) continue;
+      const rel = `assets/card-assets/${entry.name}`;
+      if (!isAllowedCardAssetRelPath(rel, options.excludedExtensions)) continue;
+      const abs = path.join(cardAssetsDir, entry.name);
+      const stat = await fs.stat(abs);
+      if (stat.size > 0 && stat.size <= MAX_CARD_ASSET_SYNC_BYTES) {
+        const buf = await fs.readFile(abs);
+        binaryFiles[rel] = buf.toString('base64');
+      }
+    }
+  }
+
   // Deterministic key order for stable SHA-256 comparison
   const sortedFiles: Record<string, string> = {};
   for (const key of Object.keys(files).sort()) {
@@ -405,9 +439,12 @@ export async function applyCoreSnapshotBundle(
   }
 
   for (const [relPath, b64] of Object.entries(bundle.binaryFiles)) {
-    if (!isAllowedPackIconRelPath(relPath)) continue;
+    const isIcon = isAllowedPackIconRelPath(relPath);
+    const isCardAsset = !isIcon && isAllowedCardAssetRelPath(relPath);
+    if (!isIcon && !isCardAsset) continue;
     const buf = Buffer.from(b64, 'base64');
-    if (buf.length === 0 || buf.length > MAX_PACK_ICON_BYTES) continue;
+    const maxBytes = isIcon ? MAX_PACK_ICON_BYTES : MAX_CARD_ASSET_SYNC_BYTES;
+    if (buf.length === 0 || buf.length > maxBytes) continue;
     const targetPath = resolveSafeChild(spaceDir, ...relPath.split('/'));
     await writeFileAtomic(targetPath, buf);
     appliedFiles += 1;

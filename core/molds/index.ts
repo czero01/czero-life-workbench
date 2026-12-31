@@ -15,6 +15,16 @@ export { MetricTrendMold, type MetricTrendMoldProps } from './MetricTrendMold.js
 export { GalleryShelfMold, type GalleryShelfMoldProps } from './GalleryShelfMold.js';
 export { CountdownAlertMold, type CountdownAlertMoldProps } from './CountdownAlertMold.js';
 export { MarkdownNoteMold, type MarkdownNoteMoldProps } from './MarkdownNoteMold.js';
+export { MemoCardMold, type MemoCardMoldProps } from './MemoCardMold.js';
+export {
+  MEMO_PRESET_CATEGORIES,
+  getMemoCategoryTone,
+  sortMemoItems,
+  stripMarkdownPreview,
+  formatMemoDateShort,
+  type MemoItem,
+  type MemoPresetCategory
+} from './memo-utils.js';
 export { MoldRenderer, type MoldRendererProps } from './MoldRenderer.js';
 export {
   buildMoldSurfaceAttributes,

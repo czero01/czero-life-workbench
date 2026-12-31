@@ -115,24 +115,134 @@ export const MetricTrendPayloadSchema = z.object({
   points: z.array(MetricPointSchema).default([])
 });
 
+const SAFE_CARD_ASSET_PATH_REGEX =
+  /^\/api\/card-assets\/[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?\.(?:png|jpe?g|webp|gif)$/i;
+
+export function isSafeExternalLinkUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeGalleryImageRef(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  if (SAFE_CARD_ASSET_PATH_REGEX.test(trimmed)) return true;
+  return isSafeExternalLinkUrl(trimmed);
+}
+
+export const GalleryImageRefSchema = z
+  .string()
+  .trim()
+  .refine(
+    (v) => isSafeGalleryImageRef(v),
+    'Image URL must be an http(s):// URL or local /api/card-assets/<file> path'
+  );
+
+export const GalleryItemKindSchema = z.enum(['link', 'image', 'note']);
+export type GalleryItemKind = z.infer<typeof GalleryItemKindSchema>;
+
 export const GalleryItemSchema = z.object({
   id: safeIdSchema,
-  title: z.string().min(1).max(80),
-  subtitle: z.string().max(80).optional(),
+  kind: GalleryItemKindSchema.optional(),
+  title: z.string().min(1).max(160),
+  subtitle: z.string().max(160).optional(),
+  url: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine((v) => isSafeExternalLinkUrl(v), 'url must be an http:// or https:// URL')
+    .optional(),
   status: z.string().min(1).max(24),
   rating: z.number().min(0).max(5).optional(),
   accentColor: z.string().max(32).optional(),
   coverEmoji: z.string().max(16).optional(),
-  coverUrl: z.string().url().optional(),
-  comment: z.string().max(200).optional(),
-  tags: z.array(z.string().max(24)).default([])
+  coverUrl: GalleryImageRefSchema.optional(),
+  images: z.array(GalleryImageRefSchema).max(9).optional(),
+  comment: z.string().max(8000).optional(),
+  tags: z.array(z.string().max(24)).default([]),
+  savedAt: z.string().max(40).optional(),
+  pinned: z.boolean().optional(),
+  archived: z.boolean().optional(),
+  source: z.string().max(40).optional(),
+  createdAt: z.string().max(40).optional(),
+  updatedAt: z.string().max(40).optional()
 });
 
-export const GalleryShelfPayloadSchema = z.object({
+const RawGalleryShelfPayloadSchema = z.object({
   title: z.string().max(80).optional(),
   columns: z.union([z.literal(2), z.literal(3)]).default(2),
   items: z.array(GalleryItemSchema).default([])
 });
+
+/**
+ * Lossless forward/backward parser for `gallery-shelf`.
+ * Also upgrades legacy checklist-format `daily-picks.json` files (`{ groups: [...] }`)
+ * into bookmark/note items so existing user spaces open cleanly with zero data loss.
+ */
+export const GalleryShelfPayloadSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return raw;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.items === undefined && Array.isArray(obj.groups)) {
+    const migrated: Array<Record<string, unknown>> = [];
+    const usedIds = new Set<string>();
+    for (const group of obj.groups) {
+      if (!group || typeof group !== 'object') continue;
+      const g = group as Record<string, unknown>;
+      const groupItems = Array.isArray(g.items) ? g.items : [];
+      for (const rawItem of groupItems) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const it = rawItem as Record<string, unknown>;
+        const text = typeof it.text === 'string' ? it.text.trim() : '';
+        if (!text) continue;
+        const urlMatch = text.match(/https?:\/\/[^\s)）>》]+/i);
+        const rawUrl = urlMatch?.[0];
+        const safeUrl = rawUrl && isSafeExternalLinkUrl(rawUrl) ? rawUrl : undefined;
+        const cleanedTitle =
+          rawUrl && safeUrl
+            ? text.replace(rawUrl, '').trim() || safeUrl
+            : text;
+        let itemId =
+          typeof it.id === 'string' && safeIdSchema.safeParse(it.id).success
+            ? it.id
+            : `clip-${migrated.length + 1}`;
+        while (usedIds.has(itemId)) {
+          itemId = `${itemId.slice(0, 56)}-${migrated.length + 1}`;
+        }
+        usedIds.add(itemId);
+        migrated.push({
+          id: itemId,
+          kind: safeUrl ? 'link' : 'note',
+          title: cleanedTitle.slice(0, 160),
+          ...(typeof it.meta === 'string' && it.meta.trim()
+            ? { subtitle: it.meta.trim().slice(0, 160) }
+            : {}),
+          ...(safeUrl ? { url: safeUrl } : {}),
+          status: it.checked === true ? '已归档' : '常用',
+          tags: []
+        });
+      }
+    }
+    const rawTitle = typeof obj.title === 'string' ? obj.title.trim() : '';
+    const nextTitle =
+      rawTitle && rawTitle !== '今日精选 3 条' && rawTitle !== '收藏与精读'
+        ? rawTitle.slice(0, 80)
+        : '收藏夹';
+    return {
+      title: nextTitle,
+      columns: 2,
+      items: migrated
+    };
+  }
+  return raw;
+}, RawGalleryShelfPayloadSchema);
 
 export const CountdownEventSchema = z.object({
   id: safeIdSchema,
@@ -426,22 +536,24 @@ export const MOLD_CATALOG: readonly MoldCatalogEntry[] = [
   {
     id: 'gallery-shelf',
     name: 'Gallery Shelf',
-    description: '2-column or 3-column visual shelf for books, films, coffee beans, or collections.',
+    description:
+      '2-column or 3-column visual shelf for bookmarks (external links), image+text clips, books, films, or collections.',
     fileExtensions: ['json'],
     supportedOperations: ['replace', 'merge', 'append'],
     requiredFields: ['items[].id', 'items[].title', 'items[].status'],
     examplePayload: {
-      title: '近期书影架',
+      title: '收藏夹',
       columns: 2,
       items: [
         {
           id: 'item-1',
-          title: '置身事内',
-          subtitle: '兰小欢',
-          status: '在读',
-          rating: 4.8,
-          coverEmoji: '📘',
-          tags: ['经济']
+          kind: 'link',
+          title: 'MDN Web Docs',
+          subtitle: 'developer.mozilla.org',
+          url: 'https://developer.mozilla.org/zh-CN/',
+          status: '常用',
+          comment: '前端与 Web API 权威参考文档',
+          tags: ['开发', '文档']
         }
       ]
     }

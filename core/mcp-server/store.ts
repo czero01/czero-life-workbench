@@ -326,7 +326,13 @@ function summarizeCardPayload(card: Pick<PackCardDef, 'mold' | 'title'>, payload
       const p = payload as GalleryShelfPayload;
       return {
         itemsCount: p.items.length,
-        recentItems: p.items.slice(0, 4).map((i) => ({ id: i.id, title: i.title, status: i.status }))
+        recentItems: p.items.slice(0, 6).map((i) => ({
+          id: i.id,
+          ...(i.kind ? { kind: i.kind } : {}),
+          title: i.title,
+          status: i.status,
+          ...(i.url ? { url: i.url } : {})
+        }))
       };
     }
     case 'countdown-alert': {

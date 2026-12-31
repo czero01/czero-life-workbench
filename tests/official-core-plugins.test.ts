@@ -32,7 +32,7 @@ const CORE_DEFAULT_ENABLED_IDS = ['core-focus', 'core-inbox'] as const;
 
 const NEW_OFFICIAL_PLUGIN_IDS = [
   'core-subscriptions',
-  'core-people-crm',
+  'core-memo',
   'core-reading-digest',
   'core-energy-lab'
 ] as const;
@@ -103,7 +103,12 @@ describe('4 curated single-card official plugins — manifests, defaults, plain-
       expect(manifest.id).toBe(pluginId);
       expect(manifest.category).toBe('official');
       expect(manifest.slots.nav).toBe('pack');
-      expect(manifest.slots.workspace?.kind).toBe('molds');
+      if (pluginId === 'core-memo') {
+        expect(manifest.slots.workspace?.kind).toBe('builtin');
+        expect(manifest.slots.workspace?.builtinKey).toBe('memo-board');
+      } else {
+        expect(manifest.slots.workspace?.kind).toBe('molds');
+      }
       expect(manifest.slots.navOrder).toBeGreaterThanOrEqual(10);
       expect(seenNavOrders.has(manifest.slots.navOrder)).toBe(false);
       seenNavOrders.add(manifest.slots.navOrder);
@@ -334,7 +339,7 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
       expect(hintIds).toEqual(
         expect.arrayContaining([
           'subscriptions-bills-synergy',
-          'people-crm-comms-synergy',
+          'memo-focus-synergy',
           'reading-digest-kb-synergy',
           'energy-lab-focus-synergy'
         ])

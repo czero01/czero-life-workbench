@@ -1,0 +1,367 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import React from 'react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createMcpStoreContext,
+  manageLayout,
+  upsertCardData
+} from '../core/mcp-server/store.js';
+import { MemoCardMold, MoldRenderer, getGalleryShelfProfile } from '../core/molds/index.js';
+import {
+  PluginManifestSchema,
+  ensureMinimalSpace,
+  pluginToPackManifest,
+  resolveRepoRoot,
+  type GalleryShelfPayload,
+  type ResolvedCard,
+  type ResolvedPack,
+  type ResolvedPlugin
+} from '../core/schema/index.js';
+import { MemoWorkspace } from '../core/web/src/components/memo/MemoWorkspace.js';
+import { buildMemoAgentPrompt } from '../core/web/src/components/memo/memoPrompts.js';
+
+const REPO_ROOT = resolveRepoRoot();
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix = 'czero-memo-test-'): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function buildSampleMemoData(): GalleryShelfPayload {
+  return {
+    title: '备忘录',
+    columns: 2,
+    items: [
+      {
+        id: 'memo-pinned-1',
+        title: '每周三团队同步固定议程',
+        subtitle: '重点对齐阻塞点与下周排期',
+        status: '会议',
+        pinned: true,
+        archived: false,
+        source: '飞书导入',
+        comment: '### 固定议题\n- 回顾上周承诺\n- 核对本周关键交付',
+        tags: ['例会', '排期'],
+        createdAt: '2026-12-28T08:00:00.000Z',
+        updatedAt: '2026-12-30T10:00:00.000Z'
+      },
+      {
+        id: 'memo-contact-1',
+        title: '林远航 · 产品合作伙伴',
+        subtitle: '爱喝美式，喜欢先看结论',
+        status: '人脉',
+        pinned: false,
+        archived: false,
+        source: '口述录入',
+        comment: '下次见面聊联名排期，注意提前准备一页摘要。',
+        tags: ['合作', '人脉'],
+        createdAt: '2026-12-29T09:00:00.000Z',
+        updatedAt: '2026-12-31T08:00:00.000Z'
+      },
+      {
+        id: 'memo-archived-1',
+        title: '去年年终总结草稿',
+        status: '日常',
+        pinned: false,
+        archived: true,
+        source: '手动记录',
+        comment: '已完成归档。',
+        tags: ['归档'],
+        createdAt: '2025-12-20T09:00:00.000Z',
+        updatedAt: '2025-12-20T09:00:00.000Z'
+      }
+    ]
+  };
+}
+
+async function buildResolvedMemoFixture(data: GalleryShelfPayload): Promise<{
+  plugin: ResolvedPlugin;
+  pack: ResolvedPack;
+}> {
+  const raw = JSON.parse(
+    await fs.readFile(path.join(REPO_ROOT, 'plugins', 'core-memo', 'plugin.json'), 'utf-8')
+  );
+  const manifest = PluginManifestSchema.parse(raw);
+  const packManifest = pluginToPackManifest(manifest, 'official')!;
+
+  const plugin: ResolvedPlugin = {
+    id: manifest.id,
+    source: 'official',
+    category: 'official',
+    enabled: true,
+    manifest,
+    effectiveNav: 'pack',
+    effectiveNavLabel: manifest.slots.navLabel ?? manifest.name,
+    effectiveWorkspace: {
+      kind: 'builtin',
+      builtinKey: 'memo-board',
+      useProxy: false,
+      allowPopups: true,
+      allowForms: true,
+      allowDownloads: true
+    },
+    workspaceSrc: null,
+    externalUrl: null,
+    ingestEndpoint: '/api/plugins/core-memo/ingest',
+    healthEndpoint: '/api/plugins/core-memo/health',
+    hasIngestToken: false,
+    cardCount: 1,
+    editable: false
+  };
+
+  const cardDef = packManifest.cards[0];
+  const card: ResolvedCard = {
+    ...cardDef,
+    data
+  };
+
+  const pack: ResolvedPack = {
+    manifest: packManifest,
+    source: 'official',
+    cards: [card]
+  };
+
+  return { plugin, pack };
+}
+
+afterEach(async () => {
+  cleanup();
+  vi.restoreAllMocks();
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe('core-memo official plugin & MCP contract', () => {
+  it('replaces core-people-crm with core-memo and supports MCP append with long Markdown body & memo metadata', async () => {
+    // Verify legacy core-people-crm directory is completely removed
+    await expect(
+      fs.access(path.join(REPO_ROOT, 'plugins', 'core-people-crm'))
+    ).rejects.toThrow();
+
+    const spaceDir = await makeTempDir();
+    await ensureMinimalSpace(REPO_ROOT, spaceDir);
+    const ctx = createMcpStoreContext({ repoRoot: REPO_ROOT, spaceDir });
+
+    try {
+      const enabled = await manageLayout(ctx, { enablePacks: ['core-memo'] });
+      expect(enabled.ok).toBe(true);
+
+      const longBody = '这是来自飞书云文档导入的详细会议备忘。'.repeat(25);
+      expect(longBody.length).toBeGreaterThan(400);
+
+      const res = await upsertCardData(ctx, {
+        packId: 'core-memo',
+        cardId: 'memo-list',
+        operation: 'append',
+        payload: {
+          items: [
+            {
+              id: 'memo-imp-20261231-01',
+              title: '飞书导入 · 季度产品复盘',
+              subtitle: '保留 3 条核心经验',
+              status: '会议',
+              comment: longBody,
+              tags: ['飞书', '复盘'],
+              pinned: true,
+              archived: false,
+              source: '飞书导入',
+              createdAt: '2026-12-31T10:00:00.000Z',
+              updatedAt: '2026-12-31T10:00:00.000Z'
+            }
+          ]
+        }
+      });
+      expect(res.ok).toBe(true);
+
+      const stored = JSON.parse(
+        await fs.readFile(path.join(spaceDir, 'data', 'core-memo', 'memo-list.json'), 'utf-8')
+      ) as GalleryShelfPayload;
+
+      const added = stored.items.find((i) => i.id === 'memo-imp-20261231-01');
+      expect(added).toBeTruthy();
+      expect(added?.pinned).toBe(true);
+      expect(added?.source).toBe('飞书导入');
+      expect(added?.comment).toBe(longBody);
+    } finally {
+      ctx.close?.();
+    }
+  });
+
+  it('provides memo-native domain profile with zero book/movie/showcase wording', () => {
+    const profile = getGalleryShelfProfile('core-memo', 'memo-list');
+    expect(profile.emptyText).not.toContain('书影');
+    expect(profile.emptyText).not.toContain('橱窗');
+    expect(profile.titlePlaceholder).not.toContain('书名');
+    expect(profile.titlePlaceholder).not.toContain('影片');
+    expect(profile.statusOptions).toContain('日常');
+    expect(profile.statusOptions).toContain('人脉');
+  });
+});
+
+describe('MemoCardMold homepage card', () => {
+  it('renders via MoldRenderer with quick-add, pinned-first order, and zero showcase copy', async () => {
+    const onMutateCard = vi.fn().mockResolvedValue(undefined);
+    const data = buildSampleMemoData();
+
+    render(
+      <MoldRenderer
+        packId="core-memo"
+        compact
+        card={{
+          id: 'memo-list',
+          title: '备忘录',
+          mold: 'gallery-shelf',
+          dataFile: 'memo-list.json',
+          defaultSize: '2x1',
+          homeFeatured: true,
+          data
+        }}
+        onMutateCard={onMutateCard}
+      />
+    );
+
+    // Must not show book/movie/showcase wording
+    expect(document.body.textContent).not.toContain('橱窗');
+    expect(document.body.textContent).not.toContain('书影');
+
+    // Pinned item renders before unpinned, archived item is excluded from home preview
+    const rows = screen.getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('每周三团队同步固定议程');
+    expect(rows[1].textContent).toContain('林远航 · 产品合作伙伴');
+
+    // Inline quick-add
+    fireEvent.change(screen.getByLabelText('备忘分类'), { target: { value: '事项' } });
+    fireEvent.change(screen.getByLabelText('快速记录备忘'), {
+      target: { value: '明天上午去寄快递' }
+    });
+    fireEvent.click(screen.getByLabelText('保存备忘'));
+
+    await waitFor(() => {
+      expect(onMutateCard).toHaveBeenCalledTimes(1);
+    });
+    const [packId, cardId, op, nextPayload] = onMutateCard.mock.calls[0] as [
+      string,
+      string,
+      string,
+      GalleryShelfPayload
+    ];
+    expect(packId).toBe('core-memo');
+    expect(cardId).toBe('memo-list');
+    expect(op).toBe('replace');
+    expect(nextPayload.items[0].title).toBe('明天上午去寄快递');
+    expect(nextPayload.items[0].status).toBe('事项');
+    expect(nextPayload.items[0].source).toBe('首页速记');
+  });
+
+  it('shows clean memo empty state when there are no items', () => {
+    render(
+      <MemoCardMold
+        packId="core-memo"
+        cardId="memo-list"
+        compact
+        data={{ title: '备忘录', columns: 2, items: [] }}
+      />
+    );
+
+    expect(screen.getByText('还没有备忘记录')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('橱窗');
+    expect(document.body.textContent).not.toContain('书影');
+  });
+});
+
+describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () => {
+  it('filters by category/tag/search, edits and saves memos, and splits memo into focus todo', async () => {
+    const onMutateCard = vi.fn().mockResolvedValue(undefined);
+    const onSplitToFocus = vi.fn().mockResolvedValue(undefined);
+    const { plugin, pack } = await buildResolvedMemoFixture(buildSampleMemoData());
+
+    render(
+      <MemoWorkspace
+        plugin={plugin}
+        pack={pack}
+        variant="cabin"
+        onMutateCard={onMutateCard}
+        actionContext={{ onSplitToFocus }}
+      />
+    );
+
+    // Filter to 人脉
+    const categoryBar = screen.getByRole('group', { name: '备忘分类筛选' });
+    fireEvent.click(within(categoryBar).getByRole('button', { name: /人脉/ }));
+    expect(screen.getByText('林远航 · 产品合作伙伴')).toBeTruthy();
+    expect(screen.queryByText('每周三团队同步固定议程')).toBeNull();
+
+    // Select contact memo and split to focus
+    fireEvent.click(screen.getByText('林远航 · 产品合作伙伴'));
+    fireEvent.click(screen.getByRole('button', { name: /转入待办/ }));
+    await waitFor(() => {
+      expect(onSplitToFocus).toHaveBeenCalledWith({
+        title: '林远航 · 产品合作伙伴',
+        subtitle: '爱喝美式，喜欢先看结论'
+      });
+    });
+
+    // Switch to 已归档 view
+    fireEvent.click(within(categoryBar).getByRole('button', { name: /已归档/ }));
+    expect(screen.getByText('去年年终总结草稿')).toBeTruthy();
+
+    // Create new memo and save
+    fireEvent.click(screen.getByRole('button', { name: /新建备忘/ }));
+    fireEvent.change(screen.getByLabelText('备忘标题'), {
+      target: { value: '下周出差打包清单' }
+    });
+    fireEvent.change(screen.getByLabelText('备忘正文'), {
+      target: { value: '- 身份证与充电器\n- 转换插头' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: /保存更改/ }));
+
+    await waitFor(() => {
+      expect(onMutateCard).toHaveBeenCalled();
+    });
+    const lastPayload = onMutateCard.mock.calls.at(-1)?.[3] as GalleryShelfPayload;
+    expect(lastPayload.items[0].title).toBe('下周出差打包清单');
+    expect(lastPayload.items[0].comment).toContain('转换插头');
+  });
+
+  it('opens AI prompt studio, customizes platform import prompt (Feishu / Apple Notes / Flomo), and copies in one click', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    });
+
+    const { plugin, pack } = await buildResolvedMemoFixture(buildSampleMemoData());
+    render(<MemoWorkspace plugin={plugin} pack={pack} variant="drawer" />);
+
+    fireEvent.click(screen.getByRole('button', { name: /AI 快捷录入提示词/ }));
+    expect(screen.getByText(/复制提示词给 AI Agent/)).toBeTruthy();
+
+    // Switch to platform import scenario and select 飞书文档 / 妙记
+    fireEvent.click(screen.getByRole('tab', { name: /平台备忘导入/ }));
+    fireEvent.click(screen.getByRole('button', { name: '苹果备忘录' }));
+    fireEvent.click(screen.getByRole('button', { name: '一键复制提示词' }));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const copiedText = writeText.mock.calls[0][0] as string;
+    expect(copiedText).toContain('苹果备忘录');
+    expect(copiedText).toContain('workbench_upsert_data');
+    expect(copiedText).toContain('packId: "core-memo"');
+    expect(copiedText).toContain('cardId: "memo-list"');
+    expect(copiedText).toContain('operation: "append"');
+
+    // Verify Feishu prompt helper directly as well
+    const feishuPrompt = buildMemoAgentPrompt('platform-import', { platformId: 'feishu' });
+    expect(feishuPrompt).toContain('飞书文档 / 妙记');
+    expect(feishuPrompt).toContain('飞书导入');
+  });
+});

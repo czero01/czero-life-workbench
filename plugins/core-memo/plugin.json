@@ -1,0 +1,86 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-memo",
+  "name": "备忘录",
+  "version": "1.0.0",
+  "category": "official",
+  "icon": "writing",
+  "accentToken": "coral",
+  "description": "多分类结构化备忘录，支持首页一句话速记、置顶与归档、全文检索、转入待办，以及一键复制 AI 提示词让 Agent 帮你口述录入或导入飞书、苹果备忘录等外部记录。",
+  "author": "C-Zero LifeOS",
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-focus",
+      "relation": "把备忘录中需要跟进的事项一键拆解进今日待办"
+    },
+    {
+      "targetPackId": "core-inbox",
+      "relation": "把零散的闪念灵感整理沉淀为正式分类备忘"
+    }
+  ],
+  "connectorRefs": ["local-docs", "work-collab"],
+  "slots": {
+    "nav": "pack",
+    "navLabel": "备忘录",
+    "navOrder": 11,
+    "workspace": {
+      "kind": "builtin",
+      "builtinKey": "memo-board"
+    },
+    "bentoCards": [
+      {
+        "id": "memo-list",
+        "title": "备忘录",
+        "subtitle": "分类速记 · 置顶检索 · AI 提示词录入",
+        "mold": "gallery-shelf",
+        "dataFile": "memo-list.json",
+        "defaultSize": "2x1",
+        "homeFeatured": true,
+        "description": "首页随手记一条并预览置顶与最近备忘，点开进入完整备忘录工作区。"
+      }
+    ],
+    "quickPrompts": [
+      {
+        "id": "dictate-memo",
+        "label": "口述记一条新备忘",
+        "description": "语音或口述几句话，自动提炼标题并归类保存",
+        "prompt": "我口述几句话，帮我提炼清晰标题、选好分类和标签，整理成结构化条目存到备忘录里。"
+      },
+      {
+        "id": "import-external-memos",
+        "label": "整理并导入外部平台备忘",
+        "description": "把飞书、苹果备忘录或 Flomo 内容拆条入库",
+        "prompt": "我待会发给你一段从飞书、苹果备忘录或其他平台复制的内容，帮我逐条拆解去重、自动分类后存进备忘录。"
+      }
+    ],
+    "kb": {
+      "enabled": true,
+      "defaultSourceType": "memo-note",
+      "defaultTags": ["备忘录"]
+    },
+    "settingsSchema": [
+      {
+        "key": "defaultCategory",
+        "label": "新建备忘默认分类",
+        "type": "select",
+        "defaultValue": "日常",
+        "description": "在首页速记或新建备忘时默认选中的分类",
+        "options": [
+          { "value": "日常", "label": "日常" },
+          { "value": "人脉", "label": "人脉" },
+          { "value": "会议", "label": "会议" },
+          { "value": "灵感", "label": "灵感" },
+          { "value": "事项", "label": "事项" }
+        ]
+      },
+      {
+        "key": "showArchivedInSearch",
+        "label": "搜索时包含已归档备忘",
+        "type": "boolean",
+        "defaultValue": false,
+        "description": "开启后在全部备忘中搜索关键词也会匹配已归档的历史记录"
+      }
+    ]
+  },
+  "permissions": ["cards:write:self", "kb:write:self"]
+}

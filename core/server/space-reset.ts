@@ -223,6 +223,10 @@ export async function resetWorkbenchSpace(
       if (fsSync.existsSync(packIconsDir)) {
         await clearDirectoryContents(packIconsDir);
       }
+      const cardAssetsDir = resolveSafeChild(spaceDir, 'assets', 'card-assets');
+      if (fsSync.existsSync(cardAssetsDir)) {
+        await clearDirectoryContents(cardAssetsDir);
+      }
 
       const cleanProfile: Profile = ProfileSchema.parse({
         schemaVersion: CURRENT_SCHEMA_VERSION,

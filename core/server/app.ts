@@ -84,6 +84,10 @@ import {
   type UpdaterManager,
   createUpdaterManager
 } from '../updater/index.js';
+import {
+  type BookmarkDnsLookupFn,
+  handleCardAssetRequest
+} from './card-asset-routes.js';
 import { createDeskPreferencesRouteHandler } from './desk-preferences-routes.js';
 import {
   assertLocalOrLanRequest,
@@ -146,6 +150,8 @@ export interface CreateWorkbenchServerOptions {
   onRestartRequested?: (info: { fromVersion: string; toVersion: string }) => void;
   kbModelCacheDir?: string;
   kbEmbeddingProviderFactory?: KnowledgeBaseOptions['embeddingProviderFactory'];
+  bookmarkPreviewFetch?: typeof fetch;
+  bookmarkPreviewDnsLookup?: BookmarkDnsLookupFn;
 }
 
 export interface WorkbenchServerHandle {
@@ -1267,6 +1273,24 @@ export function createWorkbenchServer(
         }
       });
       if (handledPackIcon) {
+        return;
+      }
+      const handledCardAsset = await handleCardAssetRequest({
+        req,
+        res,
+        pathname,
+        spaceDir,
+        ensureInitializedSpace: async () => {
+          if (!hasInitializedSpace(spaceDir)) {
+            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+            await syncServerRuntimeInfo();
+          }
+        },
+        resolveRemoteAddress: options.resolveRemoteAddress,
+        bookmarkPreviewFetch: options.bookmarkPreviewFetch,
+        bookmarkPreviewDnsLookup: options.bookmarkPreviewDnsLookup
+      });
+      if (handledCardAsset) {
         return;
       }
       const handledObsidian = await handleObsidianApiRequest({

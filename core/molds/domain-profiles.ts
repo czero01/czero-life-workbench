@@ -70,6 +70,7 @@ export interface ProgressRingDomainProfile {
 }
 
 export interface GalleryShelfDomainProfile {
+  mode?: 'shelf' | 'bookmarks';
   titlePlaceholder: string;
   subtitleLabel: string;
   subtitlePlaceholder: string;
@@ -381,6 +382,28 @@ export function getGalleryShelfProfile(
   cardId = '',
   context?: DomainProfileContext
 ): GalleryShelfDomainProfile {
+  const semanticText = `${packId} ${cardId} ${context?.packName ?? ''} ${context?.cardTitle ?? ''}`;
+
+  if (
+    packId === 'core-reading-digest' ||
+    cardId === 'daily-picks' ||
+    /收藏夹|书签|网址收藏|剪藏|bookmark|bookmarks/i.test(semanticText)
+  ) {
+    return {
+      mode: 'bookmarks',
+      titlePlaceholder: '标题（外部链接可自动识别，留空会自动生成）',
+      subtitleLabel: '来源 / 站点 / 作者',
+      subtitlePlaceholder: '如：github.com / 公众号 / 书名作者',
+      tagsPlaceholder: '空格或逗号分隔，如 工具 设计 灵感',
+      defaultEmoji: '🔖',
+      defaultStatus: '常用',
+      statusOptions: ['常用', '稍后看', '灵感参考', '精选', '已归档'],
+      emptyText: '收藏夹还是空的，存下第一条外部网页链接、参考图文或文字摘录吧。',
+      addToolbarLabel: '收藏链接',
+      enableSplitToFocus: false
+    };
+  }
+
   if (cardId === 'media-shelf' || packId === 'pack-learning') {
     return {
       titlePlaceholder: '书名、播客、课程或纪录片',

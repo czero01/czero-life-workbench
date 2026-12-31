@@ -18,6 +18,7 @@ import { CountdownAlertMold } from './CountdownAlertMold.js';
 import { GalleryShelfMold } from './GalleryShelfMold.js';
 import { HeatmapStreakMold } from './HeatmapStreakMold.js';
 import { MarkdownNoteMold } from './MarkdownNoteMold.js';
+import { MemoCardMold } from './MemoCardMold.js';
 import { MetricTrendMold } from './MetricTrendMold.js';
 import { ProgressRingMold } from './ProgressRingMold.js';
 import { RecipeStepsMold } from './RecipeStepsMold.js';
@@ -164,6 +165,18 @@ const MoldContent: React.FC<MoldRendererProps> = ({
         />
       );
     case 'gallery-shelf':
+      if (effectivePackId === 'core-memo' || card.id === 'memo-list') {
+        return (
+          <MemoCardMold
+            packId={effectivePackId}
+            cardId={card.id}
+            data={card.data as GalleryShelfPayload}
+            compact={compact}
+            aestheticContext={effectiveAesthetic}
+            onMutateCard={onMutateCard}
+          />
+        );
+      }
       return (
         <GalleryShelfMold
           packId={effectivePackId}

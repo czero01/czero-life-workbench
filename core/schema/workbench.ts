@@ -207,7 +207,7 @@ export function buildCrossPackSynergyHints(
       targetPackId: hasFocus ? 'core-focus' : 'core-reading-digest',
       severity: 'info',
       message:
-        '收藏与精读联动：结合 industry-radar 资讯源与 local-docs 本地笔记筛选每日精读清单，读完收获可随手归档到灵感记录。'
+        '收藏夹联动：支持保存外部网页链接、参考图文与文字摘录，也可结合 industry-radar 资讯源与 local-docs 本地笔记筛选值得长期留存的资料，有新想法可随手记入灵感记录。'
     });
   }
 

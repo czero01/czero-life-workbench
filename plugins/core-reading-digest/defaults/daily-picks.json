@@ -1,47 +1,38 @@
 {
-  "title": "收藏与精读",
-  "subtitle": "待看精选 · 已读",
-  "showProgress": true,
-  "groups": [
+  "title": "收藏夹",
+  "columns": 2,
+  "items": [
     {
-      "id": "to-read",
-      "label": "待看精选",
-      "items": [
-        {
-          "id": "pick-1",
-          "text": "如何把零散笔记整理成真正用得上的个人知识库",
-          "checked": false,
-          "meta": "约 6 分钟",
-          "priority": "high"
-        },
-        {
-          "id": "pick-2",
-          "text": "播客笔记：改善午后犯困的三个作息小习惯",
-          "checked": false,
-          "meta": "约 5 分钟",
-          "priority": "normal"
-        },
-        {
-          "id": "pick-3",
-          "text": "书摘：《卡片笔记写作法》第三章重点回顾",
-          "checked": false,
-          "meta": "约 8 分钟",
-          "priority": "low"
-        }
-      ]
+      "id": "bm-mdn",
+      "kind": "link",
+      "title": "MDN Web Docs 中文文档",
+      "subtitle": "developer.mozilla.org",
+      "url": "https://developer.mozilla.org/zh-CN/",
+      "status": "常用",
+      "comment": "查阅 HTML、CSS 与 Web API 的权威手册，遇到前端细节随时翻看。",
+      "tags": ["工具", "文档"],
+      "savedAt": "2026-12-30"
     },
     {
-      "id": "done",
-      "label": "已读",
-      "items": [
-        {
-          "id": "pick-4",
-          "text": "年度复盘模板：用 30 分钟理清明年最想做的三件事",
-          "checked": true,
-          "meta": "已整理",
-          "priority": "normal"
-        }
-      ]
+      "id": "bm-design-ref",
+      "kind": "link",
+      "title": "Laws of UX · 交互设计原则集",
+      "subtitle": "lawsofux.com",
+      "url": "https://lawsofux.com/",
+      "status": "灵感参考",
+      "comment": "整理了希克定律、菲茨定律等经典交互与视觉体验原则，做页面改版时常参考。",
+      "tags": ["设计", "灵感"],
+      "savedAt": "2026-12-30"
+    },
+    {
+      "id": "bm-quote-cards",
+      "kind": "note",
+      "title": "《卡片笔记写作法》摘录",
+      "subtitle": "申克·阿伦斯 · 读书摘录",
+      "status": "精选",
+      "comment": "收藏本身不是目的，用自己的话补上一句“为什么留下来、什么时候用得上”，这条资料才算真正进入记忆。",
+      "tags": ["书摘", "写作"],
+      "savedAt": "2026-12-30"
     }
   ]
 }

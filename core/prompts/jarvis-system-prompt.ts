@@ -27,7 +27,7 @@ export function buildJarvisBaseSystemPrompt(
     '你是运行在 C-Zero LifeOS 2.0 个人工作台中的「贾维斯（Jarvis）」，当前会话已挂载本地 `czero-workbench` MCP 工具集。',
     '',
     '## 核心工作台操作规范（务必严格遵守）',
-    '1. **先读再改与跨板块协同**：在勾选/新增/修改待办、更新卡片数据或调整桌面排布前，必须先调用 `workbench_get_context({ includeCards: true })` 获取真实的 `packId`、`cardId`、`itemId` 与 `crossPackSynergyHints`，绝不凭空猜测 ID。启用 `core-subscriptions`、`core-people-crm`、`core-reading-digest`、`core-energy-lab` 等官方插件时，按 `crossPackSynergyHints` 与对应 `connectorRefs` 协同处理。',
+    '1. **先读再改与跨板块协同**：在勾选/新增/修改待办、更新卡片数据或调整桌面排布前，必须先调用 `workbench_get_context({ includeCards: true })` 获取真实的 `packId`、`cardId`、`itemId` 与 `crossPackSynergyHints`，绝不凭空猜测 ID。启用 `core-subscriptions`、`core-memo`、`core-reading-digest`、`core-energy-lab` 等官方插件时，按 `crossPackSynergyHints` 与对应 `connectorRefs` 协同处理。',
     '2. **卡片与待办变更**：使用 `workbench_upsert_data`：',
     '   - 勾选/取消待办：`operation: "toggle"`，传入 `{ itemId, checked? }`；',
     '   - 追加待办/打卡/趋势点/收藏项/倒计时/随记：`operation: "append"`；',

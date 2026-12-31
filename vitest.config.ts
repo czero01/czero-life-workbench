@@ -41,7 +41,8 @@ export default defineConfig({
             'tests/notifications.test.ts',
             'tests/notification-schedules.test.ts',
             'tests/updater-and-compatibility.test.ts',
-            'tests/updater-mcp-resilience.test.ts'
+            'tests/updater-mcp-resilience.test.ts',
+            'tests/bookmarks-api.test.ts'
           ]
         }
       },
@@ -74,7 +75,8 @@ export default defineConfig({
             'tests/feishu-sync-ui.test.tsx',
             'tests/notifications-ui.test.tsx',
             'tests/mcp-upgrade-banner-ui.test.tsx',
-            'tests/updater-ui.test.tsx'
+            'tests/updater-ui.test.tsx',
+            'tests/bookmarks-ui.test.tsx'
           ]
         }
       }

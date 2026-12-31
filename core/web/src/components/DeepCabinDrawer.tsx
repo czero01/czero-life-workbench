@@ -516,18 +516,24 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                 variant="drawer"
                 toolsPopoverId={pluginToolsId}
                 onOpenPluginManager={onOpenPluginManager}
+                onToggleItem={onToggleItem}
+                onMutateCard={onMutateCard}
+                actionContext={drawerActionContext}
               />
             </div>
           )}
-          {workspace && !query && pack.cards.length > 0 && (
-            <button
-              type="button"
-              className="cabin-summary-link"
-              onClick={() => content.current?.querySelector('.cabin-cards')?.scrollIntoView({ block: 'start' })}
-            >
-              摘要卡片 · {pack.cards.length} <ChevronDown size={14} aria-hidden="true" />
-            </button>
-          )}
+          {workspace &&
+            !query &&
+            pack.cards.length > 0 &&
+            workspace.effectiveWorkspace?.builtinKey !== 'memo-board' && (
+              <button
+                type="button"
+                className="cabin-summary-link"
+                onClick={() => content.current?.querySelector('.cabin-cards')?.scrollIntoView({ block: 'start' })}
+              >
+                摘要卡片 · {pack.cards.length} <ChevronDown size={14} aria-hidden="true" />
+              </button>
+            )}
 
           {filteredCards.length === 0 && (!workspace || query) && (
             <div className="cabin-empty">
@@ -536,6 +542,9 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               <button type="button" onClick={clearSearch}>查看全部卡片</button>
             </div>
           )}
+          {(!workspace ||
+            Boolean(query) ||
+            workspace.effectiveWorkspace?.builtinKey !== 'memo-board') && (
           <div className="cabin-cards">
             {filteredCards.map(card => {
               const Icon = getCardIcon(card);
@@ -599,6 +608,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               );
             })}
           </div>
+          )}
         </div>
       </aside>
     </div>

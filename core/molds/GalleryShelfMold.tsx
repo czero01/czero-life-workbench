@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Columns2, Columns3, Pencil, Plus, Timer, Trash2 } from 'lucide-react';
-import type { GalleryShelfPayload } from '../schema/molds.js';
+import { Columns2, Columns3, ExternalLink, Pencil, Plus, Timer, Trash2 } from 'lucide-react';
+import { isSafeGalleryImageRef, type GalleryShelfPayload } from '../schema/molds.js';
+import { BookmarkCollectionView } from './BookmarkCollectionView.js';
 import { getGalleryShelfProfile, getMoldSemanticMeta } from './domain-profiles.js';
 import {
   buildMoldSurfaceAttributes,
@@ -75,6 +76,20 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
   const [splitDoneId, setSplitDoneId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  if (profile.mode === 'bookmarks') {
+    return (
+      <BookmarkCollectionView
+        packId={packId}
+        cardId={cardId}
+        data={data}
+        profile={profile}
+        compact={compact}
+        aestheticContext={aestheticContext}
+        onMutateCard={onMutateCard}
+      />
+    );
+  }
+
   const commit = async (nextData: GalleryShelfPayload): Promise<boolean> => {
     if (!onMutateCard || !packId || !cardId) return false;
     setSaving(true);
@@ -144,7 +159,7 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
 
     let coverUrl: string | undefined;
     if (draft.coverUrl.trim() !== '') {
-      if (!isSafeHttpUrl(draft.coverUrl)) {
+      if (!isSafeGalleryImageRef(draft.coverUrl)) {
         setErrorMsg('封面链接需以 http:// 或 https:// 开头');
         return;
       }
@@ -164,7 +179,19 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
     };
 
     const nextItems = draft.id
-      ? allItems.map((it) => (it.id === draft.id ? { ...nextItem, accentColor: it.accentColor } : it))
+      ? allItems.map((it) =>
+          it.id === draft.id
+            ? {
+                ...it,
+                ...nextItem,
+                ...(draft.subtitle.trim() ? {} : { subtitle: undefined }),
+                ...(typeof rating === 'number' ? {} : { rating: undefined }),
+                ...(draft.coverEmoji.trim() ? {} : { coverEmoji: undefined }),
+                ...(coverUrl ? {} : { coverUrl: undefined }),
+                ...(draft.comment.trim() ? {} : { comment: undefined })
+              }
+            : it
+        )
       : [...allItems, nextItem];
 
     const ok = await commit({ ...data, items: nextItems });
@@ -498,7 +525,20 @@ export const GalleryShelfMold: React.FC<GalleryShelfMoldProps> = ({
 
                 <div className="cz-gallery-body">
                   <div className="cz-gallery-title-row">
-                    <strong className="cz-gallery-title">{item.title}</strong>
+                    {item.url && isSafeHttpUrl(item.url) ? (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="cz-gallery-title cz-gallery-title-link"
+                        onClick={stopCardEvent}
+                      >
+                        <span>{item.title}</span>
+                        <ExternalLink size={12} aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <strong className="cz-gallery-title">{item.title}</strong>
+                    )}
                     {typeof item.rating === 'number' && (
                       <span className="cz-gallery-rating cz-mono-num">
                         ★ {item.rating.toFixed(1)}
