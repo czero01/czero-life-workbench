@@ -20,6 +20,7 @@ import {
 } from '../kb/index.js';
 import { createCustomPack, upsertCardData } from '../mcp-server/store.js';
 import {
+  type ExecFileFn,
   type NotificationHub,
   createNotificationHub
 } from '../notifications/index.js';
@@ -120,6 +121,7 @@ export interface CreateWorkbenchServerOptions {
   pluginFetch?: typeof fetch;
   feishuSyncFetch?: typeof fetch;
   notificationFetch?: typeof fetch;
+  notificationExecFile?: ExecFileFn;
   weatherFetch?: typeof fetch;
   disableFeishuSyncBackground?: boolean;
   updaterFetch?: typeof fetch;
@@ -295,6 +297,16 @@ export function createWorkbenchServer(
     spaceDir,
     repoRoot,
     fetchFn: options.notificationFetch,
+    execFileFn: options.notificationExecFile,
+    getLocalWorkbenchUrl: () => `http://127.0.0.1:${boundPort}/#notifications`,
+    onBrowserNotification: (alert) => {
+      broadcastEvent('notification-alert', alert);
+      let activeCount = 0;
+      for (const client of sseClients) {
+        if (!client.writableEnded) activeCount += 1;
+      }
+      return activeCount;
+    },
     onStatusChanged: (meta) => {
       broadcastEvent('notifications-updated', meta);
     }

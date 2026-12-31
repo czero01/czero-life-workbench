@@ -1,6 +1,7 @@
 import { studioLayout } from '../../../schema/appearance.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MoldMutationHandler, MoldOperation } from '../../../molds/types.js';
+import type { BrowserNotificationAlertEvent } from '../../../notifications/types.js';
 import type { BentoCardPlacement, CardSize, ColorMode } from '../../../schema/layout.js';
 import { applyKanbanStatusToggle, type ChecklistPayload } from '../../../schema/molds.js';
 import type { WorkbenchSnapshot } from '../../../schema/workbench.js';
@@ -87,6 +88,7 @@ export interface UseWorkbenchResult {
   error: string | null;
   liveConnected: boolean;
   v2Events: V2SseCounters;
+  latestNotificationAlert: BrowserNotificationAlertEvent | null;
   refresh: () => Promise<void>;
   toggleChecklistItem: (
     packId: string,
@@ -135,6 +137,8 @@ export function useWorkbench(): UseWorkbenchResult {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [liveConnected, setLiveConnected] = useState<boolean>(false);
+  const [latestNotificationAlert, setLatestNotificationAlert] =
+    useState<BrowserNotificationAlertEvent | null>(null);
   const [v2Events, setV2Events] = useState<V2SseCounters>({
     connectors: 0,
     kb: 0,
@@ -311,6 +315,21 @@ export function useWorkbench(): UseWorkbenchResult {
         notifications: (prev.notifications ?? 0) + 1
       }));
     };
+    const handleNotificationAlert = (event: MessageEvent) => {
+      markActivity();
+      try {
+        const parsed = JSON.parse(String(event.data ?? '')) as BrowserNotificationAlertEvent;
+        if (parsed && typeof parsed.id === 'string' && typeof parsed.title === 'string') {
+          setLatestNotificationAlert(parsed);
+        }
+      } catch {
+        // Ignore malformed notification alert frame
+      }
+      setV2Events((prev) => ({
+        ...prev,
+        notifications: (prev.notifications ?? 0) + 1
+      }));
+    };
     const handleWeatherUpdated = () => {
       markActivity();
       setV2Events((prev) => ({
@@ -355,6 +374,7 @@ export function useWorkbench(): UseWorkbenchResult {
       eventSource.removeEventListener('agent-updated', handleAgentUpdated);
       eventSource.removeEventListener('updater-updated', handleUpdaterUpdated);
       eventSource.removeEventListener('notifications-updated', handleNotificationsUpdated);
+      eventSource.removeEventListener('notification-alert', handleNotificationAlert);
       eventSource.removeEventListener('weather-updated', handleWeatherUpdated);
       eventSource.removeEventListener('desk-preferences-updated', handleDeskPreferencesUpdated);
       eventSource.removeEventListener('obsidian-updated', handleObsidianUpdated);
@@ -395,6 +415,7 @@ export function useWorkbench(): UseWorkbenchResult {
       next.addEventListener('agent-updated', handleAgentUpdated);
       next.addEventListener('updater-updated', handleUpdaterUpdated);
       next.addEventListener('notifications-updated', handleNotificationsUpdated);
+      next.addEventListener('notification-alert', handleNotificationAlert);
       next.addEventListener('weather-updated', handleWeatherUpdated);
       next.addEventListener('desk-preferences-updated', handleDeskPreferencesUpdated);
       next.addEventListener('obsidian-updated', handleObsidianUpdated);
@@ -617,6 +638,7 @@ export function useWorkbench(): UseWorkbenchResult {
     error,
     liveConnected,
     v2Events,
+    latestNotificationAlert,
     refresh,
     toggleChecklistItem,
     upsertCardData,

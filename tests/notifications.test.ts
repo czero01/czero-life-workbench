@@ -14,10 +14,15 @@ import {
   computeFeishuWebhookSign,
   createNotificationHub,
   isWithinQuietHours,
+  normalizeBarkCredentials,
+  sendBarkNotification,
+  sendDesktopNotification,
   sendDingtalkWebhook,
   sendFeishuAppMessage,
   sendFeishuWebhook,
-  sendWecomWebhook
+  sendNtfyNotification,
+  sendWecomWebhook,
+  type ExecFileFn
 } from '../core/notifications/index.js';
 import { createWorkbenchServer } from '../core/server/app.js';
 import { buildCoreSnapshotBundle } from '../core/sync/packager.js';
@@ -246,6 +251,170 @@ describe('Notification Channels (Feishu, WeCom, DingTalk)', () => {
     expect(card.title).toContain('[工作台]');
     expect(card.singleURL).toBe('https://my-mac.tailnet.ts.net:4310/');
   });
+
+  it('normalizes Bark full URLs and bare keys, maps urgent -> timeSensitive, and redacts key on error', async () => {
+    expect(
+      normalizeBarkCredentials('https://api.day.app/MyBarkKey999/这里改成你自己的推送内容')
+    ).toEqual({
+      serverUrl: 'https://api.day.app',
+      deviceKey: 'MyBarkKey999'
+    });
+    expect(
+      normalizeBarkCredentials('BareKey123', 'https://bark.selfhost.local/')
+    ).toEqual({
+      serverUrl: 'https://bark.selfhost.local',
+      deviceKey: 'BareKey123'
+    });
+
+    let capturedUrl = '';
+    let capturedBody: Record<string, unknown> = {};
+    const okFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = String(url);
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return makeJsonResponse({ code: 200, message: 'success' });
+    }) as unknown as typeof fetch;
+
+    const r1 = await sendBarkNotification({
+      deviceKeyOrUrl: 'https://api.day.app/SecretBarkKey888/',
+      group: 'C-Zero LifeOS',
+      sound: 'bell',
+      levelMode: 'auto',
+      payload: {
+        title: '护照即将到期',
+        body: '还剩 1 天',
+        level: 'urgent',
+        category: 'countdown',
+        url: 'https://my-mac.tailnet.ts.net:4310/'
+      },
+      fetchFn: okFetch
+    });
+
+    expect(r1.ok).toBe(true);
+    expect(capturedUrl).toBe('https://api.day.app/push');
+    expect(capturedBody.device_key).toBe('SecretBarkKey888');
+    expect(capturedBody.level).toBe('timeSensitive');
+    expect(capturedBody.sound).toBe('bell');
+    expect(capturedBody.url).toBe('https://my-mac.tailnet.ts.net:4310/');
+
+    const errFetch = vi.fn(async () =>
+      makeJsonResponse({ code: 400, message: 'invalid key SecretBarkKey888' }, 400)
+    ) as unknown as typeof fetch;
+    const r2 = await sendBarkNotification({
+      deviceKeyOrUrl: 'SecretBarkKey888',
+      payload: { title: '测试', body: '正文', level: 'info', category: 'test' },
+      fetchFn: errFetch
+    });
+    expect(r2.ok).toBe(false);
+    expect(r2.error).not.toContain('SecretBarkKey888');
+    expect(r2.error).toContain('[REDACTED]');
+    expect(r2.errorHint).toContain('Device Key');
+  });
+
+  it('publishes ntfy JSON messages with UTF-8 Chinese titles, bearer token, and rate-limit hints', async () => {
+    let capturedUrl = '';
+    let capturedAuth = '';
+    let capturedBody: Record<string, unknown> = {};
+    const okFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = String(url);
+      capturedAuth = ((init?.headers ?? {}) as Record<string, string>).Authorization ?? '';
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return makeJsonResponse({ id: 'ntfy-msg-1' });
+    }) as unknown as typeof fetch;
+
+    const r1 = await sendNtfyNotification({
+      serverUrl: 'https://ntfy.sh/',
+      topic: 'czero-private-topic-99',
+      accessToken: 'tk_secret_token_123',
+      payload: {
+        title: '重要日程提醒',
+        body: '下午 3 点产品评审',
+        level: 'warning',
+        category: 'countdown',
+        url: 'https://my-mac.tailnet.ts.net:4310/'
+      },
+      fetchFn: okFetch
+    });
+
+    expect(r1.ok).toBe(true);
+    expect(capturedUrl).toBe('https://ntfy.sh');
+    expect(capturedAuth).toBe('Bearer tk_secret_token_123');
+    expect(capturedBody.topic).toBe('czero-private-topic-99');
+    expect(capturedBody.title).toBe('重要日程提醒');
+    expect(capturedBody.priority).toBe(4);
+    expect(capturedBody.click).toBe('https://my-mac.tailnet.ts.net:4310/');
+
+    const limitFetch = vi.fn(async () =>
+      makeJsonResponse({ error: 'too many requests' }, 429)
+    ) as unknown as typeof fetch;
+    const r2 = await sendNtfyNotification({
+      topic: 'czero-private-topic-99',
+      payload: { title: '测试', body: '正文', level: 'info', category: 'test' },
+      fetchFn: limitFetch
+    });
+    expect(r2.ok).toBe(false);
+    expect(r2.errorHint).toContain('250 条');
+  });
+
+  it('sends desktop native notifications safely across macOS (fallback to argv osascript), Windows, and Linux', async () => {
+    // 1. macOS: terminal-notifier ENOENT -> safe argv osascript fallback (quotes/special chars passed as argv)
+    const macCalls: Array<{ file: string; args: string[] }> = [];
+    const macExec: ExecFileFn = async (file, args) => {
+      macCalls.push({ file, args });
+      if (file === 'terminal-notifier') {
+        const err = new Error('not found') as NodeJS.ErrnoException;
+        err.code = 'ENOENT';
+        throw err;
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const macRes = await sendDesktopNotification({
+      platform: 'darwin',
+      execFileFn: macExec,
+      payload: {
+        title: '引号测试 "hello" $(rm -rf)',
+        body: '第一行\n第二行',
+        level: 'warning',
+        category: 'test',
+        url: 'http://127.0.0.1:4310/#notifications'
+      }
+    });
+    expect(macRes.ok).toBe(true);
+    expect(macRes.mode).toBe('macos-osascript');
+    expect(macCalls.map((c) => c.file)).toEqual(['terminal-notifier', 'osascript']);
+    expect(macCalls[1].args).toContain('引号测试 "hello" $(rm -rf)');
+
+    // 2. Windows: passes title/body strictly via environment variables
+    let winEnv: NodeJS.ProcessEnv | undefined;
+    const winExec: ExecFileFn = async (_file, _args, opts) => {
+      winEnv = opts?.env;
+      return { stdout: '', stderr: '' };
+    };
+    const winRes = await sendDesktopNotification({
+      platform: 'win32',
+      execFileFn: winExec,
+      payload: { title: 'Win标题', body: 'Win内容', level: 'info', category: 'test' }
+    });
+    expect(winRes.ok).toBe(true);
+    expect(winRes.mode).toBe('windows-toast');
+    expect(winEnv?.CZERO_NTF_TITLE).toBe('Win标题');
+    expect(winEnv?.CZERO_NTF_BODY).toBe('Win内容');
+
+    // 3. Linux: notify-send
+    const linuxCalls: Array<{ file: string; args: string[] }> = [];
+    const linuxExec: ExecFileFn = async (file, args) => {
+      linuxCalls.push({ file, args });
+      return { stdout: '', stderr: '' };
+    };
+    const linuxRes = await sendDesktopNotification({
+      platform: 'linux',
+      execFileFn: linuxExec,
+      payload: { title: 'Linux告警', body: '磁盘空间不足', level: 'urgent', category: 'system' }
+    });
+    expect(linuxRes.ok).toBe(true);
+    expect(linuxRes.mode).toBe('linux-notify-send');
+    expect(linuxCalls[0].file).toBe('notify-send');
+    expect(linuxCalls[0].args).toContain('--urgency=critical');
+  });
 });
 
 describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
@@ -366,6 +535,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
     const updated = await hub.updateConfig({
       quietHours: { enabled: true, start: '23:00', end: '08:00', allowUrgent: true },
       channels: {
+        browser: { enabled: false },
         wecom: { enabled: true }
       },
       secrets: {
@@ -500,10 +670,19 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
 
   it('serves /api/notifications endpoints and fans out across Feishu + WeCom + DingTalk', async () => {
     const receivedUrls: string[] = [];
+    const desktopExecCalls: string[] = [];
     const mockFetch = vi.fn(async (url: string | URL | Request) => {
-      receivedUrls.push(String(url));
+      const urlStr = String(url);
+      receivedUrls.push(urlStr);
+      if (urlStr.includes('api.day.app')) {
+        return makeJsonResponse({ code: 200, message: 'success' });
+      }
       return makeJsonResponse({ code: 0, errcode: 0, msg: 'success', errmsg: 'ok' });
     }) as unknown as typeof fetch;
+    const mockDesktopExec: ExecFileFn = async (file) => {
+      desktopExecCalls.push(file);
+      return { stdout: '', stderr: '' };
+    };
 
     const server = createWorkbenchServer({
       port: 0,
@@ -513,13 +692,14 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
       disableScheduler: true,
       disableFeishuSyncBackground: true,
       disableUpdaterBackground: true,
-      notificationFetch: mockFetch
+      notificationFetch: mockFetch,
+      notificationExecFile: mockDesktopExec
     });
 
     const port = await server.start();
     const base = `http://127.0.0.1:${port}`;
     try {
-      // 1. Initial status
+      // 1. Initial status: browser channel is enabled & ready by default
       const s0 = await fetch(`${base}/api/notifications/status`);
       expect(s0.status).toBe(200);
       const j0 = (await s0.json()) as {
@@ -527,19 +707,25 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
         status: { enabledChannelCount: number; readyChannelCount: number };
       };
       expect(j0.ok).toBe(true);
-      expect(j0.status.enabledChannelCount).toBe(0);
+      expect(j0.status.enabledChannelCount).toBe(1);
+      expect(j0.status.readyChannelCount).toBe(1);
 
-      // 2. Configure all 3 channels
+      // 2. Configure all 7 channels (browser, desktop, bark, ntfy, feishu, wecom, dingtalk)
       const putRes = await fetch(`${base}/api/notifications/config`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           channels: {
+            browser: { enabled: true },
+            desktop: { enabled: true },
+            bark: { enabled: true },
+            ntfy: { enabled: true, topic: 'czero-e2e-topic-123' },
             feishu: { enabled: true, mode: 'webhook' },
             wecom: { enabled: true },
             dingtalk: { enabled: true, keyword: 'C-Zero' }
           },
           secrets: {
+            barkDeviceKey: 'https://api.day.app/bark-key-1/',
             feishuWebhookUrl: 'https://open.feishu.cn/open-apis/bot/v2/hook/fs-hook-1',
             wecomWebhookUrl: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wc-hook-1',
             dingtalkWebhookUrl: 'https://oapi.dingtalk.com/robot/send?access_token=dt-hook-1'
@@ -551,10 +737,10 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
         ok: boolean;
         status: { enabledChannelCount: number; readyChannelCount: number };
       };
-      expect(putJson.status.enabledChannelCount).toBe(3);
-      expect(putJson.status.readyChannelCount).toBe(3);
+      expect(putJson.status.enabledChannelCount).toBe(7);
+      expect(putJson.status.readyChannelCount).toBe(7);
 
-      // 3. Test all enabled channels (fan-out to all 3)
+      // 3. Test all enabled channels (fan-out to all 7: browser + desktop + 5 HTTP channels)
       const testRes = await fetch(`${base}/api/notifications/test`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -567,9 +753,10 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
         failedCount: number;
       };
       expect(testJson.ok).toBe(true);
-      expect(testJson.sentCount).toBe(3);
+      expect(testJson.sentCount).toBe(7);
       expect(testJson.failedCount).toBe(0);
-      expect(receivedUrls).toHaveLength(3);
+      expect(receivedUrls).toHaveLength(5); // bark, ntfy, feishu, wecom, dingtalk
+      expect(desktopExecCalls.length).toBeGreaterThanOrEqual(1);
 
       // 4. Custom send endpoint targeting single channel
       const sendRes = await fetch(`${base}/api/notifications/send`, {

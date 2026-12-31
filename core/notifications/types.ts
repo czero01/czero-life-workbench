@@ -6,8 +6,18 @@ export const NOTIFICATIONS_HISTORY_FILE = 'history.json' as const;
 export const NOTIFICATIONS_SECRET_ID = 'notifications' as const;
 
 export const DEFAULT_FEISHU_API_BASE = 'https://open.feishu.cn' as const;
+export const DEFAULT_BARK_SERVER_URL = 'https://api.day.app' as const;
+export const DEFAULT_NTFY_SERVER_URL = 'https://ntfy.sh' as const;
 
-export const NOTIFICATION_CHANNEL_IDS = ['feishu', 'wecom', 'dingtalk'] as const;
+export const NOTIFICATION_CHANNEL_IDS = [
+  'browser',
+  'desktop',
+  'bark',
+  'ntfy',
+  'feishu',
+  'wecom',
+  'dingtalk'
+] as const;
 export const NotificationChannelIdSchema = z.enum(NOTIFICATION_CHANNEL_IDS);
 export type NotificationChannelId = z.infer<typeof NotificationChannelIdSchema>;
 
@@ -27,7 +37,9 @@ export const NOTIFICATION_SECRET_KEYS = [
   'feishuWebhookSecret',
   'wecomWebhookUrl',
   'dingtalkWebhookUrl',
-  'dingtalkWebhookSecret'
+  'dingtalkWebhookSecret',
+  'barkDeviceKey',
+  'ntfyAccessToken'
 ] as const;
 
 export type NotificationSecretKey = (typeof NOTIFICATION_SECRET_KEYS)[number];
@@ -69,6 +81,59 @@ const TimeHmSchema = z
   .string()
   .trim()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间格式必须为 HH:MM（如 23:00）');
+
+export const BrowserChannelConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    toastInForeground: z.boolean().default(true),
+    nativePopup: z.boolean().default(true)
+  })
+  .passthrough();
+
+export type BrowserChannelConfig = z.infer<typeof BrowserChannelConfigSchema>;
+
+export const DesktopChannelConfigSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    sound: z.boolean().default(true)
+  })
+  .passthrough();
+
+export type DesktopChannelConfig = z.infer<typeof DesktopChannelConfigSchema>;
+
+export const BarkLevelModeSchema = z.enum(['auto', 'active', 'timeSensitive', 'passive']);
+export type BarkLevelMode = z.infer<typeof BarkLevelModeSchema>;
+
+export const BarkChannelConfigSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    serverUrl: HttpUrlSchema.default(DEFAULT_BARK_SERVER_URL),
+    group: z.string().trim().max(64).default('C-Zero LifeOS'),
+    sound: z.string().trim().max(48).default(''),
+    levelMode: BarkLevelModeSchema.default('auto')
+  })
+  .passthrough();
+
+export type BarkChannelConfig = z.infer<typeof BarkChannelConfigSchema>;
+
+const NtfyTopicSchema = z
+  .string()
+  .trim()
+  .max(64)
+  .refine(
+    (val) => val.length === 0 || /^[a-zA-Z0-9_-]{1,64}$/.test(val),
+    { message: 'ntfy 订阅 Topic 仅支持英文字母、数字、下划线和短横线（最长 64 位）' }
+  );
+
+export const NtfyChannelConfigSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    serverUrl: HttpUrlSchema.default(DEFAULT_NTFY_SERVER_URL),
+    topic: NtfyTopicSchema.default('')
+  })
+  .passthrough();
+
+export type NtfyChannelConfig = z.infer<typeof NtfyChannelConfigSchema>;
 
 export const FeishuNotificationModeSchema = z.enum(['webhook', 'feishu-sync-app']);
 export type FeishuNotificationMode = z.infer<typeof FeishuNotificationModeSchema>;
@@ -137,6 +202,10 @@ export const NotificationsConfigSchema = z
     triggers: NotificationTriggersConfigSchema.default({}),
     channels: z
       .object({
+        browser: BrowserChannelConfigSchema.default({}),
+        desktop: DesktopChannelConfigSchema.default({}),
+        bark: BarkChannelConfigSchema.default({}),
+        ntfy: NtfyChannelConfigSchema.default({}),
         feishu: FeishuChannelConfigSchema.default({}),
         wecom: WecomChannelConfigSchema.default({}),
         dingtalk: DingtalkChannelConfigSchema.default({})
@@ -154,7 +223,9 @@ export const NotificationsSecretsPatchSchema = z
     feishuWebhookSecret: z.union([z.string().trim().max(256), z.null()]).optional(),
     wecomWebhookUrl: z.union([OptionalHttpUrlSchema, z.null()]).optional(),
     dingtalkWebhookUrl: z.union([OptionalHttpUrlSchema, z.null()]).optional(),
-    dingtalkWebhookSecret: z.union([z.string().trim().max(256), z.null()]).optional()
+    dingtalkWebhookSecret: z.union([z.string().trim().max(256), z.null()]).optional(),
+    barkDeviceKey: z.union([z.string().trim().max(512), z.null()]).optional(),
+    ntfyAccessToken: z.union([z.string().trim().max(256), z.null()]).optional()
   })
   .strict();
 
@@ -169,6 +240,10 @@ export const NotificationsConfigPatchSchema = z
     triggers: NotificationTriggersConfigSchema.partial().optional(),
     channels: z
       .object({
+        browser: BrowserChannelConfigSchema.partial().optional(),
+        desktop: DesktopChannelConfigSchema.partial().optional(),
+        bark: BarkChannelConfigSchema.partial().optional(),
+        ntfy: NtfyChannelConfigSchema.partial().optional(),
         feishu: FeishuChannelConfigSchema.partial().optional(),
         wecom: WecomChannelConfigSchema.partial().optional(),
         dingtalk: DingtalkChannelConfigSchema.partial().optional()
@@ -269,6 +344,19 @@ export interface ChannelReadinessView {
   missingFields: string[];
 }
 
+export interface BrowserNotificationAlertEvent {
+  id: string;
+  title: string;
+  body: string;
+  level: NotificationLevel;
+  category: string;
+  source: string;
+  url?: string;
+  toastInForeground: boolean;
+  nativePopup: boolean;
+  createdAt: string;
+}
+
 export interface NotificationsStatusSnapshot {
   config: NotificationsConfig;
   secrets: Record<NotificationSecretKey, MaskedNotificationSecretView>;
@@ -276,6 +364,7 @@ export interface NotificationsStatusSnapshot {
   readiness: Record<NotificationChannelId, ChannelReadinessView>;
   enabledChannelCount: number;
   readyChannelCount: number;
+  desktopPlatform: string;
   recentHistory: NotificationHistoryEntry[];
   updatedAt: string;
 }

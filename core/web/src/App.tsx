@@ -24,6 +24,7 @@ import {
   TopBar
 } from './components/TopBar.js';
 import { revealFeishuSync, type FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
+import { NotificationToastHost } from './components/NotificationToastHost.js';
 import { UpdateNoticeBanner } from './components/UpdateNoticeBanner.js';
 import { VaultCabin, type VaultCabinSection } from './components/VaultCabin.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
@@ -58,6 +59,7 @@ export const App: React.FC = () => {
     error,
     liveConnected,
     v2Events,
+    latestNotificationAlert,
     refresh,
     toggleChecklistItem,
     upsertCardData,
@@ -83,6 +85,18 @@ export const App: React.FC = () => {
     return 'desk';
   });
   const [feishuSyncSummary, setFeishuSyncSummary] = useState<FeishuSyncBadgeSummary | null>(null);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const lastCountedAlertIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!latestNotificationAlert || lastCountedAlertIdRef.current === latestNotificationAlert.id) {
+      return;
+    }
+    lastCountedAlertIdRef.current = latestNotificationAlert.id;
+    if (activeCabin !== 'autopilot') {
+      setUnreadNotificationsCount((prev) => prev + 1);
+    }
+  }, [latestNotificationAlert, activeCabin]);
   const toFeishuBadgeSummary = useCallback((snap: FeishuSyncStatusSnapshot): FeishuSyncBadgeSummary => ({
     configured: snap.configured,
     authorized: snap.authorized,
@@ -146,16 +160,30 @@ export const App: React.FC = () => {
   const mobile = useMobileLayout();
 
   const navigate = useCallback(
-    (target: CabinId | 'feishu-sync', source?: HTMLElement) => {
-      const cabin = target === 'feishu-sync' ? 'autopilot' : target;
+    (target: CabinId | 'feishu-sync' | 'notifications', source?: HTMLElement) => {
+      const cabin = target === 'feishu-sync' || target === 'notifications' ? 'autopilot' : target;
       const origin = !mobile && source && cabin !== activeCabin ? cabinOrigin(source) : undefined;
       transitionCabin(origin, 'navigate', () => {
         if (target === 'feishu-sync') {
           // The panel follows this anchor after loading. Repeat clicks can scroll immediately.
           window.history.replaceState(window.history.state, '', '#feishu-sync');
           revealFeishuSync();
+        } else if (target === 'notifications') {
+          setUnreadNotificationsCount(0);
+          window.history.replaceState(window.history.state, '', '#notifications');
+          window.setTimeout(() => {
+            const el = document.getElementById('notifications');
+            if (el) {
+              const details = el.closest('details');
+              if (details) details.open = true;
+              el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          }, 80);
         } else {
-          if (window.location.hash === '#feishu-sync') {
+          if (
+            window.location.hash === '#feishu-sync' ||
+            window.location.hash === '#notifications'
+          ) {
             window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
           }
           if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
@@ -824,6 +852,11 @@ export const App: React.FC = () => {
         style={selectedPack && selectedCabin?.origin
           ? { '--cabin-gutter': selectedCabin.origin.gutter + 'px' } as React.CSSProperties
           : undefined}>
+        <NotificationToastHost
+          latestAlert={latestNotificationAlert}
+          onOpenSettings={() => navigate('notifications')}
+        />
+
         <TopBar
           defaultWide={Boolean(pluginToolsId || hasDedicatedPluginWorkspace(selectedPackPlugin))}
           profile={snapshot.profile}
@@ -841,6 +874,8 @@ export const App: React.FC = () => {
           deskPreferencesTick={v2Events.deskPreferences ?? 0}
           feishuSyncSummary={feishuSyncSummary}
           onOpenFeishuSync={() => navigate('feishu-sync')}
+          unreadNotificationsCount={unreadNotificationsCount}
+          onOpenNotifications={() => navigate('notifications')}
           mobile={mobile}
           onChangeCabin={navigate}
           onSelectPack={openCabin}

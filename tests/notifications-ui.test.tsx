@@ -2,8 +2,12 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { NotificationsStatusSnapshot } from '../core/notifications/types.js';
+import type {
+  BrowserNotificationAlertEvent,
+  NotificationsStatusSnapshot
+} from '../core/notifications/types.js';
 import { NotificationsSettingsPanel } from '../core/web/src/components/NotificationsSettingsPanel.js';
+import { NotificationToastHost } from '../core/web/src/components/NotificationToastHost.js';
 
 function makeSnapshot(
   overrides: Partial<NotificationsStatusSnapshot> = {}
@@ -26,6 +30,27 @@ function makeSnapshot(
         feishuSyncAlerts: true
       },
       channels: {
+        browser: {
+          enabled: true,
+          toastInForeground: true,
+          nativePopup: true
+        },
+        desktop: {
+          enabled: false,
+          sound: true
+        },
+        bark: {
+          enabled: false,
+          serverUrl: 'https://api.day.app',
+          group: 'C-Zero LifeOS',
+          sound: '',
+          levelMode: 'auto'
+        },
+        ntfy: {
+          enabled: false,
+          serverUrl: 'https://ntfy.sh',
+          topic: ''
+        },
         feishu: {
           enabled: false,
           mode: 'webhook',
@@ -46,7 +71,9 @@ function makeSnapshot(
       feishuWebhookSecret: { hasSecret: false, maskedPreview: '' },
       wecomWebhookUrl: { hasSecret: false, maskedPreview: '' },
       dingtalkWebhookUrl: { hasSecret: false, maskedPreview: '' },
-      dingtalkWebhookSecret: { hasSecret: false, maskedPreview: '' }
+      dingtalkWebhookSecret: { hasSecret: false, maskedPreview: '' },
+      barkDeviceKey: { hasSecret: false, maskedPreview: '' },
+      ntfyAccessToken: { hasSecret: false, maskedPreview: '' }
     },
     feishuSyncReuse: {
       available: true,
@@ -62,25 +89,31 @@ function makeSnapshot(
       reason: '已检测到飞书云空间同步应用（测试用户），可直接复用 App 凭据与本人 open_id 私聊直发。'
     },
     readiness: {
+      browser: { enabled: true, ready: true, mode: 'sse-toast+native', missingFields: [] },
+      desktop: { enabled: false, ready: true, mode: 'darwin', missingFields: [] },
+      bark: { enabled: false, ready: false, mode: 'apns-push', missingFields: ['Bark 推送地址或 Device Key'] },
+      ntfy: { enabled: false, ready: false, mode: 'ntfy-json', missingFields: ['ntfy 订阅 Topic'] },
       feishu: { enabled: false, ready: false, mode: 'webhook', missingFields: ['飞书群机器人 Webhook URL'] },
       wecom: { enabled: false, ready: false, mode: 'webhook', missingFields: ['企业微信群机器人 Webhook URL'] },
       dingtalk: { enabled: false, ready: false, mode: 'webhook', missingFields: ['钉钉群机器人 Webhook URL'] }
     },
-    enabledChannelCount: 0,
-    readyChannelCount: 0,
+    enabledChannelCount: 1,
+    readyChannelCount: 1,
+    desktopPlatform: 'darwin',
     recentHistory: [],
     updatedAt: '2026-12-31T08:00:00.000Z',
     ...overrides
   };
 }
 
-describe('NotificationsSettingsPanel UI', () => {
+describe('NotificationsSettingsPanel & ToastHost UI', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  it('shows Feishu Sync reuse badge, supports 1-click reuse, and switches between Feishu / WeCom / DingTalk tabs', async () => {
+  it('supports all 7 channels including browser, desktop, Bark, ntfy random topic, and Feishu Sync 1-click reuse', async () => {
     let current = makeSnapshot();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -109,8 +142,8 @@ describe('NotificationsSettingsPanel UI', () => {
               ...current.readiness,
               feishu: { enabled: true, ready: true, mode: 'feishu-sync-app', missingFields: [] }
             },
-            enabledChannelCount: 1,
-            readyChannelCount: 1
+            enabledChannelCount: 2,
+            readyChannelCount: 2
           });
         }
         return new Response(JSON.stringify({ ok: true, status: current }), { status: 200 });
@@ -153,36 +186,90 @@ describe('NotificationsSettingsPanel UI', () => {
 
     render(<NotificationsSettingsPanel />);
 
-    // Initial load displays Feishu Sync reuse badge
+    // 1. Default tab is Browser
     await waitFor(() => {
-      expect(screen.getByText('可复用同步')).toBeInTheDocument();
+      expect(screen.getByText('已就绪 1 / 7 通道')).toBeInTheDocument();
     });
+    expect(screen.getByText(/前台显示站内 Toast 提醒横幅/)).toBeInTheDocument();
 
-    // Switch Feishu mode to reuse Feishu Sync App
+    // 2. Desktop tab
+    fireEvent.click(screen.getByRole('tab', { name: /本机桌面/ }));
+    expect(screen.getByText(/macOS（原生通知中心）/)).toBeInTheDocument();
+
+    // 3. Bark tab
+    fireEvent.click(screen.getByRole('tab', { name: /Bark/ }));
+    expect(screen.getByLabelText(/Bark 推送地址或 Device Key/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/提醒强度/)).toBeInTheDocument();
+
+    // 4. ntfy tab + random private topic generator
+    fireEvent.click(screen.getByRole('tab', { name: /ntfy/ }));
+    fireEvent.click(screen.getByRole('button', { name: /生成随机私密 Topic/ }));
+    const topicInput = screen.getByLabelText(/私密订阅频道/) as HTMLInputElement;
+    expect(topicInput.value).toMatch(/^czero-[a-z0-9]{16}$/);
+
+    // 5. Feishu tab -> 1-click reuse Feishu Sync App + test send
+    fireEvent.click(screen.getByRole('tab', { name: /飞书/ }));
     fireEvent.click(screen.getByRole('radio', { name: /复用飞书同步应用/ }));
     expect(screen.getByText(/cli_reuse_demo/)).toBeInTheDocument();
     expect(screen.getByText(/默认接收人：测试用户/)).toBeInTheDocument();
 
-    // 1-click reuse button
     fireEvent.click(screen.getByRole('button', { name: /一键启用并复用飞书同步应用/ }));
     await waitFor(() => {
       expect(screen.getByText(/已启用并复用飞书同步应用凭据/)).toBeInTheDocument();
     });
 
-    // Save & Test button
     fireEvent.click(screen.getByRole('button', { name: /保存并发送测试/ }));
     await waitFor(() => {
       expect(screen.getByText(/已复用飞书同步应用私聊直发/)).toBeInTheDocument();
     });
 
-    // Switch to WeCom tab -> webhook-only (no self-built app mode)
+    // 6. WeCom tab (webhook only)
     fireEvent.click(screen.getByRole('tab', { name: /企业微信/ }));
     expect(screen.getByLabelText(/企业微信群机器人 Webhook URL/)).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /自建应用/ })).not.toBeInTheDocument();
 
-    // Switch to DingTalk tab
+    // 7. DingTalk tab
     fireEvent.click(screen.getByRole('tab', { name: /钉钉/ }));
     expect(screen.getByLabelText(/钉钉群机器人 Webhook URL/)).toBeInTheDocument();
     expect(screen.getByLabelText(/自定义关键词/)).toBeInTheDocument();
+  });
+
+  it('renders in-app toast and invokes browser native Notification when granted', () => {
+    const createdNative: Array<{ title: string; body?: string }> = [];
+    class MockNotification {
+      static permission: NotificationPermission = 'granted';
+      onclick: (() => void) | null = null;
+      constructor(title: string, opts?: NotificationOptions) {
+        createdNative.push({ title, body: opts?.body });
+      }
+      close() {
+        // noop
+      }
+    }
+    vi.stubGlobal('Notification', MockNotification);
+
+    const alert: BrowserNotificationAlertEvent = {
+      id: 'ntf-toast-1',
+      title: '测试浏览器提醒',
+      body: '倒计时将在今天到期',
+      level: 'warning',
+      category: 'test',
+      source: 'test',
+      toastInForeground: true,
+      nativePopup: true,
+      createdAt: '2026-12-31T08:05:00.000Z'
+    };
+
+    const onOpenSettings = vi.fn();
+    render(<NotificationToastHost latestAlert={alert} onOpenSettings={onOpenSettings} />);
+
+    expect(screen.getByText('测试浏览器提醒')).toBeInTheDocument();
+    expect(screen.getByText('倒计时将在今天到期')).toBeInTheDocument();
+    expect(createdNative).toEqual([
+      { title: '测试浏览器提醒', body: '倒计时将在今天到期' }
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: /关闭通知/ }));
+    expect(screen.queryByText('测试浏览器提醒')).not.toBeInTheDocument();
   });
 });

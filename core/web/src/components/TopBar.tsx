@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, LayoutGrid, Puzzle,
+  Bell, BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, LayoutGrid, Puzzle,
   LockKeyhole, Monitor, Moon, Palette, QrCode, Settings, ShieldCheck, Smartphone,
   Sparkles, Sun, UserRoundPen, X
 } from 'lucide-react';
@@ -41,6 +41,8 @@ export interface TopBarProps {
   deskPreferencesTick?: number;
   feishuSyncSummary?: FeishuSyncBadgeSummary | null;
   onOpenFeishuSync?: () => void;
+  unreadNotificationsCount?: number;
+  onOpenNotifications?: () => void;
   onChangeCabin?: (cabin: CabinId, source?: HTMLElement) => void;
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
   onSelectPlugin?: (pluginId: string, source?: HTMLElement) => void;
@@ -67,6 +69,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
   weatherTick = 0, deskPreferencesTick = 0,
   feishuSyncSummary, onOpenFeishuSync,
+  unreadNotificationsCount = 0, onOpenNotifications,
   onChangeCabin, onSelectPack, onSelectPlugin, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
   onOpenEditNickname, onOpenProfileAppearance, onOpenCleanStart
@@ -255,10 +258,32 @@ export const TopBar: React.FC<TopBarProps> = ({
       {mobile ? <QrCode size={19} /> : <Smartphone size={18} strokeWidth={1.8} />}
     </button>
   );
+  const bellButton = onOpenNotifications ? (
+    <button
+      type="button"
+      className="tool-icon cz-ntf-bell-btn"
+      aria-label={
+        unreadNotificationsCount > 0
+          ? `多端消息通知（${unreadNotificationsCount} 条新提醒）`
+          : '多端消息通知'
+      }
+      title="多端消息通知"
+      data-hint="消息通知"
+      onClick={onOpenNotifications}
+    >
+      <Bell size={mobile ? 18 : 17} strokeWidth={1.8} />
+      {unreadNotificationsCount > 0 && (
+        <span className="cz-ntf-bell-dot" aria-hidden="true">
+          {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+        </span>
+      )}
+    </button>
+  ) : null;
   const tools = (
     <div className="bar-tools">
       {mobile && activeCabin === 'desk' && <span className="local-status" data-online={liveConnected}>{status}</span>}
       {activeCabin !== 'desk' && chat}
+      {mobile && bellButton}
       {mobile && phone}
       {onOpenFeishuSync && (
         <FeishuSyncMiniBadge
@@ -318,6 +343,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <Palette size={18} strokeWidth={1.8} />
             </button>
           )}
+          {bellButton}
           {phone}
         </>}
         extraPackPlugins={extraPackPlugins}

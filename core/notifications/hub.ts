@@ -25,8 +25,11 @@ import {
   FeishuSyncConfigSchema,
   FeishuSyncStateSchema
 } from '../sync/types.js';
+import { normalizeBarkCredentials, sendBarkNotification } from './channels/bark.js';
+import { sendDesktopNotification, type ExecFileFn } from './channels/desktop.js';
 import { sendDingtalkWebhook } from './channels/dingtalk.js';
 import { sendFeishuAppMessage, sendFeishuWebhook } from './channels/feishu.js';
+import { sendNtfyNotification } from './channels/ntfy.js';
 import { sendWecomWebhook } from './channels/wecom.js';
 import {
   NOTIFICATION_CHANNEL_IDS,
@@ -42,6 +45,7 @@ import {
   NotificationTestInputSchema,
   NotificationsConfigPatchSchema,
   NotificationsConfigSchema,
+  type BrowserNotificationAlertEvent,
   type ChannelReadinessView,
   type FeishuSyncReuseStatus,
   type MaskedNotificationSecretView,
@@ -69,6 +73,10 @@ export interface NotificationHubOptions {
   spaceDir: string;
   repoRoot: string;
   fetchFn?: typeof fetch;
+  execFileFn?: ExecFileFn;
+  platform?: NodeJS.Platform;
+  getLocalWorkbenchUrl?: () => string | undefined;
+  onBrowserNotification?: (event: BrowserNotificationAlertEvent) => number | void;
   now?: () => Date;
   onStatusChanged?: (meta: {
     reason: string;
@@ -92,7 +100,7 @@ function makeNotificationId(): string {
 
 export function maskWebhookOrSecret(key: NotificationSecretKey, value: string | undefined): string {
   if (!value || value.length === 0) return '';
-  if (key.endsWith('Url')) {
+  if (key.endsWith('Url') || /^https?:\/\//i.test(value)) {
     try {
       const parsed = new URL(value);
       const tail = value.length > 6 ? value.slice(-4) : '';
@@ -101,7 +109,7 @@ export function maskWebhookOrSecret(key: NotificationSecretKey, value: string | 
         const prefix = `/${pathSegments.slice(0, -1).join('/')}/`;
         return `${parsed.origin}${prefix}••••${tail}`;
       }
-      return `${parsed.origin}${parsed.pathname}?••••${tail}`;
+      return `${parsed.origin}/${parsed.search ? '?' : ''}••••${tail}`;
     } catch {
       return maskSecretValue(value);
     }
@@ -150,6 +158,10 @@ export class NotificationHub {
   readonly spaceDir: string;
   readonly repoRoot: string;
   private readonly fetchFn?: typeof fetch;
+  private readonly execFileFn?: ExecFileFn;
+  private readonly platform: NodeJS.Platform;
+  private readonly getLocalWorkbenchUrl?: () => string | undefined;
+  private readonly onBrowserNotification?: NotificationHubOptions['onBrowserNotification'];
   private readonly nowFn: () => Date;
   private readonly onStatusChanged?: NotificationHubOptions['onStatusChanged'];
 
@@ -157,6 +169,10 @@ export class NotificationHub {
     this.spaceDir = options.spaceDir;
     this.repoRoot = options.repoRoot;
     this.fetchFn = options.fetchFn;
+    this.execFileFn = options.execFileFn;
+    this.platform = options.platform ?? process.platform;
+    this.getLocalWorkbenchUrl = options.getLocalWorkbenchUrl;
+    this.onBrowserNotification = options.onBrowserNotification;
     this.nowFn = options.now ?? (() => new Date());
     this.onStatusChanged = options.onStatusChanged;
   }
@@ -306,7 +322,41 @@ export class NotificationHub {
     secrets: Record<string, string>,
     feishuReuse: InternalFeishuSyncReuseData
   ): Record<NotificationChannelId, ChannelReadinessView> {
-    // 1. Feishu
+    // 1. Browser (built-in SSE toast + Notification API, always ready)
+    const browserReadiness: ChannelReadinessView = {
+      enabled: config.channels.browser.enabled,
+      ready: true,
+      mode: config.channels.browser.nativePopup ? 'sse-toast+native' : 'sse-toast',
+      missingFields: []
+    };
+
+    // 2. Desktop OS Native (macOS / Windows / Linux, zero external credentials)
+    const desktopSupported =
+      this.platform === 'darwin' || this.platform === 'win32' || this.platform === 'linux';
+    const desktopReadiness: ChannelReadinessView = {
+      enabled: config.channels.desktop.enabled,
+      ready: desktopSupported,
+      mode: this.platform,
+      missingFields: desktopSupported ? [] : [`不支持的操作系统 (${this.platform})`]
+    };
+
+    // 3. Bark (Apple APNs)
+    const barkMissing: string[] = [];
+    const barkKeyRaw = secrets.barkDeviceKey?.trim() ?? '';
+    const barkCreds = barkKeyRaw
+      ? normalizeBarkCredentials(barkKeyRaw, config.channels.bark.serverUrl)
+      : { deviceKey: '' };
+    if (!barkCreds.deviceKey) {
+      barkMissing.push('Bark 推送地址或 Device Key');
+    }
+
+    // 4. ntfy (Cross-platform open source)
+    const ntfyMissing: string[] = [];
+    if (!config.channels.ntfy.topic.trim()) {
+      ntfyMissing.push('ntfy 订阅 Topic');
+    }
+
+    // 5. Feishu
     const feishuMissing: string[] = [];
     if (config.channels.feishu.mode === 'feishu-sync-app') {
       if (!feishuReuse.appId || !feishuReuse.appSecret) {
@@ -323,19 +373,33 @@ export class NotificationHub {
       }
     }
 
-    // 2. WeCom (group bot webhook only)
+    // 6. WeCom (group bot webhook only)
     const wecomMissing: string[] = [];
     if (!secrets.wecomWebhookUrl) {
       wecomMissing.push('企业微信群机器人 Webhook URL');
     }
 
-    // 3. DingTalk
+    // 7. DingTalk
     const dingtalkMissing: string[] = [];
     if (!secrets.dingtalkWebhookUrl) {
       dingtalkMissing.push('钉钉群机器人 Webhook URL');
     }
 
     return {
+      browser: browserReadiness,
+      desktop: desktopReadiness,
+      bark: {
+        enabled: config.channels.bark.enabled,
+        ready: barkMissing.length === 0,
+        mode: 'apns-push',
+        missingFields: barkMissing
+      },
+      ntfy: {
+        enabled: config.channels.ntfy.enabled,
+        ready: ntfyMissing.length === 0,
+        mode: 'ntfy-json',
+        missingFields: ntfyMissing
+      },
       feishu: {
         enabled: config.channels.feishu.enabled,
         ready: feishuMissing.length === 0,
@@ -417,6 +481,7 @@ export class NotificationHub {
       readiness,
       enabledChannelCount,
       readyChannelCount,
+      desktopPlatform: this.platform,
       recentHistory: history.entries.slice(0, 30),
       updatedAt: this.now().toISOString()
     };
@@ -451,6 +516,22 @@ export class NotificationHub {
         },
         channels: {
           ...current.channels,
+          browser: {
+            ...current.channels.browser,
+            ...(patch.channels?.browser ?? {})
+          },
+          desktop: {
+            ...current.channels.desktop,
+            ...(patch.channels?.desktop ?? {})
+          },
+          bark: {
+            ...current.channels.bark,
+            ...(patch.channels?.bark ?? {})
+          },
+          ntfy: {
+            ...current.channels.ntfy,
+            ...(patch.channels?.ntfy ?? {})
+          },
           feishu: {
             ...current.channels.feishu,
             ...(patch.channels?.feishu ?? {})
@@ -509,6 +590,7 @@ export class NotificationHub {
   }
 
   private async deliverToChannel(params: {
+    entryId: string;
     channelId: NotificationChannelId;
     config: NotificationsConfig;
     secrets: Record<string, string>;
@@ -517,11 +599,105 @@ export class NotificationHub {
     body: string;
     level: NotificationsConfig['minLevel'];
     category: string;
+    source: string;
     url?: string;
     nowDate: Date;
   }): Promise<NotificationChannelDelivery> {
-    const { channelId, config, secrets, feishuReuse, title, body, level, category, url, nowDate } =
-      params;
+    const {
+      entryId,
+      channelId,
+      config,
+      secrets,
+      feishuReuse,
+      title,
+      body,
+      level,
+      category,
+      source,
+      url,
+      nowDate
+    } = params;
+
+    if (channelId === 'browser') {
+      const startedAt = Date.now();
+      const bc = config.channels.browser;
+      const deliveredClients =
+        this.onBrowserNotification?.({
+          id: entryId,
+          title,
+          body,
+          level,
+          category,
+          source,
+          url,
+          toastInForeground: bc.toastInForeground,
+          nativePopup: bc.nativePopup,
+          createdAt: nowDate.toISOString()
+        }) ?? 0;
+      const clientCount = typeof deliveredClients === 'number' ? deliveredClients : 0;
+      return {
+        channelId: 'browser',
+        mode: bc.nativePopup ? 'sse-toast+native' : 'sse-toast',
+        ok: true,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        summary:
+          clientCount > 0
+            ? `已推送至 ${clientCount} 个在线浏览器标签页`
+            : '已写入站内通知中心（当前无在线浏览器标签页）'
+      };
+    }
+
+    if (channelId === 'desktop') {
+      const desktopUrl = url || this.getLocalWorkbenchUrl?.();
+      return sendDesktopNotification({
+        payload: { title, body, level, category, url: desktopUrl },
+        sound: config.channels.desktop.sound,
+        platform: this.platform,
+        execFileFn: this.execFileFn
+      });
+    }
+
+    if (channelId === 'bark') {
+      const barkKeyRaw = secrets.barkDeviceKey?.trim() ?? '';
+      if (!barkKeyRaw) {
+        return {
+          channelId: 'bark',
+          mode: 'apns-push',
+          ok: false,
+          durationMs: 0,
+          error: '尚未配置 Bark 推送地址或 Device Key。'
+        };
+      }
+      return sendBarkNotification({
+        deviceKeyOrUrl: barkKeyRaw,
+        serverUrl: config.channels.bark.serverUrl,
+        group: config.channels.bark.group,
+        sound: config.channels.bark.sound,
+        levelMode: config.channels.bark.levelMode,
+        payload: { title, body, level, category, url },
+        fetchFn: this.fetchFn
+      });
+    }
+
+    if (channelId === 'ntfy') {
+      const topic = config.channels.ntfy.topic.trim();
+      if (!topic) {
+        return {
+          channelId: 'ntfy',
+          mode: 'ntfy-json',
+          ok: false,
+          durationMs: 0,
+          error: '尚未填写 ntfy 订阅 Topic。'
+        };
+      }
+      return sendNtfyNotification({
+        serverUrl: config.channels.ntfy.serverUrl,
+        topic,
+        accessToken: secrets.ntfyAccessToken?.trim() || undefined,
+        payload: { title, body, level, category, url },
+        fetchFn: this.fetchFn
+      });
+    }
 
     if (channelId === 'feishu') {
       const fc = config.channels.feishu;
@@ -748,9 +924,11 @@ export class NotificationHub {
         ? input.url.trim()
         : config.publicBaseUrl.trim() || undefined;
 
+    const entryId = makeNotificationId();
     const deliveries = await Promise.all(
       targetChannels.map((channelId) =>
         this.deliverToChannel({
+          entryId,
           channelId,
           config,
           secrets,
@@ -759,6 +937,7 @@ export class NotificationHub {
           body: input.body,
           level: input.level,
           category: input.category,
+          source: input.source,
           url: resolvedUrl,
           nowDate
         })
@@ -769,7 +948,7 @@ export class NotificationHub {
     const failedCount = deliveries.length - sentCount;
 
     const entry: NotificationHistoryEntry = {
-      id: makeNotificationId(),
+      id: entryId,
       title: input.title,
       body: input.body,
       level: input.level,
