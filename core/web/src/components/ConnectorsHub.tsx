@@ -50,7 +50,6 @@ const SOURCE_COPY: Record<string, [string, string]> = {
   'agent-logs': ['AI 会话', '查找 Codex、Claude Code、Cursor 等工具的本地会话。'],
   'local-docs': ['文档与笔记', '查找 Obsidian、Logseq、微信读书等笔记和本地文档。'],
   'chat-stream': ['聊天记录', '查找已导出的聊天记录，也可以直接粘贴对话。'],
-  'creator-accounts': ['自媒体报表', '查找小红书、抖音、B 站和公众号的作品数据表。'],
   'calendar-bills': ['日历与账单', '查找日历文件、微信支付和支付宝账单。'],
   'email-imap': ['邮箱', '连接 QQ、网易、Gmail 等邮箱，读取收件箱。'],
   'industry-radar': ['资讯订阅', '选择推荐资讯源，或追踪自己关心的关键词。'],
@@ -848,7 +847,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
             disabled={demoSeeding}
             onClick={() => void handleSeedDemo()}
           >
-            {demoSeeding ? '正在载入演示数据...' : '体验示例数据（载入 16 条演示文档）'}
+            {demoSeeding ? '正在载入演示数据...' : '体验示例数据（载入 14 条演示文档）'}
           </button>
         </div>
       )}

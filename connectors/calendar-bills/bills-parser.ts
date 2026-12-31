@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type { IngestedDocument } from '../../core/connectors/types.js';
-import { parseCsvRows } from '../creator-accounts/index.js';
+import { parseCsvRows } from '../../core/connectors/csv.js';
 import { decodeBufferSmart, readZipEntries } from '../local-docs/parsers.js';
 
 export type BillProvider = 'wechat-pay' | 'alipay' | 'generic';

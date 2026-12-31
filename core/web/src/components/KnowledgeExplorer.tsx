@@ -1106,7 +1106,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
               disabled={seeding}
               onClick={() => void handleSeedDemo()}
             >
-              {seeding ? '正在载入演示数据...' : '载入 16 条演示数据'}
+              {seeding ? '正在载入演示数据...' : '载入 14 条演示数据'}
             </button>
           </div>
         </section>

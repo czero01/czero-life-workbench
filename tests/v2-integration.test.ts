@@ -205,15 +205,15 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       kbStats: { totalDocuments: number };
     };
     expect(seedJson.ok).toBe(true);
-    expect(seedJson.seededCount).toBe(16);
-    expect(seedJson.connectorsCovered).toHaveLength(7);
-    expect(seedJson.kbStats.totalDocuments).toBe(16);
+    expect(seedJson.seededCount).toBe(14);
+    expect(seedJson.connectorsCovered).toHaveLength(6);
+    expect(seedJson.kbStats.totalDocuments).toBe(14);
 
     const kbUpdatedEvent = await sse.waitForEvent(
       'kb-updated',
       (d) => d.reason === 'demo-seed'
     );
-    expect(kbUpdatedEvent.data.seededCount).toBe(16);
+    expect(kbUpdatedEvent.data.seededCount).toBe(14);
 
     // 4. GET /api/kb/stats & GET /api/kb/recent
     const statsJson = (await (await fetch(`${baseUrl}/api/kb/stats`)).json()) as {
@@ -222,8 +222,8 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       byConnector: Array<{ connectorId: string; documentCount: number }>;
     };
     expect(statsJson.ok).toBe(true);
-    expect(statsJson.totalDocuments).toBe(16);
-    expect(statsJson.byConnector.length).toBe(7);
+    expect(statsJson.totalDocuments).toBe(14);
+    expect(statsJson.byConnector.length).toBe(6);
 
     const recentJson = (await (
       await fetch(`${baseUrl}/api/kb/recent?limit=5&connectorId=email-imap`)
@@ -296,8 +296,8 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       stats: { totalDocuments: number };
     };
     expect(reindexJson.ok).toBe(true);
-    expect(reindexJson.indexedDocuments).toBe(16);
-    expect(reindexJson.stats.totalDocuments).toBe(16);
+    expect(reindexJson.indexedDocuments).toBe(14);
+    expect(reindexJson.stats.totalDocuments).toBe(14);
   });
 
   it('exports redacted local AI summaries without configuring or importing sessions', async () => {
@@ -360,15 +360,15 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     const sse = await openSse(`${baseUrl}/api/events`);
     cleanups.push(() => sse.close());
 
-    // 1. GET /api/connectors lists all 8 official connectors (7 original + agent-logs)
+    // 1. GET /api/connectors lists all 7 official connectors
     const listJson = (await (await fetch(`${baseUrl}/api/connectors`)).json()) as {
       ok: boolean;
       connectors: Array<{ id: string }>;
       healthSummary: { totalConnectors: number };
     };
     expect(listJson.ok).toBe(true);
-    expect(listJson.connectors).toHaveLength(8);
-    expect(listJson.healthSummary.totalConnectors).toBe(8);
+    expect(listJson.connectors).toHaveLength(7);
+    expect(listJson.healthSummary.totalConnectors).toBe(7);
 
     // 2. POST /api/connectors/:id/test accepts unsaved override BEFORE saving (Wizard Step 3)
     const testRes = await fetch(`${baseUrl}/api/connectors/local-docs/test`, {
@@ -794,7 +794,7 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect(discJson.ok).toBe(true);
     expect(discJson.discovery.externalFeedPresets.length).toBeGreaterThanOrEqual(4);
     expect(discJson.kbStats.totalDocuments).toBe(0);
-    expect(discJson.connectorHealth.totalConnectors).toBe(8);
+    expect(discJson.connectorHealth.totalConnectors).toBe(7);
     expect(Array.isArray(discJson.packs.officialPacks)).toBe(true);
     expect(Array.isArray(discJson.packs.enabledPacks)).toBe(true);
     expect(await fs.readdir(spaceDir)).toEqual([]);

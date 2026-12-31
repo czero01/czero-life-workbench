@@ -182,7 +182,6 @@ async function buildMockConnectors(): Promise<ConnectorSummary[]> {
     'email-imap',
     'local-docs',
     'industry-radar',
-    'creator-accounts',
     'work-collab',
     'chat-stream',
     'calendar-bills'
@@ -719,8 +718,8 @@ function installMockNetwork(state: MockServerState) {
 
     if (urlStr === '/api/demo/seed' && method === 'POST') {
       state.kbStats = {
-        totalDocuments: 16,
-        totalChunks: 28,
+        totalDocuments: 14,
+        totalChunks: 24,
         indexSizeBytes: 65536,
         lastSyncedAt: new Date().toISOString(),
         lastOccurredAt: new Date().toISOString(),
@@ -736,16 +735,15 @@ function installMockNetwork(state: MockServerState) {
       };
       return jsonRes({
         ok: true,
-        seededCount: 16,
+        seededCount: 14,
         connectorsCovered: [
           'email-imap',
           'local-docs',
           'industry-radar',
-          'creator-accounts',
           'chat-stream',
           'calendar-bills'
         ],
-        result: { added: 16, updated: 0, skipped: 0 },
+        result: { added: 14, updated: 0, skipped: 0 },
         kbStats: state.kbStats
       });
     }
@@ -1340,8 +1338,8 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     const ui = within(screen.getByRole('dialog', { name: '新手初次使用引导' }));
     for (let i = 0; i < 4; i++) fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(state.calls.some(c => c.url === '/api/demo/seed')).toBe(false);
-    fireEvent.click(ui.getByRole('button', { name: /载入 16 条演示数据/ }));
-    expect(await ui.findByText(/已收录 16 篇/)).toBeTruthy();
+    fireEvent.click(ui.getByRole('button', { name: /载入 14 条演示数据/ }));
+    expect(await ui.findByText(/已收录 14 篇/)).toBeTruthy();
     fireEvent.click(ui.getByRole('button', { name: /试搜.*报价单/ }));
     expect(await screen.findByText('华南区客户 Q1 项目报价单确认邮件')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -2063,9 +2061,10 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     // Primary header CTA is 导入本地文件; demo seed is demoted to a quiet ghost button
     const importBtn = await screen.findByRole('button', { name: /导入本地文件/ });
     expect(importBtn.className).toContain('is-primary');
-    const demoBtn = screen.getByRole('button', { name: /体验示例数据（载入 16 条演示文档）/ });
+    const demoBtn = screen.getByRole('button', { name: /体验示例数据（载入 14 条演示文档）/ });
     expect(demoBtn.className).not.toContain('is-primary');
     expect(demoBtn.className).toContain('cz-btn-ghost');
+    expect(screen.queryByText('自媒体报表')).toBeNull();
 
     expect(screen.getByRole('region', { name: '本机资料' })).toBeTruthy();
     expect(screen.getByRole('region', { name: '在线服务' })).toBeTruthy();
@@ -2132,7 +2131,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(await screen.findByText(/清理了 6 篇已入库知识库文档/)).toBeTruthy();
   });
 
-  it.each(['creator-accounts', 'chat-stream', 'calendar-bills'])(
+  it.each(['chat-stream', 'calendar-bills'])(
     'previews %s locally without saving, going online or showing configuration', async (id) => {
       const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
       restoreNetwork = installMockNetwork(state).restore;
@@ -2146,7 +2145,6 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       const { settings } = calls[0].body as { settings: Record<string, unknown> };
       expect(settings.discoverExports).toBe(true);
       if (id === 'calendar-bills') expect(settings.icsUrls).toBe('');
-      if (id === 'creator-accounts') expect(settings.useOpenCli).toBe(false);
       fireEvent.click(within(dialog).getByRole('button', { name: '高级选项' }));
       expect(within(dialog).getByLabelText('后台增量拉取频率')).toBeTruthy();
     }
@@ -2216,7 +2214,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     // Zero-state promotes real source setup over demo seed and hides demo search chips
     const setupBtn = await screen.findByRole('button', { name: /前往数据源接入/ });
     expect(setupBtn.className).toContain('is-primary');
-    const demoBtn = screen.getByRole('button', { name: '载入 16 条演示数据' });
+    const demoBtn = screen.getByRole('button', { name: '载入 14 条演示数据' });
     expect(demoBtn.className).not.toContain('is-primary');
     expect(demoBtn.className).toContain('cz-btn-ghost');
     expect(screen.queryByRole('button', { name: '报价单' })).toBeNull();

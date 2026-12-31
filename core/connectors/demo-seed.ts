@@ -240,63 +240,7 @@ export function createDemoDocuments(referenceDate: Date = new Date()): IngestedD
       ].join('\n')
     },
 
-    // ==================== 4. creator-accounts (2 docs) ====================
-    {
-      connectorId: 'creator-accounts',
-      sourceType: 'creator-post',
-      externalId: 'demo-creator-xhs-jarvis-001',
-      title: '【小红书爆款复盘】《不花一分 API 费！我用本地 AI 搭了个个人版贾维斯》',
-      author: '林晨的AI实验室',
-      occurredAt: isoDaysAgo(referenceDate, 2, 20, 0),
-      tags: ['demo', 'creator', 'xiaohongshu', '小红书', '爆款复盘'],
-      sourceUrl: 'https://www.xiaohongshu.com/explore/demo-jarvis-001',
-      meta: {
-        platform: 'xiaohongshu',
-        views: 28450,
-        likes: 2130,
-        favorites: 3420,
-        comments: 318,
-        shares: 640,
-        engagementRate: 0.2288
-      },
-      content: [
-        '平台：小红书（账号：林晨的AI实验室）',
-        '核心指标：浏览量 28,450 | 点赞 2,130 | 收藏 3,420 | 评论 318 | 分享 640 | 互动率 22.88%',
-        '',
-        '【高赞粉丝评论与痛点提炼】',
-        '1. @小周同学（赞 186）：求出一期保姆级教程！Mac 和 Windows 双击就能跑吗？我完全不会敲代码。',
-        '2. @设计狮阿宁（赞 142）：163 和 QQ 邮箱的授权码去哪里找？填完会不会把我的邮件上传到国外服务器？',
-        '3. @独立开发老K（赞 95）：用 node:sqlite 做中文 FTS5 检索太优雅了，想知道怎么接微信账单 CSV 和 Obsidian 笔记！',
-        '',
-        '【下期选题建议】',
-        '紧扣评论区 Top 3 提问，录制 5 分钟「零代码双击部署 + 163 邮箱 60 秒接入」实操演示。'
-      ].join('\n')
-    },
-    {
-      connectorId: 'creator-accounts',
-      sourceType: 'creator-summary',
-      externalId: 'demo-creator-bilibili-monthly-002',
-      title: '【B站 & 公众号月度表现】MCP 协议与本地知识库系列数据汇总',
-      author: '林晨的AI实验室',
-      occurredAt: isoDaysAgo(referenceDate, 5, 18, 30),
-      tags: ['demo', 'creator', 'bilibili', 'wechat-oa', '数据复盘'],
-      meta: {
-        platform: 'bilibili',
-        views: 41200,
-        likes: 3190,
-        favorites: 4860,
-        comments: 412,
-        completionRate: 0.62
-      },
-      content: [
-        '平台：B站 + 微信公众号联动月报',
-        '- 代表视频《10 分钟搞懂 MCP：让本地 AI 自动整理你的邮件与日程》：播放 41,200，完播率 62%，收藏 4,860，新增关注 1,280。',
-        '- 配套公众号长文阅读 9,640，转发率 11.4%，后台私信咨询企业内训与工作台定制 7 条（其中星辰科技王总即通过该文章建联）。',
-        '- 观众反馈：最喜欢“真实桌面演示 + 开源可运行代码”，反感纯概念 PPT。'
-      ].join('\n')
-    },
-
-    // ==================== 5. chat-stream (2 docs) ====================
+    // ==================== 4. chat-stream (2 docs) ====================
     {
       connectorId: 'chat-stream',
       sourceType: 'chat-excerpt',

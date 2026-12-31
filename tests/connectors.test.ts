@@ -6,7 +6,6 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseBillCsvBuffer, parseIcsCalendar } from '../connectors/calendar-bills/index.js';
-import { parseCreatorExportBuffer } from '../connectors/creator-accounts/index.js';
 import {
   decodeRfc2047,
   EMAIL_IMAP_PRESETS,
@@ -24,6 +23,7 @@ import {
   maskSecrets,
   mergeConnectorSecrets,
   OFFICIAL_CONNECTOR_IDS,
+  parseCsvRows,
   readConnectorSecrets,
   redactSecretsFromText,
   resolveSecretFilePath,
@@ -381,8 +381,8 @@ describe('1. Secrets Vault & Security Isolation', () => {
   });
 });
 
-describe('2. Registry & All 8 Official Connector Manifests', () => {
-  it('loads and validates all 8 official connector manifests with rich Chinese onboarding wizards', async () => {
+describe('2. Registry & All 7 Official Connector Manifests', () => {
+  it('loads and validates all 7 official connector manifests with rich Chinese onboarding wizards', async () => {
     const registry = new ConnectorRegistry();
     const manifests = await registry.listManifests();
     const warnings = await registry.getWarnings();
@@ -840,44 +840,14 @@ describe('5. industry-radar Connector (RSS 2.0 + Atom 1.0 + Keyword Tagging + De
   });
 });
 
-describe('6. creator-accounts Connector (CSV/JSON Export Parsing + Summary)', () => {
-  it('parses Chinese Creator Studio CSV with 万 metrics, fan comments, and generates summary doc', async () => {
-    const csvContent = [
-      '笔记标题,发布时间,浏览量,点赞数,收藏数,评论数,分享数,精选评论',
-      '"本地搭建个人版贾维斯工作台",2026-03-08,2.8万,2100,3400,320,640,"@小周：求保姆级 Mac/Win 教程！"',
-      '"163邮箱IMAP授权码60秒避坑指南",2026-03-10,12500,980,1520,145,210,"@阿宁：终于不报 Unsafe Login 了"'
-    ].join('\n');
-
-    const parsed = parseCreatorExportBuffer(
-      '小红书笔记数据导出.csv',
-      Buffer.from(csvContent, 'utf-8'),
-      { accountHandle: '林晨的AI实验室' }
-    );
-    expect(parsed.posts).toHaveLength(2);
-    expect(parsed.posts[0].platform).toBe('xiaohongshu');
-    expect(parsed.posts[0].views).toBe(28000);
-    expect(parsed.posts[0].engagementRate).toBeCloseTo((2100 + 3400 + 320 + 640) / 28000, 3);
-    // 2 post docs + 1 batch summary doc
-    expect(parsed.documents).toHaveLength(3);
-    expect(parsed.documents.some((d) => d.sourceType === 'creator-summary')).toBe(true);
-
-    // Full ConnectorManager watch folder sync + direct import
-    const spaceDir = await makeTempDir();
-    const exportDir = path.join(spaceDir, 'inbox', 'creator-accounts');
-    await fs.mkdir(exportDir, { recursive: true });
-    await fs.writeFile(path.join(exportDir, '小红书数据.csv'), csvContent, 'utf-8');
-
-    const manager = new ConnectorManager({ spaceDir });
-    await manager.saveConnectorConfig('creator-accounts', {
-      enabled: true,
-      settings: { accountHandle: '林晨的AI实验室' }
-    });
-
-    const { docs, ingest } = createMemoryIngestor();
-    const syncRes = await manager.syncConnector('creator-accounts', { ingestDocuments: ingest });
-    expect(syncRes.ok).toBe(true);
-    expect(syncRes.stats.added).toBe(3);
-    expect(Array.from(docs.values()).some((d) => d.content.includes('求保姆级'))).toBe(true);
+describe('6. Shared CSV Parser (Quoted Fields & Line Endings)', () => {
+  it('parses quoted commas, escaped quotes, and CRLF rows cleanly', () => {
+    const rows = parseCsvRows('标题,备注,金额\r\n"咖啡,拿铁","含""双份""浓缩",38.50\n普通行,无引号,12');
+    expect(rows).toEqual([
+      ['标题', '备注', '金额'],
+      ['咖啡,拿铁', '含"双份"浓缩', '38.50'],
+      ['普通行', '无引号', '12']
+    ]);
   });
 });
 
@@ -1174,9 +1144,9 @@ describe('9. calendar-bills Connector (ICS Calendar + WeChat UTF-8 BOM & Alipay 
 });
 
 describe('10. Demo Sandbox Seeder & Health/Scheduler Helpers', () => {
-  it('generates >=15 cohesive Chinese demo documents covering all 7 connectors and passes schema validation', async () => {
+  it('generates 14 cohesive Chinese demo documents covering all 6 non-agent-logs connectors and passes schema validation', async () => {
     const demoDocs = createDemoDocuments(new Date('2026-03-12T08:00:00Z'));
-    expect(demoDocs.length).toBeGreaterThanOrEqual(15);
+    expect(demoDocs.length).toBe(14);
 
     for (const d of demoDocs) {
       expect(() => IngestedDocumentSchema.parse(d)).not.toThrow();

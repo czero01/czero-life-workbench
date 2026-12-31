@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-type ExportSource = 'chat-stream' | 'creator-accounts' | 'calendar-bills';
+type ExportSource = 'chat-stream' | 'calendar-bills';
 export interface LocalPaths {
   homeDir?: string;
   platform?: NodeJS.Platform;
@@ -48,12 +48,10 @@ export async function isReadableFolder(dir: string) {
 
 const formats = {
   'chat-stream': /\.(?:jsonl|ndjson|json|txt|html?|csv|md)$/i,
-  'creator-accounts': /\.(?:csv|json|md|txt)$/i,
   'calendar-bills': /\.(?:ics|ical|csv|xlsx)$/i
 };
 const markers = {
   'chat-stream': /聊天记录|聊天备份|聊天导出|对话归档|chat[-_ ]?(?:history|export|archive)|(?:wechat|telegram|whatsapp)[-_ ]?chat/i,
-  'creator-accounts': /作品数据|笔记数据|视频数据|内容数据|创作数据|创作者中心|自媒体报表|(?:小红书|抖音|公众号|B站|bilibili|xiaohongshu|douyin|wechat-oa).*(?:分析|统计|数据|导出|report|export|stats|analytics)/i,
   'calendar-bills': /微信.*(?:账单|交易明细)|支付宝.*(?:账单|交易|流水)|(?:alipay|wechat)[-_ ]?(?:bill|record|trade|statement)|个人账单|交易流水/i
 };
 
@@ -88,11 +86,9 @@ export async function listExportFiles(
       const name = entry.name;
       const fullPath = path.join(dir, name);
       if (name.startsWith('.') || entry.isSymbolicLink() || isPrivatePath(fullPath)) continue;
-      const matches = markers[id].test(name) ||
-        (id === 'creator-accounts' && /^(小红书|抖音|公众号|B站)$/i.test(path.basename(dir)) &&
-          /报表|统计|分析|数据|analytics|report/i.test(name));
+      const matches = markers[id].test(name);
       if (entry.isDirectory() && depth > 0 && remaining > 0) {
-        if (dedicated || matches || /^(?:exports?|导出|备份|小红书|抖音|公众号|B站|Telegram Desktop|[0-9]{4}-[0-9]{2})$/i.test(name)) {
+        if (dedicated || matches || /^(?:exports?|导出|备份|Telegram Desktop|[0-9]{4}-[0-9]{2})$/i.test(name)) {
           await visit(fullPath, location, depth - 1, dedicated || matches);
         }
       }
@@ -100,7 +96,6 @@ export async function listExportFiles(
       if (id !== 'calendar-bills' && isPersonalBill(name)) continue;
       const calendar = id === 'calendar-bills' && /\.(?:ics|ical)$/i.test(name);
       if (!dedicated && !matches && !calendar) continue;
-      if (!dedicated && id === 'creator-accounts' && !/\.(csv|json)$/i.test(name)) continue;
       const stat = await fs.lstat(fullPath).catch(() => null);
       if (!stat?.isFile() || !stat.size || stat.size > 50 * 1024 * 1024) continue;
       const realPath = path.join(real, name);
@@ -115,23 +110,21 @@ export async function listExportFiles(
     for (const dir of roots.desktops) await visit(dir, '桌面', 2, false);
 
     // Only inspect the file-transfer folders, never message databases or account settings.
-    if (id !== 'creator-accounts') {
-      const bases = [...roots.documents];
-      if ((options.platform ?? process.platform) === 'darwin') {
-        bases.push(path.join(options.homeDir ?? os.homedir(), 'Library', 'Containers',
-          'com.tencent.xinWeChat', 'Data', 'Documents'));
-      }
-      for (const base of bases) {
-        for (const [folder, storage] of [['WeChat Files', 'FileStorage'], ['xwechat_files', 'msg']]) {
-          const root = path.join(base, folder);
-          if (!(await isReadableFolder(root))) continue;
-          const accounts = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
-          for (const account of accounts.slice(0, 40)) {
-            if (!account.isDirectory() || account.name.startsWith('.')) continue;
-            const parent = path.join(root, account.name, storage);
-            if (!(await isReadableFolder(parent))) continue;
-            await visit(path.join(parent, storage === 'msg' ? 'file' : 'File'), '微信文件', 2, false);
-          }
+    const bases = [...roots.documents];
+    if ((options.platform ?? process.platform) === 'darwin') {
+      bases.push(path.join(options.homeDir ?? os.homedir(), 'Library', 'Containers',
+        'com.tencent.xinWeChat', 'Data', 'Documents'));
+    }
+    for (const base of bases) {
+      for (const [folder, storage] of [['WeChat Files', 'FileStorage'], ['xwechat_files', 'msg']]) {
+        const root = path.join(base, folder);
+        if (!(await isReadableFolder(root))) continue;
+        const accounts = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
+        for (const account of accounts.slice(0, 40)) {
+          if (!account.isDirectory() || account.name.startsWith('.')) continue;
+          const parent = path.join(root, account.name, storage);
+          if (!(await isReadableFolder(parent))) continue;
+          await visit(path.join(parent, storage === 'msg' ? 'file' : 'File'), '微信文件', 2, false);
         }
       }
     }

@@ -1,11 +1,11 @@
 ---
 name: connect-data-source
-description: Auto-discover, conversationally configure non-secret connectors via MCP, guide secure secret-entry for credentialed connectors, and run the first verified incremental sync across all 8 official read-only connectors.
+description: Auto-discover, conversationally configure non-secret connectors via MCP, guide secure secret-entry for credentialed connectors, and run the first verified incremental sync across all 7 official read-only connectors.
 ---
 
 # Connect Data Source Skill (对话式数据源接入助手)
 
-Use this skill whenever the user wants to connect Obsidian vaults, local notes/docs, local AI Agent conversation logs, external RSS/industry radar, email inboxes, creator accounts, Feishu/DingTalk/WeCom, local chat streams, or calendar/bills — or troubleshoot a failing connector sync.
+Use this skill whenever the user wants to connect Obsidian vaults, local notes/docs, local AI Agent conversation logs, external RSS/industry radar, email inboxes, Feishu/DingTalk/WeCom, local chat streams, or calendar/bills — or troubleshoot a failing connector sync.
 
 ## Security & Compliance Redlines
 
@@ -45,8 +45,6 @@ Call:
   - Recommend `lookbackDays: 30` and `skipNoise: true`.
 - **`work-collab` (企业微信 / 飞书 / 钉钉)**:
   - Distinguish Feishu/DingTalk self-built read-only app vs Enterprise WeChat `standard-office` vs optional `enterprise-archive`.
-- **`creator-accounts` (小红书 / 抖音 / B站 / 公众号)**:
-  - Explain dual-track support: local `opencli` OR zero-risk Creator Studio CSV/JSON/Markdown export folder.
 
 ### Step 3: Trigger First Sync & Verify Searchability
 1. Call `connector_sync({ connectorId, mode: "incremental" })` and report exact `added` / `updated` / `skipped` (and `filteredNoise`) counts.

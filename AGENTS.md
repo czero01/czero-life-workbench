@@ -11,7 +11,7 @@ For beginner 3-minute setup and double-click OS launchers, see [GETTING-STARTED.
 | Layer | Directory | Ownership & Mutability Rule |
 |---|---|---|
 | **Layer 1 · Stable Kernel** | `core/` (`schema`, `migrator`, `kb`, `connectors`, `prompts`, `agent-bridge`, `scheduler`, `mcp-server`, `server`, `molds`, `theme-runtime`, `web`) | **READ-ONLY for daily user operations.** NEVER edit `core/` when storing user data, configuring connectors/layout, changing themes, or creating a hobby pack. |
-| **Layer 2 · Hot-Pluggable Assets** | `plugins/`, `themes/`, `connectors/` (plus gitignored `plugins/installed/`, `themes/installed/`, `connectors/installed/`) | **Unified Plugin Spec v2 (`docs/PLUGIN-SPEC.md`)**: ALL functional boards — including the 2 built-in core plugins (`core-focus`, `core-inbox`) — live in `plugins/<id>/plugin.json`, official themes live in `themes/`, and **8 official read-only KB harvesters** live in `connectors/`. External/community assets go ONLY in `plugins/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
+| **Layer 2 · Hot-Pluggable Assets** | `plugins/`, `themes/`, `connectors/` (plus gitignored `plugins/installed/`, `themes/installed/`, `connectors/installed/`) | **Unified Plugin Spec v2 (`docs/PLUGIN-SPEC.md`)**: ALL functional boards — including the 2 built-in core plugins (`core-focus`, `core-inbox`) — live in `plugins/<id>/plugin.json`, official themes live in `themes/`, and **7 official read-only KB harvesters** live in `connectors/`. External/community assets go ONLY in `plugins/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
 | **Layer 3 · Private User Space** | `my-space/` (gitignored; seeded from `my-space.example/`) | All user profile, layout, Agent/user-created board plugins (`my-space/plugins/<id>/plugin.json` + `my-space/plugins/state.json`), personal card data (`my-space/data/<id>/`), KB sources/index, connector configs/cursors, chat sessions, scheduler state, `.secrets/`, `.vault/`, and `.backups/` live here. |
 
 **Hard Rules:**
@@ -53,7 +53,7 @@ When the `czero-workbench` MCP server is mounted (via the workbench's **one-clic
 5. **`workbench_list_catalog`** (`{ section?: 'all' | 'molds' | 'packs' | 'plugins' | 'themes' | 'connectors' | 'design-spec' }`)
    - Lists schemas & example payloads for all 8 molds, the canonical `moduleDesignSpec`, all available unified plugins (`core`, `official`, `installed`, `registered`), projected card packs, themes, and connectors (secrets strictly masked).
 6. **`kb_search`** (`{ query, connectorIds?, sourceTypes?, author?, dateFrom?, dateTo?, tags?, tagMatch?, limit?, offset?, maxChunksPerDoc? }`)
-   - Searches the local `node:sqlite` FTS5 knowledge base (CJK unigram+bigram + BM25) across synced emails, local docs, local AI Agent conversation logs, industry radar, creator stats, collab notes, chat streams, and bills.
+   - Searches the local `node:sqlite` FTS5 knowledge base (CJK unigram+bigram + BM25) across synced emails, local docs, local AI Agent conversation logs, industry radar, collab notes, chat streams, and bills.
 7. **`kb_get_doc`** (`{ docId, chunkRange?, includeContent? }`)
    - Retrieves full canonical Markdown content, metadata, and chunks for source verification.
 8. **`connector_status`** (`{ connectorId? }`)

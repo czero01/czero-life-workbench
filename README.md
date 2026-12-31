@@ -11,7 +11,7 @@
 ## v2.0 核心升级亮点
 
 - **零门槛安装与自检**：提供 Mac/Linux 一键脚本（`install.sh` / `start.command`）、Windows 双击批处理（`install.bat` / `start.bat`），以及 `npm run setup`（5 步引导）与 `npm run doctor`（全链路体检与中文修复建议）。
-- **Layer 2-C · 7 大只读数据源连接器（`connectors/`）**：覆盖 **邮箱 IMAP**（内置 163/QQ/企业邮/Gmail 预设与授权码步骤）、**本地文档笔记**（MD/TXT/PDF/Docx/Obsidian/微信读书/Flomo）、**行业关键词雷达**（RSS/Atom + 公开源）、**自媒体账号中心**（OpenCLI + 创作者后台 CSV）、**办公协同**（飞书/钉钉/企微官方通道）、**中立本地对话流**（剪贴板/导出包/Watch Folder/仅限 `127.0.0.1` Webhook）与 **日历/微信支付宝账单**，并预留 gitignored `connectors/installed/` 社区插件槽。凭证严格隔离在 `my-space/.secrets/`（`0700`/`0600`），永不入索引、永不入备份、永不回传明文。
+- **Layer 2-C · 7 大只读数据源连接器（`connectors/`）**：覆盖 **邮箱 IMAP**（内置 163/QQ/企业邮/Gmail 预设与授权码步骤）、**本地文档笔记**（MD/TXT/PDF/Docx/Obsidian/微信读书/Flomo）、**本地 AI 对话记录**（Codex/Claude Code/Antigravity/Cursor/OpenCode）、**行业关键词雷达**（RSS/Atom + 公开源）、**办公协同**（飞书/钉钉/企微官方通道）、**中立本地对话流**（剪贴板/导出包/Watch Folder/仅限 `127.0.0.1` Webhook）与 **日历/微信支付宝账单**，并预留 gitignored `connectors/installed/` 社区插件槽。凭证严格隔离在 `my-space/.secrets/`（`0700`/`0600`），永不入索引、永不入备份、永不回传明文。
 - **超低耗本地知识库（`core/kb/`）**：基于 Node.js 22.5+ 原生内置 **`node:sqlite` + FTS5 + 中文二元分词（CJK Unigram/Bigram）**，零 C++ 编译、常驻内存极低、毫秒级高亮检索；原文以透明 Markdown 存放在 `my-space/kb/sources/`，随时可用 `npm run kb:reindex` 无损重建索引。
 - **纯本机 CLI 对话桥接与动静分层调度（`core/agent-bridge/` + `core/scheduler/`）**：自动探测本机 `codex` / `claude` / `opencode` / `gemini` / 自定义 CLI，实时流式输出工具调用与知识库引用；后台定时拉取 **0 AI 额度**，晨报/看板回写支持一键触发与带新数据门禁 + 每日次数熔断的可选低频巡航。无 CLI 的桌面端用户（WorkBuddy / DeepSeek Harness / Cursor）可一键复制 6 大客户端 MCP 配置。
 - **个人工作台**使用统一的 C-Zero 视觉设计。三个 Three.js 角色分别打开复盘、专注和速记，点阵图显示每日活跃度。系统开启减少动态效果时，画面保持静止。

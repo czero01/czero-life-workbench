@@ -428,10 +428,6 @@ function extractSafeConnectorAccountHint(connector: ConnectorSummary): string | 
     const provider = typeof settings.provider === 'string' ? settings.provider.trim() : '';
     return provider || undefined;
   }
-  if (connector.id === 'creator-accounts') {
-    const platform = typeof settings.platform === 'string' ? settings.platform.trim() : '';
-    return platform || undefined;
-  }
   return undefined;
 }
 
@@ -537,7 +533,7 @@ export function buildOnboardingConfiguredSources(
     (kw) => !coveredKeywords.has(kw.trim().toLowerCase())
   );
 
-  // 4. Other connectors (email-imap, work-collab, chat-stream, creator-accounts, calendar-bills, ...)
+  // 4. Other connectors (email-imap, work-collab, chat-stream, calendar-bills, ...)
   const primaryOnboardingIds = new Set(['local-docs', 'agent-logs', 'industry-radar']);
   const otherConnectors = connectors
     .filter((conn) => !primaryOnboardingIds.has(conn.id))

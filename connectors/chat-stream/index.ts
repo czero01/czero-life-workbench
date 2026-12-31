@@ -12,7 +12,7 @@ import type {
   ConnectorTestResult,
   IngestedDocument
 } from '../../core/connectors/types.js';
-import { parseCsvRows } from '../creator-accounts/index.js';
+import { parseCsvRows } from '../../core/connectors/csv.js';
 import { decodeBufferSmart } from '../local-docs/parsers.js';
 
 export interface ManualChatInput {

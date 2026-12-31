@@ -346,7 +346,7 @@ export const FirstRunTourModal: React.FC<FirstRunTourModalProps> = ({
                       onClick={seed}
                       disabled={seeding}
                     >
-                      {seeding ? '正在载入…' : '或者先载入 16 条演示数据体验'}
+                      {seeding ? '正在载入…' : '或者先载入 14 条演示数据体验'}
                     </button>
                   </>
                 )}

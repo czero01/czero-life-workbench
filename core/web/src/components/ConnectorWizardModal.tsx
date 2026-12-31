@@ -1296,7 +1296,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
             onSaved={onSaved}
             sourceNames={AGENT_LOG_SOURCE_PRESETS}
             onToggleSource={handleToggleAgentLogSource}
-            initialAdvanced={['custom-dir', 'ics-calendar', 'caldav', 'webhook', 'opencli'].includes(initialEntryId ?? '')}
+            initialAdvanced={['custom-dir', 'ics-calendar', 'caldav', 'webhook'].includes(initialEntryId ?? '')}
             hasDraft={Object.values(tagDrafts).some((draft) => draft.trim().length > 0)}
           >
             {typeof settingsValues.discoverExports === 'boolean' && (

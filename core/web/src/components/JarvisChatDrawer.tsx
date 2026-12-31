@@ -147,7 +147,7 @@ const KB_STARTER_PROMPTS: StarterPromptItem[] = [
   },
   {
     label: '寻找创作灵感',
-    prompt: '对比我最近的行业资讯雷达和自媒体表现，给我 3 个爆款选题建议',
+    prompt: '结合我最近的行业资讯雷达和本地笔记，给我 3 个值得深入的选题与行动建议',
     icon: Lightbulb
   },
   {

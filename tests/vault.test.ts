@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { isSensitiveAgentFilePath } from '../connectors/agent-logs/parser.js';
 import { calendarBillsAdapter } from '../connectors/calendar-bills/index.js';
 import { chatStreamAdapter } from '../connectors/chat-stream/index.js';
-import { creatorAccountsAdapter } from '../connectors/creator-accounts/index.js';
 import { localDocsAdapter } from '../connectors/local-docs/index.js';
 import { discoverLocalKnowledgeSources } from '../core/connectors/discovery.js';
 import { assertSafeKbId, createKnowledgeBase } from '../core/kb/index.js';
@@ -668,7 +667,7 @@ describe('Absolute AI & Local Pipeline Privacy Isolation', () => {
     }
   });
 
-  it('blocks .vault, symlinks, and Antigravity sensitive files across local-docs, agent-logs, chat/bill/creator connectors, discovery, and doctor', async () => {
+  it('blocks .vault, symlinks, and Antigravity sensitive files across local-docs, agent-logs, chat/bill connectors, discovery, and doctor', async () => {
     const rootDir = await makeTempDir();
     const spaceDir = path.join(rootDir, 'my-space');
     const docsDir = path.join(rootDir, 'notes');
@@ -716,15 +715,12 @@ describe('Absolute AI & Local Pipeline Privacy Isolation', () => {
       false
     );
 
-    // 3. chat-stream, calendar-bills, creator-accounts block .vault
+    // 3. chat-stream and calendar-bills block .vault
     await expect(
       chatStreamAdapter.testConnection({ watchDir: vaultDir }, {}, { spaceDir })
     ).rejects.toThrow();
     await expect(
       calendarBillsAdapter.testConnection({ importDir: vaultDir }, {}, { spaceDir })
-    ).rejects.toThrow();
-    await expect(
-      creatorAccountsAdapter.testConnection({ exportDir: vaultDir }, {}, { spaceDir })
     ).rejects.toThrow();
 
     // 4. discovery excludes .vault and sensitive files

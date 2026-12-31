@@ -7,7 +7,6 @@ import {
   parseChatArchiveBuffer,
   type ManualChatInput
 } from '../../connectors/chat-stream/index.js';
-import { parseCreatorExportBuffer } from '../../connectors/creator-accounts/index.js';
 import { parseLocalFileBuffer } from '../../connectors/local-docs/parsers.js';
 import { safeIdSchema } from '../schema/ids.js';
 import {
@@ -306,7 +305,7 @@ export class ConnectorManager {
     try {
       const res = await adapter.testConnection(effectiveSettings, effectiveSecrets, {
         spaceDir: this.spaceDir,
-        cursor: ['agent-logs', 'local-docs', 'chat-stream', 'calendar-bills', 'creator-accounts'].includes(validId)
+        cursor: ['agent-logs', 'local-docs', 'chat-stream', 'calendar-bills'].includes(validId)
           ? (await this.readCursorsFile()).cursors[validId]?.cursor
           : undefined
       });
@@ -566,14 +565,7 @@ export class ConnectorManager {
 
     for (const f of files) {
       const buf = Buffer.isBuffer(f.content) ? f.content : Buffer.from(f.content, 'utf-8');
-      if (validId === 'creator-accounts') {
-        const parsed = parseCreatorExportBuffer(f.filename, buf, {
-          accountHandle:
-            typeof settings.accountHandle === 'string' ? settings.accountHandle : undefined,
-          nowIso
-        });
-        allDocs.push(...parsed.documents);
-      } else if (validId === 'chat-stream') {
+      if (validId === 'chat-stream') {
         const docs = parseChatArchiveBuffer(f.filename, buf, {
           defaultTitle:
             typeof settings.defaultChatTitle === 'string' ? settings.defaultChatTitle : undefined,

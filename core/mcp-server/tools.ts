@@ -603,7 +603,7 @@ export function registerWorkbenchTools(
     {
       title: 'Search Local Knowledge Base',
       description:
-        'Search the local SQLite FTS5 + optional local ONNX semantic hybrid knowledge base across synced emails, local docs, agent logs, industry radar, creator stats, collab notes, chat streams, and bills. Uses Intl.Segmenter Chinese word segmentation, Porter stemming, document+chunk two-stage recall, L0 bilingual synonyms, and RRF hybrid semantic fusion when enabled.',
+        'Search the local SQLite FTS5 + optional local ONNX semantic hybrid knowledge base across synced emails, local docs, agent logs, industry radar, collab notes, chat streams, and bills. Uses Intl.Segmenter Chinese word segmentation, Porter stemming, document+chunk two-stage recall, L0 bilingual synonyms, and RRF hybrid semantic fusion when enabled.',
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: z
         .object({

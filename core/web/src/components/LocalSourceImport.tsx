@@ -6,7 +6,6 @@ import type { ConnectorSummary, KbStats } from '../types/v2.js';
 export const LOCAL_SOURCES: Record<string, { title: string; entry: string; unit: string; hint: string }> = {
   'agent-logs': { title: '同步本地 AI 会话', entry: 'auto-all', unit: '条会话记录', hint: '可以在高级选项中更改时间范围，或添加会话目录。' },
   'local-docs': { title: '同步文档与笔记', entry: 'folder', unit: '份文档', hint: '可直接选择文件，或在高级选项中添加笔记目录。' },
-  'creator-accounts': { title: '同步自媒体报表', entry: 'xiaohongshu', unit: '份报表', hint: '从创作者后台导出作品数据表，再选择文件导入。' },
   'chat-stream': { title: '同步聊天记录', entry: 'watch-folder', unit: '个聊天文件', hint: '可直接粘贴对话，或选择已导出的聊天记录文件。' },
   'calendar-bills': { title: '同步日历与账单', entry: 'wechat-bill', unit: '个日历文件', hint: '选择已解压的账单或日历文件，也可以在高级选项中添加日历订阅。' }
 };
@@ -45,8 +44,7 @@ interface Scan {
 
 async function scanLocal(connectorId: string, settings: Record<string, unknown>): Promise<Scan> {
   // A local preview must never contact a calendar provider or execute a CLI.
-  const preview = connectorId === 'calendar-bills' ? { ...settings, icsUrls: '', caldavUrl: '' }
-    : connectorId === 'creator-accounts' ? { ...settings, useOpenCli: false } : settings;
+  const preview = connectorId === 'calendar-bills' ? { ...settings, icsUrls: '', caldavUrl: '' } : settings;
   const { details, summary, ok } = await testConnector(connectorId, { settings: preview });
   const total = details?.totalMatched;
   if (typeof total !== 'number' || (!ok && total !== 0)) {
@@ -93,7 +91,7 @@ export function LocalSourceImport({
   const sourcesChanged = agent && (sourceIds.size !== initialSources.current.size ||
     [...sourceIds].some((id) => !initialSources.current.has(id)));
   const selected = docs ? dirs.length > 0 : !agent || dirs.length > 0 || sourceIds.size > 0;
-  const online = Boolean(settings.useOpenCli || String(settings.icsUrls ?? '').trim() || settings.caldavUrl);
+  const online = Boolean(String(settings.icsUrls ?? '').trim() || settings.caldavUrl);
 
   useEffect(() => {
     if (!docs) return;

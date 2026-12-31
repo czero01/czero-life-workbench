@@ -57,7 +57,7 @@ export const LOCAL_CLI_DEFINITIONS: ReadonlyArray<{
     name: 'opencli',
     displayName: 'OpenCLI',
     role: 'connector-cli',
-    purpose: '可选增强：自媒体账号与行业资讯登录态抓取'
+    purpose: '可选增强：行业资讯登录态抓取'
   }
 ];
 
