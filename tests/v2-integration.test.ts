@@ -205,15 +205,15 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       kbStats: { totalDocuments: number };
     };
     expect(seedJson.ok).toBe(true);
-    expect(seedJson.seededCount).toBe(14);
-    expect(seedJson.connectorsCovered).toHaveLength(6);
-    expect(seedJson.kbStats.totalDocuments).toBe(14);
+    expect(seedJson.seededCount).toBe(12);
+    expect(seedJson.connectorsCovered).toHaveLength(5);
+    expect(seedJson.kbStats.totalDocuments).toBe(12);
 
     const kbUpdatedEvent = await sse.waitForEvent(
       'kb-updated',
       (d) => d.reason === 'demo-seed'
     );
-    expect(kbUpdatedEvent.data.seededCount).toBe(14);
+    expect(kbUpdatedEvent.data.seededCount).toBe(12);
 
     // 4. GET /api/kb/stats & GET /api/kb/recent
     const statsJson = (await (await fetch(`${baseUrl}/api/kb/stats`)).json()) as {
@@ -222,8 +222,8 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       byConnector: Array<{ connectorId: string; documentCount: number }>;
     };
     expect(statsJson.ok).toBe(true);
-    expect(statsJson.totalDocuments).toBe(14);
-    expect(statsJson.byConnector.length).toBe(6);
+    expect(statsJson.totalDocuments).toBe(12);
+    expect(statsJson.byConnector.length).toBe(5);
 
     const recentJson = (await (
       await fetch(`${baseUrl}/api/kb/recent?limit=5&connectorId=email-imap`)
@@ -296,8 +296,8 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
       stats: { totalDocuments: number };
     };
     expect(reindexJson.ok).toBe(true);
-    expect(reindexJson.indexedDocuments).toBe(14);
-    expect(reindexJson.stats.totalDocuments).toBe(14);
+    expect(reindexJson.indexedDocuments).toBe(12);
+    expect(reindexJson.stats.totalDocuments).toBe(12);
   });
 
   it('exports redacted local AI summaries without configuring or importing sessions', async () => {
@@ -334,7 +334,7 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect((await download()).status).toBe(403);
   });
 
-  it('handles connector config/masking/delete, unsaved test override, sync, 10MB import, manual chat, and strict loopback webhook', async () => {
+  it('handles connector config/masking/delete, unsaved test override, sync, 10MB import, and loopback helper', async () => {
     const repoRoot = resolveRepoRoot();
     const spaceDir = path.join(await makeTempDir('czero-v2-conn-'), 'my-space');
     const docsDir = await makeTempDir('czero-v2-localdocs-');
@@ -360,15 +360,15 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     const sse = await openSse(`${baseUrl}/api/events`);
     cleanups.push(() => sse.close());
 
-    // 1. GET /api/connectors lists all 7 official connectors
+    // 1. GET /api/connectors lists all 6 official connectors
     const listJson = (await (await fetch(`${baseUrl}/api/connectors`)).json()) as {
       ok: boolean;
       connectors: Array<{ id: string }>;
       healthSummary: { totalConnectors: number };
     };
     expect(listJson.ok).toBe(true);
-    expect(listJson.connectors).toHaveLength(7);
-    expect(listJson.healthSummary.totalConnectors).toBe(7);
+    expect(listJson.connectors).toHaveLength(6);
+    expect(listJson.healthSummary.totalConnectors).toBe(6);
 
     // 2. POST /api/connectors/:id/test accepts unsaved override BEFORE saving (Wizard Step 3)
     const testRes = await fetch(`${baseUrl}/api/connectors/local-docs/test`, {
@@ -477,87 +477,12 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect(importJson.ok).toBe(true);
     expect(importJson.importedCount).toBe(2);
 
-    // 6. POST /api/connectors/chat-stream/manual
-    const manualRes = await fetch(`${baseUrl}/api/connectors/chat-stream/manual`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        title: '客户群讨论纪要',
-        text: '张总：下周二下午两点确认最终部署清单。\n林晨：收到，我提前准备好验收脚本。',
-        participants: ['张总', '林晨'],
-        tags: ['部署']
-      })
-    });
-    expect(manualRes.status).toBe(200);
-    const manualJson = (await manualRes.json()) as { ok: boolean; result: { added: number } };
-    expect(manualJson.ok).toBe(true);
-    expect(manualJson.result.added).toBe(1);
-
-    // 7. POST /api/connectors/chat-stream/webhook: loopback enforcement + token check
+    // 6. Loopback helper sanity check
     expect(isLoopbackRemoteAddress('127.0.0.1')).toBe(true);
     expect(isLoopbackRemoteAddress('::1')).toBe(true);
     expect(isLoopbackRemoteAddress('::ffff:127.0.0.1')).toBe(true);
     expect(isLoopbackRemoteAddress('192.168.1.50')).toBe(false);
     expect(isLoopbackRemoteAddress(undefined)).toBe(false);
-
-    await fetch(`${baseUrl}/api/connectors/chat-stream/config`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        config: { enableWebhook: true },
-        secrets: { webhookToken: 'local-hook-secret-77' },
-        enabled: true
-      })
-    });
-
-    // Public/external IP -> 403 LAN_ONLY (private LAN with valid token is allowed)
-    simulatedRemoteIp = '203.0.113.50';
-    const remoteBlockedRes = await fetch(`${baseUrl}/api/connectors/chat-stream/webhook`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-czero-webhook-token': 'local-hook-secret-77'
-      },
-      body: JSON.stringify({
-        title: '远程尝试',
-        messages: [{ sender: '外部', content: '不应该入库' }]
-      })
-    });
-    expect(remoteBlockedRes.status).toBe(403);
-    const remoteBlockedJson = (await remoteBlockedRes.json()) as { error: { code: string } };
-    expect(remoteBlockedJson.error.code).toBe('LAN_ONLY');
-    simulatedRemoteIp = undefined;
-
-    // Loopback with wrong token -> 403
-    const badTokenRes = await fetch(`${baseUrl}/api/connectors/chat-stream/webhook`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-czero-webhook-token': 'wrong-token'
-      },
-      body: JSON.stringify({
-        title: '错误令牌测试',
-        messages: [{ sender: 'A', content: 'hello' }]
-      })
-    });
-    expect(badTokenRes.status).toBe(403);
-
-    // Loopback with valid token -> 200
-    const webhookRes = await fetch(`${baseUrl}/api/connectors/chat-stream/webhook`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-czero-webhook-token': 'local-hook-secret-77'
-      },
-      body: JSON.stringify({
-        title: '本机自动化推送对话',
-        messages: [{ sender: '小助手', content: '今日周会定在 16:30，主题为知识库优化。' }]
-      })
-    });
-    expect(webhookRes.status).toBe(200);
-    const webhookJson = (await webhookRes.json()) as { ok: boolean; ingestedCount: number };
-    expect(webhookJson.ok).toBe(true);
-    expect(webhookJson.ingestedCount).toBe(1);
   });
 
   it('supports chat CLIs, session CRUD, custom CLI SSE streaming & disconnect abort, connector sync scheduler state, MCP configs, and live doctor', async () => {
@@ -794,7 +719,7 @@ describe('v2.0 HTTP + SSE Backend Integration', () => {
     expect(discJson.ok).toBe(true);
     expect(discJson.discovery.externalFeedPresets.length).toBeGreaterThanOrEqual(4);
     expect(discJson.kbStats.totalDocuments).toBe(0);
-    expect(discJson.connectorHealth.totalConnectors).toBe(7);
+    expect(discJson.connectorHealth.totalConnectors).toBe(6);
     expect(Array.isArray(discJson.packs.officialPacks)).toBe(true);
     expect(Array.isArray(discJson.packs.enabledPacks)).toBe(true);
     expect(await fs.readdir(spaceDir)).toEqual([]);

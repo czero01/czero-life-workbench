@@ -194,18 +194,6 @@ export interface ConnectorImportResponse {
   kbStats?: KbStats;
 }
 
-export interface ManualChatIngestResponse {
-  ok: boolean;
-  document: {
-    externalId: string;
-    title: string;
-    sourceType: string;
-    occurredAt: string;
-  };
-  result: { added: number; updated: number; skipped: number };
-  kbStats?: KbStats;
-}
-
 export interface DemoSeedResponse {
   ok: boolean;
   seededCount: number;

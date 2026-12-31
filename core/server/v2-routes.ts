@@ -28,7 +28,6 @@ import {
   type ConnectorManager,
   ConnectorNotFoundError,
   type ConnectorSummary,
-  ConnectorValidationError,
   type ImportedFilePayload,
   type IngestDocumentsFn,
   type LocalDiscoveryResult,
@@ -71,7 +70,6 @@ import {
 import {
   MAX_IMPORT_BODY_BYTES,
   assertLocalOrLanRequest,
-  isLocalOrLanRemoteAddress,
   parseListQueryParam,
   parseOptionalIntQueryParam,
   readJsonBody,
@@ -134,14 +132,6 @@ const ImportFileItemSchema = z
 
 const ImportFilesBodySchema = z.object({
   files: z.array(ImportFileItemSchema).min(1).max(100)
-});
-
-const ManualChatBodySchema = z.object({
-  title: z.string().max(240).optional(),
-  text: z.string().trim().min(1).max(200_000),
-  participants: z.array(z.string().min(1).max(120)).max(200).optional(),
-  occurredAt: z.string().max(64).optional(),
-  tags: z.array(z.string().min(1).max(64)).max(50).optional()
 });
 
 const DemoSeedBodySchema = z.object({
@@ -533,7 +523,7 @@ export function buildOnboardingConfiguredSources(
     (kw) => !coveredKeywords.has(kw.trim().toLowerCase())
   );
 
-  // 4. Other connectors (email-imap, work-collab, chat-stream, calendar-bills, ...)
+  // 4. Other connectors (email-imap, work-collab, calendar-bills, ...)
   const primaryOnboardingIds = new Set(['local-docs', 'agent-logs', 'industry-radar']);
   const otherConnectors = connectors
     .filter((conn) => !primaryOnboardingIds.has(conn.id))
@@ -621,117 +611,6 @@ export async function handleV2ApiRequest(
       connectors,
       healthSummary
     });
-    return true;
-  }
-
-  if (method === 'POST' && pathname === '/api/connectors/chat-stream/manual') {
-    const body = await readJsonBody(req);
-    const parsed = ManualChatBodySchema.safeParse(body);
-    if (!parsed.success) {
-      sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message, {
-        issues: parsed.error.issues
-      });
-      return true;
-    }
-    const out = await ctx.connectorManager.ingestManualChat(
-      parsed.data,
-      ctx.ingestDocuments
-    );
-    const kbStats = await getSafeKbStats(ctx.kb);
-    const nowIso = new Date().toISOString();
-    ctx.broadcastEvent('connector-synced', {
-      connectorId: 'chat-stream',
-      mode: 'manual',
-      stats: {
-        fetched: 1,
-        added: out.result.added,
-        updated: out.result.updated,
-        skipped: out.result.skipped
-      },
-      timestamp: nowIso
-    });
-    ctx.broadcastEvent('kb-updated', {
-      reason: 'chat-stream-manual',
-      connectorId: 'chat-stream',
-      added: out.result.added,
-      updated: out.result.updated,
-      timestamp: nowIso
-    });
-    sendJson(res, 200, {
-      ok: true,
-      document: out.document,
-      result: out.result,
-      kbStats
-    });
-    return true;
-  }
-
-  if (method === 'POST' && pathname === '/api/connectors/chat-stream/webhook') {
-    const remoteAddress = ctx.resolveRemoteAddress
-      ? ctx.resolveRemoteAddress(req)
-      : req.socket?.remoteAddress;
-    if (!isLocalOrLanRemoteAddress(remoteAddress)) {
-      sendError(
-        res,
-        403,
-        'LAN_ONLY',
-        'Local chat-stream webhook only accepts loopback or private LAN requests.'
-      );
-      return true;
-    }
-
-    const body = await readJsonBody(req);
-    const rawHeader = req.headers['x-czero-webhook-token'];
-    const providedToken = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-
-    try {
-      const out = await ctx.connectorManager.ingestChatWebhook(
-        body,
-        ctx.ingestDocuments,
-        { providedToken }
-      );
-      const kbStats = await getSafeKbStats(ctx.kb);
-      const nowIso = new Date().toISOString();
-      ctx.broadcastEvent('connector-synced', {
-        connectorId: 'chat-stream',
-        mode: 'webhook',
-        stats: {
-          fetched: out.documents.length,
-          added: out.result.added,
-          updated: out.result.updated,
-          skipped: out.result.skipped
-        },
-        timestamp: nowIso
-      });
-      ctx.broadcastEvent('kb-updated', {
-        reason: 'chat-stream-webhook',
-        connectorId: 'chat-stream',
-        added: out.result.added,
-        updated: out.result.updated,
-        timestamp: nowIso
-      });
-      sendJson(res, 200, {
-        ok: true,
-        ingestedCount: out.documents.length,
-        result: out.result,
-        kbStats
-      });
-    } catch (err) {
-      if (err instanceof ConnectorValidationError) {
-        const isAuthOrDisabled =
-          err.message.includes('令牌') ||
-          err.message.includes('Token') ||
-          err.message.includes('禁用');
-        sendError(
-          res,
-          isAuthOrDisabled ? 403 : 400,
-          isAuthOrDisabled ? 'WEBHOOK_FORBIDDEN' : 'VALIDATION_ERROR',
-          err.message
-        );
-        return true;
-      }
-      throw err;
-    }
     return true;
   }
 

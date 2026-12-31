@@ -49,7 +49,7 @@ describe('core/scheduler Layer A: catch-up sync & overlap prevention (0 AI token
         lastSyncedAt: null // never synced -> overdue!
       },
       {
-        connectorId: 'chat-stream',
+        connectorId: 'work-collab',
         enabled: false,
         intervalMinutes: 30,
         lastSyncedAt: null // disabled -> skip

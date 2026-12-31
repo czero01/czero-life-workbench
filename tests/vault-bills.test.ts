@@ -613,7 +613,6 @@ describe('2. Shared-Master-Password Encrypted Bills Vault & AI Read Authorizatio
     if (process.platform !== 'win32') {
       await fs.mkdir(path.join(spaceDir, 'kb', 'sources'), { recursive: true });
       await fs.mkdir(path.join(spaceDir, 'connectors'), { recursive: true });
-      await fs.mkdir(path.join(spaceDir, 'inbox', 'chat-stream'), { recursive: true });
       await fs.mkdir(path.join(spaceDir, '.secrets'), { recursive: true, mode: 0o700 });
       await fs.chmod(path.join(spaceDir, '.secrets'), 0o700);
       await fs.writeFile(path.join(spaceDir, 'profile.json'), '{}');

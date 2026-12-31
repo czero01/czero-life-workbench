@@ -4,7 +4,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { agentLogsAdapter } from '../../connectors/agent-logs/index.js';
 import { calendarBillsAdapter } from '../../connectors/calendar-bills/index.js';
-import { chatStreamAdapter } from '../../connectors/chat-stream/index.js';
 import { emailImapAdapter } from '../../connectors/email-imap/index.js';
 import { industryRadarAdapter } from '../../connectors/industry-radar/index.js';
 import { localDocsAdapter } from '../../connectors/local-docs/index.js';
@@ -23,7 +22,6 @@ export const OFFICIAL_CONNECTOR_IDS = [
   'agent-logs',
   'industry-radar',
   'work-collab',
-  'chat-stream',
   'calendar-bills'
 ] as const;
 
@@ -35,7 +33,6 @@ const BUILTIN_ADAPTERS: Record<string, ConnectorAdapter> = {
   'agent-logs': agentLogsAdapter,
   'industry-radar': industryRadarAdapter,
   'work-collab': workCollabAdapter,
-  'chat-stream': chatStreamAdapter,
   'calendar-bills': calendarBillsAdapter
 };
 

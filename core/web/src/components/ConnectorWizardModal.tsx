@@ -304,9 +304,6 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
       mergedSettings.discoverExports ??= !(
         mergedSettings.watchDir || mergedSettings.exportDir || mergedSettings.importDir
       );
-      if (connector.id === 'chat-stream' && !connector.configured && !explicitEntry) {
-        mergedSettings.enableWebhook = false;
-      }
     }
 
     setSelectedEntryId(spec ? chosenEntry?.id ?? null : null);
@@ -1289,10 +1286,6 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
               onClose();
               onQuickAction('import-file', connector);
             } : undefined}
-            onPaste={connector.id === 'chat-stream' && onQuickAction ? () => {
-              onClose();
-              onQuickAction('paste-chat', connector);
-            } : undefined}
             enabled={enabled}
             intervalMinutes={intervalMinutes}
             saving={saving}
@@ -1301,7 +1294,7 @@ export const ConnectorWizardModal: React.FC<ConnectorWizardModalProps> = ({
             onSaved={onSaved}
             sourceNames={AGENT_LOG_SOURCE_PRESETS}
             onToggleSource={handleToggleAgentLogSource}
-            initialAdvanced={['custom-dir', 'ics-calendar', 'caldav', 'webhook'].includes(initialEntryId ?? '')}
+            initialAdvanced={['custom-dir', 'ics-calendar', 'caldav'].includes(initialEntryId ?? '')}
             hasDraft={Object.values(tagDrafts).some((draft) => draft.trim().length > 0)}
           >
             {typeof settingsValues.discoverExports === 'boolean' && (

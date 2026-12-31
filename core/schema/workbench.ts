@@ -197,7 +197,7 @@ export function buildCrossPackSynergyHints(
       targetPackId: hasFocus ? 'core-focus' : 'core-people-crm',
       severity: 'info',
       message:
-        '人脉备忘联动：会前准备或更新联系人记录时，可按需检索 email-imap 与 chat-stream 中的过往往来，并将约定的跟进事项加入待办。'
+        '人脉备忘联动：会前准备或更新联系人记录时，可按需检索 email-imap 与 local-docs 中的过往往来，并将约定的跟进事项加入待办。'
     });
   }
 

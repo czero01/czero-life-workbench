@@ -297,7 +297,6 @@ export async function ensureV2SpaceDirs(
     'data',
     path.join('kb', 'sources'),
     'connectors',
-    path.join('inbox', 'chat-stream'),
     '.secrets'
   ];
 
@@ -623,7 +622,7 @@ export async function runSetup(options: SetupOptions = {}): Promise<SetupResult>
   if (space.createdDirs.length > 0) {
     log(`  ✓ 已创建 v2.0 目录：${space.createdDirs.join(', ')}`);
   } else {
-    log('  ✓ v2.0 所需目录均已存在（kb/sources、connectors、inbox/chat-stream、.secrets）');
+    log('  ✓ v2.0 所需目录均已存在（kb/sources、connectors、.secrets）');
   }
   if (space.secretsModeApplied) {
     log('  ✓ 密钥保险箱 .secrets/ 已锁定为仅本机用户可读（权限 0700）');

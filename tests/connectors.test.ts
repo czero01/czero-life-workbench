@@ -381,8 +381,8 @@ describe('1. Secrets Vault & Security Isolation', () => {
   });
 });
 
-describe('2. Registry & All 7 Official Connector Manifests', () => {
-  it('loads and validates all 7 official connector manifests with rich Chinese onboarding wizards', async () => {
+describe('2. Registry & All 6 Official Connector Manifests', () => {
+  it('loads and validates all 6 official connector manifests with rich Chinese onboarding wizards', async () => {
     const registry = new ConnectorRegistry();
     const manifests = await registry.listManifests();
     const warnings = await registry.getWarnings();
@@ -410,11 +410,6 @@ describe('2. Registry & All 7 Official Connector Manifests', () => {
     const wecomManifest = await registry.getManifest('work-collab');
     expect(JSON.stringify(wecomManifest?.wizard)).toContain('standard-office');
     expect(JSON.stringify(wecomManifest?.wizard)).toContain('enterprise-archive');
-
-    const chatManifest = await registry.getManifest('chat-stream');
-    expect(chatManifest?.supportsWebhook).toBe(true);
-    expect(chatManifest?.supportsFileImport).toBe(true);
-    expect(chatManifest?.complianceNote).toContain('100%');
   });
 
   it('supports external installed community plugin and blocks official ID shadowing', async () => {
@@ -948,91 +943,6 @@ describe('7. work-collab Connector (Feishu Open API & WeCom Mode Separation)', (
   });
 });
 
-describe('8. chat-stream Connector (Manual Paste + Watch Folder + Loopback Webhook)', () => {
-  it('ingests manual merged-forward chats, Watch Folder archives, and token-protected webhooks', async () => {
-    const spaceDir = await makeTempDir();
-    const manager = new ConnectorManager({ spaceDir });
-    const { docs, ingest } = createMemoryIngestor();
-
-    // 1. Manual merged-forward chat paste
-    const manualRes = await manager.ingestManualChat(
-      {
-        title: '客户报价确认对话',
-        text: [
-          '王总 14:10：林老师，¥48,000 一期报价内部已经批准了。',
-          '林晨 14:12：收到王总！周五下午三点准时过需求冻结。'
-        ].join('\n'),
-        tags: ['报价', '星辰科技']
-      },
-      ingest
-    );
-    expect(manualRes.result.added).toBe(1);
-    expect(manualRes.document.participants).toEqual(expect.arrayContaining(['王总', '林晨']));
-
-    // 2. Watch folder JSONL + HTML archive
-    const watchDir = path.join(spaceDir, 'inbox', 'chat-stream');
-    await fs.mkdir(watchDir, { recursive: true });
-    await fs.writeFile(
-      path.join(watchDir, 'team-standup.jsonl'),
-      [
-        JSON.stringify({
-          id: 'm1',
-          chatName: '产品研发群',
-          sender: '李工',
-          content: '历史 3200 份工单导出完成',
-          timestamp: '2026-03-11T09:00:00Z'
-        }),
-        JSON.stringify({
-          id: 'm2',
-          chatName: '产品研发群',
-          sender: '周婷',
-          content: '合同 PDF 已发送至邮箱',
-          timestamp: '2026-03-11T09:15:00Z'
-        })
-      ].join('\n'),
-      'utf-8'
-    );
-
-    await manager.saveConnectorConfig('chat-stream', {
-      enabled: true,
-      settings: { enableWebhook: true },
-      secrets: { webhookToken: 'LOCAL_LOOPBACK_TOKEN_77' }
-    });
-
-    const sync1 = await manager.syncConnector('chat-stream', { ingestDocuments: ingest });
-    expect(sync1.ok).toBe(true);
-    expect(sync1.stats.added).toBe(1); // Grouped into 1 high-density session doc!
-
-    // Incremental Watch Folder sync skips unchanged file
-    const sync2 = await manager.syncConnector('chat-stream', { ingestDocuments: ingest });
-    expect(sync2.stats.added).toBe(0);
-
-    // 3. Loopback Webhook token enforcement & payload normalization
-    await expect(
-      manager.ingestChatWebhook(
-        { chatName: '快捷指令', sender: '林晨', content: '买猫粮提醒' },
-        ingest,
-        { providedToken: 'WRONG_TOKEN' }
-      )
-    ).rejects.toThrow(/令牌无效/);
-
-    const webhookRes = await manager.ingestChatWebhook(
-      {
-        chatName: '个人速记群',
-        source: 'apple-shortcut',
-        messages: [
-          { sender: '林晨', content: '下周二准备杭州闭门圆桌 PPT', timestamp: '2026-03-12T10:00:00Z' },
-          { sender: '林晨', content: '记得检查家里自动喂食器电量', timestamp: '2026-03-12T10:05:00Z' }
-        ]
-      },
-      ingest,
-      { providedToken: 'LOCAL_LOOPBACK_TOKEN_77' }
-    );
-    expect(webhookRes.result.added).toBe(1);
-    expect(docs.size).toBe(3);
-  });
-});
-
 describe('9. calendar-bills Connector (ICS Calendar + WeChat UTF-8 BOM & Alipay GB18030 CSV)', () => {
   it('parses RFC 5545 ICS events and both WeChat Pay & GBK Alipay bill CSVs with monthly summaries', async () => {
     const icsSample = [
@@ -1144,9 +1054,9 @@ describe('9. calendar-bills Connector (ICS Calendar + WeChat UTF-8 BOM & Alipay 
 });
 
 describe('10. Demo Sandbox Seeder & Health/Scheduler Helpers', () => {
-  it('generates 14 cohesive Chinese demo documents covering all 6 non-agent-logs connectors and passes schema validation', async () => {
+  it('generates 12 cohesive Chinese demo documents covering all 5 non-agent-logs connectors and passes schema validation', async () => {
     const demoDocs = createDemoDocuments(new Date('2026-03-12T08:00:00Z'));
-    expect(demoDocs.length).toBe(14);
+    expect(demoDocs.length).toBe(12);
 
     for (const d of demoDocs) {
       expect(() => IngestedDocumentSchema.parse(d)).not.toThrow();

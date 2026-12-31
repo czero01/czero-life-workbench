@@ -65,7 +65,6 @@ const V2_REQUIRED_DIRS = [
   'plugins',
   path.join('kb', 'sources'),
   'connectors',
-  path.join('inbox', 'chat-stream'),
   '.secrets'
 ] as const;
 

@@ -1,4 +1,4 @@
-export type ConnectorQuickAction = 'paste-chat' | 'import-file';
+export type ConnectorQuickAction = 'import-file';
 
 export interface EntryGuideStep {
   title: string;
@@ -989,71 +989,6 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
             appId: { label: '企业 CorpID', placeholder: 'wwxxxxxxxxxx' },
             appSecret: { label: '应用 CorpSecret', placeholder: '粘贴应用 Secret' }
           }
-        }
-      }
-    ]
-  },
-
-  'chat-stream': {
-    connectorId: 'chat-stream',
-    cardSummary: '合规沉淀重要聊天与客户沟通纪要，支持粘贴、文件与本机回环。',
-    pickerTitle: '选择对话接入方式',
-    pickerSubtitle: '选一种最顺手的接入方式，把重要对话沉淀到本地知识库。',
-    detectActiveEntryId: (settings) => {
-      if (settings.enableWebhook === true) return 'webhook';
-      if (typeof settings.watchDir === 'string' && settings.watchDir.trim()) return 'watch-folder';
-      return null;
-    },
-    entries: [
-      {
-        id: 'quick-paste',
-        shortLabel: '粘贴聊天',
-        name: '直接粘贴聊天 / 合并转发',
-        hint: '复制粘贴即入库，自动识别发言人',
-        group: '零配置 · 立刻入库',
-        badge: '最快捷',
-        quickAction: 'paste-chat'
-      },
-      {
-        id: 'direct-import',
-        shortLabel: '导入导出包',
-        name: '上传聊天归档文件',
-        hint: '支持 JSONL / JSON / CSV / HTML / TXT',
-        group: '零配置 · 立刻入库',
-        quickAction: 'import-file'
-      },
-      {
-        id: 'watch-folder',
-        shortLabel: '投放目录',
-        name: '本地投放文件夹',
-        hint: '文件放进目录自动增量扫描',
-        group: '自动监听通道',
-        presetSettings: { enableWebhook: false },
-        configStep: {
-          title: '配置本地对话投放目录',
-          subtitle: '把导出的聊天文件放进目录，后台定时增量入库。',
-          primaryFields: ['watchDir'],
-          advancedFields: ['defaultChatTitle', 'groupWindowMinutes'],
-          fieldOverrides: {
-            watchDir: {
-              label: '投放文件夹路径（可选）',
-              placeholder: '留空默认 my-space/inbox/chat-stream'
-            }
-          }
-        }
-      },
-      {
-        id: 'webhook',
-        shortLabel: '本机 Webhook',
-        name: '本机 127.0.0.1 Webhook',
-        hint: '供脚本 / 快捷指令 / 社区插件推送',
-        group: '自动监听通道',
-        presetSettings: { enableWebhook: true },
-        configStep: {
-          title: '配置本机回环 Webhook',
-          subtitle: '仅接受本机 127.0.0.1 发来的 HTTP POST 标准 JSON 消息。',
-          primaryFields: ['webhookToken'],
-          advancedFields: ['watchDir', 'defaultChatTitle', 'groupWindowMinutes']
         }
       }
     ]

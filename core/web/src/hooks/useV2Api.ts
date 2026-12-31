@@ -27,7 +27,6 @@ import type {
   KbStats,
   LinkAgentRequest,
   LinkAgentResponse,
-  ManualChatIngestResponse,
   OnboardingDiscoveryResponse,
   OnboardingPromptsResponse,
   SchedulerStateResponse,
@@ -234,23 +233,6 @@ export async function importConnectorFiles(
       body: JSON.stringify({ files })
     },
     '导入文件失败'
-  );
-}
-
-export async function ingestManualChat(payload: {
-  title?: string;
-  text: string;
-  participants?: string[];
-  occurredAt?: string;
-  tags?: string[];
-}): Promise<ManualChatIngestResponse> {
-  return fetchJson(
-    '/api/connectors/chat-stream/manual',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    },
-    '粘贴对话入库失败'
   );
 }
 

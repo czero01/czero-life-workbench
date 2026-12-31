@@ -9,7 +9,6 @@ const CONNECTOR_HALF_LIFE_DAYS: Record<string, number> = {
   'email-imap': 90,
   'work-collab': 90,
   'calendar-bills': 90,
-  'chat-stream': 45,
   'agent-logs': 45,
   'industry-radar': 21
 };
@@ -23,7 +22,6 @@ const CONNECTOR_SOURCE_PRIOR: Record<string, number> = {
   'email-imap': 1.03,
   'work-collab': 1.03,
   'calendar-bills': 1.0,
-  'chat-stream': 1.0,
   'agent-logs': 0.96,
   'industry-radar': 0.93
 };

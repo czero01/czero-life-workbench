@@ -14,7 +14,6 @@ import type { ConnectorSummary, KbStats } from '../types/v2.js';
 export const LOCAL_SOURCES: Record<string, { title: string; entry: string; unit: string; hint: string }> = {
   'agent-logs': { title: '同步本地 AI 会话', entry: 'auto-all', unit: '条会话记录', hint: '可以在高级选项中更改时间范围，或添加会话目录。' },
   'local-docs': { title: '同步文档与笔记', entry: 'folder', unit: '份文档', hint: '勾选要同步的文件夹，或在下方直接添加路径。' },
-  'chat-stream': { title: '同步聊天记录', entry: 'watch-folder', unit: '个聊天文件', hint: '可直接粘贴对话，或选择已导出的聊天记录文件。' },
   'calendar-bills': { title: '同步日历与账单', entry: 'wechat-bill', unit: '个日历文件', hint: '选择已解压的账单或日历文件，也可以在高级选项中添加日历订阅。' }
 };
 
@@ -26,7 +25,6 @@ interface LocalSourceImportProps {
   setDirectories: (dirs: string[]) => void;
   onUpload?: () => void;
   onImportBills?: (scanId: string, count: number) => Promise<void>;
-  onPaste?: () => void;
   settings: Record<string, unknown>;
   enabled: boolean;
   intervalMinutes: number;
@@ -126,7 +124,7 @@ async function scanLocal(connectorId: string, settings: Record<string, unknown>)
 export function LocalSourceImport({
   settings, enabled, intervalMinutes, saving, setSaving, onClose, onSaved, children,
   sourceNames, onToggleSource, initialAdvanced, hasDraft, connectorId, entryId, secrets,
-  savedDirectories = [], setDirectories, onUpload, onPaste, onImportBills
+  savedDirectories = [], setDirectories, onUpload, onImportBills
 }: LocalSourceImportProps) {
   const [advanced, setAdvanced] = useState(initialAdvanced);
   const [revision, setRevision] = useState(0);
@@ -754,9 +752,6 @@ export function LocalSourceImport({
         )}
         {!advanced && !saving && !result && onUpload && (
           <button type="button" className="cz-btn" onClick={onUpload}>选择文件</button>
-        )}
-        {!advanced && !saving && !result && onPaste && (
-          <button type="button" className="cz-btn" onClick={onPaste}>粘贴聊天</button>
         )}
         {agent && !advanced && (!saving || exporting) && Boolean(scan?.total) && (
           <button type="button" className="cz-btn cz-btn-ghost" disabled={saving} onClick={() => void download()}

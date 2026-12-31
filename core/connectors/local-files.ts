@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-type ExportSource = 'chat-stream' | 'calendar-bills';
+type ExportSource = 'calendar-bills';
 export interface LocalPaths {
   homeDir?: string;
   platform?: NodeJS.Platform;
@@ -47,11 +47,9 @@ export async function isReadableFolder(dir: string) {
 }
 
 const formats = {
-  'chat-stream': /\.(?:jsonl|ndjson|json|txt|html?|csv|md)$/i,
   'calendar-bills': /\.(?:ics|ical|csv|xlsx)$/i
 };
 const markers = {
-  'chat-stream': /聊天记录|聊天备份|聊天导出|对话归档|chat[-_ ]?(?:history|export|archive)|(?:wechat|telegram|whatsapp)[-_ ]?chat/i,
   'calendar-bills': /微信.*(?:账单|交易明细)|支付宝.*(?:账单|交易|流水)|(?:alipay|wechat)[-_ ]?(?:bill|record|trade|statement)|个人账单|交易流水/i
 };
 
@@ -88,13 +86,12 @@ export async function listExportFiles(
       if (name.startsWith('.') || entry.isSymbolicLink() || isPrivatePath(fullPath)) continue;
       const matches = markers[id].test(name);
       if (entry.isDirectory() && depth > 0 && remaining > 0) {
-        if (dedicated || matches || /^(?:exports?|导出|备份|Telegram Desktop|[0-9]{4}-[0-9]{2})$/i.test(name)) {
+        if (dedicated || matches || /^(?:exports?|导出|备份|[0-9]{4}-[0-9]{2})$/i.test(name)) {
           await visit(fullPath, location, depth - 1, dedicated || matches);
         }
       }
       if (!entry.isFile() || !formats[id].test(name)) continue;
-      if (id !== 'calendar-bills' && isPersonalBill(name)) continue;
-      const calendar = id === 'calendar-bills' && /\.(?:ics|ical)$/i.test(name);
+      const calendar = /\.(?:ics|ical)$/i.test(name);
       if (!dedicated && !matches && !calendar) continue;
       const stat = await fs.lstat(fullPath).catch(() => null);
       if (!stat?.isFile() || !stat.size || stat.size > 50 * 1024 * 1024) continue;

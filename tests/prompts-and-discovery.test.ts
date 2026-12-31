@@ -61,7 +61,6 @@ describe('core/connectors/discovery — Safe Local Knowledge & Agent-Logs Discov
     await seed(downloads, 'flomo-2026/index.html');
     await seed(downloads, '微信支付账单-202612/微信支付账单.csv');
     await seed(downloads, '支付宝交易明细.csv');
-    await seed(downloads, '聊天记录/张三.jsonl');
     const transfer = platform === 'win32' ? 'Documents/WeChat Files/demo/FileStorage/File'
       : 'Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/demo/msg/file';
     await seed(homeDir, transfer + '/2026-12/微信支付账单.xlsx');
@@ -75,7 +74,7 @@ describe('core/connectors/discovery — Safe Local Knowledge & Agent-Logs Discov
     await seed(downloads, '聊天记录/czero-vault-plaintext-export.csv');
     await seed(downloads, '聊天记录/微信支付账单.csv');
     await seed(downloads, '.backups/私人日历.ics');
-    if (process.platform !== 'win32') await fs.symlink(path.join(downloads, '无关文件.csv'), path.join(downloads, '聊天记录导出.jsonl'));
+    if (process.platform !== 'win32') await fs.symlink(path.join(downloads, '无关文件.csv'), path.join(downloads, '微信支付账单-符号链接.csv'));
     const folders = await discoverDocumentFolders(options);
     expect(folders.filter((f) => f.kind === 'obsidian').map((f) => f.name)).toEqual(['研究库']);
     expect(folders.find((f) => f.name === '研究库')?.estimatedFiles).toBeGreaterThanOrEqual(1);
@@ -86,12 +85,10 @@ describe('core/connectors/discovery — Safe Local Knowledge & Agent-Logs Discov
     await seed(homeDir, '.codex/archived_sessions/archived.jsonl');
     const sessions = await discoverAgentLogSources(homeDir, platform, 12, new Set(['codex']));
     expect(sessions.map((source) => path.basename(source.path))).toEqual(['sessions', 'archived_sessions']);
-    const chat = await listExportFiles('chat-stream', inbox, true, options);
-    expect(chat.map((f) => f.name)).toEqual(['张三.jsonl']);
-    expect(exportPreview(chat, { files: { [chat[0].fullPath]: chat[0] } }).pendingCount).toBe(0);
     const calendar = await listExportFiles('calendar-bills', inbox, true, options);
     expect(calendar.map((f) => f.name).sort()).toEqual(['微信支付账单.csv', '微信支付账单.xlsx', '支付宝交易明细.csv', '会议.ics'].sort());
-    expect(await listExportFiles('chat-stream', inbox, false, options)).toHaveLength(0);
+    expect(exportPreview(calendar, { files: Object.fromEntries(calendar.map((f) => [f.fullPath, f])) }).pendingCount).toBe(0);
+    expect(await listExportFiles('calendar-bills', inbox, false, options)).toHaveLength(0);
     await expect(fs.stat(inbox)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 

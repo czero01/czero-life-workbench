@@ -1123,7 +1123,7 @@ describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantee
       const connCatalog = parseToolJson(connCatalogRes);
       const connectorIds = (connCatalog.connectors as Array<{ id: string }>).map((c) => c.id);
       expect(connectorIds).toEqual(
-        expect.arrayContaining(['email-imap', 'local-docs', 'agent-logs', 'industry-radar', 'chat-stream'])
+        expect.arrayContaining(['email-imap', 'local-docs', 'agent-logs', 'industry-radar', 'calendar-bills'])
       );
       expect(JSON.stringify(connCatalog)).not.toContain('SUPER-SECRET-IMAP-AUTH-CODE-9876');
 

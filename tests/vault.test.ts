@@ -6,7 +6,6 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isSensitiveAgentFilePath } from '../connectors/agent-logs/parser.js';
 import { calendarBillsAdapter } from '../connectors/calendar-bills/index.js';
-import { chatStreamAdapter } from '../connectors/chat-stream/index.js';
 import { localDocsAdapter } from '../connectors/local-docs/index.js';
 import { discoverLocalKnowledgeSources } from '../core/connectors/discovery.js';
 import { assertSafeKbId, createKnowledgeBase } from '../core/kb/index.js';
@@ -667,7 +666,7 @@ describe('Absolute AI & Local Pipeline Privacy Isolation', () => {
     }
   });
 
-  it('blocks .vault, symlinks, and Antigravity sensitive files across local-docs, agent-logs, chat/bill connectors, discovery, and doctor', async () => {
+  it('blocks .vault, symlinks, and Antigravity sensitive files across local-docs, agent-logs, calendar-bills connectors, discovery, and doctor', async () => {
     const rootDir = await makeTempDir();
     const spaceDir = path.join(rootDir, 'my-space');
     const docsDir = path.join(rootDir, 'notes');
@@ -715,10 +714,7 @@ describe('Absolute AI & Local Pipeline Privacy Isolation', () => {
       false
     );
 
-    // 3. chat-stream and calendar-bills block .vault
-    await expect(
-      chatStreamAdapter.testConnection({ watchDir: vaultDir }, {}, { spaceDir })
-    ).rejects.toThrow();
+    // 3. calendar-bills blocks .vault
     await expect(
       calendarBillsAdapter.testConnection({ importDir: vaultDir }, {}, { spaceDir })
     ).rejects.toThrow();
@@ -742,7 +738,6 @@ describe('Absolute AI & Local Pipeline Privacy Isolation', () => {
     if (process.platform !== 'win32') {
       await fs.mkdir(path.join(spaceDir, 'kb', 'sources'), { recursive: true });
       await fs.mkdir(path.join(spaceDir, 'connectors'), { recursive: true });
-      await fs.mkdir(path.join(spaceDir, 'inbox', 'chat-stream'), { recursive: true });
       await fs.mkdir(path.join(spaceDir, '.secrets'), { recursive: true, mode: 0o700 });
       await fs.chmod(path.join(spaceDir, '.secrets'), 0o700);
       await fs.writeFile(path.join(spaceDir, 'profile.json'), '{}');

@@ -1,12 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { parseCalendarOrBillFile } from '../../connectors/calendar-bills/index.js';
-import {
-  ingestManualChat,
-  normalizeWebhookPayload,
-  parseChatArchiveBuffer,
-  type ManualChatInput
-} from '../../connectors/chat-stream/index.js';
 import { parseLocalFileBuffer } from '../../connectors/local-docs/parsers.js';
 import { safeIdSchema } from '../schema/ids.js';
 import {
@@ -305,7 +299,7 @@ export class ConnectorManager {
     try {
       const res = await adapter.testConnection(effectiveSettings, effectiveSecrets, {
         spaceDir: this.spaceDir,
-        cursor: ['agent-logs', 'local-docs', 'chat-stream', 'calendar-bills'].includes(validId)
+        cursor: ['agent-logs', 'local-docs', 'calendar-bills'].includes(validId)
           ? (await this.readCursorsFile()).cursors[validId]?.cursor
           : undefined
       });
@@ -471,78 +465,6 @@ export class ConnectorManager {
     }
   }
 
-  async ingestManualChat(
-    input: ManualChatInput,
-    ingestDocuments: IngestDocumentsFn,
-    now: Date = new Date()
-  ): Promise<{ document: IngestedDocument; result: IngestResult }> {
-    const doc = ingestManualChat(input, now);
-    const validated = this.validateDocuments('chat-stream', [doc]);
-    const result = await ingestDocuments(validated);
-    await this.recordSyncStats('chat-stream', {
-      status: 'ok',
-      stats: { fetched: 1, added: result.added, updated: result.updated, skipped: result.skipped },
-      syncedAt: now.toISOString(),
-      incrementSyncedDocs: result.added
-    });
-    return { document: validated[0], result };
-  }
-
-  async ingestChatWebhook(
-    rawPayload: unknown,
-    ingestDocuments: IngestDocumentsFn,
-    options?: { providedToken?: string; now?: Date }
-  ): Promise<{ documents: IngestedDocument[]; result: IngestResult }> {
-    const [configsFile, secrets] = await Promise.all([
-      this.readConfigsFile(),
-      readConnectorSecrets(this.spaceDir, 'chat-stream')
-    ]);
-    const settings = configsFile.connectors['chat-stream']?.settings ?? {};
-
-    if (settings.enableWebhook === false) {
-      throw new ConnectorValidationError('chat-stream 本机 Webhook 已被用户禁用');
-    }
-
-    const expectedToken = secrets.webhookToken;
-    if (expectedToken && expectedToken.length > 0) {
-      const provided = options?.providedToken ?? '';
-      const a = Buffer.from(expectedToken, 'utf-8');
-      const b = Buffer.from(provided, 'utf-8');
-      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-        throw new ConnectorValidationError('Webhook 校验令牌无效（X-CZero-Webhook-Token 不匹配）');
-      }
-    }
-
-    const now = options?.now ?? new Date();
-    const docs = normalizeWebhookPayload(rawPayload, {
-      defaultTitle:
-        typeof settings.defaultChatTitle === 'string' ? settings.defaultChatTitle : undefined,
-      groupWindowMinutes:
-        typeof settings.groupWindowMinutes === 'number' ? settings.groupWindowMinutes : undefined,
-      now
-    });
-
-    const validated = this.validateDocuments('chat-stream', docs);
-    const result =
-      validated.length > 0
-        ? await ingestDocuments(validated)
-        : { added: 0, updated: 0, skipped: 0 };
-
-    await this.recordSyncStats('chat-stream', {
-      status: 'ok',
-      stats: {
-        fetched: validated.length,
-        added: result.added,
-        updated: result.updated,
-        skipped: result.skipped
-      },
-      syncedAt: now.toISOString(),
-      incrementSyncedDocs: result.added
-    });
-
-    return { documents: validated, result };
-  }
-
   async importFiles(
     connectorId: string,
     files: ImportedFilePayload[],
@@ -565,18 +487,7 @@ export class ConnectorManager {
 
     for (const f of files) {
       const buf = Buffer.isBuffer(f.content) ? f.content : Buffer.from(f.content, 'utf-8');
-      if (validId === 'chat-stream') {
-        const docs = parseChatArchiveBuffer(f.filename, buf, {
-          defaultTitle:
-            typeof settings.defaultChatTitle === 'string' ? settings.defaultChatTitle : undefined,
-          groupWindowMinutes:
-            typeof settings.groupWindowMinutes === 'number'
-              ? settings.groupWindowMinutes
-              : undefined,
-          nowIso
-        });
-        allDocs.push(...docs);
-      } else if (validId === 'calendar-bills') {
+      if (validId === 'calendar-bills') {
         const docs = parseCalendarOrBillFile(f.filename, buf, {
           emitPerTransaction: settings.emitPerTransaction !== false
         });

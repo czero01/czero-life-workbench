@@ -546,7 +546,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   const vaultDir = path.join(spaceDir, '.vault');
   const hasVaultDir = await pathExists(vaultDir);
   const v2DirsMissing: string[] = [];
-  for (const rel of [path.join('kb', 'sources'), 'connectors', path.join('inbox', 'chat-stream'), '.secrets']) {
+  for (const rel of [path.join('kb', 'sources'), 'connectors', '.secrets']) {
     if (!(await pathExists(path.join(spaceDir, rel)))) {
       v2DirsMissing.push(rel.split(path.sep).join('/'));
     }

@@ -781,10 +781,12 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
     expect(quickInboxCard?.data.content).toBe('');
 
     // Test clear-kb mode preserves profile/cards while clearing KB
-    await fetch(`${baseUrl}/api/connectors/chat-stream/manual`, {
+    await fetch(`${baseUrl}/api/connectors/local-docs/import`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ title: '临时记录', text: '仅用于测试 clear-kb' })
+      body: JSON.stringify({
+        files: [{ name: 'temp.md', contentText: '# 临时记录\n\n仅用于测试 clear-kb' }]
+      })
     });
     const clearKbRes = await fetch(`${baseUrl}/api/space/reset`, {
       method: 'POST',
@@ -1013,10 +1015,27 @@ describe('Connector disconnect purgeDocs & local path helper endpoints', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ mode: 'full' })
     });
-    await fetch(`${baseUrl}/api/connectors/chat-stream/manual`, {
+    await fetch(`${baseUrl}/api/connectors/calendar-bills/import`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ title: '保留对话', text: '这条来自 chat-stream，不能被误删。' })
+      body: JSON.stringify({
+        files: [
+          {
+            name: 'keep.ics',
+            contentText: [
+              'BEGIN:VCALENDAR',
+              'VERSION:2.0',
+              'BEGIN:VEVENT',
+              'UID:keep-evt-001@czero',
+              'SUMMARY:保留日程',
+              'DTSTART:20260320T090000Z',
+              'DESCRIPTION:这条来自 calendar-bills，不能被误删。',
+              'END:VEVENT',
+              'END:VCALENDAR'
+            ].join('\r\n')
+          }
+        ]
+      })
     });
 
     expect(fsSync.existsSync(path.join(spaceDir, 'kb', 'sources', 'local-docs'))).toBe(true);
@@ -1048,7 +1067,7 @@ describe('Connector disconnect purgeDocs & local path helper endpoints', () => {
     await sse.waitForEvent('connector-updated', (d) => d.connectorId === 'local-docs');
 
     expect(fsSync.existsSync(path.join(spaceDir, 'kb', 'sources', 'local-docs'))).toBe(false);
-    expect(fsSync.existsSync(path.join(spaceDir, 'kb', 'sources', 'chat-stream'))).toBe(true);
+    expect(fsSync.existsSync(path.join(spaceDir, 'kb', 'sources', 'calendar-bills'))).toBe(true);
   });
 
   it('serves GET /api/system/common-dirs and POST /api/system/check-path safely', async () => {

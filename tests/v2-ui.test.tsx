@@ -183,7 +183,6 @@ async function buildMockConnectors(): Promise<ConnectorSummary[]> {
     'local-docs',
     'industry-radar',
     'work-collab',
-    'chat-stream',
     'calendar-bills'
   ];
 
@@ -680,21 +679,6 @@ function installMockNetwork(state: MockServerState) {
       });
     }
 
-    if (urlStr === '/api/connectors/chat-stream/manual' && method === 'POST') {
-      state.kbStats = { ...state.kbStats, totalDocuments: state.kbStats.totalDocuments + 1 };
-      return jsonRes({
-        ok: true,
-        document: {
-          externalId: 'manual-1',
-          title: '客户报价沟通纪要',
-          sourceType: 'chat',
-          occurredAt: new Date().toISOString()
-        },
-        result: { added: 1, updated: 0, skipped: 0 },
-        kbStats: state.kbStats
-      });
-    }
-
     if (urlStr.startsWith('/api/connectors/') && urlStr.endsWith('/import') && method === 'POST') {
       const connectorId = urlStr.split('/')[3];
       state.kbStats = { ...state.kbStats, totalDocuments: state.kbStats.totalDocuments + 1 };
@@ -718,8 +702,8 @@ function installMockNetwork(state: MockServerState) {
 
     if (urlStr === '/api/demo/seed' && method === 'POST') {
       state.kbStats = {
-        totalDocuments: 14,
-        totalChunks: 24,
+        totalDocuments: 12,
+        totalChunks: 20,
         indexSizeBytes: 65536,
         lastSyncedAt: new Date().toISOString(),
         lastOccurredAt: new Date().toISOString(),
@@ -735,15 +719,14 @@ function installMockNetwork(state: MockServerState) {
       };
       return jsonRes({
         ok: true,
-        seededCount: 14,
+        seededCount: 12,
         connectorsCovered: [
           'email-imap',
           'local-docs',
           'industry-radar',
-          'chat-stream',
           'calendar-bills'
         ],
-        result: { added: 14, updated: 0, skipped: 0 },
+        result: { added: 12, updated: 0, skipped: 0 },
         kbStats: state.kbStats
       });
     }
@@ -1339,8 +1322,8 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     const ui = within(screen.getByRole('dialog', { name: '新手初次使用引导' }));
     for (let i = 0; i < 4; i++) fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(state.calls.some(c => c.url === '/api/demo/seed')).toBe(false);
-    fireEvent.click(ui.getByRole('button', { name: /载入 14 条演示数据/ }));
-    expect(await ui.findByText(/已收录 14 篇/)).toBeTruthy();
+    fireEvent.click(ui.getByRole('button', { name: /载入 12 条演示数据/ }));
+    expect(await ui.findByText(/已收录 12 篇/)).toBeTruthy();
     fireEvent.click(ui.getByRole('button', { name: /试搜.*报价单/ }));
     expect(await screen.findByText('华南区客户 Q1 项目报价单确认邮件')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -1461,7 +1444,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: '数据源' })).toBeTruthy();
       expect(screen.getByRole('heading', { name: '邮箱' })).toBeTruthy();
-      expect(screen.getByRole('heading', { name: '聊天记录' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: '日历与账单' })).toBeTruthy();
     });
 
     // Click email-imap card -> opens fine-grained provider picker first (no next-step spoilers)
@@ -1529,19 +1512,6 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(within(feishuWizard).getAllByRole('link')).toHaveLength(1);
     expect(within(feishuWizard).getByRole('link', { name: /打开飞书开放平台/ })).toBeTruthy();
     fireEvent.click(within(feishuWizard).getByRole('button', { name: '关闭' }));
-
-    // Clicking fine-grained "粘贴聊天" chip directly opens Manual Chat Paste modal
-    const chatCard = screen.getByRole('button', { name: /配置连接器 本地个人对话流/ });
-    fireEvent.click(within(chatCard).getByRole('button', { name: '更多' }));
-    fireEvent.click(within(chatCard).getByRole('button', { name: '粘贴聊天' }));
-    const pasteModal = await screen.findByRole('dialog', { name: '粘贴对话摘录入库' });
-    fireEvent.change(within(pasteModal).getByPlaceholderText(/直接粘贴微信合并转发/), {
-      target: { value: '王总：周四上午 10 点确认报价方案。' }
-    });
-    fireEvent.click(within(pasteModal).getByRole('button', { name: /立即入库并建立索引/ }));
-    await waitFor(() => {
-      expect(screen.getByText(/对话「客户报价沟通纪要」已入库/)).toBeTruthy();
-    });
 
     // Verify live SSE kb-updated refreshes badge count automatically
     state.kbStats = { ...state.kbStats, totalDocuments: 25 };
@@ -2103,10 +2073,12 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     // Primary header CTA is 导入本地文件; demo seed is demoted to a quiet ghost button
     const importBtn = await screen.findByRole('button', { name: /导入本地文件/ });
     expect(importBtn.className).toContain('is-primary');
-    const demoBtn = screen.getByRole('button', { name: /体验示例数据（载入 14 条演示文档）/ });
+    const demoBtn = screen.getByRole('button', { name: /体验示例数据（载入 12 条演示文档）/ });
     expect(demoBtn.className).not.toContain('is-primary');
     expect(demoBtn.className).toContain('cz-btn-ghost');
     expect(screen.queryByText('自媒体报表')).toBeNull();
+    expect(screen.queryByText('聊天记录')).toBeNull();
+    expect(screen.queryByRole('button', { name: /粘贴对话摘录/ })).toBeNull();
 
     expect(screen.getByRole('region', { name: '本机资料' })).toBeTruthy();
     expect(screen.getByRole('region', { name: '在线服务' })).toBeTruthy();
@@ -2119,14 +2091,6 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: /导入文件/ })).toBeNull();
-    });
-
-    // Open Paste Chat modal and close with Escape
-    fireEvent.click(screen.getByRole('button', { name: /粘贴对话摘录/ }));
-    expect(await screen.findByRole('dialog', { name: '粘贴对话摘录入库' })).toBeTruthy();
-    fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: '粘贴对话摘录入库' })).toBeNull();
     });
 
     // Now test a configured connector with synced docs -> 查看已同步文档 + disconnect with purgeDocs
@@ -2173,7 +2137,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(await screen.findByText(/清理了 6 篇已入库知识库文档/)).toBeTruthy();
   });
 
-  it.each(['chat-stream', 'calendar-bills'])(
+  it.each(['calendar-bills'])(
     'previews %s locally without saving, going online or showing configuration', async (id) => {
       const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
       restoreNetwork = installMockNetwork(state).restore;
@@ -2329,7 +2293,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     // Zero-state promotes real source setup over demo seed and hides demo search chips
     const setupBtn = await screen.findByRole('button', { name: /前往数据源接入/ });
     expect(setupBtn.className).toContain('is-primary');
-    const demoBtn = screen.getByRole('button', { name: '载入 14 条演示数据' });
+    const demoBtn = screen.getByRole('button', { name: '载入 12 条演示数据' });
     expect(demoBtn.className).not.toContain('is-primary');
     expect(demoBtn.className).toContain('cz-btn-ghost');
     expect(screen.queryByRole('button', { name: '报价单' })).toBeNull();

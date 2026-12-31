@@ -1,16 +1,16 @@
 ---
 name: connect-data-source
-description: Auto-discover, conversationally configure non-secret connectors via MCP, guide secure secret-entry for credentialed connectors, and run the first verified incremental sync across all 7 official read-only connectors.
+description: Auto-discover, conversationally configure non-secret connectors via MCP, guide secure secret-entry for credentialed connectors, and run the first verified incremental sync across all 6 official read-only connectors.
 ---
 
 # Connect Data Source Skill (对话式数据源接入助手)
 
-Use this skill whenever the user wants to connect Obsidian vaults, local notes/docs, local AI Agent conversation logs, external RSS/industry radar, email inboxes, Feishu/DingTalk/WeCom, local chat streams, or calendar/bills — or troubleshoot a failing connector sync.
+Use this skill whenever the user wants to connect Obsidian vaults, local notes/docs, local AI Agent conversation logs, external RSS/industry radar, email inboxes, Feishu/DingTalk/WeCom, or calendar/bills — or troubleshoot a failing connector sync.
 
 ## Security & Compliance Redlines
 
 1. **Secrets NEVER enter chat, MCP tool arguments, KB, or `my-space/data/`**:
-   - `connector_configure` ONLY accepts **non-secret** settings (`local-docs`, `agent-logs`, `industry-radar`, `calendar-bills` local paths, `chat-stream` non-secret flags) and explicitly rejects any secret/password/token field.
+   - `connector_configure` ONLY accepts **non-secret** settings (`local-docs`, `agent-logs`, `industry-radar`, `calendar-bills` local paths) and explicitly rejects any secret/password/token field.
    - Always instruct the user to enter passwords, IMAP auth codes, or API tokens ONLY inside the workbench **「连接器中心」分步引导向导** (`my-space/.secrets/<connectorId>.json`, `0600` permissions, masked everywhere).
 2. **100% read-only**: Reassure the user that connectors never send emails, modify source files, or upload private notes.
 3. **Strict compliance boundary**: `agent-logs` and `local-docs` hard-exclude `.secrets/`, `auth.json`, `.env`, and auto-redact secret token patterns before indexing. Community/third-party adapters live strictly in gitignored `connectors/installed/`.
@@ -34,8 +34,8 @@ Call:
 - **`industry-radar` (行业资讯雷达 / 外部 RSS)**:
   - Pick from `connector_discover`'s `externalFeedPresets` (`ai-tech`, `design-product`, `indie-maker`, `finance-macro`) or user-requested topics.
   - Call `connector_configure({ connectorId: "industry-radar", enabled: true, settings: { keywords: [...], rssUrls: [...], matchMode: "all" }, testAfterSave: true })`.
-- **`calendar-bills` (本地 .ics 日历与微信/支付宝账单目录)** & **`chat-stream` (本地对话导入/监控目录)**:
-  - Non-secret local paths/flags may be configured via `connector_configure` (never pass `webhookToken` via MCP).
+- **`calendar-bills` (本地 .ics 日历与微信/支付宝账单目录)**:
+  - Non-secret local paths/flags may be configured via `connector_configure`.
 
 #### B. Credentialed Sources — Guide User to Secure UI Wizard
 - **`email-imap` (网易 163 / QQ / 企业邮 / Outlook / Gmail)**:

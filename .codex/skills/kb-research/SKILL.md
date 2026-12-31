@@ -18,7 +18,7 @@ Before calling `kb_search`, identify:
 1. **Primary entity keywords**: person name, company, project codename, product, or amount.
 2. **Synonyms & related terms**: e.g., for "合作报价", search both `"报价 预算 合同"` and `"合作 方案 排期"`.
 3. **Optional structured filters**:
-   - `connectorIds` (e.g., `["email-imap", "chat-stream", "local-docs"]`)
+   - `connectorIds` (e.g., `["email-imap", "local-docs", "work-collab"]`)
    - `author` (sender / author filter)
    - `dateFrom` / `dateTo` (`YYYY-MM-DD` or ISO timestamp)
    - `tags`

@@ -14,7 +14,7 @@
       "relation": "答应朋友或客户的事可顺手记入待办"
     }
   ],
-  "connectorRefs": ["email-imap", "chat-stream"],
+  "connectorRefs": ["email-imap", "local-docs"],
   "slots": {
     "nav": "pack",
     "navLabel": "人脉备忘",

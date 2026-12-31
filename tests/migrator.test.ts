@@ -205,7 +205,6 @@ describe('core/migrator migrateSpace', () => {
     for (const relDir of [
       path.join('kb', 'sources'),
       'connectors',
-      path.join('inbox', 'chat-stream'),
       '.secrets'
     ]) {
       const stat = await fs.stat(path.join(spaceDir, relDir));

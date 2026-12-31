@@ -240,49 +240,7 @@ export function createDemoDocuments(referenceDate: Date = new Date()): IngestedD
       ].join('\n')
     },
 
-    // ==================== 4. chat-stream (2 docs) ====================
-    {
-      connectorId: 'chat-stream',
-      sourceType: 'chat-excerpt',
-      externalId: 'demo-chat-xingchen-group-001',
-      title: '星辰项目对接群沟通纪要：需求冻结与首付款时间确认',
-      author: '王总',
-      participants: ['王总', '林晨', '周婷（法务）', '李工（研发）'],
-      occurredAt: isoDaysAgo(referenceDate, 1, 17, 45),
-      tags: ['demo', 'chat-stream', '星辰科技', '会议纪要', '报价'],
-      meta: {
-        chatName: '星辰AI客服一期对接群',
-        ingestMethod: 'manual-merged-forward'
-      },
-      content: [
-        '王总 17:20：@林晨 邮件里的 ¥48,000 报价单和四周期交付表财务已经审批过了。',
-        '林晨 17:22：收到王总！我今晚把《一期验收清单》里的工单字段映射再补充一页，周五评审会一起过。',
-        '李工（研发） 17:28：我们这边已经导出 3,200 条脱敏历史工单 CSV，周四发到安全共享目录测试本地检索速度。',
-        '周婷（法务） 17:35：合同盖章件预计周五上午发给林老师，盖章回传后财务下周二前打 ¥24,000 首付款。',
-        '王总 17:42：太好了，周五下午 15:00 腾讯会议准时过需求冻结！'
-      ].join('\n')
-    },
-    {
-      connectorId: 'chat-stream',
-      sourceType: 'chat-excerpt',
-      externalId: 'demo-chat-creator-club-002',
-      title: 'AI 效率创作者交流群精华：163 邮箱授权码避坑与账单复盘技巧',
-      author: '阿杰',
-      participants: ['阿杰', '林晨', '米粒'],
-      occurredAt: isoDaysAgo(referenceDate, 3, 22, 10),
-      tags: ['demo', 'chat-stream', '社群精华', 'IMAP', '账单'],
-      meta: {
-        chatName: 'AI 超级个体实战群',
-        ingestMethod: 'watch-folder-jsonl'
-      },
-      content: [
-        '米粒 21:50：刚配完 163 邮箱 IMAP，提示 Unsafe Login 是怎么回事？',
-        '林晨 21:54：163 邮箱登录后必须发送 RFC 2971 的 IMAP ID 握手命令，咱们工作台内置的 email-imap 连接器已经自动带上了，另外一定要填 16 位授权码而不是网页登录密码。',
-        '阿杰 22:02：实测把微信支付和支付宝导出的 CSV 账单丢进 calendar-bills 目录后，直接问贾维斯“上个月在咖啡和差旅花了多少钱”，两秒就能给出明细表，太爽了！'
-      ].join('\n')
-    },
-
-    // ==================== 6. work-collab (1 doc) ====================
+    // ==================== 4. work-collab (1 doc) ====================
     {
       connectorId: 'work-collab',
       sourceType: 'collab-doc',

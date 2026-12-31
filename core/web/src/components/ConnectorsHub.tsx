@@ -1,12 +1,11 @@
 import { LOCAL_SOURCES } from './LocalSourceImport.js';
 import { SourceIcon } from './SourceIcon.js';
-import { FolderUp, MessageSquareText, BookOpen, ChevronDown, LockKeyhole } from 'lucide-react';
+import { FolderUp, BookOpen, ChevronDown, LockKeyhole } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   deleteConnectorConfig,
   fetchConnectors,
   importConnectorFiles,
-  ingestManualChat,
   seedDemoSandbox,
   syncConnector,
   testConnector
@@ -49,7 +48,6 @@ export interface ConnectorsHubProps {
 const SOURCE_COPY: Record<string, [string, string]> = {
   'agent-logs': ['AI 会话', '查找 Codex、Claude Code、Cursor 等工具的本地会话。'],
   'local-docs': ['文档与笔记', '查找 Obsidian、Logseq、微信读书等笔记和本地文档。'],
-  'chat-stream': ['聊天记录', '查找已导出的聊天记录，也可以直接粘贴对话。'],
   'calendar-bills': ['日历与账单', '查找日历文件、微信支付和支付宝账单。'],
   'email-imap': ['邮箱', '连接 QQ、网易、Gmail 等邮箱，读取收件箱。'],
   'industry-radar': ['资讯订阅', '选择推荐资讯源，或追踪自己关心的关键词。'],
@@ -124,14 +122,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   const [confirmDisconnectId, setConfirmDisconnectId] = useState<string | null>(null);
   const [disconnectPurgeDocs, setDisconnectPurgeDocs] = useState(false);
 
-  // Quick Modals: Manual Chat Paste & File Import
-  const [pasteModalOpen, setPasteModalOpen] = useState(false);
-  const [pasteTitle, setPasteTitle] = useState('');
-  const [pasteParticipants, setPasteParticipants] = useState('');
-  const [pasteTags, setPasteTags] = useState('');
-  const [pasteText, setPasteText] = useState('');
-  const [pasteSubmitting, setPasteSubmitting] = useState(false);
-
+  // Quick Modal: File Import
   const [importTarget, setImportTarget] = useState<ConnectorSummary | null>(null);
   const [importDragging, setImportDragging] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
@@ -184,25 +175,21 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     onClearInitialWizard
   ]);
 
-  // Close Paste Chat or Upload File modals cleanly on Escape
+  // Close Upload File modal cleanly on Escape
   useEffect(() => {
-    if (!pasteModalOpen && !importTarget) return;
+    if (!importTarget) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.key === 'Escape' || e.key === 'Esc') && !e.isComposing) {
         if (importTarget && !importBusy && !billVaultSubmitting) {
           e.preventDefault();
           e.stopPropagation();
           closeImportModal();
-        } else if (pasteModalOpen && !pasteSubmitting) {
-          e.preventDefault();
-          e.stopPropagation();
-          setPasteModalOpen(false);
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pasteModalOpen, pasteSubmitting, importTarget, importBusy, billVaultSubmitting]);
+  }, [importTarget, importBusy, billVaultSubmitting]);
 
   const activeWizardConnector = useMemo(
     () => (wizardState ? connectors.find((c) => c.id === wizardState.connectorId) ?? null : null),
@@ -230,9 +217,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
 
   const handleQuickAction = useCallback(
     (action: ConnectorQuickAction, connector: ConnectorSummary) => {
-      if (action === 'paste-chat') {
-        setPasteModalOpen(true);
-      } else if (action === 'import-file') {
+      if (action === 'import-file') {
         setImportTarget(connector);
       }
     },
@@ -368,43 +353,6 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
         delete next[connector.id];
         return next;
       });
-    }
-  };
-
-  const handleManualChatSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pasteText.trim()) return;
-    setPasteSubmitting(true);
-    try {
-      const participants = pasteParticipants
-        .split(/[,，]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const tags = pasteTags
-        .split(/[,，]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const res = await ingestManualChat({
-        title: pasteTitle.trim() || undefined,
-        text: pasteText.trim(),
-        participants: participants.length > 0 ? participants : undefined,
-        tags: tags.length > 0 ? tags : undefined
-      });
-      showToast(
-        'ok',
-        `对话「${res.document.title}」已入库（新增 ${res.result.added} / 更新 ${res.result.updated}）`
-      );
-      setPasteModalOpen(false);
-      setPasteTitle('');
-      setPasteParticipants('');
-      setPasteTags('');
-      setPasteText('');
-      await loadConnectors();
-      onDataMutated?.();
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : String(err));
-    } finally {
-      setPasteSubmitting(false);
     }
   };
 
@@ -590,13 +538,6 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
             }}
           >
             <FolderUp size={16} /> 导入本地文件
-          </button>
-          <button
-            type="button"
-            className="cz-btn"
-            onClick={() => setPasteModalOpen(true)}
-          >
-            <MessageSquareText size={16} /> 粘贴对话摘录
           </button>
         </div>
       </div>
@@ -852,7 +793,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
             disabled={demoSeeding}
             onClick={() => void handleSeedDemo()}
           >
-            {demoSeeding ? '正在载入演示数据...' : '体验示例数据（载入 14 条演示文档）'}
+            {demoSeeding ? '正在载入演示数据...' : '体验示例数据（载入 12 条演示文档）'}
           </button>
         </div>
       )}
@@ -881,105 +822,6 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
           onDataMutated?.();
         }}
       />
-
-      {/* Quick Manual Chat Paste Modal */}
-      {pasteModalOpen && (
-        <div
-          className="cz-backdrop is-center"
-          role="dialog"
-          aria-modal="true"
-          aria-label="粘贴对话摘录入库"
-          onClick={() => {
-            if (!pasteSubmitting) setPasteModalOpen(false);
-          }}
-        >
-          <div className="cz-modal cz-modal-wide" onClick={(e) => e.stopPropagation()}>
-            <div className="cz-panel-header">
-              <div>
-                <div className="cz-section-mini-label">对话流</div>
-                <h3 className="cz-modal-title">粘贴重要聊天 / 合并转发入库</h3>
-              </div>
-              <button
-                type="button"
-                className="cz-btn cz-btn-ghost"
-                disabled={pasteSubmitting}
-                onClick={() => setPasteModalOpen(false)}
-              >
-                关闭
-              </button>
-            </div>
-
-            <form className="cz-panel-body" onSubmit={(e) => void handleManualChatSubmit(e)}>
-              <label className="cz-wiz-field">
-                <span className="cz-wiz-label">对话标题（可选）</span>
-                <input
-                  type="text"
-                  className="cz-input"
-                  placeholder="例如：华南区客户 Q1 报价沟通纪要"
-                  value={pasteTitle}
-                  onChange={(e) => setPasteTitle(e.target.value)}
-                />
-              </label>
-
-              <div className="cz-two-col-fields">
-                <label className="cz-wiz-field">
-                  <span className="cz-wiz-label">参与人（逗号分隔，可选）</span>
-                  <input
-                    type="text"
-                    className="cz-input"
-                    placeholder="王总, 陈经理, 我"
-                    value={pasteParticipants}
-                    onChange={(e) => setPasteParticipants(e.target.value)}
-                  />
-                </label>
-
-                <label className="cz-wiz-field">
-                  <span className="cz-wiz-label">标签（逗号分隔，可选）</span>
-                  <input
-                    type="text"
-                    className="cz-input"
-                    placeholder="客户, 报价, 跟进"
-                    value={pasteTags}
-                    onChange={(e) => setPasteTags(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              <label className="cz-wiz-field">
-                <span className="cz-wiz-label">
-                  对话正文 <span className="cz-wiz-req">*</span>
-                </span>
-                <textarea
-                  className="cz-textarea"
-                  rows={7}
-                  required
-                  placeholder="直接粘贴微信合并转发、飞书讨论记录或会议聊天精华..."
-                  value={pasteText}
-                  onChange={(e) => setPasteText(e.target.value)}
-                />
-              </label>
-
-              <div className="cz-modal-foot-actions">
-                <button
-                  type="button"
-                  className="cz-btn"
-                  disabled={pasteSubmitting}
-                  onClick={() => setPasteModalOpen(false)}
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="cz-btn is-primary"
-                  disabled={pasteSubmitting || !pasteText.trim()}
-                >
-                  {pasteSubmitting ? '正在写入知识库...' : '立即入库并建立索引'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* Quick File Drag/Pick Import Modal */}
       {importTarget && (

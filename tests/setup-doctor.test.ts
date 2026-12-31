@@ -257,7 +257,7 @@ describe('scripts/setup.ts (beginner setup & safe v2 initialization)', () => {
     await expect(fs.access(path.join(spaceDir, 'kb', 'semantic-config.json'))).rejects.toThrow();
     expect(first.initializedFileCount).toBeGreaterThanOrEqual(3);
     expect(first.createdDirs).toEqual(
-      expect.arrayContaining(['kb/sources', 'connectors', 'inbox/chat-stream', '.secrets'])
+      expect.arrayContaining(['kb/sources', 'connectors', '.secrets'])
     );
 
     if (process.platform !== 'win32') {
@@ -268,12 +268,12 @@ describe('scripts/setup.ts (beginner setup & safe v2 initialization)', () => {
     // Mutate user profile.json, remove one v2 subdir, re-run setup -> profile.json must stay untouched!
     const customProfile = JSON.stringify({ schemaVersion: '1.1.0', nickname: '我的私有昵称' });
     await fs.writeFile(path.join(spaceDir, 'profile.json'), customProfile, 'utf-8');
-    await fs.rm(path.join(spaceDir, 'inbox', 'chat-stream'), { recursive: true, force: true });
+    await fs.rm(path.join(spaceDir, 'connectors'), { recursive: true, force: true });
 
     const second = await ensureV2SpaceDirs(spaceDir, { repoRoot });
     expect(second.initializedNow).toBe(false);
     expect(second.alreadyExisted).toBe(true);
-    expect(second.createdDirs).toEqual(['inbox/chat-stream']);
+    expect(second.createdDirs).toEqual(['connectors']);
 
     const preserved = await fs.readFile(path.join(spaceDir, 'profile.json'), 'utf-8');
     expect(preserved).toBe(customProfile);
