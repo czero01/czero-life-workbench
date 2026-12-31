@@ -744,6 +744,83 @@ export async function handlePluginApiRequest(
     }
   }
 
+  // Host-mediated bridge endpoints for sandboxed `local-bundle` iframes (loopback/LAN only).
+  // Allows the workbench host UI to fulfill scoped `postMessage` requests WITHOUT exposing
+  // any plugin token or relaxing `sandbox="allow-scripts"` on the opaque-origin iframe.
+  if (tail.startsWith('bridge/')) {
+    const access = assertLocalOrLanRequest(req, { resolveRemoteAddress });
+    if (!access.ok) {
+      sendError(res, access.status, access.code, access.message);
+      return true;
+    }
+    setPluginApiVersionHeader(res);
+    const bridgeTail = tail.slice('bridge/'.length);
+
+    if (bridgeTail === 'bus/events' && method === 'GET') {
+      const since = parseOptionalIntParam(searchParams.get('since'));
+      const cursor = searchParams.get('cursor') ?? undefined;
+      const limit = parseOptionalIntParam(searchParams.get('limit'));
+      const dataTypes = parseListParam(searchParams, 'dataTypes', 'dataType');
+      const outcome = await pluginManager.pullBridgeBusEvents(pluginId, {
+        since,
+        cursor,
+        limit,
+        dataTypes
+      });
+      sendJson(res, 200, outcome);
+      return true;
+    }
+
+    if (bridgeTail === 'bus/ack' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const obj =
+        body && typeof body === 'object' && !Array.isArray(body)
+          ? (body as Record<string, unknown>)
+          : {};
+      const seqOrCursor: number | string =
+        typeof obj.cursor === 'string' && obj.cursor.trim().length > 0
+          ? obj.cursor
+          : Number(obj.seq);
+      const outcome = await pluginManager.ackBridgeBusCursor(pluginId, seqOrCursor);
+      sendJson(res, 200, outcome);
+      return true;
+    }
+
+    if (bridgeTail === 'kb/query' && method === 'GET') {
+      const connectorIds = parseListParam(searchParams, 'connectorIds', 'connectorId');
+      const sourceTypes = parseListParam(searchParams, 'sourceTypes', 'sourceType');
+      const limit = parseOptionalIntParam(searchParams.get('limit'));
+      const offset = parseOptionalIntParam(searchParams.get('offset'));
+      const outcome = await pluginManager.queryBridgeKbDocs(pluginId, {
+        connectorIds,
+        sourceTypes,
+        limit,
+        offset
+      });
+      sendJson(res, 200, outcome);
+      return true;
+    }
+
+    if (bridgeTail.startsWith('kb/docs/') && method === 'GET') {
+      const docId = safeDecodeSegment(bridgeTail.slice('kb/docs/'.length));
+      const includeContentParam = searchParams.get('includeContent');
+      const includeContent =
+        includeContentParam === null ? true : includeContentParam !== 'false';
+      const chunkStart = parseOptionalIntParam(searchParams.get('chunkStart'));
+      const chunkEnd = parseOptionalIntParam(searchParams.get('chunkEnd'));
+      const chunkRange =
+        chunkStart !== undefined && chunkEnd !== undefined
+          ? { start: Math.max(0, chunkStart), end: Math.max(0, chunkEnd) }
+          : undefined;
+      const outcome = await pluginManager.readBridgeKbDoc(pluginId, docId, {
+        includeContent,
+        chunkRange
+      });
+      sendJson(res, 200, outcome);
+      return true;
+    }
+  }
+
   // GET / HEAD /api/plugins/:id/assets/* (local-bundle static serving)
   if ((method === 'GET' || method === 'HEAD') && (tail === 'assets' || tail.startsWith('assets/'))) {
     const relPath = tail === 'assets' ? '' : tail.slice('assets/'.length);

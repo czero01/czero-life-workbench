@@ -1,0 +1,366 @@
+import type { MoldMutationHandler } from '../../../molds/index.js';
+import type { ResolvedPlugin } from '../../../schema/plugin.js';
+import type { ResolvedPack } from '../../../schema/workbench.js';
+
+export const PLUGIN_HOST_BRIDGE_PROTOCOL = 'czero-plugin-bridge-v1' as const;
+
+export interface HostThemeSnapshot {
+  activeTheme: string;
+  colorMode: string;
+  accentToken: string;
+}
+
+export interface PluginBridgeRequestMessage {
+  protocol: typeof PLUGIN_HOST_BRIDGE_PROTOCOL;
+  type: 'bridge:request';
+  requestId: string;
+  action:
+    | 'theme.get'
+    | 'self.cards.list'
+    | 'self.card.mutate'
+    | 'kb.query'
+    | 'kb.getDoc'
+    | 'bus.pull'
+    | 'bus.ack';
+  params?: Record<string, unknown>;
+}
+
+export interface PluginBridgeResponseMessage {
+  protocol: typeof PLUGIN_HOST_BRIDGE_PROTOCOL;
+  type: 'bridge:response';
+  requestId: string;
+  ok: boolean;
+  data?: unknown;
+  error?: {
+    code: string;
+    message: string;
+  };
+}
+
+function isLoopbackHostName(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase();
+  return (
+    lower === '127.0.0.1' ||
+    lower === 'localhost' ||
+    lower === '::1' ||
+    lower === '[::1]'
+  );
+}
+
+/**
+ * Returns true when the workbench UI is opened from a non-loopback LAN device
+ * (e.g. a phone at `http://192.168.1.10:4310`), while a `remote-url` plugin
+ * targets `127.0.0.1`/`localhost` with `useProxy: false`.
+ */
+export function isLanLoopbackRemoteMismatch(
+  pageHostname: string | undefined,
+  remoteTargetUrl: string | null | undefined,
+  useProxy?: boolean
+): boolean {
+  if (useProxy) return false;
+  if (!pageHostname || !remoteTargetUrl) return false;
+  if (isLoopbackHostName(pageHostname)) return false;
+  try {
+    const targetHost = new URL(remoteTargetUrl).hostname;
+    return isLoopbackHostName(targetHost);
+  } catch {
+    return false;
+  }
+}
+
+export function readHostThemeSnapshot(accentToken: string): HostThemeSnapshot {
+  if (typeof document === 'undefined') {
+    return { activeTheme: 'czero-editorial', colorMode: 'light', accentToken };
+  }
+  const root = document.documentElement;
+  return {
+    activeTheme: root.dataset.theme || 'czero-editorial',
+    colorMode: root.dataset.colorMode || 'light',
+    accentToken
+  };
+}
+
+export function buildPluginBridgeInitPayload(
+  plugin: ResolvedPlugin,
+  pack?: ResolvedPack | null
+): Record<string, unknown> {
+  return {
+    protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+    type: 'bridge:init',
+    contractVersion: '1',
+    pluginId: plugin.id,
+    theme: readHostThemeSnapshot(plugin.manifest.accentToken),
+    permissions: plugin.manifest.permissions,
+    cardIds: pack?.cards.map((c) => c.id) ?? []
+  };
+}
+
+function makeErrorResponse(
+  requestId: string,
+  code: string,
+  message: string
+): PluginBridgeResponseMessage {
+  return {
+    protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+    type: 'bridge:response',
+    requestId,
+    ok: false,
+    error: { code, message }
+  };
+}
+
+async function fetchJsonBridge(
+  fetchFn: typeof fetch,
+  url: string,
+  init?: RequestInit
+): Promise<{ ok: boolean; status: number; body: Record<string, unknown> }> {
+  const res = await fetchFn(url, init);
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await res.json()) as Record<string, unknown>;
+  } catch {
+    body = {};
+  }
+  return { ok: res.ok, status: res.status, body };
+}
+
+/**
+ * Mediates scoped `postMessage` requests from a strictly sandboxed `local-bundle` iframe
+ * (`sandbox="allow-scripts"`, NO `allow-same-origin`).
+ *
+ * Security Invariants:
+ * - Never exposes any plugin token, `.vault/`, `.secrets/`, or another plugin's cards.
+ * - All KB & DataBus operations delegate to `/api/plugins/:id/bridge/*`, where the kernel
+ *   enforces `plugin.manifest.permissions` and `slots.dataBus.consumes`.
+ */
+export async function handlePluginBridgeRequest(options: {
+  plugin: ResolvedPlugin;
+  pack?: ResolvedPack | null;
+  request: PluginBridgeRequestMessage;
+  onMutateCard?: MoldMutationHandler;
+  fetchFn?: typeof fetch;
+}): Promise<PluginBridgeResponseMessage> {
+  const { plugin, pack, request, onMutateCard } = options;
+  const fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+  const requestId = request.requestId;
+  const params = request.params ?? {};
+  const perms = new Set(plugin.manifest.permissions);
+  const encodedId = encodeURIComponent(plugin.id);
+
+  try {
+    switch (request.action) {
+      case 'theme.get':
+        return {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:response',
+          requestId,
+          ok: true,
+          data: readHostThemeSnapshot(plugin.manifest.accentToken)
+        };
+
+      case 'self.cards.list':
+        return {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:response',
+          requestId,
+          ok: true,
+          data: {
+            pluginId: plugin.id,
+            cards: (pack?.cards ?? []).map((card) => ({
+              id: card.id,
+              title: card.title,
+              mold: card.mold,
+              data: card.data
+            }))
+          }
+        };
+
+      case 'self.card.mutate': {
+        if (!perms.has('cards:write:self')) {
+          return makeErrorResponse(
+            requestId,
+            'PERMISSION_DENIED',
+            'Plugin does not have "cards:write:self" permission.'
+          );
+        }
+        if (!onMutateCard) {
+          return makeErrorResponse(
+            requestId,
+            'UNAVAILABLE',
+            'Card mutation handler is unavailable in current host view.'
+          );
+        }
+        const cardId = typeof params.cardId === 'string' ? params.cardId.trim() : '';
+        const operation =
+          params.operation === 'replace' ||
+          params.operation === 'merge' ||
+          params.operation === 'append' ||
+          params.operation === 'toggle'
+            ? params.operation
+            : 'replace';
+        const allowedCard = pack?.cards.some((c) => c.id === cardId);
+        if (!cardId || !allowedCard) {
+          return makeErrorResponse(
+            requestId,
+            'UNKNOWN_CARD',
+            `Card "${cardId}" is not declared in plugin "${plugin.id}".`
+          );
+        }
+        await onMutateCard(plugin.id, cardId, operation, params.payload);
+        return {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:response',
+          requestId,
+          ok: true,
+          data: { pluginId: plugin.id, cardId, operation }
+        };
+      }
+
+      case 'kb.query': {
+        const qs = new URLSearchParams();
+        if (Array.isArray(params.sourceTypes)) {
+          const vals = params.sourceTypes.filter((v): v is string => typeof v === 'string');
+          if (vals.length > 0) qs.set('sourceTypes', vals.join(','));
+        }
+        if (Array.isArray(params.connectorIds)) {
+          const vals = params.connectorIds.filter((v): v is string => typeof v === 'string');
+          if (vals.length > 0) qs.set('connectorIds', vals.join(','));
+        }
+        if (typeof params.limit === 'number' && Number.isFinite(params.limit)) {
+          qs.set('limit', String(Math.trunc(params.limit)));
+        }
+        if (typeof params.offset === 'number' && Number.isFinite(params.offset)) {
+          qs.set('offset', String(Math.trunc(params.offset)));
+        }
+        const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
+        const res = await fetchJsonBridge(
+          fetchFn,
+          `/api/plugins/${encodedId}/bridge/kb/query${querySuffix}`
+        );
+        if (!res.ok) {
+          const errObj = (res.body.error as { code?: string; message?: string } | undefined) ?? {};
+          return makeErrorResponse(
+            requestId,
+            errObj.code ?? `HTTP_${res.status}`,
+            errObj.message ?? 'Scoped KB query failed.'
+          );
+        }
+        return {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:response',
+          requestId,
+          ok: true,
+          data: res.body
+        };
+      }
+
+      case 'kb.getDoc': {
+        const docId = typeof params.docId === 'string' ? params.docId.trim() : '';
+        if (!docId) {
+          return makeErrorResponse(requestId, 'VALIDATION_ERROR', 'Missing "docId".');
+        }
+        const res = await fetchJsonBridge(
+          fetchFn,
+          `/api/plugins/${encodedId}/bridge/kb/docs/${encodeURIComponent(docId)}`
+        );
+        if (!res.ok) {
+          const errObj = (res.body.error as { code?: string; message?: string } | undefined) ?? {};
+          return makeErrorResponse(
+            requestId,
+            errObj.code ?? `HTTP_${res.status}`,
+            errObj.message ?? 'Scoped KB doc read failed.'
+          );
+        }
+        return {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:response',
+          requestId,
+          ok: true,
+          data: res.body
+        };
+      }
+
+      case 'bus.pull': {
+        const qs = new URLSearchParams();
+        if (typeof params.cursor === 'string' && params.cursor.trim()) {
+          qs.set('cursor', params.cursor.trim());
+        } else if (typeof params.since === 'number' && Number.isFinite(params.since)) {
+          qs.set('since', String(Math.trunc(params.since)));
+        }
+        if (typeof params.limit === 'number' && Number.isFinite(params.limit)) {
+          qs.set('limit', String(Math.trunc(params.limit)));
+        }
+        if (Array.isArray(params.dataTypes)) {
+          const vals = params.dataTypes.filter((v): v is string => typeof v === 'string');
+          if (vals.length > 0) qs.set('dataTypes', vals.join(','));
+        }
+        const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
+        const res = await fetchJsonBridge(
+          fetchFn,
+          `/api/plugins/${encodedId}/bridge/bus/events${querySuffix}`
+        );
+        if (!res.ok) {
+          const errObj = (res.body.error as { code?: string; message?: string } | undefined) ?? {};
+          return makeErrorResponse(
+            requestId,
+            errObj.code ?? `HTTP_${res.status}`,
+            errObj.message ?? 'Failed to pull DataBus events.'
+          );
+        }
+        return {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:response',
+          requestId,
+          ok: true,
+          data: res.body
+        };
+      }
+
+      case 'bus.ack': {
+        const ackPayload: Record<string, unknown> = {};
+        if (typeof params.cursor === 'string' && params.cursor.trim()) {
+          ackPayload.cursor = params.cursor.trim();
+        } else if (typeof params.seq === 'number' && Number.isFinite(params.seq)) {
+          ackPayload.seq = Math.trunc(params.seq);
+        }
+        const res = await fetchJsonBridge(
+          fetchFn,
+          `/api/plugins/${encodedId}/bridge/bus/ack`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(ackPayload)
+          }
+        );
+        if (!res.ok) {
+          const errObj = (res.body.error as { code?: string; message?: string } | undefined) ?? {};
+          return makeErrorResponse(
+            requestId,
+            errObj.code ?? `HTTP_${res.status}`,
+            errObj.message ?? 'Failed to acknowledge DataBus cursor.'
+          );
+        }
+        return {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:response',
+          requestId,
+          ok: true,
+          data: res.body
+        };
+      }
+
+      default:
+        return makeErrorResponse(
+          requestId,
+          'UNSUPPORTED_ACTION',
+          `Unsupported bridge action "${String((request as { action?: unknown }).action)}".`
+        );
+    }
+  } catch (err) {
+    return makeErrorResponse(
+      requestId,
+      'BRIDGE_ERROR',
+      err instanceof Error ? err.message : 'Unexpected plugin bridge error.'
+    );
+  }
+}

@@ -203,11 +203,22 @@ export async function resetWorkbenchSpace(
     if (body.mode === 'clean-start') {
       const { activeTheme, colorMode } = await readExistingThemePreferences(spaceDir);
 
-      // Remove user plugins, legacy custom-packs, card data, and custom pack icon assets ONLY
-      // (NEVER touch .secrets/, .vault/, or connectors/configs.json)
+      // Remove user plugins, legacy custom-packs, card data, local-only media cache,
+      // stale plugin bus logs/cursors, and custom pack icon assets ONLY
+      // (NEVER touch .secrets/, .vault/, .runtime/updater-state.json, or connectors/configs.json)
       await clearDirectoryContents(resolveSafeChild(spaceDir, 'plugins'));
       await clearDirectoryContents(resolveSafeChild(spaceDir, 'custom-packs'));
       await clearDirectoryContents(resolveSafeChild(spaceDir, 'data'));
+      const mediaDir = resolveSafeChild(spaceDir, 'media');
+      if (fsSync.existsSync(mediaDir)) {
+        await clearDirectoryContents(mediaDir);
+      }
+      await fs
+        .rm(resolveSafeChild(spaceDir, '.runtime', 'plugin-events.jsonl'), { force: true })
+        .catch(() => undefined);
+      await fs
+        .rm(resolveSafeChild(spaceDir, '.runtime', 'plugin-cursors.json'), { force: true })
+        .catch(() => undefined);
       const packIconsDir = resolveSafeChild(spaceDir, 'assets', 'pack-icons');
       if (fsSync.existsSync(packIconsDir)) {
         await clearDirectoryContents(packIconsDir);

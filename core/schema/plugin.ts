@@ -399,6 +399,8 @@ export const PluginWorkspaceConfigSchema = z
       .optional(),
     useProxy: z.boolean().default(false),
     offlineHint: z.string().trim().max(300).optional(),
+    startCommandHint: z.string().trim().max(240).optional(),
+    defaultPort: z.number().int().min(1).max(65535).optional(),
     openExternalLabel: z.string().trim().max(60).optional(),
     allowPopups: z.boolean().default(true),
     allowForms: z.boolean().default(true),

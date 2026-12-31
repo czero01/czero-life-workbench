@@ -18,6 +18,11 @@ import { decodePluginBusCursor, encodePluginBusCursor } from './contract.js';
 export const PLUGIN_EVENT_BUS_SCHEMA_VERSION = 1 as const;
 export const PLUGIN_BUS_MAX_HOP_COUNT = 4 as const;
 export const PLUGIN_BUS_DEFAULT_MAX_EVENTS = 5000 as const;
+export const PLUGIN_BUS_DEFAULT_WEBHOOK_RETRY_DELAYS_MS: readonly number[] = [
+  3000,
+  15_000,
+  60_000
+];
 
 const RUNTIME_DIR_NAME = '.runtime' as const;
 const EVENTS_LOG_FILE_NAME = 'plugin-events.jsonl' as const;
@@ -120,7 +125,30 @@ export interface PluginEventBusOptions {
   spaceDir: string;
   maxEvents?: number;
   webhookTimeoutMs?: number;
+  /** Exponential backoff retry delays (ms) for transient 5xx/429/network webhook failures. Set [] to disable retries. */
+  webhookRetryDelaysMs?: readonly number[];
   now?: () => Date;
+}
+
+function isRetryableWebhookStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+async function sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return false;
+  if (ms <= 0) return true;
+  return await new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    timer.unref?.();
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 /**
@@ -203,14 +231,31 @@ export class PluginEventBus {
   private readonly spaceDir: string;
   private readonly maxEvents: number;
   private readonly webhookTimeoutMs: number;
+  private readonly webhookRetryDelaysMs: readonly number[];
   private readonly now: () => Date;
   private readonly pendingDispatches = new Set<Promise<void>>();
+  private readonly shutdownController = new AbortController();
 
   constructor(options: PluginEventBusOptions) {
     this.spaceDir = path.resolve(options.spaceDir);
     this.maxEvents = Math.max(50, options.maxEvents ?? PLUGIN_BUS_DEFAULT_MAX_EVENTS);
     this.webhookTimeoutMs = Math.max(500, options.webhookTimeoutMs ?? 5000);
+    this.webhookRetryDelaysMs =
+      options.webhookRetryDelaysMs !== undefined
+        ? options.webhookRetryDelaysMs
+        : process.env.VITEST
+          ? []
+          : PLUGIN_BUS_DEFAULT_WEBHOOK_RETRY_DELAYS_MS;
     this.now = options.now ?? (() => new Date());
+  }
+
+  /**
+   * Cancels any sleeping webhook retry timers immediately so server shutdown never hangs.
+   */
+  dispose(): void {
+    if (!this.shutdownController.signal.aborted) {
+      this.shutdownController.abort();
+    }
   }
 
   private get runtimeDir(): string {
@@ -548,43 +593,71 @@ export class PluginEventBus {
 
       for (const url of webhookUrls) {
         const task = (async () => {
-          const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'X-CZero-Event-Id': event.eventId,
-            'X-CZero-Event-Seq': String(event.seq),
-            'X-CZero-Data-Type': event.dataType,
-            'X-CZero-Source-Plugin': event.sourcePluginId
-          };
-          if (target.token) {
-            headers['X-CZero-Bus-Signature'] = signPluginBusWebhook(
-              target.token,
-              timestampSec,
-              rawBody
-            );
-          }
+          const maxAttempts = 1 + this.webhookRetryDelaysMs.length;
+          for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+            if (this.shutdownController.signal.aborted) {
+              return;
+            }
+            const attemptTs = String(Math.floor(this.now().getTime() / 1000));
+            const headers: Record<string, string> = {
+              'Content-Type': 'application/json',
+              'X-CZero-Event-Id': event.eventId,
+              'X-CZero-Event-Seq': String(event.seq),
+              'X-CZero-Data-Type': event.dataType,
+              'X-CZero-Source-Plugin': event.sourcePluginId,
+              'X-CZero-Delivery-Attempt': String(attempt)
+            };
+            if (target.token) {
+              headers['X-CZero-Bus-Signature'] = signPluginBusWebhook(
+                target.token,
+                attempt === 1 ? timestampSec : attemptTs,
+                rawBody
+              );
+            }
 
-          try {
-            const response = await fetchFn(url, {
-              method: 'POST',
-              headers,
-              body: rawBody,
-              signal: AbortSignal.timeout(this.webhookTimeoutMs)
-            });
-            await response.body?.cancel?.().catch(() => undefined);
-            if (response.ok) {
-              await this.recordWebhookTelemetry(target.manifest.id, {
-                status: response.status
+            let shouldRetry = false;
+            try {
+              const timeoutSignal = AbortSignal.timeout(this.webhookTimeoutMs);
+              const combinedSignal =
+                typeof AbortSignal.any === 'function'
+                  ? AbortSignal.any([timeoutSignal, this.shutdownController.signal])
+                  : timeoutSignal;
+              const response = await fetchFn(url, {
+                method: 'POST',
+                headers,
+                body: rawBody,
+                signal: combinedSignal
               });
-            } else {
+              await response.body?.cancel?.().catch(() => undefined);
+              if (response.ok) {
+                await this.recordWebhookTelemetry(target.manifest.id, {
+                  status: response.status
+                });
+                return;
+              }
               await this.recordWebhookTelemetry(target.manifest.id, {
                 status: response.status,
                 error: `HTTP ${response.status}`
               });
+              shouldRetry = isRetryableWebhookStatus(response.status);
+            } catch (err) {
+              if (this.shutdownController.signal.aborted) {
+                return;
+              }
+              await this.recordWebhookTelemetry(target.manifest.id, {
+                error: err instanceof Error ? err.message : String(err)
+              });
+              shouldRetry = true;
             }
-          } catch (err) {
-            await this.recordWebhookTelemetry(target.manifest.id, {
-              error: err instanceof Error ? err.message : String(err)
-            });
+
+            if (!shouldRetry || attempt >= maxAttempts) {
+              return;
+            }
+            const delayMs = this.webhookRetryDelaysMs[attempt - 1] ?? 0;
+            const woke = await sleepAbortable(delayMs, this.shutdownController.signal);
+            if (!woke) {
+              return;
+            }
           }
         })();
 

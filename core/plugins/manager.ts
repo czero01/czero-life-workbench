@@ -314,7 +314,9 @@ export interface PluginManagerOptions {
   notificationHub?: NotificationHub;
   fetchFn?: typeof fetch;
   maxMediaBytes?: number;
+  maxTotalMediaBytes?: number;
   webhookTimeoutMs?: number;
+  webhookRetryDelaysMs?: readonly number[];
 }
 
 const ASSET_MIME_TYPES: Record<string, string> = {
@@ -447,12 +449,18 @@ export class PluginManager {
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
     this.mediaStore = createPluginMediaStore({
       spaceDir: this.spaceDir,
-      maxBytes: options.maxMediaBytes
+      maxBytes: options.maxMediaBytes,
+      maxTotalBytes: options.maxTotalMediaBytes
     });
     this.eventBus = createPluginEventBus({
       spaceDir: this.spaceDir,
-      webhookTimeoutMs: options.webhookTimeoutMs
+      webhookTimeoutMs: options.webhookTimeoutMs,
+      webhookRetryDelaysMs: options.webhookRetryDelaysMs
     });
+  }
+
+  dispose(): void {
+    this.eventBus.dispose();
   }
 
   private async readStates(): Promise<Record<string, PluginStateOverride>> {
@@ -1840,6 +1848,193 @@ export class PluginManager {
 
   async flushBusDispatches(): Promise<void> {
     await this.eventBus.flushPendingDispatches();
+  }
+
+  private async resolveEnabledLocalBundlePlugin(
+    pluginId: string
+  ): Promise<PluginLookupResult> {
+    const idCheck = safeIdSchema.safeParse(pluginId);
+    if (!idCheck.success) {
+      throw new SpaceOperationError('VALIDATION_ERROR', `Invalid plugin ID "${pluginId}".`, {
+        statusCode: 400
+      });
+    }
+    const lookup = await this.getPluginLookup(pluginId);
+    if (!lookup) {
+      throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+        statusCode: 404
+      });
+    }
+    if (!lookup.enabled) {
+      throw new SpaceOperationError(
+        'PLUGIN_DISABLED',
+        `Plugin "${pluginId}" is currently disabled.`,
+        { statusCode: 403 }
+      );
+    }
+    if (lookup.manifest.slots.workspace?.kind !== 'local-bundle') {
+      throw new SpaceOperationError(
+        'NOT_LOCAL_BUNDLE',
+        `Bridge endpoints are reserved for enabled local-bundle plugins.`,
+        { statusCode: 403 }
+      );
+    }
+    return lookup;
+  }
+
+  async pullBridgeBusEvents(
+    pluginId: string,
+    options?: { since?: number; cursor?: string; limit?: number; dataTypes?: string[] }
+  ): Promise<{ ok: true; pluginId: string } & PullPluginBusEventsResult> {
+    const lookup = await this.resolveEnabledLocalBundlePlugin(pluginId);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('events:consume') && !perms.has('kb:read')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have "events:consume" or "kb:read" permission.`,
+        { statusCode: 403 }
+      );
+    }
+    if (options?.cursor !== undefined && decodePluginBusCursor(options.cursor) === null) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        `Invalid bus cursor "${options.cursor}".`,
+        { statusCode: 400 }
+      );
+    }
+    const pulled = await this.eventBus.pullEventsForConsumer(lookup.manifest, options);
+    return { ok: true, pluginId, ...pulled };
+  }
+
+  async ackBridgeBusCursor(
+    pluginId: string,
+    seqOrCursor: number | string
+  ): Promise<{
+    ok: true;
+    pluginId: string;
+    cursor: PluginBusCursorRecord;
+    cursorToken: string;
+  }> {
+    const lookup = await this.resolveEnabledLocalBundlePlugin(pluginId);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('events:consume') && !perms.has('kb:read')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have "events:consume" or "kb:read" permission.`,
+        { statusCode: 403 }
+      );
+    }
+    const decoded = decodePluginBusCursor(seqOrCursor);
+    if (decoded === null) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        'Cursor "seq" or "cursor" must be a non-negative integer or "v1:<seq>".',
+        { statusCode: 400 }
+      );
+    }
+    const cursor = await this.eventBus.ackCursor(pluginId, decoded);
+    return {
+      ok: true,
+      pluginId,
+      cursor,
+      cursorToken: encodePluginBusCursor(cursor.lastAckedSeq)
+    };
+  }
+
+  async queryBridgeKbDocs(
+    pluginId: string,
+    options?: {
+      connectorIds?: string[];
+      sourceTypes?: string[];
+      limit?: number;
+      offset?: number;
+    }
+  ): Promise<{ ok: true; documents: StoredDocument[]; total: number }> {
+    const lookup = await this.resolveEnabledLocalBundlePlugin(pluginId);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('kb:read') && !perms.has('events:consume') && !perms.has('kb:write:self')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have KB read permission.`,
+        { statusCode: 403 }
+      );
+    }
+    if (!this.kb || !fsSync.existsSync(this.kb.dbPath)) {
+      return { ok: true, documents: [], total: 0 };
+    }
+
+    const limit = Math.min(100, Math.max(1, Math.floor(options?.limit ?? 20)));
+    const offset = Math.max(0, Math.floor(options?.offset ?? 0));
+    const fetchLimit = Math.min(200, Math.max(50, (offset + limit) * 3));
+
+    const candidates = await this.kb.listRecentDocuments({
+      ...(options?.connectorIds && options.connectorIds.length > 0
+        ? { connectorIds: options.connectorIds }
+        : {}),
+      ...(options?.sourceTypes && options.sourceTypes.length > 0
+        ? { sourceTypes: options.sourceTypes }
+        : {}),
+      limit: fetchLimit,
+      offset: 0
+    });
+
+    const authorized = candidates
+      .filter((doc) => canPluginReadKbDoc(lookup.manifest, doc))
+      .map((doc) => this.sanitizeDocMetaForCaller(lookup.manifest, doc));
+
+    return {
+      ok: true,
+      documents: authorized.slice(offset, offset + limit),
+      total: authorized.length
+    };
+  }
+
+  async readBridgeKbDoc(
+    pluginId: string,
+    docId: string,
+    options?: { includeContent?: boolean; chunkRange?: { start: number; end: number } }
+  ): Promise<{ ok: true } & KbDocumentDetail> {
+    const lookup = await this.resolveEnabledLocalBundlePlugin(pluginId);
+    const perms = new Set(lookup.manifest.permissions);
+    if (!perms.has('kb:read') && !perms.has('events:consume') && !perms.has('kb:write:self')) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" does not have KB read permission.`,
+        { statusCode: 403 }
+      );
+    }
+    const validDocId = safeIdSchema.safeParse(docId);
+    if (!validDocId.success) {
+      throw new SpaceOperationError('VALIDATION_ERROR', `Invalid document ID "${docId}".`, {
+        statusCode: 400
+      });
+    }
+    if (!this.kb || !fsSync.existsSync(this.kb.dbPath)) {
+      throw new SpaceOperationError('DOC_NOT_FOUND', `Document "${validDocId.data}" was not found.`, {
+        statusCode: 404
+      });
+    }
+    const detail = await this.kb.getDocument(validDocId.data, {
+      includeContent: options?.includeContent ?? true,
+      chunkRange: options?.chunkRange
+    });
+    if (!detail) {
+      throw new SpaceOperationError('DOC_NOT_FOUND', `Document "${validDocId.data}" was not found.`, {
+        statusCode: 404
+      });
+    }
+    if (!canPluginReadKbDoc(lookup.manifest, detail.document)) {
+      throw new SpaceOperationError(
+        'PERMISSION_DENIED',
+        `Plugin "${pluginId}" is not authorized to read KB document "${validDocId.data}".`,
+        { statusCode: 403 }
+      );
+    }
+    return {
+      ok: true,
+      ...detail,
+      document: this.sanitizeDocMetaForCaller(lookup.manifest, detail.document)
+    };
   }
 
   async ingest(

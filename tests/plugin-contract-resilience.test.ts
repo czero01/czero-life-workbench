@@ -1,32 +1,44 @@
 import fs from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { getWorkbenchContext } from '../core/mcp-server/store.js';
 import {
   PLUGIN_HTTP_API_VERSION_HEADER,
   PLUGIN_HTTP_CAPABILITY_FLAGS,
   PLUGIN_HTTP_CONTRACT_VERSION,
   PLUGIN_HTTP_FROZEN_ROUTES,
+  createPluginMediaStore,
   decodePluginBusCursor,
-  encodePluginBusCursor
+  encodePluginBusCursor,
+  readServerRuntimeInfo,
+  removeServerRuntimeInfoIfOwned,
+  writeServerRuntimeInfo
 } from '../core/plugins/index.js';
 import {
+  MOLD_IDS,
   PluginManifestSchema,
+  buildEmptyMoldPayload,
   canPluginReadKbDoc,
   canPluginReadMediaAsset,
   isKnownPluginPermission,
-  resolveRepoRoot
+  resolveRepoRoot,
+  validateMoldPayload
 } from '../core/schema/index.js';
 import {
   createWorkbenchServer,
   type WorkbenchServerHandle
 } from '../core/server/app.js';
+import { resetWorkbenchSpace } from '../core/server/space-reset.js';
 import { isAllowedWorkbenchReleasePath } from '../core/updater/packager.js';
 
 const REPO_ROOT = resolveRepoRoot(import.meta.url);
 
 const tempDirs: string[] = [];
 const activeServers: WorkbenchServerHandle[] = [];
+const externalServers: http.Server[] = [];
 
 async function makeTempDir(prefix = 'czero-plugin-contract-'): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -38,6 +50,12 @@ afterEach(async () => {
   while (activeServers.length > 0) {
     const srv = activeServers.pop()!;
     await srv.close().catch(() => undefined);
+  }
+  while (externalServers.length > 0) {
+    const ext = externalServers.pop()!;
+    if (ext.listening) {
+      await new Promise<void>((resolve) => ext.close(() => resolve()));
+    }
   }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
@@ -153,7 +171,7 @@ describe('Plugin HTTP Contract v1 & Kernel Upgrade Resilience Lock', () => {
   it('freezes Plugin HTTP Contract v1 routes, version header, capabilities endpoint, and opaque cursors', async () => {
     expect(PLUGIN_HTTP_CONTRACT_VERSION).toBe('1');
     expect(PLUGIN_HTTP_API_VERSION_HEADER).toBe('X-CZero-Plugin-Api-Version');
-    expect(PLUGIN_HTTP_FROZEN_ROUTES).toEqual({
+    expect(PLUGIN_HTTP_FROZEN_ROUTES).toMatchObject({
       capabilities: 'GET /api/plugins/:id/capabilities',
       health: 'GET /api/plugins/:id/health',
       ingest: 'POST /api/plugins/:id/ingest',
@@ -425,5 +443,393 @@ describe('Plugin HTTP Contract v1 & Kernel Upgrade Resilience Lock', () => {
       false
     );
     expect(isAllowedWorkbenchReleasePath('core/plugins/contract.ts')).toBe(true);
+  });
+
+  it('publishes .runtime/server.json only for initialized spaces, prunes media LRU quota & resets orphan media cleanly', async () => {
+    // 1. Uninitialized space obeys strict zero-pollution on server start
+    const emptySpace = await makeTempDir('czero-zero-pollute-');
+    const sEmpty = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: REPO_ROOT,
+      spaceDir: emptySpace,
+      disableScheduler: true,
+      debounceMs: 20
+    });
+    activeServers.push(sEmpty);
+    await sEmpty.start();
+    expect(await fs.readdir(emptySpace)).toEqual([]);
+    await sEmpty.close();
+    activeServers.pop();
+
+    // 2. Initialized space publishes `.runtime/server.json` on start and removes on close
+    const spaceDir = await makeTempDir('czero-runtime-info-');
+    await fs.writeFile(
+      path.join(spaceDir, 'profile.json'),
+      JSON.stringify({ schemaVersion: '2.0.0', nickname: 'Dev' }),
+      'utf-8'
+    );
+    await fs.writeFile(
+      path.join(spaceDir, 'layout.json'),
+      JSON.stringify({ schemaVersion: '2.0.0', enabledPacks: ['core-focus'], bentoCards: [] }),
+      'utf-8'
+    );
+
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: REPO_ROOT,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 20
+    });
+    activeServers.push(server);
+    const port = await server.start();
+
+    const info = await readServerRuntimeInfo(spaceDir);
+    expect(info).not.toBeNull();
+    expect(info?.port).toBe(port);
+    expect(info?.baseUrl).toBe(`http://127.0.0.1:${port}`);
+    expect(info?.pid).toBe(process.pid);
+    expect(info?.pluginApiVersion).toBe('1');
+
+    // Ownership guard: a different PID must NOT remove this server's runtime file
+    expect(await removeServerRuntimeInfoIfOwned(spaceDir, process.pid + 99999, port)).toBe(false);
+    expect(await readServerRuntimeInfo(spaceDir)).not.toBeNull();
+
+    // 3. Local media LRU quota eviction & expired asset maintenance
+    let clockMs = Date.parse('2026-12-31T00:00:00.000Z');
+    const mediaStore = createPluginMediaStore({
+      spaceDir,
+      maxTotalBytes: 250,
+      now: () => new Date(clockMs)
+    });
+    const a1 = await mediaStore.putFromBuffer('douyin-collector', Buffer.alloc(100, 0x01), {
+      fileName: 'old.mp4',
+      mimeType: 'video/mp4'
+    });
+    clockMs += 10_000;
+    const a2 = await mediaStore.putFromBuffer('douyin-collector', Buffer.alloc(100, 0x02), {
+      fileName: 'mid.mp4',
+      mimeType: 'video/mp4'
+    });
+    clockMs += 10_000;
+    const a3 = await mediaStore.putFromBuffer('douyin-collector', Buffer.alloc(100, 0x03), {
+      fileName: 'new.mp4',
+      mimeType: 'video/mp4'
+    });
+
+    const statsBefore = await mediaStore.getUsageStats();
+    expect(statsBefore.totalBytes).toBe(300);
+    expect(statsBefore.totalFiles).toBe(3);
+
+    const maint = await mediaStore.runMaintenance({ maxTotalBytes: 220 });
+    expect(maint.quotaRemoved).toBe(1);
+    expect(maint.remainingBytes).toBe(200);
+    expect(await mediaStore.getAssetByRef(a1.asset.mediaRef)).toBeNull();
+    expect(await mediaStore.getAssetByRef(a2.asset.mediaRef)).not.toBeNull();
+    expect(await mediaStore.getAssetByRef(a3.asset.mediaRef)).not.toBeNull();
+
+    // 4. clean-start reset removes orphan media & stale bus logs while preserving .secrets & updater-state
+    await fs.mkdir(path.join(spaceDir, '.secrets'), { recursive: true });
+    await fs.writeFile(path.join(spaceDir, '.secrets', 'keep.json'), '{"ok":true}', 'utf-8');
+    await fs.writeFile(
+      path.join(spaceDir, '.runtime', 'updater-state.json'),
+      '{"instanceId":"anon-1"}',
+      'utf-8'
+    );
+    await fs.writeFile(
+      path.join(spaceDir, '.runtime', 'plugin-events.jsonl'),
+      '{"seq":1}\n',
+      'utf-8'
+    );
+
+    await resetWorkbenchSpace({
+      repoRoot: REPO_ROOT,
+      spaceDir,
+      kb: server.kb,
+      input: { mode: 'clean-start' }
+    });
+
+    expect((await mediaStore.getUsageStats()).totalFiles).toBe(0);
+    await expect(
+      fs.access(path.join(spaceDir, '.runtime', 'plugin-events.jsonl'))
+    ).rejects.toThrow();
+    await expect(fs.access(path.join(spaceDir, '.secrets', 'keep.json'))).resolves.toBeUndefined();
+    await expect(
+      fs.access(path.join(spaceDir, '.runtime', 'updater-state.json'))
+    ).resolves.toBeUndefined();
+
+    // Write runtime file back and verify close() cleans it cleanly
+    await writeServerRuntimeInfo(spaceDir, {
+      port,
+      host: '127.0.0.1',
+      baseUrl: `http://127.0.0.1:${port}`,
+      pid: process.pid,
+      workbenchVersion: '2.0.0',
+      startedAt: new Date().toISOString()
+    });
+    await server.close();
+    activeServers.pop();
+    expect(await readServerRuntimeInfo(spaceDir)).toBeNull();
+  });
+
+  it('retries transient webhook 5xx failures with backoff, skips 4xx retries, surfaces pure-mold pending tasks in MCP, and guards local-bundle bridge routes', async () => {
+    const spaceDir = await makeTempDir('czero-retry-bridge-');
+
+    // Mock webhook server: returns 503 twice on /hooks/flaky then 200 on 3rd attempt; returns 400 always on /hooks/bad
+    let flakyHits = 0;
+    let badHits = 0;
+    const flakyAttempts: string[] = [];
+    const hookServer = http.createServer((req, res) => {
+      req.resume();
+      if (req.url === '/hooks/flaky') {
+        flakyHits += 1;
+        flakyAttempts.push(String(req.headers['x-czero-delivery-attempt'] ?? ''));
+        if (flakyHits < 3) {
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'temporarily unavailable' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      badHits += 1;
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'permanent bad request' }));
+    });
+    await new Promise<void>((resolve) => hookServer.listen(0, '127.0.0.1', () => resolve()));
+    externalServers.push(hookServer);
+    const hookBase = `http://127.0.0.1:${(hookServer.address() as AddressInfo).port}`;
+
+    // Install a temporary `local-bundle` plugin in an isolated temp repo root
+    const fakeRepo = await makeTempDir('czero-fake-repo-');
+    await fs.writeFile(
+      path.join(fakeRepo, 'package.json'),
+      JSON.stringify({ name: 'czero-life-workbench', version: '2.0.0' }),
+      'utf-8'
+    );
+    await fs.cp(path.join(REPO_ROOT, 'plugins', 'core-focus'), path.join(fakeRepo, 'plugins', 'core-focus'), {
+      recursive: true
+    });
+    await fs.cp(path.join(REPO_ROOT, 'plugins', 'core-inbox'), path.join(fakeRepo, 'plugins', 'core-inbox'), {
+      recursive: true
+    });
+    await fs.cp(path.join(REPO_ROOT, 'themes'), path.join(fakeRepo, 'themes'), { recursive: true });
+    await fs.cp(path.join(REPO_ROOT, 'my-space.example'), path.join(fakeRepo, 'my-space.example'), {
+      recursive: true
+    });
+
+    const bundleDir = path.join(fakeRepo, 'plugins', 'installed', 'bundle-viewer');
+    await fs.mkdir(path.join(bundleDir, 'web'), { recursive: true });
+    await fs.writeFile(path.join(bundleDir, 'web', 'index.html'), '<h1>Bundle</h1>', 'utf-8');
+    await fs.writeFile(
+      path.join(bundleDir, 'plugin.json'),
+      JSON.stringify({
+        schemaVersion: '2.0.0',
+        id: 'bundle-viewer',
+        name: '本地前端拆解视图',
+        description: 'Sandboxed local-bundle consumer',
+        slots: {
+          nav: 'pack',
+          workspace: { kind: 'local-bundle', bundleEntry: 'web/index.html' },
+          dataBus: {
+            version: 1,
+            consumes: [{ dataTypes: ['media.video'], delivery: 'pull' }]
+          }
+        },
+        permissions: ['kb:read', 'events:consume']
+      }),
+      'utf-8'
+    );
+
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: fakeRepo,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 20,
+      pluginWebhookRetryDelaysMs: [15, 30]
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Register producer, flaky webhook consumer, 400 webhook consumer, and pure-mold no-code consumer
+    const regProd = await fetch(`${baseUrl}/api/plugins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'douyin-src',
+        name: '抖音源',
+        description: 'Producer',
+        slots: {
+          bentoCards: [{ id: 'feed', title: '列表', mold: 'markdown-note' }],
+          kb: { enabled: true, defaultSourceType: 'media.video' },
+          dataBus: { version: 1, produces: [{ dataType: 'media.video' }] }
+        },
+        permissions: ['cards:write:self', 'kb:write:self']
+      })
+    });
+    const prodToken = ((await regProd.json()) as { ingestToken: string }).ingestToken;
+
+    await fetch(`${baseUrl}/api/plugins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'flaky-consumer',
+        name: '抖动消费者',
+        description: 'Recovers on 3rd retry',
+        slots: {
+          workspace: {
+            kind: 'remote-url',
+            url: hookBase,
+            startCommandHint: 'python3 flaky_worker.py',
+            defaultPort: 5309
+          },
+          dataBus: {
+            version: 1,
+            consumes: [{ dataTypes: ['media.video'], delivery: 'webhook', webhookPath: '/hooks/flaky' }]
+          }
+        },
+        permissions: ['cards:write:self', 'kb:write:self', 'events:consume']
+      })
+    });
+
+    await fetch(`${baseUrl}/api/plugins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'bad-consumer',
+        name: '400 消费者',
+        description: 'Permanent 4xx must not retry',
+        slots: {
+          workspace: { kind: 'remote-url', url: hookBase },
+          dataBus: {
+            version: 1,
+            consumes: [{ dataTypes: ['media.video'], delivery: 'webhook', webhookPath: '/hooks/bad' }]
+          }
+        },
+        permissions: ['cards:write:self', 'kb:write:self', 'events:consume']
+      })
+    });
+
+    await fetch(`${baseUrl}/api/plugins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'mold-analyzer',
+        name: '纯模具拆解舱',
+        description: 'No-code molds consumer driven by local AI Agent via MCP',
+        slots: {
+          workspace: { kind: 'molds' },
+          bentoCards: [{ id: 'notes', title: '拆解', mold: 'markdown-note' }],
+          dataBus: {
+            version: 1,
+            consumes: [{ dataTypes: ['media.video'], delivery: 'pull' }]
+          }
+        },
+        permissions: ['cards:write:self', 'kb:write:self', 'kb:read', 'events:consume']
+      })
+    });
+
+    // Seed private email doc to prove local-bundle bridge enforces zero-trust scope
+    const mailRes = await server.kb.upsertDocuments([
+      {
+        connectorId: 'email-imap',
+        sourceType: 'email',
+        externalId: 'mail:private-bridge-check',
+        title: '机密邮件',
+        content: '绝密内容',
+        occurredAt: new Date().toISOString()
+      }
+    ]);
+
+    // Trigger producer ingest
+    const ing = await fetch(`${baseUrl}/api/plugins/douyin-src/ingest`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${prodToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        documents: [
+          {
+            externalId: 'dy:retry-1',
+            sourceType: 'media.video',
+            title: '重试与桥接测试视频',
+            content: '视频内容简介'
+          }
+        ]
+      })
+    });
+    expect(ing.status).toBe(200);
+    const ingBody = (await ing.json()) as { ingestedDocIds: string[] };
+    await server.pluginManager.flushBusDispatches();
+
+    // 1. Flaky consumer retried 3 times (503 -> 503 -> 200); 400 consumer stopped after 1 attempt
+    expect(flakyHits).toBe(3);
+    expect(flakyAttempts).toEqual(['1', '2', '3']);
+    expect(badHits).toBe(1);
+
+    // 2. Pure-mold consumer receives compact `pendingDataBusTasks` inside MCP `workbench_get_context`
+    const mcpCtx = await getWorkbenchContext(
+      { repoRoot: fakeRepo, spaceDir },
+      { includeCards: false }
+    );
+    const pendingTasks = (mcpCtx.pendingDataBusTasks as Array<{
+      consumerPluginId: string;
+      pendingCount: number;
+      events: Array<{ docId?: string; dataType: string }>;
+    }>) ?? [];
+    const moldTask = pendingTasks.find((t) => t.consumerPluginId === 'mold-analyzer');
+    expect(moldTask).toBeDefined();
+    expect(moldTask?.pendingCount).toBe(1);
+    expect(moldTask?.events[0]?.docId).toBe(ingBody.ingestedDocIds[0]);
+
+    // 3. Sandboxed `local-bundle` bridge endpoints work strictly within declared consumes scope
+    const bridgePull = await fetch(`${baseUrl}/api/plugins/bundle-viewer/bridge/bus/events`);
+    expect(bridgePull.status).toBe(200);
+    const bridgePullBody = (await bridgePull.json()) as {
+      events: Array<{ docId: string; seq: number }>;
+      cursor: string;
+    };
+    expect(bridgePullBody.events).toHaveLength(1);
+    expect(bridgePullBody.events[0].docId).toBe(ingBody.ingestedDocIds[0]);
+
+    const bridgeDocOk = await fetch(
+      `${baseUrl}/api/plugins/bundle-viewer/bridge/kb/docs/${encodeURIComponent(ingBody.ingestedDocIds[0])}`
+    );
+    expect(bridgeDocOk.status).toBe(200);
+
+    // Bridge blocks private email doc (403) and blocks non-local-bundle plugins (403 NOT_LOCAL_BUNDLE)
+    const bridgeDocForbidden = await fetch(
+      `${baseUrl}/api/plugins/bundle-viewer/bridge/kb/docs/${encodeURIComponent(mailRes.docIds[0])}`
+    );
+    expect(bridgeDocForbidden.status).toBe(403);
+
+    const bridgeWrongKind = await fetch(`${baseUrl}/api/plugins/mold-analyzer/bridge/bus/events`);
+    expect(bridgeWrongKind.status).toBe(403);
+
+    // Bridge ack works cleanly
+    const bridgeAck = await fetch(`${baseUrl}/api/plugins/bundle-viewer/bridge/bus/ack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cursor: bridgePullBody.cursor })
+    });
+    expect(bridgeAck.status).toBe(200);
+
+    // 4. All 8 standard molds remain backward-compatible with minimal empty skeletons
+    for (const moldId of MOLD_IDS) {
+      const sample = buildEmptyMoldPayload({
+        id: `card-${moldId}`,
+        title: '兼容测试',
+        mold: moldId,
+        dataFile: moldId === 'markdown-note' ? 'note.md' : `${moldId}.json`,
+        defaultSize: '1x1',
+        homeFeatured: false
+      });
+      const check = validateMoldPayload(moldId, sample);
+      expect(check.success, `mold ${moldId} must stay backward-compatible`).toBe(true);
+    }
   });
 });

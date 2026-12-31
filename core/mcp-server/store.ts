@@ -28,6 +28,7 @@ import {
   assertSafeKbId,
   createKnowledgeBase
 } from '../kb/index.js';
+import { createPluginEventBus } from '../plugins/event-bus.js';
 import {
   type AnyMoldPayload,
   ChecklistGroupSchema,
@@ -574,6 +575,45 @@ export async function getWorkbenchContext(
     resolvedPacksForSynergy
   );
 
+  // Zero-pollution read-only check for pending cross-plugin DataBus events
+  // (enables pure `molds` plugins without a backend process to be consumed seamlessly by local AI Agents)
+  const pendingDataBusTasks: Array<Record<string, unknown>> = [];
+  const busEventsFile = resolveSafeChild(ctx.spaceDir, '.runtime', 'plugin-events.jsonl');
+  if (fsSync.existsSync(busEventsFile)) {
+    const bus = createPluginEventBus({ spaceDir: ctx.spaceDir });
+    for (const pluginLookup of pluginScan.plugins) {
+      const isPluginActive =
+        pluginLookup.enabled || enabledPackSet.has(pluginLookup.manifest.id);
+      if (!isPluginActive) continue;
+      if (requestedFilter && !requestedFilter.has(pluginLookup.manifest.id)) continue;
+      const consumes = pluginLookup.manifest.slots.dataBus?.consumes;
+      if (!consumes || consumes.length === 0) continue;
+      const pulled = await bus
+        .pullEventsForConsumer(pluginLookup.manifest, { limit: 10 })
+        .catch(() => null);
+      if (pulled && pulled.events.length > 0) {
+        pendingDataBusTasks.push({
+          consumerPluginId: pluginLookup.manifest.id,
+          consumerName: pluginLookup.manifest.name,
+          workspaceKind: pluginLookup.manifest.slots.workspace?.kind ?? 'molds',
+          pendingCount: pulled.events.length,
+          hasMore: pulled.hasMore,
+          nextCursor: pulled.cursor,
+          events: pulled.events.map((evt) => ({
+            seq: evt.seq,
+            eventId: evt.eventId,
+            dataType: evt.dataType,
+            sourcePluginId: evt.sourcePluginId,
+            ...(evt.docId ? { docId: evt.docId } : {}),
+            ...(evt.title ? { title: evt.title } : {}),
+            hasMediaRefs: evt.mediaRefs.length > 0,
+            occurredAt: evt.occurredAt
+          }))
+        });
+      }
+    }
+  }
+
   if (runtimeInfo.versionDrift) {
     warnings.push(runtimeInfo.versionDrift.message);
   }
@@ -591,6 +631,7 @@ export async function getWorkbenchContext(
     },
     enabledPacks: packContexts,
     enabledPlugins,
+    ...(pendingDataBusTasks.length > 0 ? { pendingDataBusTasks } : {}),
     crossPackSynergyHints,
     kbStats,
     connectorHealthSummary,

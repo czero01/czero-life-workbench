@@ -30,7 +30,9 @@ import {
 } from '../obsidian/index.js';
 import {
   type PluginManager,
-  createPluginManager
+  createPluginManager,
+  removeServerRuntimeInfoIfOwned,
+  writeServerRuntimeInfo
 } from '../plugins/index.js';
 import {
   type TieredScheduler,
@@ -119,6 +121,8 @@ export interface CreateWorkbenchServerOptions {
   schedulerTickIntervalMs?: number;
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
   pluginFetch?: typeof fetch;
+  pluginWebhookRetryDelaysMs?: readonly number[];
+  pluginMaxTotalMediaBytes?: number;
   feishuSyncFetch?: typeof fetch;
   notificationFetch?: typeof fetch;
   notificationExecFile?: ExecFileFn;
@@ -203,6 +207,8 @@ export function createWorkbenchServer(
   let keepaliveTimer: NodeJS.Timeout | null = null;
   let notificationCountdownTimer: NodeJS.Timeout | null = null;
   let notificationCountdownBootTimer: NodeJS.Timeout | null = null;
+  let mediaPruneTimer: NodeJS.Timeout | null = null;
+  let mediaPruneBootTimer: NodeJS.Timeout | null = null;
   const sseClients = new Set<ServerResponse>();
   const activeChatAborts = new Set<AbortController>();
 
@@ -285,8 +291,37 @@ export function createWorkbenchServer(
     ingestDocuments,
     kb,
     notificationHub,
-    fetchFn: options.pluginFetch
+    fetchFn: options.pluginFetch,
+    webhookRetryDelaysMs: options.pluginWebhookRetryDelaysMs,
+    maxTotalMediaBytes: options.pluginMaxTotalMediaBytes
   });
+
+  const readServerVersion = (): string => {
+    try {
+      const parsed = JSON.parse(
+        fsSync.readFileSync(path.join(repoRoot, 'package.json'), 'utf-8')
+      ) as { version?: unknown };
+      if (typeof parsed.version === 'string' && parsed.version.trim()) {
+        return parsed.version.trim();
+      }
+    } catch {
+      // fallback
+    }
+    return '2.0.0';
+  };
+
+  const syncServerRuntimeInfo = async (): Promise<void> => {
+    // Strictly obey zero-pollution: only publish `.runtime/server.json` once `my-space/` is initialized
+    if (!hasInitializedSpace(spaceDir)) return;
+    await writeServerRuntimeInfo(spaceDir, {
+      port: boundPort,
+      host,
+      baseUrl: `http://127.0.0.1:${boundPort}`,
+      pid: process.pid,
+      workbenchVersion: readServerVersion(),
+      startedAt: new Date().toISOString()
+    }).catch(() => undefined);
+  };
 
   const updaterManager = createUpdaterManager({
     repoRoot,
@@ -1117,6 +1152,7 @@ export function createWorkbenchServer(
         ensureInitializedSpace: async () => {
           if (!hasInitializedSpace(spaceDir)) {
             await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+            await syncServerRuntimeInfo();
           }
         },
         broadcastWorkbenchUpdate: (reason, relPath) => {
@@ -1304,6 +1340,8 @@ export function createWorkbenchServer(
       boundPort = (addr as AddressInfo).port;
     }
 
+    await syncServerRuntimeInfo();
+
     keepaliveTimer = setInterval(() => {
       const frame = `event: heartbeat\ndata: ${JSON.stringify({ timestamp: new Date().toISOString() })}\n\n`;
       for (const client of sseClients) {
@@ -1340,6 +1378,15 @@ export function createWorkbenchServer(
         void notificationHub.checkCountdownAlerts().catch(() => undefined);
       }, 15_000);
       notificationCountdownBootTimer.unref?.();
+
+      mediaPruneTimer = setInterval(() => {
+        void pluginManager.mediaStore.runMaintenance().catch(() => undefined);
+      }, 60 * 60 * 1000);
+      mediaPruneTimer.unref?.();
+      mediaPruneBootTimer = setTimeout(() => {
+        void pluginManager.mediaStore.runMaintenance().catch(() => undefined);
+      }, 30_000);
+      mediaPruneBootTimer.unref?.();
     }
 
     if (
@@ -1370,7 +1417,9 @@ export function createWorkbenchServer(
     notificationHub.dispose();
     vaultManager.lockAndZero('shutdown');
     scheduler.stop();
+    pluginManager.dispose();
     await pluginManager.flushBusDispatches().catch(() => undefined);
+    await removeServerRuntimeInfoIfOwned(spaceDir, process.pid, boundPort).catch(() => undefined);
 
     for (const controller of activeChatAborts) {
       try {
@@ -1392,6 +1441,14 @@ export function createWorkbenchServer(
     if (notificationCountdownBootTimer) {
       clearTimeout(notificationCountdownBootTimer);
       notificationCountdownBootTimer = null;
+    }
+    if (mediaPruneTimer) {
+      clearInterval(mediaPruneTimer);
+      mediaPruneTimer = null;
+    }
+    if (mediaPruneBootTimer) {
+      clearTimeout(mediaPruneBootTimer);
+      mediaPruneBootTimer = null;
     }
 
     for (const client of sseClients) {

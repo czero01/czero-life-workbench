@@ -17,7 +17,8 @@ import {
 import { LOCAL_ONLY_MEDIA_DIR_NAME } from '../sync/exclusions.js';
 
 export const PLUGIN_MEDIA_SCHEMA_VERSION = 1 as const;
-export const DEFAULT_MAX_PLUGIN_MEDIA_BYTES = 512 * 1024 * 1024; // 512 MiB
+export const DEFAULT_MAX_PLUGIN_MEDIA_BYTES = 512 * 1024 * 1024; // 512 MiB per asset
+export const DEFAULT_MAX_TOTAL_PLUGIN_MEDIA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GiB local cache quota
 
 /**
  * Active/executable file extensions rejected from the local media store
@@ -144,7 +145,21 @@ export interface PutPluginMediaOptions {
 export interface PluginMediaStoreOptions {
   spaceDir: string;
   maxBytes?: number;
+  maxTotalBytes?: number;
   now?: () => Date;
+}
+
+export interface PluginMediaUsageStats {
+  totalBytes: number;
+  totalFiles: number;
+  byPlugin: Record<string, { bytes: number; files: number }>;
+}
+
+export interface PluginMediaMaintenanceResult {
+  expiredRemoved: number;
+  quotaRemoved: number;
+  freedBytes: number;
+  remainingBytes: number;
 }
 
 function normalizeMimeType(raw?: string): string {
@@ -224,11 +239,14 @@ async function writeJsonAtomic(filePath: string, payload: unknown): Promise<void
 export class PluginMediaStore {
   private readonly spaceDir: string;
   private readonly defaultMaxBytes: number;
+  private readonly defaultMaxTotalBytes: number;
   private readonly now: () => Date;
 
   constructor(options: PluginMediaStoreOptions) {
     this.spaceDir = path.resolve(options.spaceDir);
     this.defaultMaxBytes = options.maxBytes ?? DEFAULT_MAX_PLUGIN_MEDIA_BYTES;
+    this.defaultMaxTotalBytes =
+      options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_PLUGIN_MEDIA_BYTES;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -589,6 +607,96 @@ export class PluginMediaStore {
     }
 
     return { removedCount, freedBytes };
+  }
+
+  private async listAllMetaRecords(): Promise<PluginMediaAssetMeta[]> {
+    const rootDir = this.resolveMediaRootDir();
+    if (!fsSync.existsSync(rootDir)) {
+      return [];
+    }
+    const records: PluginMediaAssetMeta[] = [];
+    const pluginDirs = await fs.readdir(rootDir, { withFileTypes: true });
+    for (const dirEntry of pluginDirs) {
+      if (!dirEntry.isDirectory() || dirEntry.name.startsWith('.')) continue;
+      if (!safeIdSchema.safeParse(dirEntry.name).success) continue;
+      const pluginDir = path.join(rootDir, dirEntry.name);
+      const files = await fs.readdir(pluginDir, { withFileTypes: true });
+      for (const file of files) {
+        if (!file.isFile() || !file.name.endsWith('.meta.json')) continue;
+        const meta = await this.readMetaFileUnsafe(path.join(pluginDir, file.name));
+        if (meta) {
+          records.push(meta);
+        }
+      }
+    }
+    return records;
+  }
+
+  async getUsageStats(): Promise<PluginMediaUsageStats> {
+    const records = await this.listAllMetaRecords();
+    const byPlugin: Record<string, { bytes: number; files: number }> = {};
+    let totalBytes = 0;
+    let totalFiles = 0;
+
+    for (const meta of records) {
+      totalBytes += meta.sizeBytes;
+      totalFiles += 1;
+      const entry = byPlugin[meta.pluginId] ?? { bytes: 0, files: 0 };
+      entry.bytes += meta.sizeBytes;
+      entry.files += 1;
+      byPlugin[meta.pluginId] = entry;
+    }
+
+    return { totalBytes, totalFiles, byPlugin };
+  }
+
+  /**
+   * Evicts oldest local media assets (by `createdAt` ascending) until total local
+   * media usage fits within `maxTotalBytes`. Prevents unbounded disk growth when
+   * plugins upload large videos without setting per-asset TTL.
+   */
+  async pruneToQuota(
+    maxTotalBytes = this.defaultMaxTotalBytes
+  ): Promise<{ removedCount: number; freedBytes: number; remainingBytes: number }> {
+    const records = await this.listAllMetaRecords();
+    let totalBytes = records.reduce((sum, r) => sum + r.sizeBytes, 0);
+    if (totalBytes <= maxTotalBytes) {
+      return { removedCount: 0, freedBytes: 0, remainingBytes: totalBytes };
+    }
+
+    // Evict oldest first (deterministic tie-breaker by assetId)
+    records.sort((a, b) => {
+      const cmp = a.createdAt.localeCompare(b.createdAt);
+      return cmp !== 0 ? cmp : a.assetId.localeCompare(b.assetId);
+    });
+
+    let removedCount = 0;
+    let freedBytes = 0;
+    for (const meta of records) {
+      if (totalBytes <= maxTotalBytes) break;
+      const res = await this.deleteAsset(meta.pluginId, meta.assetId);
+      if (res.deleted) {
+        removedCount += 1;
+        freedBytes += res.freedBytes;
+        totalBytes = Math.max(0, totalBytes - res.freedBytes);
+      }
+    }
+
+    return { removedCount, freedBytes, remainingBytes: totalBytes };
+  }
+
+  async runMaintenance(options?: {
+    now?: Date;
+    maxTotalBytes?: number;
+  }): Promise<PluginMediaMaintenanceResult> {
+    const expired = await this.pruneExpired(options?.now);
+    const quota = await this.pruneToQuota(options?.maxTotalBytes);
+    return {
+      expiredRemoved: expired.removedCount,
+      quotaRemoved: quota.removedCount,
+      freedBytes: expired.freedBytes + quota.freedBytes,
+      remainingBytes: quota.remainingBytes
+    };
   }
 }
 

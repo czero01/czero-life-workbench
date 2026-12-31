@@ -317,6 +317,15 @@
   color: var(--cz-text-secondary, #474d56);
 }
 
+.cz-plugin-offline-start-cmd {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
 .cz-plugin-offline-actions {
   display: flex;
   flex-wrap: wrap;

@@ -19,6 +19,11 @@ import { JarvisChatDrawer } from '../core/web/src/components/JarvisChatDrawer.js
 import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.js';
 import { PluginWorkspaceHost } from '../core/web/src/components/PluginWorkspaceHost.js';
 import { TopBar } from '../core/web/src/components/TopBar.js';
+import {
+  PLUGIN_HOST_BRIDGE_PROTOCOL,
+  handlePluginBridgeRequest,
+  isLanLoopbackRemoteMismatch
+} from '../core/web/src/utils/pluginHostBridge.js';
 
 function makeRemotePlugin(overrides?: Partial<ResolvedPlugin>): ResolvedPlugin {
   return {
@@ -1029,5 +1034,168 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     expect(screen.getByText('没有找到匹配的插件')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '显示全部插件' }));
     expect(screen.getAllByRole('switch')).toHaveLength(7);
+  });
+
+  it('detects LAN-to-loopback mismatch with 1-click proxy enable, shows offline startCommandHint, and mediates local-bundle Host Bridge safely', async () => {
+    // 1. LAN loopback mismatch detection
+    expect(isLanLoopbackRemoteMismatch('192.168.1.25', 'http://127.0.0.1:5301', false)).toBe(true);
+    expect(isLanLoopbackRemoteMismatch('192.168.1.25', 'http://127.0.0.1:5301', true)).toBe(false);
+    expect(isLanLoopbackRemoteMismatch('127.0.0.1', 'http://127.0.0.1:5301', false)).toBe(false);
+    expect(isLanLoopbackRemoteMismatch('192.168.1.25', 'https://example.com/app', false)).toBe(false);
+
+    // 2. Offline card renders declarative startCommandHint with copy button
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/health')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            pluginId: 'creator-studio',
+            online: false,
+            kind: 'remote-url',
+            latencyMs: 5,
+            checkedAt: new Date().toISOString(),
+            message: '外部服务离线'
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/api/plugins/creator-studio') && init?.method === 'PATCH') {
+        return new Response(JSON.stringify({ ok: true, plugin: makeRemotePlugin(), layoutSynced: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, events: [{ seq: 3, eventId: 'evt-3' }], cursor: 'v1:3' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const offlinePlugin = makeRemotePlugin({
+      effectiveWorkspace: {
+        kind: 'remote-url',
+        url: 'http://127.0.0.1:5301',
+        useProxy: false,
+        offlineHint: '请先在本机启动抖音采集脚本',
+        startCommandHint: 'python3 douyin_collector.py',
+        defaultPort: 5301,
+        allowPopups: true,
+        allowForms: true,
+        allowDownloads: true
+      }
+    });
+
+    render(<PluginWorkspaceHost plugin={offlinePlugin} />);
+    await waitFor(() => {
+      expect(screen.getByText('python3 douyin_collector.py')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: '复制启动命令' })).toBeInTheDocument();
+
+    // 3. local-bundle Host Bridge mediates scoped theme/cards/bus requests without exposing tokens
+    const bundlePlugin = makeRemotePlugin({
+      id: 'bundle-viewer',
+      effectiveWorkspace: {
+        kind: 'local-bundle',
+        bundleEntry: 'web/index.html',
+        useProxy: false,
+        allowPopups: true,
+        allowForms: true,
+        allowDownloads: true
+      },
+      workspaceSrc: '/api/plugins/bundle-viewer/assets/web/index.html',
+      manifest: {
+        ...makeRemotePlugin().manifest,
+        id: 'bundle-viewer',
+        permissions: ['cards:write:self', 'kb:read', 'events:consume']
+      }
+    });
+    const mutateSpy = vi.fn().mockResolvedValue(undefined);
+    const samplePack: ResolvedPack = {
+      source: 'plugin',
+      manifest: {
+        schemaVersion: '2.0.0',
+        id: 'bundle-viewer',
+        name: '本地拆解',
+        category: 'plugin',
+        icon: 'analytics',
+        accentToken: 'indigo',
+        description: 'test',
+        crossPackLinks: [],
+        cards: [
+          {
+            id: 'notes',
+            title: '笔记',
+            mold: 'markdown-note',
+            dataFile: 'notes.md',
+            defaultSize: '1x1',
+            homeFeatured: true
+          }
+        ]
+      },
+      cards: [
+        {
+          id: 'notes',
+          title: '笔记',
+          mold: 'markdown-note',
+          dataFile: 'notes.md',
+          defaultSize: '1x1',
+          homeFeatured: true,
+          data: { title: '笔记', content: 'hello', tags: [] }
+        }
+      ]
+    };
+
+    const themeReply = await handlePluginBridgeRequest({
+      plugin: bundlePlugin,
+      pack: samplePack,
+      request: { protocol: PLUGIN_HOST_BRIDGE_PROTOCOL, type: 'bridge:request', requestId: 'r1', action: 'theme.get' }
+    });
+    expect(themeReply.ok).toBe(true);
+
+    const cardsReply = await handlePluginBridgeRequest({
+      plugin: bundlePlugin,
+      pack: samplePack,
+      request: { protocol: PLUGIN_HOST_BRIDGE_PROTOCOL, type: 'bridge:request', requestId: 'r2', action: 'self.cards.list' }
+    });
+    expect(cardsReply.ok).toBe(true);
+    expect((cardsReply.data as { cards: Array<{ id: string }> }).cards[0]?.id).toBe('notes');
+
+    // Mutation of undeclared card is strictly rejected
+    const badMutate = await handlePluginBridgeRequest({
+      plugin: bundlePlugin,
+      pack: samplePack,
+      onMutateCard: mutateSpy,
+      request: {
+        protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+        type: 'bridge:request',
+        requestId: 'r3',
+        action: 'self.card.mutate',
+        params: { cardId: 'other-card', operation: 'replace', payload: {} }
+      }
+    });
+    expect(badMutate.ok).toBe(false);
+    expect(badMutate.error?.code).toBe('UNKNOWN_CARD');
+
+    // bus.pull proxies through /api/plugins/:id/bridge/bus/events (zero token exposed!)
+    const busReply = await handlePluginBridgeRequest({
+      plugin: bundlePlugin,
+      pack: samplePack,
+      fetchFn: fetchMock as unknown as typeof fetch,
+      request: {
+        protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+        type: 'bridge:request',
+        requestId: 'r4',
+        action: 'bus.pull',
+        params: { cursor: 'v1:0', limit: 10 }
+      }
+    });
+    expect(busReply.ok).toBe(true);
+    expect(
+      fetchMock.mock.calls.some(
+        ([url]) => typeof url === 'string' && url.includes('/api/plugins/bundle-viewer/bridge/bus/events')
+      )
+    ).toBe(true);
   });
 });

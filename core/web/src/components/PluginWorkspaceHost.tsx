@@ -1,8 +1,10 @@
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Layers3,
   Loader2,
@@ -22,8 +24,17 @@ import type {
   ResolvedPlugin
 } from '../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
-import { checkPluginHealthApi } from '../hooks/usePluginApi.js';
+import { checkPluginHealthApi, updatePluginApi } from '../hooks/usePluginApi.js';
+import { copyTextToClipboard } from '../hooks/useV2Api.js';
 import type { AttachedKbSnippet } from '../types/v2.js';
+import {
+  PLUGIN_HOST_BRIDGE_PROTOCOL,
+  type PluginBridgeRequestMessage,
+  buildPluginBridgeInitPayload,
+  handlePluginBridgeRequest,
+  isLanLoopbackRemoteMismatch,
+  readHostThemeSnapshot
+} from '../utils/pluginHostBridge.js';
 import { PackMark } from './PackMark.js';
 import '../styles/plugins.css';
 
@@ -114,20 +125,46 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [forceEmbed, setForceEmbed] = useState(false);
   const [activeTab, setActiveTab] = useState<'workspace' | 'cards'>('workspace');
+  const [enablingProxy, setEnablingProxy] = useState(false);
+  const [proxyEnableError, setProxyEnableError] = useState<string | null>(null);
+  const [localProxyActive, setLocalProxyActive] = useState(false);
+  const [copiedStartCmd, setCopiedStartCmd] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const isBuiltinWorkspace = Boolean(
     plugin.effectiveWorkspace?.kind === 'builtin' &&
       plugin.effectiveWorkspace.builtinKey
   );
+  const isLocalBundleWorkspace = plugin.effectiveWorkspace?.kind === 'local-bundle';
+  const effectiveUseProxy = Boolean(plugin.effectiveWorkspace?.useProxy || localProxyActive);
+  const resolvedWorkspaceSrc =
+    localProxyActive && plugin.effectiveWorkspace?.kind === 'remote-url'
+      ? `/api/plugins/${encodeURIComponent(plugin.id)}/proxy/`
+      : plugin.workspaceSrc;
   const hasExternalWorkspace = Boolean(
     !isBuiltinWorkspace &&
-      plugin.workspaceSrc &&
+      resolvedWorkspaceSrc &&
       plugin.effectiveWorkspace &&
       plugin.effectiveWorkspace.kind !== 'molds'
   );
   const hasDedicatedWorkspace = isBuiltinWorkspace || hasExternalWorkspace;
   const hasCards = Boolean(pack && pack.cards.length > 0);
-  const sandboxAttr = useMemo(() => buildSandboxAttribute(plugin), [plugin]);
+  const sandboxAttr = useMemo(() => {
+    if (localProxyActive && plugin.effectiveWorkspace?.kind === 'remote-url') {
+      return buildSandboxAttribute({
+        ...plugin,
+        effectiveWorkspace: { ...plugin.effectiveWorkspace, useProxy: true }
+      });
+    }
+    return buildSandboxAttribute(plugin);
+  }, [plugin, localProxyActive]);
+
+  const lanLoopbackMismatch = useMemo(() => {
+    if (plugin.effectiveWorkspace?.kind !== 'remote-url') return false;
+    const pageHost =
+      typeof window !== 'undefined' ? window.location?.hostname : undefined;
+    return isLanLoopbackRemoteMismatch(pageHost, plugin.externalUrl, effectiveUseProxy);
+  }, [plugin.effectiveWorkspace?.kind, plugin.externalUrl, effectiveUseProxy]);
 
   const runHealthCheck = useCallback(async () => {
     setChecking(true);
@@ -152,6 +189,9 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   useEffect(() => {
     setForceEmbed(false);
     setIframeLoaded(false);
+    setLocalProxyActive(false);
+    setProxyEnableError(null);
+    setCopiedStartCmd(false);
     setActiveTab(hasDedicatedWorkspace ? 'workspace' : 'cards');
     if (isBuiltinWorkspace) {
       setHealth({
@@ -168,6 +208,95 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
       void runHealthCheck();
     }
   }, [plugin.id, plugin.workspaceSrc, hasDedicatedWorkspace, isBuiltinWorkspace, runHealthCheck]);
+
+  // Sandboxed `postMessage` Host Bridge for `local-bundle` iframes (keeps `allow-same-origin` disabled!)
+  useEffect(() => {
+    if (!isLocalBundleWorkspace || typeof window === 'undefined') {
+      return;
+    }
+
+    const postToFrame = (payload: unknown) => {
+      try {
+        iframeRef.current?.contentWindow?.postMessage(payload, '*');
+      } catch {
+        // ignore detached iframe errors
+      }
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      const frameWin = iframeRef.current?.contentWindow;
+      if (!frameWin || event.source !== frameWin) return;
+      const msg = event.data as Record<string, unknown> | null;
+      if (!msg || typeof msg !== 'object' || msg.protocol !== PLUGIN_HOST_BRIDGE_PROTOCOL) {
+        return;
+      }
+      if (msg.type === 'bridge:ready') {
+        postToFrame(buildPluginBridgeInitPayload(plugin, pack));
+        return;
+      }
+      if (
+        msg.type === 'bridge:request' &&
+        typeof msg.requestId === 'string' &&
+        typeof msg.action === 'string'
+      ) {
+        void handlePluginBridgeRequest({
+          plugin,
+          pack,
+          request: msg as unknown as PluginBridgeRequestMessage,
+          onMutateCard
+        }).then((reply) => {
+          postToFrame(reply);
+        });
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+
+    let observer: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+      observer = new MutationObserver(() => {
+        postToFrame({
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:theme-changed',
+          theme: readHostThemeSnapshot(plugin.manifest.accentToken)
+        });
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme', 'data-color-mode']
+      });
+    }
+
+    return () => {
+      window.removeEventListener('message', onMessage);
+      observer?.disconnect();
+    };
+  }, [isLocalBundleWorkspace, plugin, pack, onMutateCard]);
+
+  const handleEnableLanProxy = async () => {
+    setEnablingProxy(true);
+    setProxyEnableError(null);
+    try {
+      await updatePluginApi(plugin.id, { useProxy: true });
+      setLocalProxyActive(true);
+      setIframeLoaded(false);
+      setIframeKey((k) => k + 1);
+      onDataMutated?.();
+    } catch (err) {
+      setProxyEnableError(err instanceof Error ? err.message : '开启代理失败');
+    } finally {
+      setEnablingProxy(false);
+    }
+  };
+
+  const handleCopyStartCommand = async () => {
+    const cmd = plugin.effectiveWorkspace?.startCommandHint?.trim();
+    if (!cmd) return;
+    if (await copyTextToClipboard(cmd)) {
+      setCopiedStartCmd(true);
+      window.setTimeout(() => setCopiedStartCmd(false), 2000);
+    }
+  };
 
   const handleReloadFrame = () => {
     setIframeLoaded(false);
@@ -402,9 +531,46 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
             onOpenNotifications={onOpenNotifications}
           />
         </Suspense>
-      ) : hasExternalWorkspace && plugin.workspaceSrc ? (
+      ) : hasExternalWorkspace && resolvedWorkspaceSrc ? (
         <div className="cz-plugin-stage">
-          {isOffline ? (
+          {lanLoopbackMismatch && !forceEmbed ? (
+            <div className="cz-plugin-offline-card" role="status">
+              <div className="cz-plugin-offline-icon" aria-hidden="true">
+                <Plug size={26} />
+              </div>
+              <h3>局域网访问需开启同源代理</h3>
+              <p className="cz-plugin-offline-msg">
+                当前正通过局域网打开工作台，该插件地址指向电脑本机（<code>{plugin.externalUrl}</code>），手机或其他设备直接访问会被拦截。开启工作台同源代理即可在当前设备正常加载。
+              </p>
+              {proxyEnableError && (
+                <p className="cz-plugin-offline-hint">{proxyEnableError}</p>
+              )}
+              <div className="cz-plugin-offline-actions">
+                <button
+                  type="button"
+                  className="cz-btn is-primary"
+                  onClick={() => void handleEnableLanProxy()}
+                  disabled={enablingProxy}
+                >
+                  {enablingProxy ? (
+                    <Loader2 size={14} className="cz-spin" aria-hidden="true" />
+                  ) : (
+                    <Plug size={14} aria-hidden="true" />
+                  )}
+                  <span>{enablingProxy ? '正在开启代理…' : '开启局域网代理并加载'}</span>
+                </button>
+                {hasCards && variant === 'cabin' && (
+                  <button
+                    type="button"
+                    className="cz-btn"
+                    onClick={() => setActiveTab('cards')}
+                  >
+                    查看已同步的摘要卡片
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : isOffline ? (
             <div className="cz-plugin-offline-card" role="status">
               <div className="cz-plugin-offline-icon" aria-hidden="true">
                 <AlertTriangle size={26} />
@@ -418,7 +584,22 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
                   提示：{plugin.effectiveWorkspace.offlineHint}
                 </p>
               )}
-              {plugin.externalUrl && (
+              {plugin.effectiveWorkspace?.startCommandHint && (
+                <div className="cz-plugin-offline-start-cmd">
+                  <code className="cz-plugin-offline-url">
+                    {plugin.effectiveWorkspace.startCommandHint}
+                  </code>
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact"
+                    onClick={() => void handleCopyStartCommand()}
+                  >
+                    {copiedStartCmd ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                    <span>{copiedStartCmd ? '已复制启动命令' : '复制启动命令'}</span>
+                  </button>
+                </div>
+              )}
+              {plugin.externalUrl && !plugin.effectiveWorkspace?.startCommandHint && (
                 <code className="cz-plugin-offline-url">{plugin.externalUrl}</code>
               )}
               <div className="cz-plugin-offline-actions">
@@ -462,13 +643,26 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
                 </div>
               )}
               <iframe
-                key={`${plugin.id}:${plugin.workspaceSrc}:${iframeKey}`}
+                ref={iframeRef}
+                key={`${plugin.id}:${resolvedWorkspaceSrc}:${iframeKey}`}
                 className={`cz-plugin-iframe${iframeLoaded ? ' is-loaded' : ''}`}
-                src={plugin.workspaceSrc}
+                src={resolvedWorkspaceSrc}
                 title={`${plugin.manifest.name} 外部工作区`}
                 sandbox={sandboxAttr}
                 referrerPolicy="no-referrer"
-                onLoad={() => setIframeLoaded(true)}
+                onLoad={() => {
+                  setIframeLoaded(true);
+                  if (isLocalBundleWorkspace) {
+                    try {
+                      iframeRef.current?.contentWindow?.postMessage(
+                        buildPluginBridgeInitPayload(plugin, pack),
+                        '*'
+                      );
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }}
               />
             </>
           )}

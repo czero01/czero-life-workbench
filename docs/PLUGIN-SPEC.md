@@ -1,6 +1,8 @@
 # C-Zero LifeOS 统一插件规范 v2.0 (`Plugin Spec v2.0`)
 
 > **万物皆插件（对外统称「板块」）**：在 C-Zero LifeOS 工作台中，无论是官方内置的两大核心基础板块（`core-focus` 待办、`core-inbox` 灵感记录）、本地 AI Agent 为用户现场创建的日常记录板块，还是对接外部业务系统 / 挂载本地静态前端包的扩展功能，**底层 100% 遵循同一套 `Plugin v2.0` 规范**。
+>
+> 完整架构图、连通性机制（`server.json` 端口发现、`local-bundle` Host Bridge、局域网代理引导、Webhook 退避重试、媒体配额清理）与**内核升级 7 条防崩研发铁律**，另见专篇文档：[`docs/PLUGIN-ARCHITECTURE-AND-EVOLUTION.md`](PLUGIN-ARCHITECTURE-AND-EVOLUTION.md)。
 
 ---
 
