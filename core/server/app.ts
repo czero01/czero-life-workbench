@@ -30,6 +30,9 @@ import {
   createObsidianVaultService
 } from '../obsidian/index.js';
 import {
+  PLUGIN_HTTP_API_VERSION_HEADER,
+  PLUGIN_HTTP_CONTRACT_VERSION,
+  PLUGIN_SDK_CHART_PRESETS,
   type PluginManager,
   createPluginManager,
   removeServerRuntimeInfoIfOwned,
@@ -585,6 +588,133 @@ export function createWorkbenchServer(
       });
       res.end(css);
       return;
+    }
+
+    // Shared offline Plugin Chart SDK (`/api/plugin-sdk/*`)
+    // Served with CORS `*` + CORP `cross-origin` so both opaque-origin `local-bundle`
+    // sandboxed iframes (`sandbox="allow-scripts"`) and cross-port `remote-url` plugins
+    // can load the unified C-Zero ECharts runtime cleanly without external CDNs.
+    if (pathname.startsWith('/api/plugin-sdk/')) {
+      const sdkCorsHeaders = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+        'X-Content-Type-Options': 'nosniff',
+        [PLUGIN_HTTP_API_VERSION_HEADER]: PLUGIN_HTTP_CONTRACT_VERSION,
+        'Cache-Control': 'no-cache'
+      };
+
+      if (method === 'OPTIONS') {
+        res.writeHead(204, sdkCorsHeaders);
+        res.end();
+        return;
+      }
+
+      if (method === 'GET' || method === 'HEAD') {
+        const sdkDir = path.join(repoRoot, 'dist', 'plugin-sdk');
+        const esmPath = path.join(sdkDir, 'czero-chart.js');
+        const umdPath = path.join(sdkDir, 'czero-chart.umd.js');
+
+        if (pathname === '/api/plugin-sdk/manifest.json') {
+          const payload = JSON.stringify(
+            {
+              ok: true,
+              sdkVersion: '1.0.0',
+              workbenchVersion: updaterManager.getCurrentVersion(),
+              bridgeProtocol: 'czero-plugin-bridge-v1',
+              engine: 'echarts',
+              themeName: 'czero-editorial',
+              supportedPresets: PLUGIN_SDK_CHART_PRESETS,
+              styleStandard: {
+                identity: 'C-Zero Editorial Studio',
+                defaultRenderer: 'svg',
+                canvasThresholdPoints: 300,
+                axisLineVisible: false,
+                splitLineDash: [2, 3],
+                barRadiusPx: 6,
+                lineSmooth: 0.34,
+                donutRadius: ['54%', '82%'],
+                tooltipConfine: true,
+                toolboxAllowed: false
+              },
+              assets: {
+                chartEsm: {
+                  url: '/api/plugin-sdk/czero-chart.js',
+                  format: 'esm',
+                  available: fsSync.existsSync(esmPath)
+                },
+                chartUmd: {
+                  url: '/api/plugin-sdk/czero-chart.umd.js',
+                  format: 'umd',
+                  globalName: 'CZeroChart',
+                  available: fsSync.existsSync(umdPath)
+                }
+              }
+            },
+            null,
+            2
+          );
+          res.writeHead(200, {
+            ...sdkCorsHeaders,
+            'Content-Type': 'application/json; charset=utf-8'
+          });
+          res.end(method === 'HEAD' ? undefined : payload);
+          return;
+        }
+
+        const assetMap: Record<string, string> = {
+          '/api/plugin-sdk/czero-chart.js': esmPath,
+          '/api/plugin-sdk/czero-chart.umd.js': umdPath
+        };
+        const targetFile = assetMap[pathname];
+        if (!targetFile) {
+          res.writeHead(404, {
+            ...sdkCorsHeaders,
+            'Content-Type': 'application/json; charset=utf-8'
+          });
+          res.end(
+            method === 'HEAD'
+              ? undefined
+              : JSON.stringify({
+                  ok: false,
+                  error: {
+                    code: 'UNKNOWN_SDK_ASSET',
+                    message: `Unknown plugin SDK asset "${pathname}".`
+                  }
+                })
+          );
+          return;
+        }
+
+        if (!fsSync.existsSync(targetFile)) {
+          res.writeHead(503, {
+            ...sdkCorsHeaders,
+            'Content-Type': 'application/json; charset=utf-8'
+          });
+          res.end(
+            method === 'HEAD'
+              ? undefined
+              : JSON.stringify({
+                  ok: false,
+                  error: {
+                    code: 'PLUGIN_SDK_NOT_BUILT',
+                    message:
+                      'Shared plugin chart SDK is not built yet. Run "npm run build:plugin-sdk" or "npm run build".'
+                  }
+                })
+          );
+          return;
+        }
+
+        const bytes = await fs.readFile(targetFile);
+        res.writeHead(200, {
+          ...sdkCorsHeaders,
+          'Content-Type': 'text/javascript; charset=utf-8',
+          'Content-Length': String(bytes.byteLength)
+        });
+        res.end(method === 'HEAD' ? undefined : bytes);
+        return;
+      }
     }
 
     if (method === 'GET' && pathname === '/api/events') {

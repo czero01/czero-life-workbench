@@ -57,9 +57,10 @@ flowchart TB
    - 工作台仅在 `my-space/` 已初始化后，于监听启动时原子写入 `my-space/.runtime/server.json`（含 `port`、`baseUrl`、`pid`、`workbenchVersion`、`pluginApiVersion`），关闭时按 `(pid, port)` 归属安全清理（严格遵守未初始化零污染）。
    - 外部脚本优先读 `.runtime/server.json`，读不到再回退 `http://127.0.0.1:4310`，彻底避免端口漂移失联。
    - 插件清单可声明非执行性的 `slots.workspace.startCommandHint` 与 `defaultPort`，离线卡片直接提供「一键复制启动命令」，既提升易用性又严守「内核绝不自动执行插件任意脚本」的安全底线。
-2. **`local-bundle` 安全 `postMessage` 桥接（打破沙箱孤岛）**：
+2. **`local-bundle` 安全 `postMessage` 桥接 + 离线共享图表 SDK（打破沙箱孤岛并统一图表体验）**：
    - `iframe` 始终维持 `sandbox="allow-scripts"`（不透明源，零 `allow-same-origin`），绝不泄露 `czp_` Token、`.vault/` 或 `.secrets/`。
-   - 宿主仅响应 `event.source === iframe.contentWindow` 且协议为 `czero-plugin-bridge-v1` 的受控动作（`theme.get`、`self.cards.list`、`self.card.mutate`、`kb.query`、`kb.getDoc`、`bus.pull`、`bus.ack`），并在服务端再次校验 `local-bundle` 身份、插件权限与 `slots.dataBus.consumes` 范围。
+   - 宿主仅响应 `event.source === iframe.contentWindow` 且协议为 `czero-plugin-bridge-v1` 的受控动作（`theme.get`、`self.cards.list`、`self.card.mutate`、`kb.query`、`kb.getDoc`、`bus.pull`、`bus.ack`），并在服务端再次校验 `local-bundle` 身份、插件权限与 `slots.dataBus.consumes` 范围；`bridge:init`、`theme.get` 与 `bridge:theme-changed` 同步下发解析后的 `theme.tokens` 色板。
+   - 工作台通过 `/api/plugin-sdk/czero-chart.js`（ESM）与 `/api/plugin-sdk/czero-chart.umd.js`（UMD）对外提供离线共享 ECharts 图表运行时（覆盖 `line` / `area` / `bar` / `horizontal-bar` / `pie` / `donut` 常用预设），带 `Access-Control-Allow-Origin: *` 与 `Cross-Origin-Resource-Policy: cross-origin` 以兼容不透明源沙箱 `iframe` 与跨端口 `remote-url` 插件，与内核 `MetricTrendMold` / `VaultBillsPanel` 共享同一套出版级视觉预设。
 3. **局域网手机端访问 `127.0.0.1` 插件一键代理**：
    - 当浏览器通过非本机局域网地址访问工作台，而 `remote-url` 插件指向 `127.0.0.1`/`localhost` 且未开启 `useProxy` 时，`PluginWorkspaceHost` 自动识别失配并提供「一键开启局域网代理并加载」，同时保持 `/proxy/*` 默认 opt-in（未开启时仍返回 `403 PROXY_DISABLED`）。
 4. **本地大素材仅存本机 + 飞书排除 + 自动清理配额**：

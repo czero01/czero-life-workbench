@@ -160,6 +160,47 @@ my-space/
 - `workbench_create_custom_pack` 接受 `molds` 和 `remote-url`，传顶层 `cards`，落盘后为 `slots.bentoCards`。纯卡片需 1–12 张，外部工作区可为 0–12 张。
 - 自建 `local-bundle` 直接安装到 `plugins/installed/<id>/`。使用 `czero-plugin-bridge-v1`，就绪后按请求 ID 调用 `theme.get`、`self.cards.list`、`self.card.mutate`、`kb.query`、`kb.getDoc`、`bus.pull`、`bus.ack`。桥接未开放直接发通知和上传文件，禁止向静态页面注入插件 Token。
 
+### 统一图表运行时（`CZeroChart` 离线共享 SDK）
+
+为保证所有板块（内置模具、`local-bundle` 与 `remote-url`）的常用图表拥有一致的交互手感与出版级明暗审美，工作台内置按需裁剪的 **ECharts 统一图表运行时**（默认优先 SVG 渲染，超过 300 数据点自动切 Canvas，支持常用 `line` / `area` / `bar` / `horizontal-bar` / `pie` / `donut` 预设）：
+
+- **纯卡片板块**：直接使用 `metric-trend` 模具，零前端代码即享受悬浮 Tooltip、坐标轴智能防重叠、参考线与点击编辑数据点。
+- **自定义前端插件（`local-bundle` / `remote-url`）**：直接加载工作台提供的离线共享模块（支持跨域与沙箱 `iframe` 离线加载，无需重复打包 ECharts 或依赖外链 CDN）：
+  - 能力清单：`GET /api/plugin-sdk/manifest.json`（也可在 `GET /api/plugins/:id/capabilities` 中检查 `features.sharedChartSdk` 与 `sdk` 字段）
+  - ESM 模块：`GET /api/plugin-sdk/czero-chart.js`
+  - Classic UMD：`GET /api/plugin-sdk/czero-chart.umd.js`（全局对象 `window.CZeroChart`）
+- **主题令牌自动同步**：`czero-plugin-bridge-v1` 的 `bridge:init`、`theme.get` 与 `bridge:theme-changed` 均会附带解析好的 `theme.tokens`（真实色板、字体与 `reducedMotion`）。调用 `createChart(container, specOrOption)` 时默认自动注册 `czero-editorial` ECharts 主题并监听宿主桥接换肤与 `ResizeObserver`。
+
+#### C-Zero 图表视觉风格标准（强制一致）
+
+| 视觉维度 | 统一标准（SDK 与内核自动兜底） |
+|---|---|
+| **色彩体系** | 主序列严格继承板块语义色 `accentToken`；多序列按 7 色明暗调校色板依次取色；严禁 ECharts 默认蓝绿黄（`#5470c6` 等）及硬编码 `#000`/`#fff`。 |
+| **坐标轴与网格** | 隐藏 `axisLine` 粗轴框与 `axisTick` 刻度短线；仅保留 `1px` 细虚线 `[2, 3]` 水平参考线；坐标轴数值自动取整并开启 `hideOverlap` 防重叠。 |
+| **字体与数字** | 标签文字走 `--cz-font-body`（`11–12px`）；所有坐标数值、指标读数、Tooltip 数值统一 `--cz-font-mono` + `tabular-nums` 等宽对齐。 |
+| **几何形态** | 折线/面积：`smooth: 0.34` + 圆头端点 + 顶部柔和面积渐变 + 空心圆点；柱状：`6px` 圆角帽 + 浅底轨 + 焦点柱高亮；饼/环形：默认 `54%–82%` 环形、`6px` 切角、`2px` 表面缝隙，隐藏杂乱外围引导线。 |
+| **浮层与动效** | 统一半透明卡片底色 + `1px` 细框 + `10px` 圆角毛玻璃悬浮 Tooltip（`confine: true` 永不裁切）；`420ms cubicOut` 进场，自动遵守 `prefers-reduced-motion`；禁用 B 端 `toolbox` 工具栏。 |
+| **渲染策略** | `<= 300` 数据点默认 `svg`（Retina 锐利、多卡内存更低），超过 `300` 点自动切换 `canvas`。 |
+
+```html
+<div id="trend" style="height: 240px;"></div>
+<script type="module">
+  import { createChart } from '/api/plugin-sdk/czero-chart.js';
+
+  const chart = createChart('#trend', {
+    kind: 'trend',
+    chartType: 'bar', // 支持 'line' | 'area' | 'bar' | 'horizontal-bar'，占比图用 kind: 'pie'
+    metricName: '每日产出',
+    unit: '篇',
+    targetValue: 2,
+    points: [
+      { date: '12-28', value: 2, note: '正常更新' },
+      { date: '12-29', value: 3, note: '连更两篇' }
+    ]
+  });
+</script>
+```
+
 ### 三种导航挂载槽位（`slots.nav`）
 
 - **`pack`（默认）**：挂载在侧边栏「我的板块」分组中，同时将 `homeFeatured: true` 的卡片展示在工作台首页 Bento 桌面。

@@ -654,16 +654,15 @@ describe('Direct in-place mold editors & empty states (all 8 molds)', () => {
       );
       expect(screen.getByRole('img', { name: '每周可变消费支出趋势图' })).toBeTruthy();
 
-      // Click SVG point to edit and delete
-      const svg = screen.getByRole('img', { name: '每周可变消费支出趋势图' });
-      const circle = svg.querySelector('circle.cz-metric-dot')!;
-      fireEvent.click(circle);
+      // Open point editor via accessible point button and edit/delete
+      const pointTrigger = screen.getByRole('button', { name: '编辑数据点 12-29: 12 元' });
+      fireEvent.click(pointTrigger);
       fireEvent.change(screen.getByLabelText('编辑数据数值'), { target: { value: '15' } });
       fireEvent.click(screen.getByRole('button', { name: '更新' }));
       await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(2));
       expect(MetricTrendPayloadSchema.parse(onMutateCard.mock.calls[1][3]).points[0].value).toBe(15);
 
-      fireEvent.click(circle);
+      fireEvent.click(pointTrigger);
       fireEvent.click(screen.getByRole('button', { name: '删除此点' }));
       await waitFor(() => expect(onMutateCard).toHaveBeenCalledTimes(3));
       expect((onMutateCard.mock.calls[2][3] as MetricTrendPayload).points).toHaveLength(0);

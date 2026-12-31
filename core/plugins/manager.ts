@@ -82,6 +82,7 @@ import {
 import {
   PLUGIN_HTTP_CAPABILITY_FLAGS,
   PLUGIN_HTTP_CONTRACT_VERSION,
+  PLUGIN_SDK_CHART_PRESETS,
   type PluginHttpCapabilityFlags,
   decodePluginBusCursor,
   encodePluginBusCursor
@@ -1677,6 +1678,12 @@ export class PluginManager {
     features: PluginHttpCapabilityFlags;
     permissions: string[];
     dataBus: PluginManifest['slots']['dataBus'] | null;
+    sdk: {
+      manifestUrl: string;
+      chartEsmUrl: string;
+      chartUmdUrl: string;
+      chartPresets: readonly string[];
+    };
   }> {
     const lookup = await this.authenticatePlugin(pluginId, token);
     return {
@@ -1686,7 +1693,13 @@ export class PluginManager {
       workbenchVersion: this.readWorkbenchVersion(),
       features: PLUGIN_HTTP_CAPABILITY_FLAGS,
       permissions: lookup.manifest.permissions,
-      dataBus: lookup.manifest.slots.dataBus ?? null
+      dataBus: lookup.manifest.slots.dataBus ?? null,
+      sdk: {
+        manifestUrl: '/api/plugin-sdk/manifest.json',
+        chartEsmUrl: '/api/plugin-sdk/czero-chart.js',
+        chartUmdUrl: '/api/plugin-sdk/czero-chart.umd.js',
+        chartPresets: PLUGIN_SDK_CHART_PRESETS
+      }
     };
   }
 

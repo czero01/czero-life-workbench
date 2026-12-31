@@ -10,6 +10,8 @@
   "include": [
     "core/web/**/*.ts",
     "core/web/**/*.tsx",
+    "core/charts/**/*.ts",
+    "core/charts/**/*.tsx",
     "core/molds/**/*.ts",
     "core/molds/**/*.tsx",
     "core/theme-runtime/**/*.ts",

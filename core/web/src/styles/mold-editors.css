@@ -859,6 +859,18 @@ button.cz-gallery-status.is-clickable:hover:not(:disabled) {
 }
 
 /* Metric Trend Editor Specifics */
+.cz-chart-host {
+  position: relative;
+  display: block;
+  min-width: 0;
+  user-select: none;
+}
+
+.cz-metric-chart {
+  width: 100%;
+  margin: 0 auto;
+}
+
 .cz-metric-svg {
   width: 100%;
   height: auto;

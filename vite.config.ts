@@ -19,6 +19,9 @@ export default defineConfig({
         manualChunks(id) {
           // Keep the geometry library separately cacheable from the lazy WebGL renderer.
           if (id.endsWith('/three/build/three.core.js')) return 'three-core';
+          if (id.includes('/node_modules/echarts/') || id.includes('/node_modules/zrender/')) {
+            return 'echarts-core';
+          }
         }
       }
     }

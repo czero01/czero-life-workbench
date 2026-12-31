@@ -110,6 +110,30 @@ export interface PluginInteropSpec {
   readonly evolutionAndSafetyRules: readonly string[];
 }
 
+export interface ModuleChartSystemSpec {
+  readonly engine: 'echarts';
+  readonly themeName: 'czero-editorial';
+  readonly defaultRenderer: 'svg';
+  readonly canvasThresholdPoints: number;
+  readonly supportedPresets: readonly ('line' | 'area' | 'bar' | 'horizontal-bar' | 'pie' | 'donut')[];
+  readonly sharedSdk: {
+    readonly manifestUrl: string;
+    readonly esmUrl: string;
+    readonly umdUrl: string;
+    readonly globalName: string;
+    readonly bridgeProtocol: string;
+  };
+  readonly styleStandard: {
+    readonly identity: string;
+    readonly paletteRule: string;
+    readonly axisAndGridRule: string;
+    readonly geometryRule: string;
+    readonly tooltipAndMotionRule: string;
+    readonly forbiddenAntiPatterns: readonly string[];
+  };
+  readonly usageRule: string;
+}
+
 export interface ModuleDesignSpec {
   version: '2.0.0';
   philosophy: string;
@@ -132,6 +156,7 @@ export interface ModuleDesignSpec {
     >
   >;
   iconSystem: ModuleIconSystemSpec;
+  chartSystem: ModuleChartSystemSpec;
   copyGuidelines: {
     packName: string;
     packDescription: string;
@@ -273,6 +298,39 @@ export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
       'A single minimalist 3D matte-clay miniature object representing <SUBJECT>, continuing the C-Zero LifeOS studio aesthetic. Soft-touch matte clay / velvet silicone finish with subtle organic micro-grain (roughness 0.62, zero metallic glare or glossy plastic), friendly rounded pebble/squircle geometry with smooth beveled edges, clean orthographic front 3/4 view centered with 16% breathing margin. Dominant accent color <ACCENT_HEX> (<ACCENT_NAME>) paired with warm charcoal ink #26262b and off-white #ffffff details (optional tiny matte gold #f4a922 4-point accent sparkle). Soft warm studio key light from upper-left (#fffaf2), gentle cool rim light from back-right (#ddeaff), warm subtle ground bounce (#ffeee3), soft warm-taupe contact shadow underneath, isolated on a clean pure #ffffff background. Square 1:1 (512x512 or 1024x1024), legible at both 32px badge size and 240px detail hero. Strictly NO text, letters, numbers, watermarks, complex scenes, or black outlines.',
     complianceAndFallbackRule:
       'Tier 1（生图延续，可选）：仅当当前连接的 Agent（如 Antigravity / Codex）原生具备官方生图工具时，按 imageGenStylePrompt 生成 1:1 哑光黏土风 WebP/PNG（<= 2 MiB，禁止 SVG/外链抓取）保存到 my-space/assets/pack-icons/<pack-id>.webp，并在调用 workbench_create_custom_pack 时同时传入 iconAsset 与最匹配的精选 icon ID。Tier 2（精选 24 图标库，默认推荐）：无生图能力或生图失败时，直接省略 iconAsset，仅从 24 个精选语义 icon ID 中择一传入（禁止传入原始 Emoji）。Tier 3（通用兜底）：跨界/冷门主题无法归类时使用 "module"（几何组合图标）。'
+  },
+  chartSystem: {
+    engine: 'echarts',
+    themeName: 'czero-editorial',
+    defaultRenderer: 'svg',
+    canvasThresholdPoints: 300,
+    supportedPresets: ['line', 'area', 'bar', 'horizontal-bar', 'pie', 'donut'],
+    sharedSdk: {
+      manifestUrl: '/api/plugin-sdk/manifest.json',
+      esmUrl: '/api/plugin-sdk/czero-chart.js',
+      umdUrl: '/api/plugin-sdk/czero-chart.umd.js',
+      globalName: 'CZeroChart',
+      bridgeProtocol: 'czero-plugin-bridge-v1'
+    },
+    styleStandard: {
+      identity: 'C-Zero Editorial Studio（出版编辑风 · 克制低噪 · 明暗自适应 · 高数据墨水比）',
+      paletteRule:
+        '主数据序列严格继承板块语义色 accentToken，多序列按 7 色明暗调校色板依次取色；结构文字与网格源自 --cz-text-muted / --cz-border-subtle / --cz-bg-surface。',
+      axisAndGridRule:
+        '隐藏坐标轴粗实线与刻度短线，仅保留 1px 细虚线水平分割线（[2, 3]），坐标数值与数字一律使用 --cz-font-mono + tabular-nums 等宽对齐并开启标签防重叠。',
+      geometryRule:
+        '曲线平滑度 0.34、圆头端点配柔和垂直面积渐变与空心圆点（高亮末点/选中点）；柱状图统一 6px 圆角顶帽 + 浅底轨 + 焦点柱高亮；占比图默认环形（54%-82%）、6px 切角与 2px 卡片底色缝隙。',
+      tooltipAndMotionRule:
+        '统一半透明卡片底色 + 1px 细边框 + 10px 圆角毛玻璃悬浮 Tooltip（confine: true 不被裁切）；进场 420ms cubicOut，遵守 prefers-reduced-motion。',
+      forbiddenAntiPatterns: [
+        '严禁使用 ECharts 默认蓝绿黄高饱和配色（#5470c6 / #91cc75 / #fac858）',
+        '严禁出现 toolbox（保存图片/数据视图/缩放工具条）、3D 图表或粗实线坐标框等 B 端后台样式',
+        '严禁饼图外围拉出杂乱蜘蛛网式引导线文字（统一用 Tooltip + 紧凑图例/中心 KPI）',
+        '严禁硬编码浅色专用色（#000/#333/#fff）或把 var(--cz-*)/color-mix() 直接传给 ECharts option'
+      ]
+    },
+    usageRule:
+      '所有柱状图、折线/面积趋势图、饼图/环形占比图统一使用内核 ECharts 体系：纯卡片优先用 metric-trend 模具；local-bundle / remote-url 自定义前端直接引入 /api/plugin-sdk/czero-chart.js（或 .umd.js）调用 createChart()，自动注册 czero-editorial 主题并复用出版级克制预设，通过 czero-plugin-bridge-v1 同步明暗与主题色板（严禁引入外链 CDN 或硬编码默认高饱和色）。单值进度环（progress-ring）与点阵打卡条（heatmap-streak）继续保留原生轻量微件。'
   },
   copyGuidelines: {
     packName: '2–8 个中文字，有质感且直觉清晰（如「手冲咖啡志」「胶片暗房」「路亚日志」），不要带「自定义」「模块」「插件」等工程词。',
@@ -485,8 +543,9 @@ export function formatModuleDesignSpecForPrompt(): string {
     `   - 所有 \`id\` / \`packId\` / \`cardId\` / \`item.id\` 必须是小写字母+数字+中划线（\`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$\`），且不与官方包 ID 冲突（推荐前缀 \`hobby-\` 或 \`custom-\`）。`,
     `   - \`.md\` 后缀仅允许用于 \`markdown-note\`，其余 7 种模具必须用 \`.json\`。`,
     `   - 优先填入用户真实信息；若用户未给细节，个人记录留空，可提供操作指引，严禁出现 \`test\` / \`todo 1\` / \`示例数据\` 等敷衍占位符。`,
+    `7. **统一图表体系与风格标准（C-Zero Editorial ECharts）**：单指标曲线/柱状优先用 \`metric-trend\` 模具；自定义 \`local-bundle\` / \`remote-url\` 页面绘制常用图表（\`line\` / \`area\` / \`bar\` / \`horizontal-bar\` / \`pie\` / \`donut\`）统一引入离线共享 SDK \`/api/plugin-sdk/czero-chart.js\`（或 \`/api/plugin-sdk/czero-chart.umd.js\`）调用 \`createChart()\`，自动注册 \`czero-editorial\` 主题（无轴框线、细虚线网格、6px 圆角柱帽、0.34 平滑曲线、毛玻璃卡片 Tooltip、等宽数字、明暗自适应）；严禁出现 ECharts 默认蓝绿配色、\`toolbox\` 工具条、3D 拟物或蜘蛛网饼图标签。`,
     PLUGIN_AUTHORING_GUIDE,
-    '7. **8 种标准模具速查**：',
+    '8. **8 种标准模具速查**：',
     moldLines
   ].join('\n');
 }

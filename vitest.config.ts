@@ -68,6 +68,7 @@ export default defineConfig({
             'tests/vault-ui.test.tsx',
             'tests/vault-bills-ui.test.tsx',
             'tests/plugins-ui.test.tsx',
+            'tests/charts-system.test.tsx',
             'tests/obsidian-ui.test.tsx',
             'tests/feishu-sync-ui.test.tsx',
             'tests/notifications-ui.test.tsx',

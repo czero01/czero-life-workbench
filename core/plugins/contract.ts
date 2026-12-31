@@ -40,6 +40,21 @@ export const PLUGIN_HTTP_NOTIFICATION_ROUTES = {
   cancelNotify: 'DELETE /api/plugins/:id/notify/:scheduleId'
 } as const;
 
+export const PLUGIN_SDK_ROUTES = {
+  manifest: 'GET /api/plugin-sdk/manifest.json',
+  chartEsm: 'GET /api/plugin-sdk/czero-chart.js',
+  chartUmd: 'GET /api/plugin-sdk/czero-chart.umd.js'
+} as const;
+
+export const PLUGIN_SDK_CHART_PRESETS = [
+  'line',
+  'area',
+  'bar',
+  'horizontal-bar',
+  'pie',
+  'donut'
+] as const;
+
 export const PLUGIN_HTTP_CAPABILITY_FLAGS = {
   ingest: true,
   localMedia: true,
@@ -49,7 +64,8 @@ export const PLUGIN_HTTP_CAPABILITY_FLAGS = {
   scopedKbRead: true,
   opaqueCursor: true,
   notificationsSend: true,
-  persistentNotifications: true
+  persistentNotifications: true,
+  sharedChartSdk: true
 } as const;
 
 export type PluginHttpCapabilityFlags = typeof PLUGIN_HTTP_CAPABILITY_FLAGS;

@@ -1,0 +1,762 @@
+import type { EChartsCoreOption } from 'echarts/core';
+import {
+  CZERO_CHART_STYLE_STANDARD,
+  harmonizeRawEChartsOption
+} from './theme-standard.js';
+import {
+  type CZeroChartThemeTokens,
+  escapeChartHtml,
+  withAlpha
+} from './tokens.js';
+
+export interface TrendPointInput {
+  date: string;
+  value: number;
+  note?: string;
+}
+
+export interface TrendSeriesInput {
+  name: string;
+  data: Array<number | null>;
+  type?: 'line' | 'area' | 'bar';
+  color?: string;
+  stack?: string;
+}
+
+export interface TrendChartPresetSpec {
+  kind: 'trend';
+  chartType: 'line' | 'area' | 'bar' | 'horizontal-bar';
+  metricName?: string;
+  unit?: string;
+  /** Single-series shorthand compatible with `metric-trend` mold payloads. */
+  points?: readonly TrendPointInput[];
+  /** Multi-series form for category/time comparison charts. */
+  categories?: readonly string[];
+  series?: readonly TrendSeriesInput[];
+  targetValue?: number;
+  targetLabel?: string;
+  selectedIndex?: number | null;
+  compact?: boolean;
+  showLegend?: boolean;
+  showValueLabels?: boolean;
+  valueFormatter?: (value: number) => string;
+}
+
+export interface PieChartSliceInput {
+  name: string;
+  value: number;
+  note?: string;
+  color?: string;
+}
+
+export interface PieChartPresetSpec {
+  kind: 'pie';
+  donut?: boolean;
+  items: readonly PieChartSliceInput[];
+  unit?: string;
+  title?: string;
+  centerLabel?: string;
+  centerValue?: string;
+  compact?: boolean;
+  showLegend?: boolean;
+  valueFormatter?: (value: number) => string;
+}
+
+export type CZeroChartPresetSpec = TrendChartPresetSpec | PieChartPresetSpec;
+
+function defaultFormatNumber(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  if (Number.isInteger(value)) {
+    return value.toLocaleString('zh-CN');
+  }
+  return Number(value.toFixed(2)).toLocaleString('zh-CN', {
+    maximumFractionDigits: 2
+  });
+}
+
+function formatAxisCompactNumber(value: number): string {
+  if (!Number.isFinite(value)) return '';
+  const abs = Math.abs(value);
+  if (abs >= 10000) {
+    const wan = value / 10000;
+    return `${Number.isInteger(wan) ? wan : wan.toFixed(1)}万`;
+  }
+  if (abs >= 1000 && Number.isInteger(value)) {
+    return value.toLocaleString('zh-CN');
+  }
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(1)));
+}
+
+/**
+ * Computes clean, human-friendly axis bounds so ticks never end on awkward decimals
+ * like `8.8` when displaying scores, weights, counts, or currency amounts.
+ */
+function computeNiceAxisBounds(
+  values: readonly number[],
+  isPureBar: boolean,
+  splitCount: number
+): { min: number; max: number; interval: number } {
+  const safeSplits = Math.max(2, splitCount);
+  if (values.length === 0) {
+    return { min: 0, max: safeSplits * 2, interval: 2 };
+  }
+
+  const hasNegative = values.some((v) => v < 0);
+  const rawMin = Math.min(...values);
+  const rawMax = Math.max(...values);
+  const rawSpan = rawMax - rawMin;
+  const paddedMin = isPureBar && !hasNegative
+    ? 0
+    : rawSpan === 0
+      ? rawMin === 0
+        ? 0
+        : rawMin - Math.max(Math.abs(rawMin) * 0.15, 1)
+      : rawMin - rawSpan * 0.18;
+  const paddedMax =
+    rawSpan === 0
+      ? rawMax === 0
+        ? 10
+        : rawMax + Math.max(Math.abs(rawMax) * 0.15, 1)
+      : rawMax + rawSpan * 0.16;
+
+  const targetRange = Math.max(paddedMax - paddedMin, 1e-6);
+  const roughStep = targetRange / safeSplits;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const normalized = roughStep / magnitude;
+  const niceFactor =
+    normalized <= 1
+      ? 1
+      : normalized <= 2
+        ? 2
+        : normalized <= 2.5
+          ? 2.5
+          : normalized <= 5
+            ? 5
+            : 10;
+  const step = niceFactor * magnitude;
+
+  const roundClean = (n: number): number => Number(n.toPrecision(10));
+  const min =
+    isPureBar && !hasNegative ? 0 : roundClean(Math.floor(paddedMin / step) * step);
+  let max = roundClean(Math.ceil(paddedMax / step) * step);
+  if (max <= min) {
+    max = roundClean(min + step * safeSplits);
+  }
+  return { min, max, interval: roundClean(step) };
+}
+
+function buildEditorialTooltipChrome(tokens: CZeroChartThemeTokens): Record<string, unknown> {
+  const isDark = tokens.colorMode === 'dark';
+  return {
+    confine: true,
+    backgroundColor: isDark
+      ? withAlpha(tokens.bgSurface, 0.96)
+      : withAlpha(tokens.bgSurface, 0.98),
+    borderColor: tokens.borderSubtle,
+    borderWidth: 1,
+    padding: [8, 11],
+    textStyle: {
+      color: tokens.textPrimary,
+      fontFamily: tokens.fontBody,
+      fontSize: 12,
+      lineHeight: 18
+    },
+    extraCssText: isDark
+      ? 'border-radius:10px;box-shadow:0 10px 26px -8px rgba(0,0,0,0.55);backdrop-filter:blur(8px);font-variant-numeric:tabular-nums;'
+      : 'border-radius:10px;box-shadow:0 10px 24px -10px rgba(24,20,14,0.18),0 2px 6px rgba(24,20,14,0.06);backdrop-filter:blur(8px);font-variant-numeric:tabular-nums;'
+  };
+}
+
+function formatValueWithUnit(
+  value: number,
+  unit: string | undefined,
+  formatter?: (value: number) => string
+): string {
+  const formatted = formatter ? formatter(value) : defaultFormatNumber(value);
+  if (!unit) return formatted;
+  if (unit === '¥' || unit === '$') {
+    return `${unit}${formatted}`;
+  }
+  return `${formatted} ${unit}`;
+}
+
+/**
+ * Builds a C-Zero Editorial ECharts option for `line`, `area`, `bar`, or `horizontal-bar` charts.
+ * Preserves full visual consistency across themes, light/dark modes, and compact/full layouts.
+ */
+export function buildTrendChartOption(
+  spec: TrendChartPresetSpec,
+  tokens: CZeroChartThemeTokens
+): EChartsCoreOption {
+  const compact = Boolean(spec.compact);
+  const isHorizontal = spec.chartType === 'horizontal-bar';
+  const unit = spec.unit?.trim() || '';
+  const points = spec.points ?? [];
+  const hasMultiSeries = Boolean(spec.series && spec.series.length > 0);
+
+  const categories = hasMultiSeries
+    ? [...(spec.categories ?? [])]
+    : points.map((pt) => pt.date);
+
+  const resolvedSeries: TrendSeriesInput[] = hasMultiSeries
+    ? [...(spec.series ?? [])]
+    : [
+        {
+          name: spec.metricName || '数值',
+          type: spec.chartType === 'horizontal-bar' ? 'bar' : spec.chartType,
+          color: tokens.accent,
+          data: points.map((pt) => pt.value)
+        }
+      ];
+
+  const allNumericValues: number[] = [];
+  for (const s of resolvedSeries) {
+    for (const v of s.data) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        allNumericValues.push(v);
+      }
+    }
+  }
+  if (typeof spec.targetValue === 'number' && Number.isFinite(spec.targetValue)) {
+    allNumericValues.push(spec.targetValue);
+  }
+
+  const isPureBar = resolvedSeries.every(
+    (s) => (s.type ?? spec.chartType) === 'bar' || isHorizontal
+  );
+  const axisSplits = compact ? 3 : 4;
+  const bounds = computeNiceAxisBounds(allNumericValues, isPureBar, axisSplits);
+  const yMin = bounds.min;
+  const yMax = bounds.max;
+  const yInterval = bounds.interval;
+
+  const showLegend =
+    spec.showLegend !== undefined ? spec.showLegend : resolvedSeries.length > 1;
+  const singleSeriesCount = !hasMultiSeries ? points.length : 0;
+
+  const axisLabelColor = tokens.textMuted;
+  const splitLineColor = withAlpha(
+    tokens.borderSubtle,
+    tokens.colorMode === 'dark' ? 0.65 : 0.85
+  );
+  const pointerLineColor = withAlpha(tokens.textMuted, 0.42);
+  const barTrackColor = withAlpha(
+    tokens.borderSubtle,
+    tokens.colorMode === 'dark' ? 0.34 : 0.42
+  );
+
+  const markLineConfig =
+    typeof spec.targetValue === 'number' && Number.isFinite(spec.targetValue)
+      ? {
+          silent: true,
+          animation: false,
+          symbol: ['none', 'none'],
+          lineStyle: {
+            color: withAlpha(tokens.textMuted, 0.72),
+            width: 1.25,
+            type: [...CZERO_CHART_STYLE_STANDARD.geometry.markLineDash]
+          },
+          label: {
+            show: true,
+            position: 'insideEndTop',
+            distance: 4,
+            formatter:
+              spec.targetLabel ||
+              `目标 ${formatValueWithUnit(spec.targetValue, unit, spec.valueFormatter)}`,
+            color: tokens.textMuted,
+            fontFamily: tokens.fontMono,
+            fontSize: 10.5,
+            fontWeight: 600,
+            padding: [2, 6],
+            borderRadius: 4,
+            backgroundColor: withAlpha(tokens.bgSurface, 0.9)
+          },
+          data: [isHorizontal ? { xAxis: spec.targetValue } : { yAxis: spec.targetValue }]
+        }
+      : undefined;
+
+  const echartsSeries = resolvedSeries.map((s, seriesIdx) => {
+    const color = s.color || tokens.palette[seriesIdx % tokens.palette.length] || tokens.accent;
+    const effectiveType = isHorizontal
+      ? 'bar'
+      : s.type ?? (spec.chartType === 'bar' ? 'bar' : spec.chartType);
+
+    if (effectiveType === 'bar') {
+      const pointCount = Math.max(s.data.length, 1);
+      const dynamicMaxBarWidth = isHorizontal
+        ? compact
+          ? 14
+          : 18
+        : pointCount <= 5
+          ? 34
+          : pointCount <= 12
+            ? 24
+            : 16;
+
+      const barData = s.data.map((val, idx) => {
+        if (val === null) return null;
+        const isSingleSeries = !hasMultiSeries;
+        const isFocused =
+          isSingleSeries &&
+          (spec.selectedIndex === idx ||
+            (spec.selectedIndex == null && idx === singleSeriesCount - 1));
+        const fillColor = isSingleSeries
+          ? isFocused
+            ? color
+            : withAlpha(color, tokens.colorMode === 'dark' ? 0.68 : 0.72)
+          : color;
+        return {
+          value: val,
+          itemStyle: {
+            color: fillColor,
+            borderRadius: isHorizontal ? [0, 6, 6, 0] : [6, 6, 0, 0]
+          }
+        };
+      });
+
+      return {
+        name: s.name,
+        type: 'bar' as const,
+        stack: s.stack,
+        barMaxWidth: dynamicMaxBarWidth,
+        barCategoryGap: pointCount > 14 ? '28%' : '36%',
+        showBackground: !hasMultiSeries && !s.stack,
+        backgroundStyle: {
+          color: barTrackColor,
+          borderRadius: isHorizontal ? [0, 6, 6, 0] : [6, 6, 0, 0]
+        },
+        emphasis: {
+          focus: hasMultiSeries ? 'series' : 'none',
+          itemStyle: {
+            color
+          }
+        },
+        label: spec.showValueLabels
+          ? {
+              show: true,
+              position: isHorizontal ? 'right' : 'top',
+              color: tokens.textSecondary,
+              fontFamily: tokens.fontMono,
+              fontSize: 11,
+              formatter: (p: { value?: unknown }) => {
+                const n = Number(p.value);
+                return Number.isFinite(n)
+                  ? formatValueWithUnit(n, unit, spec.valueFormatter)
+                  : '';
+              }
+            }
+          : { show: false },
+        markLine: seriesIdx === 0 ? markLineConfig : undefined,
+        data: barData
+      };
+    }
+
+    const showArea =
+      effectiveType === 'area' || (!hasMultiSeries && effectiveType === 'line');
+    const denseSeries = s.data.length > 24;
+
+    const lineData = s.data.map((val, idx) => {
+      if (val === null) return null;
+      const isSelected = !hasMultiSeries && spec.selectedIndex === idx;
+      const isLatest = !hasMultiSeries && idx === singleSeriesCount - 1;
+      if (isSelected || isLatest || singleSeriesCount === 1) {
+        return {
+          value: val,
+          symbolSize: isSelected ? 10 : singleSeriesCount === 1 ? 9 : 8,
+          itemStyle: {
+            color,
+            borderColor: tokens.bgSurface,
+            borderWidth: 2,
+            shadowBlur: isSelected ? 10 : 6,
+            shadowColor: withAlpha(color, 0.35)
+          }
+        };
+      }
+      return val;
+    });
+
+    return {
+      name: s.name,
+      type: 'line' as const,
+      stack: s.stack,
+      smooth: 0.34,
+      showSymbol: !denseSeries || s.data.length <= 1,
+      symbol: 'circle',
+      symbolSize: compact ? 6 : 7,
+      lineStyle: {
+        width: compact ? 2.4 : 2.8,
+        color,
+        cap: 'round',
+        join: 'round',
+        shadowBlur: tokens.colorMode === 'dark' ? 8 : 6,
+        shadowOffsetY: 3,
+        shadowColor: withAlpha(color, tokens.colorMode === 'dark' ? 0.25 : 0.18)
+      },
+      itemStyle: {
+        color: tokens.bgSurface,
+        borderColor: color,
+        borderWidth: 2.2
+      },
+      emphasis: {
+        scale: 1.35,
+        itemStyle: {
+          color,
+          borderColor: tokens.bgSurface,
+          borderWidth: 2,
+          shadowBlur: 10,
+          shadowColor: withAlpha(color, 0.4)
+        }
+      },
+      areaStyle: showArea
+        ? {
+            color: {
+              type: 'linear',
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                {
+                  offset: 0,
+                  color: withAlpha(color, tokens.colorMode === 'dark' ? 0.28 : 0.22)
+                },
+                {
+                  offset: 1,
+                  color: withAlpha(color, 0)
+                }
+              ]
+            }
+          }
+        : undefined,
+      markLine: seriesIdx === 0 ? markLineConfig : undefined,
+      data: lineData
+    };
+  });
+
+  const categoryAxis = {
+    type: 'category' as const,
+    data: categories,
+    boundaryGap: isPureBar || isHorizontal || categories.length <= 1,
+    axisLine: { show: false },
+    axisTick: { show: false },
+    axisLabel: {
+      color: axisLabelColor,
+      fontFamily: isHorizontal ? tokens.fontBody : tokens.fontMono,
+      fontSize: compact ? 10.5 : 11,
+      margin: isHorizontal ? 10 : 9,
+      hideOverlap: true,
+      overflow: 'truncate',
+      width: isHorizontal ? 86 : undefined
+    }
+  };
+
+  const valueAxis = {
+    type: 'value' as const,
+    min: yMin,
+    max: yMax,
+    interval: yInterval,
+    axisLine: { show: false },
+    axisTick: { show: false },
+    splitLine: {
+      show: true,
+      lineStyle: {
+        color: splitLineColor,
+        width: 1,
+        type: [...CZERO_CHART_STYLE_STANDARD.geometry.splitLineDash]
+      }
+    },
+    axisLabel: {
+      show: !compact || isHorizontal,
+      color: axisLabelColor,
+      fontFamily: tokens.fontMono,
+      fontSize: 10.5,
+      margin: 8,
+      formatter: (val: number) => formatAxisCompactNumber(val)
+    }
+  };
+
+  const tooltipFormatter = (rawParams: unknown): string => {
+    const list = Array.isArray(rawParams) ? rawParams : [rawParams];
+    const valid = list.filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === 'object')
+    );
+    if (valid.length === 0) return '';
+
+    const first = valid[0];
+    const dataIndex =
+      typeof first.dataIndex === 'number' ? first.dataIndex : -1;
+    const header = escapeChartHtml(String(first.axisValueLabel ?? first.name ?? ''));
+    const rows: string[] = [];
+
+    for (const item of valid) {
+      const seriesName = escapeChartHtml(String(item.seriesName ?? ''));
+      const rawValue =
+        item.value && typeof item.value === 'object'
+          ? (item.value as { value?: unknown }).value
+          : item.value;
+      const numeric = Number(rawValue);
+      const valText = Number.isFinite(numeric)
+        ? escapeChartHtml(formatValueWithUnit(numeric, unit, spec.valueFormatter))
+        : '—';
+      const dotColor =
+        typeof item.color === 'string'
+          ? escapeChartHtml(item.color)
+          : escapeChartHtml(tokens.accent);
+      rows.push(
+        `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:4px;">` +
+          `<span style="display:inline-flex;align-items:center;gap:6px;color:${escapeChartHtml(tokens.textSecondary)};">` +
+          `<span style="width:7px;height:7px;border-radius:999px;background:${dotColor};display:inline-block;"></span>` +
+          `${seriesName}</span>` +
+          `<strong style="font-family:${escapeChartHtml(tokens.fontMono)};font-weight:650;color:${escapeChartHtml(tokens.textPrimary)};">${valText}</strong>` +
+          `</div>`
+      );
+    }
+
+    const note =
+      !hasMultiSeries && dataIndex >= 0 ? points[dataIndex]?.note?.trim() : '';
+    const noteHtml = note
+      ? `<div style="margin-top:6px;padding-top:5px;border-top:1px solid ${escapeChartHtml(tokens.borderSubtle)};color:${escapeChartHtml(tokens.textMuted)};font-size:11.5px;max-width:220px;white-space:normal;line-height:1.45;">${escapeChartHtml(note)}</div>`
+      : '';
+
+    return (
+      `<div style="min-width:128px;">` +
+      `<div style="font-family:${escapeChartHtml(tokens.fontMono)};font-size:11px;color:${escapeChartHtml(tokens.textMuted)};margin-bottom:2px;">${header}</div>` +
+      rows.join('') +
+      noteHtml +
+      `</div>`
+    );
+  };
+
+  return {
+    animation: !tokens.reducedMotion,
+    animationDuration: tokens.reducedMotion
+      ? 0
+      : CZERO_CHART_STYLE_STANDARD.interaction.animationDurationMs,
+    animationDurationUpdate: tokens.reducedMotion ? 0 : 180,
+    animationEasing: 'cubicOut',
+    color: tokens.palette,
+    textStyle: {
+      fontFamily: tokens.fontBody,
+      color: tokens.textPrimary
+    },
+    grid: {
+      top: showLegend ? 32 : compact ? 18 : 20,
+      right: isHorizontal && spec.showValueLabels ? 56 : compact ? 14 : 16,
+      bottom: compact ? 24 : 28,
+      left: isHorizontal ? 8 : compact ? 14 : 10,
+      containLabel: !compact || isHorizontal
+    },
+    legend: showLegend
+      ? {
+          top: 0,
+          left: 0,
+          icon: 'circle',
+          itemWidth: 8,
+          itemHeight: 8,
+          itemGap: 14,
+          textStyle: {
+            color: tokens.textSecondary,
+            fontSize: 11.5,
+            fontFamily: tokens.fontBody
+          }
+        }
+      : { show: false },
+    tooltip: {
+      ...buildEditorialTooltipChrome(tokens),
+      trigger: 'axis',
+      axisPointer: {
+        type: isPureBar ? 'shadow' : 'line',
+        lineStyle: {
+          color: pointerLineColor,
+          width: 1,
+          type: 'dashed'
+        },
+        shadowStyle: {
+          color: withAlpha(tokens.accent, tokens.colorMode === 'dark' ? 0.08 : 0.05)
+        }
+      },
+      formatter: tooltipFormatter
+    },
+    xAxis: isHorizontal ? valueAxis : categoryAxis,
+    yAxis: isHorizontal ? categoryAxis : valueAxis,
+    series: echartsSeries
+  };
+}
+
+/**
+ * Builds a C-Zero Editorial ECharts option for `pie` or `donut` breakdown charts.
+ */
+export function buildPieChartOption(
+  spec: PieChartPresetSpec,
+  tokens: CZeroChartThemeTokens
+): EChartsCoreOption {
+  const isDonut = spec.donut !== false;
+  const compact = Boolean(spec.compact);
+  const unit = spec.unit?.trim() || '';
+  const showLegend = spec.showLegend ?? !compact;
+
+  const data = spec.items.map((item, idx) => ({
+    name: item.name,
+    value: item.value,
+    note: item.note,
+    itemStyle: {
+      color: item.color || tokens.palette[idx % tokens.palette.length] || tokens.accent,
+      borderRadius: isDonut ? 6 : 4,
+      borderColor: tokens.bgSurface,
+      borderWidth: 2
+    }
+  }));
+
+  const tooltipFormatter = (rawParam: unknown): string => {
+    const param = (rawParam && typeof rawParam === 'object'
+      ? rawParam
+      : {}) as Record<string, unknown>;
+    const name = escapeChartHtml(String(param.name ?? ''));
+    const numeric = Number(param.value);
+    const valText = Number.isFinite(numeric)
+      ? escapeChartHtml(formatValueWithUnit(numeric, unit, spec.valueFormatter))
+      : '—';
+    const pct =
+      typeof param.percent === 'number' && Number.isFinite(param.percent)
+        ? `${Number(param.percent.toFixed(1))}%`
+        : '';
+    const dotColor =
+      typeof param.color === 'string'
+        ? escapeChartHtml(param.color)
+        : escapeChartHtml(tokens.accent);
+    const note =
+      param.data && typeof param.data === 'object'
+        ? String((param.data as { note?: unknown }).note ?? '').trim()
+        : '';
+    const noteHtml = note
+      ? `<div style="margin-top:5px;color:${escapeChartHtml(tokens.textMuted)};font-size:11px;">${escapeChartHtml(note)}</div>`
+      : '';
+
+    return (
+      `<div style="min-width:128px;">` +
+      `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">` +
+      `<span style="width:8px;height:8px;border-radius:999px;background:${dotColor};display:inline-block;"></span>` +
+      `<span style="font-weight:600;color:${escapeChartHtml(tokens.textPrimary)};">${name}</span>` +
+      `</div>` +
+      `<div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-family:${escapeChartHtml(tokens.fontMono)};">` +
+      `<strong>${valText}</strong>` +
+      (pct ? `<span style="color:${escapeChartHtml(tokens.textMuted)};">${pct}</span>` : '') +
+      `</div>` +
+      noteHtml +
+      `</div>`
+    );
+  };
+
+  const hasCenterText = isDonut && Boolean(spec.centerLabel || spec.centerValue);
+
+  return {
+    animation: !tokens.reducedMotion,
+    animationDuration: tokens.reducedMotion ? 0 : 420,
+    animationEasing: 'cubicOut',
+    color: tokens.palette,
+    textStyle: {
+      fontFamily: tokens.fontBody,
+      color: tokens.textPrimary
+    },
+    title: hasCenterText
+      ? {
+          text: spec.centerValue || '',
+          subtext: spec.centerLabel || '',
+          left: showLegend && !compact ? '34%' : 'center',
+          top: 'middle',
+          itemGap: 4,
+          textStyle: {
+            color: tokens.textPrimary,
+            fontFamily: tokens.fontMono,
+            fontSize: compact ? 14 : 16,
+            fontWeight: 650
+          },
+          subtextStyle: {
+            color: tokens.textMuted,
+            fontFamily: tokens.fontBody,
+            fontSize: 11
+          }
+        }
+      : undefined,
+    tooltip: {
+      ...buildEditorialTooltipChrome(tokens),
+      trigger: 'item',
+      formatter: tooltipFormatter
+    },
+    legend: showLegend
+      ? compact
+        ? {
+            bottom: 0,
+            left: 'center',
+            icon: 'circle',
+            itemWidth: 8,
+            itemHeight: 8,
+            itemGap: 10,
+            textStyle: {
+              color: tokens.textSecondary,
+              fontSize: 11,
+              fontFamily: tokens.fontBody
+            }
+          }
+        : {
+            orient: 'vertical',
+            right: 4,
+            top: 'middle',
+            icon: 'circle',
+            itemWidth: 8,
+            itemHeight: 8,
+            itemGap: 9,
+            textStyle: {
+              color: tokens.textSecondary,
+              fontSize: 11.5,
+              fontFamily: tokens.fontBody,
+              overflow: 'truncate',
+              width: 96
+            }
+          }
+      : { show: false },
+    series: [
+      {
+        name: spec.title || '占比',
+        type: 'pie',
+        radius: isDonut ? ['54%', '82%'] : '78%',
+        center:
+          showLegend && !compact
+            ? ['35%', '50%']
+            : showLegend && compact
+              ? ['50%', '43%']
+              : ['50%', '50%'],
+        avoidLabelOverlap: true,
+        label: { show: false },
+        labelLine: { show: false },
+        emphasis: {
+          scale: true,
+          scaleSize: 5
+        },
+        data
+      }
+    ]
+  };
+}
+
+export function buildChartOptionFromPreset(
+  spec: CZeroChartPresetSpec,
+  tokens: CZeroChartThemeTokens
+): EChartsCoreOption {
+  if (spec.kind === 'pie') {
+    return buildPieChartOption(spec, tokens);
+  }
+  return buildTrendChartOption(spec, tokens);
+}
+
+/**
+ * Merges C-Zero editorial visual defaults onto a raw custom ECharts option
+ * without clobbering explicit user-provided properties.
+ */
+export function mergeEditorialChartOption(
+  rawOption: EChartsCoreOption,
+  tokens: CZeroChartThemeTokens
+): EChartsCoreOption {
+  return harmonizeRawEChartsOption(rawOption, tokens);
+}

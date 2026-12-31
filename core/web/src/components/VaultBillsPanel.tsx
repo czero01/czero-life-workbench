@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   FileSpreadsheet,
@@ -8,6 +8,10 @@ import {
   ShieldOff,
   Trash2
 } from 'lucide-react';
+import {
+  CZeroChart,
+  type CZeroChartPresetSpec
+} from '../../../charts/index.js';
 import {
   clearAllVaultBills,
   deleteVaultBillImportBatch,
@@ -82,6 +86,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   const [directionFilter, setDirectionFilter] = useState<VaultBillDirection | 'all'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [categoryChartMode, setCategoryChartMode] = useState<'donut' | 'bar'>('donut');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -204,6 +209,53 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   };
 
   const allowAiRead = Boolean(overview?.allowAiRead);
+  const topCategories = overview?.topCategories ?? [];
+  const categoryChartSpec = useMemo<CZeroChartPresetSpec | null>(() => {
+    if (topCategories.length === 0) return null;
+    const topSix = topCategories.slice(0, 6);
+    if (categoryChartMode === 'bar') {
+      return {
+        kind: 'trend',
+        chartType: 'horizontal-bar',
+        metricName: '分类支出',
+        unit: '¥',
+        categories: topSix.map((c) => c.category),
+        series: [
+          {
+            name: '支出金额',
+            type: 'bar',
+            data: topSix.map((c) => Number(c.amount.toFixed(2)))
+          }
+        ],
+        showLegend: false,
+        showValueLabels: true,
+        valueFormatter: (val: number) =>
+          val.toLocaleString('zh-CN', {
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 0
+          })
+      };
+    }
+    return {
+      kind: 'pie',
+      donut: true,
+      title: '支出分类占比',
+      unit: '¥',
+      centerLabel: '总支出',
+      centerValue: formatMoney(overview?.totalExpense ?? 0),
+      showLegend: true,
+      items: topSix.map((c) => ({
+        name: c.category,
+        value: Number(c.amount.toFixed(2)),
+        note: `占总支出 ${Math.round(c.ratio * 100)}%`
+      })),
+      valueFormatter: (val: number) =>
+        val.toLocaleString('zh-CN', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        })
+    };
+  }, [topCategories, categoryChartMode, overview?.totalExpense]);
 
   return (
     <div className="cz-vault-bills-panel">
@@ -343,25 +395,66 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
           {(overview.topCategories.length > 0 || overview.topMerchants.length > 0) && (
             <section className="cz-vault-bills-insights">
               <div className="cz-vault-bills-insight-box">
-                <h4>支出分类排行</h4>
+                <div className="cz-vault-bills-insight-head">
+                  <h4>支出分类排行</h4>
+                  {overview.topCategories.length > 0 && (
+                    <div className="cz-vault-chart-switch" role="tablist" aria-label="支出分类图表模式">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={categoryChartMode === 'donut'}
+                        className={`cz-vault-chart-tab${categoryChartMode === 'donut' ? ' is-active' : ''}`}
+                        onClick={() => setCategoryChartMode('donut')}
+                      >
+                        环形占比
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={categoryChartMode === 'bar'}
+                        className={`cz-vault-chart-tab${categoryChartMode === 'bar' ? ' is-active' : ''}`}
+                        onClick={() => setCategoryChartMode('bar')}
+                      >
+                        柱状对比
+                      </button>
+                    </div>
+                  )}
+                </div>
                 {overview.topCategories.length === 0 ? (
                   <p className="cz-muted-text">当前筛选范围内无支出记录</p>
                 ) : (
-                  <ul className="cz-vault-bills-rank-list">
-                    {overview.topCategories.slice(0, 6).map((c) => (
-                      <li key={c.category}>
-                        <div className="cz-vault-bills-rank-row">
-                          <span>{c.category}</span>
-                          <span className="cz-mono-num">
-                            {formatMoney(c.amount)} ({Math.round(c.ratio * 100)}%)
-                          </span>
-                        </div>
-                        <div className="cz-vault-bills-rank-bar">
-                          <span style={{ width: `${Math.max(4, Math.round(c.ratio * 100))}%` }} />
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                  <>
+                    {categoryChartSpec && (
+                      <div className="cz-vault-bills-chart-stage">
+                        <CZeroChart
+                          spec={categoryChartSpec}
+                          height={196}
+                          accentToken="coral"
+                          ariaLabel="支出分类占比图表"
+                          onDataPointClick={(evt) => {
+                            const clicked = overview.topCategories[evt.dataIndex]?.category;
+                            if (!clicked) return;
+                            setCategoryFilter((prev) => (prev === clicked ? 'all' : clicked));
+                          }}
+                        />
+                      </div>
+                    )}
+                    <ul className="cz-vault-bills-rank-list">
+                      {overview.topCategories.slice(0, 6).map((c) => (
+                        <li key={c.category}>
+                          <div className="cz-vault-bills-rank-row">
+                            <span>{c.category}</span>
+                            <span className="cz-mono-num">
+                              {formatMoney(c.amount)} ({Math.round(c.ratio * 100)}%)
+                            </span>
+                          </div>
+                          <div className="cz-vault-bills-rank-bar">
+                            <span style={{ width: `${Math.max(4, Math.round(c.ratio * 100))}%` }} />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
                 )}
               </div>
 

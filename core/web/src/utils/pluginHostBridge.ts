@@ -1,3 +1,8 @@
+import {
+  CZERO_CHART_SUPPORTED_PRESETS,
+  type CZeroChartThemeTokens,
+  resolveChartThemeTokens
+} from '../../../charts/tokens.js';
 import type { MoldMutationHandler } from '../../../molds/index.js';
 import type { ResolvedPlugin } from '../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
@@ -8,6 +13,7 @@ export interface HostThemeSnapshot {
   activeTheme: string;
   colorMode: string;
   accentToken: string;
+  tokens: CZeroChartThemeTokens;
 }
 
 export interface PluginBridgeRequestMessage {
@@ -70,13 +76,21 @@ export function isLanLoopbackRemoteMismatch(
 
 export function readHostThemeSnapshot(accentToken: string): HostThemeSnapshot {
   if (typeof document === 'undefined') {
-    return { activeTheme: 'czero-editorial', colorMode: 'light', accentToken };
+    const tokens = resolveChartThemeTokens(null, accentToken);
+    return {
+      activeTheme: tokens.themeId,
+      colorMode: tokens.colorMode,
+      accentToken,
+      tokens
+    };
   }
   const root = document.documentElement;
+  const tokens = resolveChartThemeTokens(null, accentToken);
   return {
-    activeTheme: root.dataset.theme || 'czero-editorial',
-    colorMode: root.dataset.colorMode || 'light',
-    accentToken
+    activeTheme: root.dataset.theme || tokens.themeId,
+    colorMode: root.dataset.colorMode || tokens.colorMode,
+    accentToken,
+    tokens
   };
 }
 
@@ -90,6 +104,12 @@ export function buildPluginBridgeInitPayload(
     contractVersion: '1',
     pluginId: plugin.id,
     theme: readHostThemeSnapshot(plugin.manifest.accentToken),
+    sdk: {
+      manifestUrl: '/api/plugin-sdk/manifest.json',
+      chartEsmUrl: '/api/plugin-sdk/czero-chart.js',
+      chartUmdUrl: '/api/plugin-sdk/czero-chart.umd.js',
+      chartPresets: [...CZERO_CHART_SUPPORTED_PRESETS]
+    },
     permissions: plugin.manifest.permissions,
     cardIds: pack?.cards.map((c) => c.id) ?? []
   };
