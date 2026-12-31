@@ -154,8 +154,7 @@ function inspectFeishuWebhookDraft(
   if (/^https?:\/\/open\.(feishu\.cn|larksuite\.com)\/app\/cli_/i.test(value)) {
     return {
       kind: 'error',
-      message:
-        '这看起来是飞书应用后台网址，不是群机器人 Webhook 地址。若要复用应用私聊自己，请点上方「私聊自己 · 复用飞书同步应用」；群机器人地址应包含 /bot/v2/hook/。'
+      message: '这是飞书应用后台网址，不是群机器人 Webhook；私聊请切到「私聊自己」模式。'
     };
   }
   if (!/^https?:\/\//i.test(value) || (URL.canParse && !URL.canParse(value))) {
@@ -164,13 +163,12 @@ function inspectFeishuWebhookDraft(
   if (/\/open-apis\/bot\/v2\/hook\/[a-zA-Z0-9_-]{6,}/i.test(value)) {
     return {
       kind: 'ok',
-      message: '已识别为有效的飞书群机器人 Webhook 地址。'
+      message: '已识别为飞书群机器人 Webhook 地址。'
     };
   }
   return {
     kind: 'warn',
-    message:
-      '标准飞书群机器人地址通常包含 /open-apis/bot/v2/hook/...，请确认已复制完整地址。'
+    message: '标准地址应包含 /open-apis/bot/v2/hook/...，请确认复制完整。'
   };
 }
 
@@ -754,7 +752,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       setFeedback({
         channelId: 'feishu',
         type: 'ok',
-        text: '✓ 已启用并复用飞书同步应用凭据！请按上方指引确认已完成「添加机器人 → 开通 im:message:send_as_bot 应用身份权限 → 发布新版本」，再点「保存并发送测试」。'
+        text: '✓ 已启用并复用飞书同步应用凭据，完成上方飞书后台步骤后即可点「保存并发送测试」。'
       });
     } catch (err) {
       setFeedback({
@@ -1877,7 +1875,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 </span>
               </span>
               <span className="cz-ntf-mode-card-desc">
-                机器人直接私聊发给你；需在飞书后台添加机器人、开通应用身份权限并发布新版本
+                复用飞书同步应用，机器人私聊直发
               </span>
             </button>
             <button
@@ -1892,7 +1890,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 <span className="cz-ntf-mode-tag is-fast">30 秒 · 免审核</span>
               </span>
               <span className="cz-ntf-mode-card-desc">
-                发到工作群或专属提醒群；复制群机器人 Webhook 地址即可，无需应用权限与审核
+                粘贴群机器人 Webhook，发到指定群聊
               </span>
             </button>
           </div>
@@ -1910,11 +1908,11 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                   <strong>
                     {feishuReuse?.available
                       ? feishuAppVerified
-                        ? '✓ 已关联飞书同步应用，且已验证可私聊直发'
-                        : '已关联飞书同步应用 · 凭据与接收人已就绪'
+                        ? '✓ 已关联并验证可用'
+                        : '✓ 已关联飞书同步应用'
                       : feishuReuse?.hasAppCredentials
-                        ? '已检测到飞书同步应用，但尚未授权默认接收人'
-                        : '暂未配置飞书云空间同步'}
+                        ? '尚未授权飞书默认接收人'
+                        : '暂未配置飞书同步'}
                   </strong>
                   {feishuReuse?.appId && (
                     <span className="cz-badge cz-mono-num">App ID: {feishuReuse.appId}</span>
@@ -1928,13 +1926,13 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                     </span>
                   )}
                 </div>
-                <p className="cz-ntf-help">
-                  {feishuReuse?.available
-                    ? feishuAppVerified
-                      ? `最近一次私聊测试已成功投递给「${feishuReuse.userName ?? '本人'}」。如需调整机器人能力、权限或可用范围，可直达下方飞书应用后台。`
-                      : `已自动读取飞书同步应用与默认接收人（${feishuReuse.userName ?? '本人'}）。首次启用私聊推送前，请按上方指引在飞书后台完成「① 添加机器人 → ② 开通应用身份权限 → ③ 发布新版本」，再点下方「保存并发送测试」。`
-                    : feishuReuse?.reason}
-                </p>
+                {!feishuReuse?.available && (
+                  <p className="cz-ntf-help">
+                    {feishuReuse?.hasAppCredentials
+                      ? '请前往「同步与访问」完成授权以读取默认接收人。'
+                      : '需先在「同步与访问」连接飞书，或直接改用群机器人。'}
+                  </p>
+                )}
 
                 <div className="cz-ntf-btn-group">
                   {feishuReuse?.available &&
@@ -1999,7 +1997,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                         setFeedback(null);
                       }}
                     >
-                      <span>改用群机器人（更简单）</span>
+                      <span>改用群机器人</span>
                     </button>
                   )}
                 </div>
@@ -2011,18 +2009,13 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 onToggle={(e) => setFeishuAdvancedOpen(e.currentTarget.open)}
               >
                 <summary>
-                  高级设置 · 改发给其他成员或指定群聊（发给自己留空即可）
+                  自定义接收人 / 群 ID（发给自己留空即可）
                   <ChevronDown size={15} aria-hidden="true" />
                 </summary>
-                <p className="cz-ntf-help ntf-advanced-note">
-                  {feishuReuse?.hasOpenId
-                    ? `留空时默认私聊发给当前已授权账号（${feishuReuse.userName ? `${feishuReuse.userName} · ` : ''}${feishuReuse.openIdMasked ?? '本人 open_id'}）。只有想改发给其他成员或已拉入机器人的群聊时，才需填写以下两项。`
-                    : '尚未自动读取到本人 open_id。完成「同步与访问」飞书授权即可留空私聊自己，也可在此手动填写目标接收人或群聊 ID。'}
-                </p>
                 <div className="cz-ntf-form-grid">
                   <div className="cz-ntf-field">
                     <label className="cz-ntf-field-label" htmlFor="ntf-feishu-receive-id">
-                      <span>自定义接收人 / 群 ID（可选）</span>
+                      <span>自定义接收人 / 群 ID</span>
                     </label>
                     <input
                       id="ntf-feishu-receive-id"
@@ -2032,14 +2025,14 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       onChange={(e) => setFeishuReceiveId(e.target.value)}
                       placeholder={
                         feishuReuse?.openIdMasked
-                          ? `留空默认发给本人（${feishuReuse.openIdMasked}）`
-                          : '填 ou_xxx（私聊）或 oc_xxx（群聊），发给自己请留空'
+                          ? `留空发给本人（${feishuReuse.openIdMasked}）`
+                          : '填 ou_xxx 或 oc_xxx'
                       }
                     />
                   </div>
                   <div className="cz-ntf-field">
                     <label className="cz-ntf-field-label" htmlFor="ntf-feishu-receive-type">
-                      <span>自定义 ID 类型（仅填写上方 ID 时生效）</span>
+                      <span>ID 类型</span>
                     </label>
                     <select
                       id="ntf-feishu-receive-type"
@@ -2047,8 +2040,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       value={feishuReceiveIdType}
                       onChange={(e) => setFeishuReceiveIdType(e.target.value as FeishuReceiveIdType)}
                     >
-                      <option value="open_id">私聊成员 (open_id，ou_ 开头)</option>
-                      <option value="chat_id">指定群聊 (chat_id，oc_ 开头)</option>
+                      <option value="open_id">私聊成员 (open_id)</option>
+                      <option value="chat_id">指定群聊 (chat_id)</option>
                       <option value="user_id">企业用户 ID (user_id)</option>
                     </select>
                   </div>
@@ -2101,7 +2094,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       }}
                       placeholder={
                         secrets?.feishuWebhookUrl?.hasSecret
-                          ? '已保存，留空保持不变；粘贴新地址则覆盖'
+                          ? '已保存，留空保持不变'
                           : 'https://open.feishu.cn/open-apis/bot/v2/hook/...'
                       }
                     />
@@ -2131,9 +2124,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 </div>
                 <div className="cz-ntf-field is-full">
                   <div className="cz-ntf-field-label">
-                    <label htmlFor="ntf-feishu-secret">
-                      加签密钥（选填 · 仅在飞书勾选「签名校验」时填写）
-                    </label>
+                    <label htmlFor="ntf-feishu-secret">加签密钥（选填）</label>
                     {secrets?.feishuWebhookSecret?.hasSecret && (
                       <span className="cz-ntf-secret-tag cz-mono-num">
                         <span>已保存：{secrets.feishuWebhookSecret.maskedPreview}</span>
@@ -2159,7 +2150,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       placeholder={
                         secrets?.feishuWebhookSecret?.hasSecret
                           ? '已保存，留空保持不变'
-                          : '飞书机器人未开启「签名校验」时请留空'
+                          : '仅勾选「签名校验」时填写，否则留空'
                       }
                     />
                     <button
@@ -2172,9 +2163,6 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       {maskedFields.feishuWebhookSecret ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
                     </button>
                   </div>
-                  <p className="cz-ntf-help">
-                    若飞书机器人安全设置中未开启「签名校验」，请保持此处留空；开启后请粘贴飞书显示的签名密钥。
-                  </p>
                 </div>
               </div>
             </>

@@ -73,36 +73,29 @@ function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
     ? {
         label: '关联应用',
         completed: true,
-        title: '已完成：已自动复用飞书云同步应用',
+        title: '已关联飞书同步应用',
         instructions: [
-          `工作台已读取你的飞书同步应用（${ctx.appId ?? '已绑定'}），默认私聊发给「${ctx.userName ?? '本人'}」（${ctx.openIdMasked ?? 'open_id 已就绪'}）。`,
-          '无需重复填写 App ID / App Secret；直接点「下一步」去飞书后台补开机器人和发消息权限即可。如需更换飞书账号或应用，可前往「同步与访问」调整。'
+          `默认私聊发给「${ctx.userName ?? '本人'}」（${ctx.appId ?? '已绑定'}），直接点「下一步」。`
         ],
         link: { label: '前往同步与访问', href: '#feishu-sync' }
       }
     : ctx?.hasAppCredentials && !ctx?.hasOpenId
       ? {
           label: '关联应用',
-          title: '先完成飞书账号授权，读取默认接收人',
-          instructions: [
-            `已检测到飞书同步应用的 App ID（${ctx.appId ?? '已保存'}），但尚未授权飞书账号，工作台还不知道要私聊发给谁。`,
-            '请前往「同步与访问」完成一次飞书授权（或在下方「高级设置」手动填接收人 ID）。如果不想配置开放平台应用，也可改用群机器人。'
-          ],
+          title: '先授权飞书账号',
+          instructions: ['前往「同步与访问」完成授权以读取本人接收 ID，或改用群机器人。'],
           link: { label: '前往同步与访问', href: '#feishu-sync' },
           ...(ctx.onSwitchToWebhook
-            ? { secondaryAction: { label: '改用群机器人（更简单）', onClick: ctx.onSwitchToWebhook } }
+            ? { secondaryAction: { label: '改用群机器人', onClick: ctx.onSwitchToWebhook } }
             : {})
         }
       : {
           label: '关联应用',
-          title: '先在「同步与访问」连接一次飞书应用',
-          instructions: [
-            '「私聊自己」会直接复用飞书云空间同步里的应用凭证与本人账号。请先点下方「前往同步与访问」，按页面指引创建飞书应用并完成授权，再回到这里继续。',
-            '如果只想快速收到飞书提醒、不想配置应用权限与发布审核，建议直接切换「发到群聊 · 群机器人」。'
-          ],
+          title: '先在「同步与访问」连接飞书',
+          instructions: ['私聊需复用飞书同步应用；想免配置可直接改用「群机器人」。'],
           link: { label: '前往同步与访问', href: '#feishu-sync' },
           ...(ctx?.onSwitchToWebhook
-            ? { secondaryAction: { label: '改用群机器人（更简单）', onClick: ctx.onSwitchToWebhook } }
+            ? { secondaryAction: { label: '改用群机器人', onClick: ctx.onSwitchToWebhook } }
             : {})
         };
 
@@ -111,23 +104,22 @@ function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
       step1,
       {
         label: '添加机器人',
-        title: '在飞书应用后台添加「机器人」能力',
+        title: '添加「机器人」能力',
         instructions: [
-          '1. 点下方「打开添加应用能力」，确认页面对应你的飞书同步应用。',
-          '2. 在「按能力添加」列表中找到第一个「机器人」卡片点「+ 添加」（已添加会显示「配置」，左侧菜单会出现「机器人」）；机器人页里的回调和菜单均无需设置，直接点「下一步」。'
+          '打开「添加应用能力」，给「机器人」点「+ 添加」（已添加直接点下一步）。'
         ],
         diagrams: [
           {
-            title: '① 添加「机器人」能力',
+            title: '① 添加机器人',
             src: '/feishu-guide/notify-capability.jpg',
-            alt: '飞书后台添加应用能力页面，左侧选中添加应用能力，右侧第一张卡片为机器人',
-            caption: '在「添加应用能力」找到「机器人」卡片点「+ 添加」（已添加会显示「配置」）。'
+            alt: '飞书后台添加应用能力页面，右侧第一张卡片为机器人',
+            caption: '点「机器人」卡片的「+ 添加」（已添加会显示「配置」）。'
           },
           {
-            title: '② 确认机器人能力已开启',
+            title: '② 确认已开启',
             src: '/feishu-guide/notify-bot.jpg',
-            alt: '飞书后台左侧应用能力下出现机器人页面，提示请在权限管理面板中开通发消息权限',
-            caption: '左侧出现「机器人」即可，下方回调与自定义菜单无需改动，接着去开通权限。'
+            alt: '飞书后台左侧应用能力下出现机器人页面',
+            caption: '左侧出现「机器人」即可，下方无需额外配置。'
           }
         ],
         link: {
@@ -137,30 +129,27 @@ function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
       },
       {
         label: '开通权限',
-        title: '开通应用身份权限：以应用的身份发消息',
-        callout:
-          '注意区分权限标签：请保持在左侧「应用身份权限（tenant_access_token）」下搜索，不要切到配置云同步时用的「用户身份权限」。该权限为免审权限。',
+        title: '开通发消息权限',
         instructions: [
-          '1. 点下方「前往权限管理」，点击列表上方的蓝色「开通权限」按钮。',
-          '2. 复制下方权限名粘贴到搜索框，勾选「以应用的身份发消息（免审权限）」，点右下角「确认开通权限」。'
+          '点「开通权限」→ 在左侧「应用身份权限」搜索并勾选下方权限（免审），点确认开通。'
         ],
         copy: {
           label: '应用身份权限',
           value: 'im:message:send_as_bot',
-          hint: '以应用的身份发消息 · 免审权限'
+          hint: '以应用的身份发消息 · 免审'
         },
         diagrams: [
           {
-            title: '① 进入权限管理并点「开通权限」',
+            title: '① 点「开通权限」',
             src: '/feishu-guide/notify-auth-entry.jpg',
-            alt: '飞书后台左侧开发配置下选择权限管理，点击批量处理左侧的蓝色开通权限按钮',
-            caption: '左侧「开发配置 → 权限管理」，点蓝色「开通权限」按钮打开权限抽屉。'
+            alt: '飞书后台权限管理页面中的蓝色开通权限按钮',
+            caption: '开发配置 → 权限管理 → 蓝色「开通权限」。'
           },
           {
-            title: '② 搜索并勾选 im:message:send_as_bot',
+            title: '② 勾选并确认开通',
             src: '/feishu-guide/notify-auth-scope.jpg',
-            alt: '开通权限抽屉中选中应用身份权限，搜索 im:message:send_as_bot，勾选以应用的身份发消息并点击确认开通权限',
-            caption: '保持「应用身份权限」，勾选「以应用的身份发消息」，点右下角「确认开通权限」。'
+            alt: '开通权限抽屉中应用身份权限下勾选 im:message:send_as_bot 并点击确认开通权限',
+            caption: '在「应用身份权限」勾选后点「确认开通权限」。'
           }
         ],
         link: {
@@ -170,23 +159,22 @@ function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
       },
       {
         label: '发布版本',
-        title: '创建新版本并发布上线，权限才会生效',
+        title: '发布新版本生效',
         instructions: [
-          '1. 点下方「前往创建版本」（或飞书页面顶部黄色提示栏的「创建版本」），将版本号调高一位（如 1.0.1），更新说明填「开启机器人通知」，确认「可用范围」包含你自己，点「保存」。',
-          '2. 点右上角「申请线上发布」。如提示需要审核，等管理员通过且页面顶部显示绿色「当前修改均已发布」。'
+          '进入「创建版本」，版本号加一位（如 1.0.1），保存并「申请线上发布」。'
         ],
         diagrams: [
           {
-            title: '① 创建更高版本号与更新说明',
+            title: '① 创建并发布',
             src: '/feishu-guide/version.jpg',
-            alt: '飞书版本管理与发布中填写应用版本号与更新说明表单',
-            caption: '版本号需高于已发布版本（例如 1.0.1），确认可用范围包含自己后保存并申请线上发布。'
+            alt: '飞书版本管理与发布表单',
+            caption: '填写更高版本号与更新说明，确认可用范围含自己后提交。'
           },
           {
-            title: '② 确认顶部显示「当前修改均已发布」',
+            title: '② 确认已生效',
             src: '/feishu-guide/published.jpg',
-            alt: '飞书应用后台顶部显示绿色已启用和当前修改均已发布状态栏',
-            caption: '看到顶部绿色「已启用」与「当前修改均已发布」即生效，回到工作台发送测试。'
+            alt: '飞书应用后台顶部显示绿色已启用和当前修改均已发布',
+            caption: '顶部显示绿色「当前修改均已发布」即生效。'
           }
         ],
         link: {
@@ -196,15 +184,14 @@ function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
       },
       {
         label: '验证通知',
-        title: '打开飞书推送开关，发送一条私聊测试',
+        title: '开启推送并测试',
         instructions: [
-          '1. 打开本页右上角「启用飞书推送」。发给自己时无需展开填写下方「高级设置」。',
-          '2. 点底部「保存并发送测试」，在飞书消息列表中收到该应用机器人发来的「C-Zero LifeOS 多端通知测试」卡片即配置成功。日常自动提醒还需保持页顶的「自动通知」开启。'
+          '打开右上角「启用飞书推送」，点底部「保存并发送测试」验证。'
         ]
       }
     ],
     help:
-      '测试报 99991672 时：请核对开通的是「应用身份权限」下的 im:message:send_as_bot（不是用户身份权限），并确认已创建新版本且发布为「当前修改均已发布」。报 230006 时请检查是否已添加「机器人」能力并发布；报 230027 时请确认版本「可用范围」包含自己。'
+      '报 99991672：确认开通「应用身份权限」im:message:send_as_bot 且已发布新版本；报 230006：检查机器人能力是否已发布；报 230027：检查可用范围是否包含自己。'
   };
 }
 
@@ -278,37 +265,31 @@ const staticGuides: Record<GuidedChannel, Guide> = {
     steps: [
       {
         label: '选择群聊',
-        title: '在飞书打开要接收提醒的群聊',
+        title: '进入飞书群机器人设置',
         instructions: [
-          '可以发到工作群，也可以自己建一个专属提醒群（无需开发者权限或应用审核）。群内所有成员都能看到通知，请先确认成员合适。',
-          '打开该群聊，点击右上角「…」，依次进入「设置 → 群机器人 → 添加机器人」。'
+          '打开目标群聊（或自建提醒群），点右上角「… → 设置 → 群机器人 → 添加机器人」。'
         ],
         link: { label: '飞书图文指南', href: 'https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot?lang=zh-CN' }
       },
       {
         label: '添加机器人',
-        title: '添加「自定义机器人」并复制 Webhook 地址',
+        title: '创建「自定义机器人」',
         instructions: [
-          '1. 选择「自定义机器人」，取一个容易认出的名字（如「工作台提醒」），点「添加」。',
-          '2. 复制生成的 Webhook 地址（以 https://open.feishu.cn/open-apis/bot/v2/hook/ 开头），这是必填项。',
-          '3. 安全设置（选填）：建议勾选「签名校验」并顺手复制密钥；如果不需要加签，保持默认不勾选直接点「完成」。'
+          '选择「自定义机器人」添加后复制 Webhook 地址；如需加签可勾选「签名校验」并复制密钥。'
         ],
-        callout:
-          '安全项提示：工作台原生支持「签名校验」；不建议开启「自定义关键词」，否则不包含该词的日常提醒会被飞书拦截。',
         field: { id: 'ntf-feishu-webhook', label: '去填 Webhook 地址' }
       },
       {
         label: '填写地址',
-        title: '回到工作台，粘贴 Webhook 地址',
+        title: '粘贴到下方输入框',
         instructions: [
-          WEBHOOK,
-          '把地址贴到下方「飞书群机器人 Webhook URL（必填）」。只有上一步勾选了「签名校验」时，才把密钥填到「加签密钥（选填）」；没勾选请保持留空。'
+          '填入 Webhook 地址（必填）；仅勾选「签名校验」时填加签密钥，否则留空。'
         ],
         field: { id: 'ntf-feishu-webhook', label: '去填机器人地址' }
       },
       testStep('飞书群聊', '启用飞书推送')
     ],
-    help: '找不到「群机器人」入口时，请群主检查添加机器人权限。若测试提示签名错误（19021）：飞书未勾选「签名校验」请清空「加签密钥」，已勾选请重新复制。若提示关键词不匹配（19024），请关闭关键词限制。'
+    help: '19021 签名错误：未勾选签名校验请清空加签密钥；19024：请关闭自定义关键词限制。'
   },
   wecom: {
     steps: [

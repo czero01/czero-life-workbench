@@ -288,14 +288,18 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     fireEvent.click(screen.getByRole('radio', { name: /私聊自己/ }));
     const guide = screen.getByRole('region', { name: '新手设置指引' });
     // Feishu Sync is already linked in makeSnapshot(), so step 1 is marked done and guide opens at step 2
-    expect(within(guide).getByRole('button', { name: /添加机器人/ })).toHaveAttribute('aria-current', 'step');
+    expect(
+      within(within(guide).getByRole('navigation', { name: '设置步骤' })).getByRole('button', {
+        name: /添加机器人/
+      })
+    ).toHaveAttribute('aria-current', 'step');
     expect(within(guide).getByRole('link', { name: '打开添加应用能力' })).toHaveAttribute(
       'href',
       'https://open.feishu.cn/app/cli_reuse_demo/capability'
     );
     // Step 2 diagrams are rendered visibly by default (not collapsed)
-    expect(within(guide).getByRole('button', { name: '放大查看① 添加「机器人」能力' })).toBeInTheDocument();
-    expect(within(guide).getByRole('button', { name: '放大查看② 确认机器人能力已开启' })).toBeInTheDocument();
+    expect(within(guide).getByRole('button', { name: '放大查看① 添加机器人' })).toBeInTheDocument();
+    expect(within(guide).getByRole('button', { name: '放大查看② 确认已开启' })).toBeInTheDocument();
     fireEvent.click(within(guide).getByRole('button', { name: /关联应用/ }));
     expect(within(guide).getByRole('link', { name: '前往同步与访问' })).toHaveAttribute('href', '#feishu-sync');
     fireEvent.click(within(guide).getByRole('button', { name: '下一步' }));
@@ -306,15 +310,15 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
       })
     ).toHaveAttribute('aria-current', 'step');
     expect(within(guide).getByText('im:message:send_as_bot')).toBeInTheDocument();
-    expect(within(guide).getByRole('button', { name: '放大查看① 进入权限管理并点「开通权限」' })).toBeInTheDocument();
-    expect(within(guide).getByRole('button', { name: '放大查看② 搜索并勾选 im:message:send_as_bot' })).toBeInTheDocument();
+    expect(within(guide).getByRole('button', { name: '放大查看① 点「开通权限」' })).toBeInTheDocument();
+    expect(within(guide).getByRole('button', { name: '放大查看② 勾选并确认开通' })).toBeInTheDocument();
     expect(within(guide).getByRole('link', { name: '前往权限管理' })).toHaveAttribute(
       'href',
       'https://open.feishu.cn/app/cli_reuse_demo/auth'
     );
     fireEvent.click(within(guide).getByRole('button', { name: '下一步' }));
-    expect(within(guide).getByRole('button', { name: '放大查看① 创建更高版本号与更新说明' })).toBeInTheDocument();
-    expect(within(guide).getByRole('button', { name: '放大查看② 确认顶部显示「当前修改均已发布」' })).toBeInTheDocument();
+    expect(within(guide).getByRole('button', { name: '放大查看① 创建并发布' })).toBeInTheDocument();
+    expect(within(guide).getByRole('button', { name: '放大查看② 确认已生效' })).toBeInTheDocument();
     expect(within(guide).getByRole('link', { name: '前往创建版本' })).toHaveAttribute(
       'href',
       'https://open.feishu.cn/app/cli_reuse_demo/version/create'
@@ -394,8 +398,8 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     render(<NotificationsSettingsPanel />);
     fireEvent.click(await screen.findByRole('tab', { name: /飞书/ }));
 
-    // Custom recipient fields are collapsed under 高级设置 by default when messaging yourself
-    const advancedDetails = screen.getByText(/高级设置 · 改发给其他成员或指定群聊/).closest('details');
+    // Custom recipient fields are collapsed by default when messaging yourself
+    const advancedDetails = screen.getByText(/自定义接收人 \/ 群 ID（发给自己留空即可）/).closest('details');
     expect(advancedDetails).not.toHaveAttribute('open');
 
     // Detect oc_ vs open_id mismatch inside advanced settings
@@ -432,13 +436,13 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     fireEvent.click(screen.getByRole('radio', { name: /发到群聊/ }));
     const webhookInput = screen.getByLabelText(/飞书群机器人 Webhook URL/);
     fireEvent.change(webhookInput, { target: { value: 'https://open.feishu.cn/app/cli_reuse_demo' } });
-    expect(screen.getByText(/这看起来是飞书应用后台网址/)).toBeInTheDocument();
+    expect(screen.getByText(/这是飞书应用后台网址/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeDisabled();
 
     fireEvent.change(webhookInput, {
       target: { value: 'https://open.feishu.cn/open-apis/bot/v2/hook/abc123456789' }
     });
-    expect(screen.getByText(/已识别为有效的飞书群机器人 Webhook 地址/)).toBeInTheDocument();
+    expect(screen.getByText(/已识别为飞书群机器人 Webhook 地址/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeEnabled();
   });
 
