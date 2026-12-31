@@ -409,6 +409,13 @@ function normalizeFeedUrlForMatch(url: string): string {
 function extractSafeConnectorAccountHint(connector: ConnectorSummary): string | undefined {
   const settings = connector.settings ?? {};
   if (connector.id === 'email-imap') {
+    if (Array.isArray(settings.accounts) && settings.accounts.length > 0) {
+      const emails = settings.accounts
+        .map((acc) => (acc && typeof acc === 'object' ? String((acc as Record<string, unknown>).email ?? '').trim() : ''))
+        .filter(Boolean);
+      if (emails.length > 1) return `${emails[0]} 等 ${emails.length} 个邮箱`;
+      if (emails.length === 1) return emails[0];
+    }
     const email = typeof settings.email === 'string' ? settings.email.trim() : '';
     if (email) return email;
     const provider = typeof settings.provider === 'string' ? settings.provider.trim() : '';

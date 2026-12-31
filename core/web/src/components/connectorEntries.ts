@@ -85,8 +85,17 @@ export const CONNECTOR_ENTRY_SPECS: Record<string, ConnectorEntrySpec> = {
     pickerTitle: '选择你的邮箱',
     pickerSubtitle: '选择邮箱后，填写邮箱地址和授权码。',
     detectActiveEntryId: (settings) => {
-      const provider = typeof settings.provider === 'string' ? settings.provider.trim().toLowerCase() : '';
       const valid = ['163', 'qq', '126', 'aliyun', 'exmail', 'gmail', 'outlook', 'custom'];
+      if (Array.isArray(settings.accounts) && settings.accounts.length > 0) {
+        const first = settings.accounts[0];
+        if (first && typeof first === 'object' && !Array.isArray(first)) {
+          const p = typeof (first as Record<string, unknown>).provider === 'string'
+            ? String((first as Record<string, unknown>).provider).trim().toLowerCase()
+            : '';
+          if (valid.includes(p)) return p;
+        }
+      }
+      const provider = typeof settings.provider === 'string' ? settings.provider.trim().toLowerCase() : '';
       return valid.includes(provider) ? provider : null;
     },
     entries: [

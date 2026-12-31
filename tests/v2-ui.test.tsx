@@ -538,6 +538,7 @@ function installMockNetwork(state: MockServerState) {
     if (urlStr === '/api/connectors/email-imap/config' && method === 'POST') {
       const body = (parsedBody ?? {}) as {
         settings?: Record<string, unknown>;
+        secrets?: Record<string, string | null | undefined>;
         enabled?: boolean;
         intervalMinutes?: number;
       };
@@ -548,10 +549,25 @@ function installMockNetwork(state: MockServerState) {
         target.intervalMinutes = body.intervalMinutes ?? 30;
         target.settings = body.settings ?? {};
         target.status = 'idle';
+        const nextKeys = { ...(target.secrets?.keys ?? {}) };
+        if (body.secrets) {
+          for (const [k, v] of Object.entries(body.secrets)) {
+            if (v === null) {
+              delete nextKeys[k];
+            } else if (typeof v === 'string' && v.trim()) {
+              const suffix = v.trim().slice(-4);
+              nextKeys[k] = { hasSecret: true, maskedPreview: `••••${suffix}` };
+            }
+          }
+        } else if (Object.keys(nextKeys).length === 0) {
+          nextKeys.authCode = { hasSecret: true, maskedPreview: '****9f3a' };
+        }
+        const previews = Object.values(nextKeys).map((m) => m.maskedPreview);
         target.secrets = {
-          hasSecret: true,
-          maskedPreview: '****9f3a',
-          keys: { authCode: { hasSecret: true, maskedPreview: '****9f3a' } }
+          hasSecret: previews.length > 0,
+          maskedPreview:
+            previews.length <= 1 ? (previews[0] ?? '') : `${previews[0]} (+${previews.length - 1})`,
+          keys: nextKeys
         };
       }
       return jsonRes({ ok: true, connector: target, healthSummary: {} });
@@ -2586,5 +2602,123 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
 
     expect(afterStats - beforeStats).toBe(1);
     expect(afterConns - beforeConns).toBe(1);
+  });
+
+  it('13. opens linked email manager list for configured email-imap, supports adding a second mailbox via platform picker with isolated secrets, and removes an account', async () => {
+    const connectors = await buildMockConnectors();
+    const emailConn = connectors.find((c) => c.id === 'email-imap')!;
+    emailConn.configured = true;
+    emailConn.enabled = true;
+    emailConn.status = 'ok';
+    emailConn.totalSyncedDocs = 19;
+    emailConn.settings = {
+      provider: '163',
+      email: '18665003093@163.com',
+      host: '',
+      mailboxes: ['INBOX'],
+      lookbackDays: 30,
+      maxPerSync: 50,
+      skipNoise: true
+    };
+    emailConn.secrets = {
+      hasSecret: true,
+      maskedPreview: '••••9YJh',
+      keys: {
+        authCode: { hasSecret: true, maskedPreview: '••••9YJh' }
+      }
+    };
+
+    const state = createDefaultMockState(await buildMockSnapshot(), connectors);
+    restoreNetwork = installMockNetwork(state).restore;
+
+    render(React.createElement(App));
+    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    fireEvent.click(within(nav).getByRole('tab', { name: /连接器/ }));
+
+    const emailCard = await screen.findByRole('button', { name: /配置连接器 邮箱收件箱/ });
+    expect(within(emailCard).getByText(/已关联 1 个邮箱/)).toBeTruthy();
+
+    // Clicking the configured email card opens the linked-mailbox manager list directly
+    fireEvent.click(emailCard);
+    const dialog = await screen.findByRole('dialog', { name: /邮箱收件箱.*管理已关联邮箱/ });
+    expect(within(dialog).getByText('已关联邮箱')).toBeTruthy();
+    expect(within(dialog).getByText('已关联 1 个邮箱')).toBeTruthy();
+    expect(within(dialog).getByText('18665003093@163.com')).toBeTruthy();
+    expect(within(dialog).getByText(/已保存 ••••9YJh/)).toBeTruthy();
+
+    // Click "+ 新增邮箱" -> opens 8-platform picker showing 163 already linked
+    fireEvent.click(within(dialog).getByRole('button', { name: /新增邮箱/ }));
+    expect(within(dialog).getByText('新增邮箱')).toBeTruthy();
+    expect(within(dialog).getByText('已关联 1 个')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: /QQ 邮箱/ })).toBeTruthy();
+
+    // Pick QQ 邮箱 -> opens fresh form without leaking 163's saved secret badge
+    fireEvent.click(within(dialog).getByRole('button', { name: /QQ 邮箱/ }));
+    expect(within(dialog).getByLabelText(/QQ 邮箱账号/)).toBeTruthy();
+    expect(within(dialog).queryByText(/已保存 ••••9YJh/)).toBeNull();
+
+    // Reject duplicate email address already in the linked list
+    fireEvent.change(within(dialog).getByLabelText(/QQ 邮箱账号/), {
+      target: { value: '18665003093@163.com' }
+    });
+    fireEvent.change(within(dialog).getByLabelText(/16 位授权码/), {
+      target: { value: 'QQ_AUTH_9988' }
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加并同步' }));
+    expect(await within(dialog).findByText(/该邮箱已在关联列表中/)).toBeTruthy();
+
+    // Enter a distinct second mailbox and add + sync
+    fireEvent.change(within(dialog).getByLabelText(/QQ 邮箱账号/), {
+      target: { value: 'second@qq.com' }
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加并同步' }));
+
+    // Returns to the linked list with both mailboxes visible
+    expect(await within(dialog).findByText('已关联 2 个邮箱')).toBeTruthy();
+    expect(within(dialog).getByText('18665003093@163.com')).toBeTruthy();
+    expect(within(dialog).getByText('second@qq.com')).toBeTruthy();
+    expect(within(dialog).getByText(/已保存 ••••9988/)).toBeTruthy();
+
+    // Verify API payloads used targeted testAccount + multi-account accounts[] + isolated secretKey
+    const testCall = state.calls.find(
+      (c) => c.method === 'POST' && c.url === '/api/connectors/email-imap/test'
+    );
+    const testBody = testCall?.body as {
+      settings?: { testAccount?: { email?: string; secretKey?: string } };
+      secrets?: Record<string, string>;
+    };
+    expect(testBody?.settings?.testAccount?.email).toBe('second@qq.com');
+    const secondSecretKey = testBody?.settings?.testAccount?.secretKey ?? '';
+    expect(secondSecretKey.startsWith('authCode_acc_')).toBe(true);
+    expect(testBody?.secrets?.[secondSecretKey]).toBe('QQ_AUTH_9988');
+
+    const saveAddCall = state.calls.find(
+      (c) => c.method === 'POST' && c.url === '/api/connectors/email-imap/config'
+    );
+    const savedAddAccounts = (
+      saveAddCall?.body as { settings?: { accounts?: Array<{ email: string }> } }
+    )?.settings?.accounts;
+    expect(savedAddAccounts?.map((a) => a.email)).toEqual([
+      '18665003093@163.com',
+      'second@qq.com'
+    ]);
+
+    // Remove the second mailbox -> confirms inline, sends null secret deletion, returns to 1 linked account
+    fireEvent.click(within(dialog).getByRole('button', { name: '移除 second@qq.com' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认移除' }));
+    expect(await within(dialog).findByText('已关联 1 个邮箱')).toBeTruthy();
+    expect(within(dialog).queryByText('second@qq.com')).toBeNull();
+
+    const saveCalls = state.calls.filter(
+      (c) => c.method === 'POST' && c.url === '/api/connectors/email-imap/config'
+    );
+    const removePayload = saveCalls[saveCalls.length - 1]?.body as {
+      settings?: { accounts?: Array<{ email: string }> };
+      secrets?: Record<string, string | null>;
+    };
+    expect(removePayload?.settings?.accounts?.map((a) => a.email)).toEqual([
+      '18665003093@163.com'
+    ]);
+    expect(removePayload?.secrets?.[secondSecretKey]).toBeNull();
   });
 });

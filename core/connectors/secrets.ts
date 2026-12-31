@@ -252,6 +252,19 @@ export function splitConfigAndSecrets(
         } else if (typeof value === 'string') {
           secretPatch[key] = value;
         }
+      } else if (key === 'accounts' && Array.isArray(value)) {
+        // Defense in depth: strip any accidentally embedded secret fields inside multi-account arrays
+        cleanSettings[key] = value.map((item) => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+          const sanitized: Record<string, unknown> = {};
+          for (const [accKey, accVal] of Object.entries(item as Record<string, unknown>)) {
+            if (secretKeys.has(accKey) || /^(?:authCode|password|appSecret|webhookToken)/i.test(accKey)) {
+              continue;
+            }
+            sanitized[accKey] = accVal;
+          }
+          return sanitized;
+        });
       } else {
         cleanSettings[key] = value;
       }

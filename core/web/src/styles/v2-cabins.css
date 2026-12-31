@@ -3686,3 +3686,143 @@
   flex-shrink: 0;
   color: var(--cz-pack-sage);
 }
+
+/* Multi-account email-imap manager view */
+.cz-email-list-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cz-email-accounts-panel {
+  flex-shrink: 0;
+  border: 1px solid var(--cz-border-subtle);
+  border-radius: 12px;
+  background: var(--cz-bg-surface);
+  overflow: hidden;
+}
+
+.cz-email-accounts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 55%, var(--cz-bg-surface));
+}
+
+.cz-email-accounts-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cz-email-accounts-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+}
+
+.cz-email-accounts-list {
+  display: grid;
+  gap: 6px;
+  padding: 9px;
+}
+
+.cz-email-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--cz-pack-sage) 24%, var(--cz-border-subtle));
+  background: color-mix(in srgb, var(--cz-pack-sage) 5%, var(--cz-bg-surface));
+}
+
+.cz-email-account-main {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.cz-email-account-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cz-email-provider-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--cz-accent-primary);
+  background: color-mix(in srgb, var(--cz-accent-primary) 11%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--cz-accent-primary) 24%, transparent);
+}
+
+.cz-email-address {
+  min-width: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-email-account-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-email-secret-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cz-email-secret-state.is-saved {
+  color: var(--cz-pack-sage);
+}
+
+.cz-email-host-hint {
+  font-size: 0.73rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-email-account-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cz-email-remove-btn:hover {
+  color: #dc2626;
+}
+
+.cz-email-remove-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-email-supported-strip {
+  padding: 8px 12px;
+  border-top: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 38%, var(--cz-bg-surface));
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: var(--cz-text-muted);
+}

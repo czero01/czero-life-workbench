@@ -614,6 +614,28 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
             const isConfirmingDelete = confirmDisconnectId === conn.id;
             const entrySpec = getConnectorEntrySpec(conn.id);
             const activeSub = detectConfiguredSubEntry(conn.id, conn.configured, conn.settings);
+            const linkedEmailAccounts =
+              conn.id === 'email-imap' && Array.isArray(conn.settings.accounts)
+                ? conn.settings.accounts.filter(
+                    (a): a is Record<string, unknown> =>
+                      Boolean(a && typeof a === 'object' && !Array.isArray(a) && typeof (a as Record<string, unknown>).email === 'string' && String((a as Record<string, unknown>).email).trim())
+                  )
+                : [];
+            const linkedEmailCount =
+              conn.id === 'email-imap'
+                ? linkedEmailAccounts.length > 0
+                  ? linkedEmailAccounts.length
+                  : conn.configured && typeof conn.settings.email === 'string' && conn.settings.email.trim()
+                    ? 1
+                    : 0
+                : 0;
+            const linkedEmailProviders = new Set<string>(
+              linkedEmailAccounts.length > 0
+                ? linkedEmailAccounts.map((a) => String(a.provider ?? '').trim().toLowerCase()).filter(Boolean)
+                : activeSub
+                  ? [activeSub.id]
+                  : []
+            );
 
             return (
               <article
@@ -645,7 +667,9 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                   <span className="cz-sync-meta">
                     {conn.id === 'local-docs' && Array.isArray(conn.settings.directories) && conn.settings.directories.length > 0
                       ? `已关联 ${conn.settings.directories.length} 个文件夹 · `
-                      : ''}
+                      : conn.id === 'email-imap' && linkedEmailCount > 0
+                        ? `已关联 ${linkedEmailCount} 个邮箱 · `
+                        : ''}
                     已同步 {conn.totalSyncedDocs.toLocaleString()} 份 · {formatRelativeTime(conn.lastSyncAt)}
                   </span>
                 )}
@@ -674,7 +698,10 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                     onClick={(e) => e.stopPropagation()}
                   >
                     {entrySpec.entries.map((entry) => {
-                      const isActive = activeSub?.id === entry.id;
+                      const isActive =
+                        conn.id === 'email-imap'
+                          ? linkedEmailProviders.has(entry.id)
+                          : activeSub?.id === entry.id;
                       return (
                         <button
                           key={entry.id}

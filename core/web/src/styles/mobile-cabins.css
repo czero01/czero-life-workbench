@@ -70,6 +70,9 @@
   .cz-calbills-tabs { grid-template-columns: 1fr; }
   .cz-detected-file-row { flex-wrap: wrap; }
   .cz-detected-file-loc { margin-left: 0; }
+  .cz-email-accounts-head { flex-wrap: wrap; }
+  .cz-email-account-row { flex-direction: column; align-items: stretch; }
+  .cz-email-account-actions { justify-content: flex-end; }
   .cz-onboard-interests button, .cz-onboard-step-tab { min-height: 38px; }
   .cz-onboard-modal .cz-onboard-close { width: 40px; height: 40px; }
 

@@ -658,6 +658,185 @@ describe('3. email-imap Connector (Local TCP Mock IMAP + RFC 2971 ID + GBK/MIME 
     expect(badAuth.summary).not.toContain('WRONG_SECRET_PASSWORD_777');
     expect(badAuth.hint).toContain('密码');
   });
+
+  it('supports multiple email accounts with isolated secrets, per-account UID cursors, and targeted testAccount checks', async () => {
+    const msg163 = Buffer.from(
+      [
+        'Subject: 163 First Mail',
+        'From: partner@163.example',
+        'To: alice@163.com',
+        'Date: Tue, 10 Mar 2026 09:00:00 +0800',
+        'Message-ID: <multi-163-1@example>',
+        'Content-Type: text/plain; charset="utf-8"',
+        '',
+        'Hello from 163 mailbox.'
+      ].join('\r\n'),
+      'utf-8'
+    );
+    const msgQQ = Buffer.from(
+      [
+        'Subject: QQ Second Mail',
+        'From: client@qq.example',
+        'To: bob@qq.com',
+        'Date: Wed, 11 Mar 2026 10:30:00 +0800',
+        'Message-ID: <multi-qq-1@example>',
+        'Content-Type: text/plain; charset="utf-8"',
+        '',
+        'Hello from QQ mailbox.'
+      ].join('\r\n'),
+      'utf-8'
+    );
+
+    const mock163 = await startMockImapServer({
+      username: 'alice@163.com',
+      password: 'CODE_163_AAA111',
+      requireIdBeforeExamine: true,
+      messages: [{ uid: 201, internalDate: '10-Mar-2026 09:00:00 +0800', flags: [], raw: msg163 }]
+    });
+    const mockQQ = await startMockImapServer({
+      username: 'bob@qq.com',
+      password: 'CODE_QQ_BBB222',
+      requireIdBeforeExamine: false,
+      messages: [{ uid: 301, internalDate: '11-Mar-2026 10:30:00 +0800', flags: [], raw: msgQQ }]
+    });
+
+    const spaceDir = await makeTempDir();
+    const manager = new ConnectorManager({ spaceDir });
+    const { docs, ingest } = createMemoryIngestor();
+
+    // 1. Start with legacy single-account config and sync once
+    await manager.saveConnectorConfig('email-imap', {
+      enabled: true,
+      settings: {
+        provider: 'custom',
+        email: 'alice@163.com',
+        host: '127.0.0.1',
+        port: mock163.port,
+        tls: false,
+        mailboxes: ['INBOX']
+      },
+      secrets: { authCode: 'CODE_163_AAA111' }
+    });
+    const firstSync = await manager.syncConnector('email-imap', { ingestDocuments: ingest });
+    expect(firstSync.ok).toBe(true);
+    expect(firstSync.stats.added).toBe(1);
+
+    // 2. Targeted single-account test for second account must NOT borrow account 1's authCode
+    const missingSecretTest = await manager.testConnector('email-imap', {
+      settings: {
+        testAccount: {
+          id: 'acc_qq',
+          provider: 'custom',
+          email: 'bob@qq.com',
+          secretKey: 'authCode_acc_qq',
+          host: '127.0.0.1',
+          port: mockQQ.port,
+          tls: false
+        }
+      }
+    });
+    expect(missingSecretTest.ok).toBe(false);
+    expect(missingSecretTest.summary).toContain('缺少 IMAP 授权码');
+
+    const okTargetTest = await manager.testConnector('email-imap', {
+      settings: {
+        testAccount: {
+          id: 'acc_qq',
+          provider: 'custom',
+          email: 'bob@qq.com',
+          secretKey: 'authCode_acc_qq',
+          host: '127.0.0.1',
+          port: mockQQ.port,
+          tls: false
+        }
+      },
+      secrets: { authCode_acc_qq: 'CODE_QQ_BBB222' }
+    });
+    expect(okTargetTest.ok).toBe(true);
+
+    // 3. Save multi-account config (and verify accidental inline account secret is stripped from configs.json)
+    const savedMulti = await manager.saveConnectorConfig('email-imap', {
+      enabled: true,
+      settings: {
+        provider: 'custom',
+        email: 'alice@163.com',
+        host: '127.0.0.1',
+        port: mock163.port,
+        tls: false,
+        accounts: [
+          {
+            id: 'legacy',
+            provider: 'custom',
+            email: 'alice@163.com',
+            secretKey: 'authCode',
+            host: '127.0.0.1',
+            port: mock163.port,
+            tls: false
+          },
+          {
+            id: 'acc_qq',
+            provider: 'custom',
+            email: 'bob@qq.com',
+            secretKey: 'authCode_acc_qq',
+            host: '127.0.0.1',
+            port: mockQQ.port,
+            tls: false,
+            authCode: 'SHOULD_NEVER_BE_STORED_IN_CONFIGS'
+          }
+        ]
+      },
+      secrets: { authCode_acc_qq: 'CODE_QQ_BBB222' }
+    });
+
+    const configsRaw = await fs.readFile(path.join(spaceDir, 'connectors', 'configs.json'), 'utf-8');
+    expect(configsRaw).not.toContain('CODE_163_AAA111');
+    expect(configsRaw).not.toContain('CODE_QQ_BBB222');
+    expect(configsRaw).not.toContain('SHOULD_NEVER_BE_STORED_IN_CONFIGS');
+    expect(savedMulti.secrets.keys.authCode?.hasSecret).toBe(true);
+    expect(savedMulti.secrets.keys.authCode_acc_qq?.hasSecret).toBe(true);
+
+    // 4. Multi-account test checks both mailboxes
+    const multiTest = await manager.testConnector('email-imap');
+    expect(multiTest.ok).toBe(true);
+    expect(multiTest.summary).toContain('全部 2 个邮箱连接成功');
+
+    // 5. Incremental sync preserves legacy UID cursor for alice@163.com (0 re-fetch) and fetches bob@qq.com
+    const multiSync = await manager.syncConnector('email-imap', { ingestDocuments: ingest });
+    expect(multiSync.ok).toBe(true);
+    expect(multiSync.stats.fetched).toBe(1);
+    expect(multiSync.stats.added).toBe(1);
+    expect(multiSync.summary).toContain('已同步 2/2 个邮箱');
+    const qqDoc = docs.get('email-imap::bob@qq.com:INBOX:<multi-qq-1@example>');
+    expect(qqDoc?.title).toBe('QQ Second Mail');
+    expect(qqDoc?.meta?.accountEmail).toBe('bob@qq.com');
+
+    // 6. Removing bob@qq.com deletes only its secret key and keeps alice@163.com intact
+    await manager.saveConnectorConfig('email-imap', {
+      enabled: true,
+      settings: {
+        provider: 'custom',
+        email: 'alice@163.com',
+        host: '127.0.0.1',
+        port: mock163.port,
+        tls: false,
+        accounts: [
+          {
+            id: 'legacy',
+            provider: 'custom',
+            email: 'alice@163.com',
+            secretKey: 'authCode',
+            host: '127.0.0.1',
+            port: mock163.port,
+            tls: false
+          }
+        ]
+      },
+      secrets: { authCode_acc_qq: null }
+    });
+    const remainingSecrets = await readConnectorSecrets(spaceDir, 'email-imap');
+    expect(remainingSecrets.authCode).toBe('CODE_163_AAA111');
+    expect(remainingSecrets.authCode_acc_qq).toBeUndefined();
+  });
 });
 
 describe('4. local-docs Connector (.md / .docx / .pdf / .txt + Incremental Cursor)', () => {
