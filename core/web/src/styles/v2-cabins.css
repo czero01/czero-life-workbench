@@ -2591,114 +2591,12 @@
   background: color-mix(in srgb, var(--cz-bg-surface-muted) 45%, var(--cz-bg-surface));
 }
 
-.cz-chat-bubble-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.8rem;
-}
-
-.cz-stream-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--cz-accent-primary);
-  font-size: 0.78rem;
-  font-weight: 600;
-}
-
 .cz-chat-bubble-text {
   font-size: 0.92rem;
   line-height: 1.65;
   color: var(--cz-text-primary);
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.cz-chat-tools-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.cz-tool-trace {
-  border: 1px solid var(--cz-border-subtle);
-  border-radius: 8px;
-  background: var(--cz-bg-surface);
-  font-size: 0.82rem;
-}
-
-.cz-tool-trace.is-error {
-  border-color: color-mix(in srgb, #ef4444 45%, var(--cz-border-subtle));
-}
-
-.cz-tool-trace-summary {
-  padding: 6px 10px;
-  cursor: pointer;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  list-style: none;
-}
-
-.cz-tool-trace-name {
-  font-weight: 700;
-  color: var(--cz-accent-primary);
-}
-
-.cz-tool-trace-status {
-  margin-left: auto;
-  color: var(--cz-text-muted);
-}
-
-.cz-tool-trace-detail {
-  padding: 8px 10px 10px;
-  border-top: 1px dashed var(--cz-border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.cz-tool-pre {
-  margin: 2px 0 0;
-  padding: 8px;
-  border-radius: 6px;
-  background: var(--cz-bg-surface-muted);
-  overflow-x: auto;
-  font-family: var(--cz-font-mono);
-  font-size: 0.76rem;
-}
-
-.cz-chat-citations {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-top: 4px;
-}
-
-.cz-citation-pill {
-  border: 1px solid color-mix(in srgb, var(--cz-accent-primary) 40%, var(--cz-border-subtle));
-  background: color-mix(in srgb, var(--cz-accent-primary) 9%, var(--cz-bg-surface));
-  color: var(--cz-text-primary);
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.cz-citation-pill:hover {
-  background: var(--cz-accent-primary);
-  color: var(--cz-accent-contrast);
-}
-
-.cz-citation-source {
-  opacity: 0.72;
-  font-weight: 500;
 }
 
 .cz-attached-chips-bar,

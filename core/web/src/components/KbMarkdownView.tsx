@@ -522,7 +522,7 @@ function renderInlineMarkdown(
    Fenced Code Block with 1-Click Copy
    ========================================================= */
 
-const CodeBlockView: React.FC<{ language: string; code: string }> = ({ language, code }) => {
+export const CodeBlockView: React.FC<{ language: string; code: string }> = ({ language, code }) => {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {

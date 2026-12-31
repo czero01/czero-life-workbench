@@ -9,7 +9,6 @@ import {
   ChevronDown,
   Compass,
   Copy,
-  FileText,
   History,
   Lightbulb,
   Link2,
@@ -21,22 +20,21 @@ import {
   Square,
   SquarePen,
   Trash2,
-  X,
-  Wrench,
-  TriangleAlert
+  X
 } from 'lucide-react';
 import {
   HANDOFF_PRESETS,
   buildExternalAgentHandoffPrompt,
   type HandoffPresetId
 } from '../../../prompts/jarvis-handoff-prompt.js';
+import { JarvisReply, splitReply } from './JarvisReply.js';
 import { JarvisNetwork } from './JarvisNetwork.js';
 import { VoicePanel } from '../voice/VoicePanel.js';
 import { useVoice } from '../voice/useVoice.js';
 import type { VoiceTurn } from '../voice/voiceSession.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import { SourceIcon } from './SourceIcon.js';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   copyTextToClipboard,
   createChatSession,
@@ -196,9 +194,8 @@ const BEGINNER_STARTER_PROMPTS: StarterPromptItem[] = [
   }
 ];
 
-interface StreamingTurnState {
+interface StreamingTurnState extends ChatMessage {
   statusText: string;
-  content: string;
   toolTraces: ChatToolTrace[];
   citations: CitationRef[];
 }
@@ -272,7 +269,8 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   const [historyOpen, setHistoryOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const mutateRefreshTimerRef = useRef<number | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const feedRef = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
   const loadedSessionIdRef = useRef<string | null>(null);
   const voice = useVoice(open, (turn) => handleSendMessage(turn), setErrorMsg);
   const inCall = !!voice.view;
@@ -444,11 +442,15 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
     }
   }, [activeSessionId, sessions]);
 
-  useEffect(() => {
-    // Only scroll this transcript, never the workbench behind the overlay.
-    const feed = messagesEndRef.current?.closest('.j-feed');
-    if (open && feed) feed.scrollTop = feed.scrollHeight;
-  }, [open, inCall, messages.length, streamingTurn?.content, streamingTurn?.toolTraces.length]);
+  // Follow new output only while reading the end of the conversation.
+  useLayoutEffect(() => {
+    followLatest.current = true;
+  }, [open, inCall]);
+
+  useLayoutEffect(() => {
+    const feed = feedRef.current;
+    if (feed && followLatest.current) feed.scrollTop = feed.scrollHeight;
+  }, [open, inCall, messages, streamingTurn]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -526,7 +528,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
       }
       if (e.key === 'Tab') {
         const items = dialogRef.current?.querySelectorAll<HTMLElement>(
-          'button:enabled, select:enabled, textarea:enabled, input:enabled, summary'
+          'button:enabled, select:enabled, textarea:enabled, input:enabled, summary, a[href]'
         );
         const visible = items && Array.from(items).filter((el) => el.getClientRects().length);
         if (!visible?.length) return;
@@ -775,6 +777,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
       attachedContext: contextToSend.length > 0 ? contextToSend : undefined
     };
 
+    followLatest.current = true;
     setMessages((prev) => [...prev, userMsg]);
     if (!spoken) setInputText('');
     if (contextToSend.length > 0) {
@@ -794,7 +797,12 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
     let resolvedSessionId = activeSessionId;
     let encounteredError: string | null = null;
 
+    const replyId = `local-a-${Date.now()}`;
     setStreamingTurn({
+      id: replyId,
+      role: 'assistant',
+      adapterId: selectedAdapter,
+      createdAt: new Date().toISOString(),
       statusText: `正在唤醒本机 ${selectedAdapter} CLI...`,
       content: '',
       toolTraces: [],
@@ -871,12 +879,14 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                   callId: evt.callId,
                   toolName: evt.toolName ?? 'mcp-tool',
                   output: evt.output,
-                  summary: evt.summary,
+                  summary: evt.summary ?? (evt.isError ? '调用返回错误' : '已完成'),
                   isError: evt.isError
                 }
               ];
             }
-            setStreamingTurn((prev) => (prev ? { ...prev, toolTraces: accumulatedTools } : prev));
+            setStreamingTurn((prev) =>
+              prev ? { ...prev, toolTraces: accumulatedTools, statusText: '正在整理工具结果…' } : prev
+            );
             const resolvedToolName =
               evt.toolName ??
               accumulatedTools.find((t) => evt.callId && t.callId === evt.callId)?.toolName;
@@ -908,7 +918,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
       });
 
       const assistantMsg: ChatMessage = {
-        id: `local-a-${Date.now()}`,
+        id: replyId,
         role: 'assistant',
         content:
           accumulatedText ||
@@ -983,7 +993,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
         setMessages((prev) => [
           ...prev,
           {
-            id: `local-abort-${Date.now()}`,
+            id: replyId,
             role: 'assistant',
             content: accumulatedText ? `${accumulatedText}\n\n[已手动停止生成]` : '[已手动停止生成]',
             createdAt: new Date().toISOString(),
@@ -1007,79 +1017,11 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
     }
   }
 
-  const renderToolTraces = (traces?: ChatToolTrace[]) => {
-    if (!traces || traces.length === 0) return null;
-    return (
-      <div className="cz-chat-tools-list" aria-label="MCP 工具调用轨迹">
-        {traces.map((trace, idx) => (
-          <details
-            key={trace.callId ?? `${trace.toolName}-${idx}`}
-            className={`cz-tool-trace${trace.isError ? ' is-error' : ''}`}
-          >
-            <summary className="cz-tool-trace-summary">
-              <span className="cz-tool-trace-icon" aria-hidden="true">
-                {trace.isError ? <TriangleAlert size={14} /> : <Wrench size={14} />}
-              </span>
-              <span className="cz-mono-num cz-tool-trace-name">{trace.toolName}</span>
-              {trace.server && <span className="cz-muted-text cz-mono-num">@{trace.server}</span>}
-              {trace.summary && <span className="cz-tool-trace-status">{trace.summary}</span>}
-            </summary>
-            <div className="cz-tool-trace-detail">
-              {trace.input !== undefined && (
-                <div>
-                  <span className="cz-section-mini-label">入参</span>
-                  <pre className="cz-tool-pre">
-                    <code>{JSON.stringify(trace.input, null, 2)}</code>
-                  </pre>
-                </div>
-              )}
-              {trace.output !== undefined && (
-                <div>
-                  <span className="cz-section-mini-label">返回</span>
-                  <pre className="cz-tool-pre">
-                    <code>
-                      {typeof trace.output === 'string'
-                        ? trace.output.slice(0, 800)
-                        : JSON.stringify(trace.output, null, 2).slice(0, 800)}
-                    </code>
-                  </pre>
-                </div>
-              )}
-            </div>
-          </details>
-        ))}
-      </div>
-    );
-  };
-
-  const renderCitations = (citations?: CitationRef[]) => {
-    if (!citations || citations.length === 0) return null;
-    return (
-      <div className="cz-chat-citations" aria-label="知识库引用出处">
-        {citations.map((cit) => (
-          <button
-            key={cit.docId}
-            type="button"
-            className="cz-citation-pill"
-            onClick={() => onOpenKbDoc(cit.docId)}
-            title={`查看原文：${cit.title || cit.docId}`}
-          >
-            <span aria-hidden="true">
-              <FileText size={15} />
-            </span>
-            <span>{cit.title || cit.docId}</span>
-            {cit.sourceLabel && <span className="cz-citation-source">{cit.sourceLabel}</span>}
-          </button>
-        ))}
-      </div>
-    );
-  };
-
   const compact = !inCall && (messages.length > 0 || !!streamingTurn);
   const phase = streamingTurn
     ? streamingTurn.toolTraces.some((trace) => !trace.summary && trace.output === undefined)
       ? 'tools'
-      : streamingTurn.content
+      : splitReply(streamingTurn.content).body
         ? 'answering'
         : 'thinking'
     : inputText.trim()
@@ -1258,6 +1200,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                           sessionRevision.current++;
                           setErrorMsg(null);
                           setBrief(null);
+                          followLatest.current = true;
                           setActiveSessionId(session.id);
                           setSelectedAdapter(session.adapterId);
                           setHistoryOpen(false);
@@ -1524,17 +1467,21 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
           onFocus={focusInput}
         />
         {compact && (
-          <div className="j-feed" role="log" aria-label="对话内容">
+          <div
+            className="j-feed"
+            role="log"
+            aria-label="对话内容"
+            ref={feedRef}
+            onScroll={({ currentTarget: feed }) => {
+              followLatest.current = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 32;
+            }}
+          >
             <div className="j-feed-inner">
-              {messages.map((msg) => (
-                <article key={msg.id} className={`cz-chat-bubble is-${msg.role}`}>
-                  <div className="cz-chat-bubble-meta">
-                    <strong>{msg.role === 'user' ? '你' : '贾维斯'}</strong>
-                    {msg.adapterId && msg.role === 'assistant' && (
-                      <span className="cz-badge cz-mono-num">{msg.adapterId}</span>
-                    )}
-                  </div>
-
+              {(streamingTurn ? [...messages, streamingTurn] : messages).map((msg) => (
+                <article
+                  key={msg.id}
+                  className={`cz-chat-bubble is-${msg.role}${msg === streamingTurn ? ' is-streaming' : ''}`}
+                >
                   {msg.attachedContext && msg.attachedContext.length > 0 && (
                     <div className="cz-attached-chips-row">
                       {msg.attachedContext.map((ctx) => (
@@ -1551,35 +1498,21 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                     </div>
                   )}
 
-                  {renderToolTraces(msg.toolTraces)}
-
-                  <div className="cz-chat-bubble-text">{msg.content}</div>
-
-                  {renderCitations(msg.citations)}
+                  {msg.role === 'assistant' ? (
+                    <JarvisReply
+                      adapter={msg.adapterId && adapterNames[msg.adapterId]}
+                      content={msg.content}
+                      traces={msg.toolTraces}
+                      status={msg.status}
+                      citations={msg.citations}
+                      statusText={msg === streamingTurn ? streamingTurn.statusText : undefined}
+                      onOpenKbDoc={onOpenKbDoc}
+                    />
+                  ) : (
+                    <div className="cz-chat-bubble-text">{msg.content}</div>
+                  )}
                 </article>
               ))}
-
-              {streamingTurn && (
-                <article className="cz-chat-bubble is-assistant is-streaming" aria-live="polite">
-                  <div className="cz-chat-bubble-meta">
-                    <strong>贾维斯</strong>
-                    <span className="cz-stream-status-pill">
-                      <span className="cz-status-dot" aria-hidden="true" />
-                      {streamingTurn.statusText}
-                    </span>
-                  </div>
-
-                  {renderToolTraces(streamingTurn.toolTraces)}
-
-                  {streamingTurn.content && (
-                    <div className="cz-chat-bubble-text">{streamingTurn.content}</div>
-                  )}
-
-                  {renderCitations(streamingTurn.citations)}
-                </article>
-              )}
-
-              <div ref={messagesEndRef} />
             </div>
           </div>
         )}
@@ -1724,7 +1657,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
               <div className="j-tools">
                 <label className="j-engine">
                   <span className="j-engine-light" data-available={!!selectedAvailable} />
-                  {adapterNames[selectedAdapter]}
+                  <span>{adapterNames[selectedAdapter]}</span>
                   <ChevronDown size={14} />
                   <select
                     aria-label="选择本机 AI CLI 引擎"
@@ -1776,6 +1709,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                       }
                     }}
                     disabled={streaming}
+                    aria-label="个人知识库 · 待接入"
                     title="前往数据源接入你的第一份笔记、邮件或文档"
                   >
                     <BookOpen size={16} />
@@ -1788,10 +1722,12 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                     className="j-attach"
                     onClick={onOpenKnowledge}
                     disabled={streaming}
+                    aria-label={`知识库${kbDocCount ? ` ${kbDocCount}` : ''}`}
                     title="打开知识库，选择资料带入对话"
                   >
                     <BookOpen size={16} />
-                    知识库{kbDocCount ? <small>{kbDocCount}</small> : null}
+                    <span>知识库</span>
+                    {kbDocCount ? <small>{kbDocCount}</small> : null}
                   </button>
                 ) : null}
                 {!streaming && (

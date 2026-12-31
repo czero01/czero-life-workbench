@@ -22,6 +22,7 @@ import type { WorkbenchSnapshot } from '../core/schema/workbench.js';
 import { App } from '../core/web/src/App.js';
 import { AutopilotMcpHub } from '../core/web/src/components/AutopilotMcpHub.js';
 import { ConnectorsHub } from '../core/web/src/components/ConnectorsHub.js';
+import { JarvisReply } from '../core/web/src/components/JarvisReply.js';
 import { JarvisChatDrawer } from '../core/web/src/components/JarvisChatDrawer.js';
 import { KnowledgeExplorer } from '../core/web/src/components/KnowledgeExplorer.js';
 import { LanQrModal } from '../core/web/src/components/LanQrModal.js';
@@ -1752,6 +1753,96 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(chat.dataset.compact).toBe('true');
   });
 
+  it('keeps process details folded across deltas and preserves manual toggles', () => {
+    const onOpenKbDoc = vi.fn();
+    const traces = [
+      { toolName: 'read_file', summary: '读取失败', isError: true },
+      { toolName: 'kb_search', summary: '命中 3 篇资料' }
+    ];
+    const { rerender } = render(
+      <JarvisReply content="<think>核对资料" statusText="正在检索" onOpenKbDoc={onOpenKbDoc} />
+    );
+    expect(screen.queryByText('核对资料')).toBeNull();
+    rerender(
+      <JarvisReply content="<think>核对资料中" traces={traces} statusText="检索完成" onOpenKbDoc={onOpenKbDoc} />
+    );
+    const process = screen.getByRole('button', { name: /2 次工具调用.*1 次失败/ });
+    expect(process.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('read_file')).toBeNull();
+    fireEvent.click(process);
+    expect(screen.getByText('核对资料中')).toBeTruthy();
+    expect(screen.getByText('读取失败')).toBeTruthy();
+    // A summary-only step from a persisted session must not expand into an empty pane.
+    expect(screen.queryByRole('button', { name: /read_file/ })).toBeNull();
+    rerender(
+      <JarvisReply content="<think>核对资料中</think>**已核对**" traces={traces} onOpenKbDoc={onOpenKbDoc} />
+    );
+    expect(process.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('已核对').tagName).toBe('STRONG');
+    fireEvent.click(process);
+    expect(screen.queryByText('核对资料中')).toBeNull();
+    expect(screen.getByText('已核对')).toBeTruthy();
+  });
+
+  it('formats Markdown safely and numbers both plain and backticked document citations in reading order', () => {
+    const onOpenKbDoc = vi.fn();
+    const content = [
+      '## 到期安排',
+      '',
+      '1. **今天**备份 `[doc:doc-b]`',
+      '   - 明天再看 [doc:doc-a] 和 [doc:doc-b]',
+      '',
+      '| 项目 | 金额 |',
+      '| --- | ---: |',
+      '| `云服务` | 39 |',
+      '',
+      '> **提醒：**今天*按需续费* [doc:other:1]',
+      '',
+      '---',
+      '',
+      '```txt',
+      '[doc:example] <think>请保留代码</think>',
+      '```',
+      '',
+      '[说明](https://example.com) [危险](javascript:alert(1))',
+      '',
+      '<img src="https://example.com/pixel" onerror="alert(1)">'
+    ].join('\n');
+    const { container } = render(
+      <JarvisReply
+        content={content}
+        citations={[
+          { docId: 'doc-a', title: '账单' },
+          { docId: 'doc-b', title: '续费通知' },
+          { docId: 'doc-a', title: '账单' }
+        ]}
+        onOpenKbDoc={onOpenKbDoc}
+      />
+    );
+    expect(screen.getByRole('heading', { name: '到期安排', level: 2 })).toBeTruthy();
+    expect(container.querySelector('ol ul')).toBeTruthy();
+    expect(container.querySelector('blockquote em')?.textContent).toBe('按需续费');
+    expect(container.querySelector('blockquote strong')?.textContent).toBe('提醒：');
+    expect(container.querySelector('td code')?.textContent).toBe('云服务');
+    expect(container.querySelector('hr')).toBeTruthy();
+    expect(container.querySelector('pre code')?.textContent).toBe('[doc:example] <think>请保留代码</think>');
+    expect(screen.getByRole('button', { name: '复制代码' })).toBeTruthy();
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+    expect(screen.getByRole('link').getAttribute('rel')).toContain('noopener');
+    const references = screen.getAllByRole('button', { name: /查看引用/ });
+    expect(references.map((btn) => btn.textContent)).toEqual(['1', '2', '1', '3']);
+    fireEvent.click(references[2]);
+    expect(onOpenKbDoc).toHaveBeenCalledWith('doc-b');
+    const sources = screen.getByRole('button', { name: '3 条引用' });
+    expect(screen.queryByText('续费通知')).toBeNull();
+    fireEvent.click(sources);
+    fireEvent.click(screen.getByRole('button', { name: '2 账单' }));
+    expect(onOpenKbDoc).toHaveBeenLastCalledWith('doc-a');
+    fireEvent.click(sources);
+    expect(screen.queryByText('账单')).toBeNull();
+  });
+
   it('4. toggles Jarvis Chat Drawer via Orb & Cmd/Ctrl+K, streams SSE tool calls + citations, and handles Zero-CLI GUI fallback', async () => {
     const state = createDefaultMockState(
       await buildMockSnapshot(),
@@ -1787,14 +1878,25 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.change(input, { target: { value: '帮我查华南区报价单金额' } });
     fireEvent.click(within(chatDialog).getByRole('button', { name: /发送/ }));
 
-    // Verify streamed text, collapsible MCP tool-call badge, and clickable citation pill
-    await waitFor(() => {
-      expect(
-        within(chatDialog).getByText(/华南区 Q1 报价单总价为 12\.8 万元/)
-      ).toBeTruthy();
-      expect(within(chatDialog).getByText('kb_search')).toBeTruthy();
-      expect(within(chatDialog).getByText('命中 1 篇相关邮件')).toBeTruthy();
-    });
+    const chat = within(chatDialog);
+    await chat.findByText(/华南区 Q1 报价单总价为 12\.8 万元/);
+    const process = chat.getByRole('button', { name: '1 次工具调用' });
+    const sources = chat.getByRole('button', { name: '1 条引用' });
+    expect(process.getAttribute('aria-expanded')).toBe('false');
+    expect(sources.getAttribute('aria-expanded')).toBe('false');
+    expect(chat.queryByText('kb_search')).toBeNull();
+    expect(chat.queryByText('华南区客户 Q1 项目报价单确认邮件')).toBeNull();
+
+    fireEvent.click(process);
+    expect(chat.getByText('命中 1 篇相关邮件')).toBeTruthy();
+    const step = chat.getByRole('button', { name: /kb_search/ });
+    expect(step.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(step);
+    expect(chat.getByText(/"query": "报价单"/)).toBeTruthy();
+    expect(chat.getByText(/"total": 1/)).toBeTruthy();
+    fireEvent.click(process);
+    expect(chat.queryByText('kb_search')).toBeNull();
+    fireEvent.click(sources);
 
     // Clicking citation opens KB Doc Reader
     const citationBtn = within(chatDialog).getByRole('button', {
