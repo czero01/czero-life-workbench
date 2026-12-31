@@ -291,12 +291,28 @@ my-space/
 
 | 角色 | 接口 | 说明 |
 |---|---|---|
+| 插件能力与版本探测 | `GET /api/plugins/<id>/capabilities` | 返回 `contractVersion: "1"`、`workbenchVersion`、`features`、`permissions` 与 `dataBus`（所有契约接口均附带 `X-CZero-Plugin-Api-Version: 1` 响应头）。 |
 | 生产者上传本地素材 | `POST /api/plugins/<producer>/media` | 流式上传二进制素材（Header：`Content-Type`、`X-CZero-Filename`、可选 `X-CZero-Data-Type` / `X-CZero-Ttl-Hours`），返回 `asset.mediaRef`（`localOnly: true`）。 |
 | 生产者推送并触发分发 | `POST /api/plugins/<producer>/ingest` | `documents[]` 可附带 `mediaRefs: ["media://..."]` 及可选 `derivedFromDocId` / `parentEventId`；仅对新增或变更的文档发出内核事件并返回 `ingestedDocIds` / `emittedEventIds`。 |
-| 消费者拉取增量事件 | `GET /api/plugins/<consumer>/bus/events?since=<seq>&limit=50` | 按自身 `slots.dataBus.consumes` 权限拉取匹配事件（未授权 `media:read` 时自动剥离 `mediaRefs`）。 |
-| 消费者确认游标 | `POST /api/plugins/<consumer>/bus/ack` | Body `{ "seq": 12 }`，持久化断点游标，离线恢复不漏数据。 |
+| 消费者拉取增量事件 | `GET /api/plugins/<consumer>/bus/events?cursor=<cursor>&limit=50` | 支持不透明游标 `cursor`（如 `v1:12`）与兼容数字 `since`；按自身 `slots.dataBus.consumes` 权限拉取匹配事件（未授权 `media:read` 时自动剥离 `mediaRefs`）。 |
+| 消费者确认游标 | `POST /api/plugins/<consumer>/bus/ack` | Body `{ "cursor": "v1:12" }`（兼容 `{ "seq": 12 }`），持久化断点游标，离线恢复不漏数据。 |
 | 消费者读取受控原文 | `GET /api/plugins/<consumer>/kb/docs/<docId>` / `GET /api/plugins/<consumer>/kb/query` | 零信任范围校验：仅允许读取自己或已订阅范围内的文档，越权返回 `403`。 |
 | 消费者流式读取媒体 | `GET / HEAD /api/plugins/<consumer>/media/<ownerPluginId>/<assetId>` | 支持 HTTP `Range` 分片拖动读取本地视频/音频；强制 `X-Content-Type-Options: nosniff` 与附件下载头。 |
+
+### 6.4 多端飞书同步下的本地媒体 `404` 降级契约（消费者必遵）
+
+由于大体积音视频素材严格仅存本机（`my-space/media/`，绝不同步至飞书），用户在 A 电脑采集并同步到 B 电脑后，B 电脑上可以看到 KB 文本与卡片记录，但对应 `mediaRef` 在 B 电脑本机并不存在（请求 `/api/plugins/<consumer>/media/...` 会稳定返回 `404 MEDIA_NOT_FOUND`）：
+
+- **消费端必须把 `mediaRef` 视为「本机可选资产」**：遇到 `404 MEDIA_NOT_FOUND` 时应优雅降级为纯文本解析或跳过二进制处理，并**正常提交 `/bus/ack` 推进游标**，严禁将其当作临时网络故障而无限重试或崩溃阻塞队列。
+
+### 6.5 `Plugin HTTP Contract v1` 冻结守则与内核升级零破坏保障
+
+为保证未来内核升级重构时**绝不破坏存量用户自建插件**，内核强制执行以下四条红线（对应契约文件 `core/plugins/contract.ts` 与回归锁 `tests/plugin-contract-resilience.test.ts`）：
+
+1. **外部 HTTP 路径与字段只增不破**：冻结 `/api/plugins/:id/{capabilities,health,ingest,media,bus/events,bus/ack,kb/query,kb/docs/:docId}` 路由、请求/响应既有字段名与 `X-CZero-Bus-Signature` HMAC 签名算法；未来若需破坏性改版必须新开 `/api/v2/plugins/...` 并永久保留 `/api/plugins/...` 兼容转发。
+2. **清单 Schema 宽容前向兼容**：`PluginManifestSchema` 不仅在所有对象节点保留 `.passthrough()`，对 `permissions` 和 `slots.dataBus.consumes[].delivery` 也实行宽容读取——遇到未来版本新增的未知权限或投递模式时原样保留而不拒载整份插件（同时运行时对未识别权限保持默认拒绝，安全不降级）。
+3. **底层存储升级单调游标不归零**：未来内核若将事件总线从 `.runtime/plugin-events.jsonl` 升级迁移至 SQLite 等新存储引擎，必须继承 `plugin-cursors.json` 中的 `lastSeq` 与消费者 `lastAckedSeq` 继续单调递增，并保持 `cursor`（`v1:<seq>`）与 `since` 双兼容。
+4. **物理目录零覆盖**：工作台自动更新包（`core/updater/packager.ts`）与升级快照永久排除 `my-space/`、`my-space/media/` 与 `plugins/installed/`，用户插件清单、数据、素材与 Token 在内核升级中 100% 原位保全。
 
 ---
 

@@ -92,6 +92,7 @@ export interface PluginInteropSpec {
     readonly consumerWithMedia: readonly string[];
   };
   readonly endpoints: {
+    readonly capabilities: string;
     readonly uploadMedia: string;
     readonly readMedia: string;
     readonly ingest: string;
@@ -419,10 +420,11 @@ export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
       ]
     },
     endpoints: {
+      capabilities: 'GET /api/plugins/:id/capabilities',
       uploadMedia: 'POST /api/plugins/:id/media',
       readMedia: 'GET /api/plugins/:id/media/:ownerPluginId/:assetId',
       ingest: 'POST /api/plugins/:id/ingest',
-      pullEvents: 'GET /api/plugins/:id/bus/events?since=<seq>&limit=50',
+      pullEvents: 'GET /api/plugins/:id/bus/events?cursor=<cursor>&limit=50',
       ackCursor: 'POST /api/plugins/:id/bus/ack',
       scopedKbQuery: 'GET /api/plugins/:id/kb/query',
       scopedKbDoc: 'GET /api/plugins/:id/kb/docs/:docId'
@@ -431,8 +433,9 @@ export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
       '严禁插件 A 直接硬编码调用插件 B 或跨目录读写其他插件的数据/Token。',
       '所有消费权限均为零信任最小范围授权：仅能读取与 slots.dataBus.consumes（或 connectorRefs）匹配的文档与媒体，绝不泄露邮件/密钥库/无关板块。',
       '消费者写入派生结果时必须使用新的输出 dataType（如 media.video -> video.analysis）并携带 derivedFromDocId / parentEventId，配合内核 visitedPlugins 与最大跳数限制彻底防环。',
-      'Webhook 仅允许指向插件自身的 remote-url 同源路径或本机 loopback，且始终搭配持久化游标拉取作为离线补齐兜底。',
-      'slots.dataBus 遵循 version 增量兼容与 .passthrough() 透传原则，后续升级可平滑扩展过滤与编排字段而不破坏存量插件。'
+      '多端同步降级：由于 my-space/media/ 仅存本机不同步到飞书，消费者必须将 mediaRef 视为本机可选资产，遇到 404 MEDIA_NOT_FOUND 时降级为纯文本处理或跳过并正常 ack 游标，严禁无限重试卡死。',
+      'Webhook 仅允许指向插件自身的 remote-url 同源路径或本机 loopback，且始终搭配持久化游标（cursor / since）拉取作为离线补齐兜底。',
+      'Plugin HTTP Contract v1（X-CZero-Plugin-Api-Version: 1）与 slots.dataBus / permissions 均遵循只增不破与宽容前向兼容原则，确保内核升级重构永不影响存量用户插件。'
     ]
   }
 };

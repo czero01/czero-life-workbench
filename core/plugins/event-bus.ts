@@ -13,6 +13,7 @@ import {
   safeIdSchema,
   withSpaceLock
 } from '../schema/index.js';
+import { decodePluginBusCursor, encodePluginBusCursor } from './contract.js';
 
 export const PLUGIN_EVENT_BUS_SCHEMA_VERSION = 1 as const;
 export const PLUGIN_BUS_MAX_HOP_COUNT = 4 as const;
@@ -103,7 +104,9 @@ export interface PublishPluginBusEventInput {
 export interface PullPluginBusEventsResult {
   events: PluginBusEvent[];
   nextSeq: number;
+  cursor: string;
   lastAckedSeq: number;
+  lastAckedCursor: string;
   hasMore: boolean;
 }
 
@@ -389,6 +392,7 @@ export class PluginEventBus {
     consumer: PluginManifest,
     options?: {
       since?: number;
+      cursor?: string;
       limit?: number;
       dataTypes?: string[];
     }
@@ -399,10 +403,14 @@ export class PluginEventBus {
     ]);
 
     const lastAckedSeq = cursorsFile.cursors[consumer.id]?.lastAckedSeq ?? 0;
+    const decodedCursor =
+      options?.cursor !== undefined ? decodePluginBusCursor(options.cursor) : null;
     const since =
       options?.since !== undefined && Number.isFinite(options.since) && options.since >= 0
         ? Math.floor(options.since)
-        : lastAckedSeq;
+        : decodedCursor !== null
+          ? decodedCursor
+          : lastAckedSeq;
     const limit = Math.min(200, Math.max(1, Math.floor(options?.limit ?? 50)));
     const filterTypes =
       options?.dataTypes && options.dataTypes.length > 0
@@ -428,7 +436,9 @@ export class PluginEventBus {
     return {
       events: page,
       nextSeq,
+      cursor: encodePluginBusCursor(nextSeq),
       lastAckedSeq,
+      lastAckedCursor: encodePluginBusCursor(lastAckedSeq),
       hasMore
     };
   }

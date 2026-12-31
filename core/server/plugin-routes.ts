@@ -1,7 +1,11 @@
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { PluginManager } from '../plugins/index.js';
+import {
+  PLUGIN_HTTP_API_VERSION_HEADER,
+  PLUGIN_HTTP_CONTRACT_VERSION,
+  type PluginManager
+} from '../plugins/index.js';
 import { SpaceOperationError, safeIdSchema } from '../schema/index.js';
 import {
   MAX_IMPORT_BODY_BYTES,
@@ -66,10 +70,15 @@ function extractIngestToken(req: IncomingMessage): string | null {
   return null;
 }
 
+function setPluginApiVersionHeader(res: ServerResponse): void {
+  res.setHeader(PLUGIN_HTTP_API_VERSION_HEADER, PLUGIN_HTTP_CONTRACT_VERSION);
+}
+
 function applyLoopbackCorsIfAllowed(
   req: IncomingMessage,
   res: ServerResponse
 ): void {
+  setPluginApiVersionHeader(res);
   const origin = req.headers.origin;
   if (typeof origin !== 'string' || !origin.trim()) return;
   try {
@@ -80,6 +89,10 @@ function applyLoopbackCorsIfAllowed(
       res.setHeader(
         'Access-Control-Allow-Headers',
         'Authorization, Content-Type, X-CZero-Plugin-Token, X-CZero-Filename, X-CZero-Data-Type, X-CZero-External-Id, X-CZero-Ttl-Hours'
+      );
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        `${PLUGIN_HTTP_API_VERSION_HEADER}, Content-Disposition, Content-Range, Accept-Ranges`
       );
       res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS');
     }
@@ -167,6 +180,7 @@ async function streamMediaFileResponse(
   const stat = await fs.stat(filePath);
   const totalSize = stat.size;
   const commonHeaders: Record<string, string | number> = {
+    [PLUGIN_HTTP_API_VERSION_HEADER]: PLUGIN_HTTP_CONTRACT_VERSION,
     'Content-Type': mimeType,
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, no-store',
@@ -451,9 +465,26 @@ export async function handlePluginApiRequest(
 
   // GET /api/plugins/:id/health
   if (method === 'GET' && tail === 'health') {
+    setPluginApiVersionHeader(res);
     const health = await pluginManager.checkHealth(pluginId);
     sendJson(res, 200, health);
     return true;
+  }
+
+  // OPTIONS / GET /api/plugins/:id/capabilities (Plugin HTTP Contract v1 capability probe)
+  if (tail === 'capabilities') {
+    applyLoopbackCorsIfAllowed(req, res);
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return true;
+    }
+    if (method === 'GET') {
+      const token = extractIngestToken(req);
+      const outcome = await pluginManager.getCapabilities(pluginId, token);
+      sendJson(res, 200, outcome);
+      return true;
+    }
   }
 
   // OPTIONS / POST /api/plugins/:id/ingest
@@ -598,10 +629,12 @@ export async function handlePluginApiRequest(
 
     if (tail === 'bus/events' && method === 'GET') {
       const since = parseOptionalIntParam(searchParams.get('since'));
+      const cursor = searchParams.get('cursor') ?? undefined;
       const limit = parseOptionalIntParam(searchParams.get('limit'));
       const dataTypes = parseListParam(searchParams, 'dataTypes', 'dataType');
       const outcome = await pluginManager.pullBusEvents(pluginId, token, {
         since,
+        cursor,
         limit,
         dataTypes
       });
@@ -611,11 +644,15 @@ export async function handlePluginApiRequest(
 
     if (tail === 'bus/ack' && method === 'POST') {
       const body = await readJsonBody(req);
-      const seq =
+      const obj =
         body && typeof body === 'object' && !Array.isArray(body)
-          ? Number((body as Record<string, unknown>).seq)
-          : NaN;
-      const outcome = await pluginManager.ackBusCursor(pluginId, token, seq);
+          ? (body as Record<string, unknown>)
+          : {};
+      const seqOrCursor: number | string =
+        typeof obj.cursor === 'string' && obj.cursor.trim().length > 0
+          ? obj.cursor
+          : Number(obj.seq);
+      const outcome = await pluginManager.ackBusCursor(pluginId, token, seqOrCursor);
       sendJson(res, 200, outcome);
       return true;
     }

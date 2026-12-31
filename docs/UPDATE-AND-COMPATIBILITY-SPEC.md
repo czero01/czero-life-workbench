@@ -13,7 +13,7 @@
    - 更新包严格只包含内核与官方内置资产（`core/`、`dist/`、`plugins/`、`themes/`、`connectors/`、`scripts/`、`package.json` 等），物理跳过 `my-space/`、`plugins/installed/`、`themes/installed/`、`connectors/installed/` 与 `.git/`。
    - **官方命名空间前缀隔离**：官方内置与官方云端目录插件独占 `core-*` 与 `official-*` 前缀；用户或 AI 自建板块禁止使用上述前缀，且加载器对历史非前缀的用户自建板块（`my-space/plugins/<id>`）实行优先保护，彻底杜绝后续官方新增插件与用户已有数据目录撞车。
    - **老用户桌面零打扰**：随版本新增的非核心官方内置板块对已初始化的老用户默认保持关闭（不自动强塞进首页或侧栏），仅在更新成功横幅和「插件管理」中展示 **「新增官方板块 · 一键开启」**。
-   - **`2.x` 跨版本字段透传**：`ProfileSchema`、`LayoutSchema`、`PluginManifestSchema` 与 `PluginStatesFileSchema` 全链路启用 `.passthrough()` 并兼容任意 `2.x.y` 次版本号，确保多设备飞书云同步时旧版客户端不会报错或抹除新版新增字段。
+   - **`2.x` 跨版本字段透传与插件契约冻结**：`ProfileSchema`、`LayoutSchema`、`PluginManifestSchema`（含宽容前向解析的 `permissions` 与 `slots.dataBus`）及 `PluginStatesFileSchema` 全链路启用 `.passthrough()` 并兼容任意 `2.x.y` 次版本号，确保多设备飞书云同步与未来内核升级时旧版客户端与存量用户插件均不报错、不丢字段；同时通过 `core/plugins/contract.ts` 冻结 `Plugin HTTP Contract v1`（`X-CZero-Plugin-Api-Version: 1`、`GET /api/plugins/:id/capabilities`、单调游标不归零、`/api/plugins/:id/*` 只增不破），确保内核内部重构永不影响用户自建插件。
 3. **本机私钥签名 + 升级前快照 + 失败自动回滚**
    - 所有主程序更新包与官方云端插件包均采用纯 Node.js POSIX USTAR/PAX `.tar.gz` 格式（跨 macOS / Windows / Linux 免安装 Git 与外部解压工具），并在维护者本机使用 **Ed25519 私钥**（`~/.czero/release-signing-key.pem`，`0600`，绝不上传服务器或入库 Git）生成数字签名。
    - 客户端在解包前强制校验文件字节数、SHA-256 哈希与内置公钥签名；落盘前自动调用 `snapshotSpace` 在 `my-space/.backups/` 生成时间戳快照并备份旧内核，一旦迁移或自检异常立即自动回滚至升级前状态。

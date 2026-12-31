@@ -70,6 +70,13 @@ import {
   writeUserPluginManifest
 } from '../schema/index.js';
 import {
+  PLUGIN_HTTP_CAPABILITY_FLAGS,
+  PLUGIN_HTTP_CONTRACT_VERSION,
+  type PluginHttpCapabilityFlags,
+  decodePluginBusCursor,
+  encodePluginBusCursor
+} from './contract.js';
+import {
   type PluginBusCursorRecord,
   type PluginBusEvent,
   PluginEventBus,
@@ -1413,10 +1420,49 @@ export class PluginManager {
     return { ok: true, ...outcome };
   }
 
+  private readWorkbenchVersion(): string {
+    try {
+      const pkgPath = path.join(this.repoRoot, 'package.json');
+      const parsed = JSON.parse(fsSync.readFileSync(pkgPath, 'utf-8')) as {
+        version?: unknown;
+      };
+      if (typeof parsed.version === 'string' && parsed.version.trim()) {
+        return parsed.version.trim();
+      }
+    } catch {
+      // fallback below
+    }
+    return '2.0.0';
+  }
+
+  async getCapabilities(
+    pluginId: string,
+    token: string | null | undefined
+  ): Promise<{
+    ok: true;
+    pluginId: string;
+    contractVersion: typeof PLUGIN_HTTP_CONTRACT_VERSION;
+    workbenchVersion: string;
+    features: PluginHttpCapabilityFlags;
+    permissions: string[];
+    dataBus: PluginManifest['slots']['dataBus'] | null;
+  }> {
+    const lookup = await this.authenticatePlugin(pluginId, token);
+    return {
+      ok: true,
+      pluginId,
+      contractVersion: PLUGIN_HTTP_CONTRACT_VERSION,
+      workbenchVersion: this.readWorkbenchVersion(),
+      features: PLUGIN_HTTP_CAPABILITY_FLAGS,
+      permissions: lookup.manifest.permissions,
+      dataBus: lookup.manifest.slots.dataBus ?? null
+    };
+  }
+
   async pullBusEvents(
     pluginId: string,
     token: string | null | undefined,
-    options?: { since?: number; limit?: number; dataTypes?: string[] }
+    options?: { since?: number; cursor?: string; limit?: number; dataTypes?: string[] }
   ): Promise<{ ok: true; pluginId: string } & PullPluginBusEventsResult> {
     const lookup = await this.authenticatePlugin(pluginId, token);
     const perms = new Set(lookup.manifest.permissions);
@@ -1425,6 +1471,13 @@ export class PluginManager {
         'PERMISSION_DENIED',
         `Plugin "${pluginId}" does not have "events:consume" or "kb:read" permission.`,
         { statusCode: 403 }
+      );
+    }
+    if (options?.cursor !== undefined && decodePluginBusCursor(options.cursor) === null) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        `Invalid bus cursor "${options.cursor}". Expected "v1:<seq>" or a non-negative integer.`,
+        { statusCode: 400 }
       );
     }
     const pulled = await this.eventBus.pullEventsForConsumer(lookup.manifest, options);
@@ -1438,8 +1491,13 @@ export class PluginManager {
   async ackBusCursor(
     pluginId: string,
     token: string | null | undefined,
-    seq: number
-  ): Promise<{ ok: true; pluginId: string; cursor: PluginBusCursorRecord }> {
+    seqOrCursor: number | string
+  ): Promise<{
+    ok: true;
+    pluginId: string;
+    cursor: PluginBusCursorRecord;
+    cursorToken: string;
+  }> {
     const lookup = await this.authenticatePlugin(pluginId, token);
     const perms = new Set(lookup.manifest.permissions);
     if (!perms.has('events:consume') && !perms.has('kb:read')) {
@@ -1449,13 +1507,21 @@ export class PluginManager {
         { statusCode: 403 }
       );
     }
-    if (!Number.isFinite(seq) || seq < 0) {
-      throw new SpaceOperationError('VALIDATION_ERROR', 'Cursor "seq" must be a non-negative integer.', {
-        statusCode: 400
-      });
+    const decoded = decodePluginBusCursor(seqOrCursor);
+    if (decoded === null) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        'Cursor "seq" or "cursor" must be a non-negative integer or "v1:<seq>".',
+        { statusCode: 400 }
+      );
     }
-    const cursor = await this.eventBus.ackCursor(pluginId, seq);
-    return { ok: true, pluginId, cursor };
+    const cursor = await this.eventBus.ackCursor(pluginId, decoded);
+    return {
+      ok: true,
+      pluginId,
+      cursor,
+      cursorToken: encodePluginBusCursor(cursor.lastAckedSeq)
+    };
   }
 
   async readScopedKbDoc(

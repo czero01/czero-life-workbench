@@ -88,6 +88,27 @@ export const PLUGIN_PERMISSIONS = [
 export const PluginPermissionSchema = z.enum(PLUGIN_PERMISSIONS);
 export type PluginPermission = z.infer<typeof PluginPermissionSchema>;
 
+const KNOWN_PLUGIN_PERMISSION_SET = new Set<string>(PLUGIN_PERMISSIONS);
+
+export function isKnownPluginPermission(value: string): value is PluginPermission {
+  return KNOWN_PLUGIN_PERMISSION_SET.has(value);
+}
+
+/**
+ * Forward-compatible permission schema used when loading `plugin.json` from disk.
+ * Preserves unknown future permission identifiers (e.g. synced from a newer workbench)
+ * without failing manifest load, while runtime authorization remains strictly fail-closed
+ * for unrecognized capabilities.
+ */
+export const PluginManifestPermissionSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[a-z][a-z0-9:._-]{1,63}$/,
+    'Permission identifier must be a lowercase capability token (e.g. "kb:read", "media:write:self")'
+  );
+export type PluginManifestPermission = PluginPermission | (string & {});
+
 export const PLUGIN_MEDIA_REF_PREFIX = 'media://' as const;
 
 /**
@@ -227,6 +248,17 @@ export const PLUGIN_DATA_BUS_DELIVERY_MODES = ['pull', 'webhook', 'both'] as con
 export const PluginDataBusDeliveryModeSchema = z.enum(PLUGIN_DATA_BUS_DELIVERY_MODES);
 export type PluginDataBusDeliveryMode = z.infer<typeof PluginDataBusDeliveryModeSchema>;
 
+/**
+ * Forward-compatible delivery mode schema for `plugin.json` reads:
+ * unknown future delivery modes (e.g. "agent-task") pass through without
+ * breaking plugin loading while pull delivery remains operational.
+ */
+export const PluginDataBusDeliveryModeManifestSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-z][a-z0-9_-]{0,31}$/, 'delivery mode must be a lowercase identifier')
+  .default('pull');
+
 export const PluginDataBusProduceSchema = z
   .object({
     dataType: pluginDataTypeSchema,
@@ -241,7 +273,7 @@ export const PluginDataBusConsumeSchema = z
   .object({
     dataTypes: z.array(pluginDataTypePatternSchema).min(1).max(32),
     fromPlugins: z.array(safeIdSchema).max(32).optional(),
-    delivery: PluginDataBusDeliveryModeSchema.default('pull'),
+    delivery: PluginDataBusDeliveryModeManifestSchema,
     webhookPath: z
       .string()
       .trim()
@@ -482,7 +514,7 @@ const RawPluginManifestSchema = z
     connectorRefs: z.array(safeIdSchema).max(16).default([]),
     slots: PluginSlotsSchema,
     permissions: z
-      .array(PluginPermissionSchema)
+      .array(PluginManifestPermissionSchema)
       .default(['cards:write:self', 'kb:write:self'])
   })
   .passthrough()
