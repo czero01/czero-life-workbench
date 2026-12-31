@@ -149,15 +149,24 @@ interface ScannedLogFile {
   size: number;
 }
 
+interface ScanAgentLogsResult {
+  files: ScannedLogFile[];
+  limitedSources: string[];
+}
+
 async function scanAgentLogFiles(
   targets: AgentLogTargetDir[],
   options: {
     maxBytes: number;
     cutoffMs: number;
+    maxPerSource?: number;
   }
-): Promise<ScannedLogFile[]> {
+): Promise<ScanAgentLogsResult> {
+  const maxPerSource = options.maxPerSource ?? MAX_SCAN;
   const files: ScannedLogFile[] = [];
   const seen = new Set<string>();
+  const countBySource = new Map<string, number>();
+  const limitedSourceSet = new Set<string>();
 
   for (const target of targets) {
     let stat;
@@ -169,8 +178,15 @@ async function scanAgentLogFiles(
       continue;
     }
 
+    const sourceKey = target.agentHint ?? 'custom';
+    const isSourceCapped = () => (countBySource.get(sourceKey) ?? 0) >= maxPerSource;
+
     const walk = async (currentDir: string, depth: number): Promise<void> => {
-      if (depth > 6 || files.length >= MAX_SCAN) return;
+      if (depth > 6) return;
+      if (isSourceCapped()) {
+        limitedSourceSet.add(sourceKey);
+        return;
+      }
       if (isSensitiveAgentFilePath(currentDir)) return;
 
       let entries;
@@ -200,8 +216,13 @@ async function scanAgentLogFiles(
         entries = enriched.map((item) => item.entry);
       }
 
+      const inSystemGenerated = path.basename(currentDir) === '.system_generated';
+
       for (const entry of entries) {
-        if (files.length >= MAX_SCAN) break;
+        if (isSourceCapped()) {
+          limitedSourceSet.add(sourceKey);
+          break;
+        }
         if (entry.isSymbolicLink()) continue;
         const fullPath = path.join(currentDir, entry.name);
         if (isSensitiveAgentFilePath(fullPath) || seen.has(fullPath)) continue;
@@ -211,17 +232,24 @@ async function scanAgentLogFiles(
             continue;
           }
           if (entry.name === 'scratch') continue;
+          // Inside Antigravity's .system_generated, only logs/ holds conversation transcripts
+          // (skip steps/, messages/, subagents/, tasks/, swarm/ tool-output dumps).
+          if (target.agentHint === 'antigravity' && inSystemGenerated && entry.name !== 'logs') {
+            continue;
+          }
           await walk(fullPath, depth + 1);
         } else if (entry.isFile()) {
           const ext = path.extname(entry.name).toLowerCase();
           if (!SUPPORTED_LOG_EXTENSIONS.has(ext)) continue;
           if (target.discovered && target.agentHint === 'cursor' && !fullPath.includes('transcripts')) continue;
           if (target.discovered && target.agentHint === 'gemini-cli' && !fullPath.includes(`${path.sep}chats${path.sep}`)) continue;
-          // For Antigravity brain dirs, prioritize compact transcript.jsonl & markdown notes,
-          // skipping raw internal json metadata and verbose duplicate transcript_full.jsonl.
+          // For Antigravity brain dirs, only index compact transcript.jsonl & markdown notes,
+          // skipping raw internal json metadata, verbose transcript_full.jsonl, and .txt tool dumps.
           if (
             target.agentHint === 'antigravity' &&
-            (ext === '.json' || entry.name === 'transcript_full.jsonl')
+            entry.name !== 'transcript.jsonl' &&
+            ext !== '.md' &&
+            ext !== '.markdown'
           ) {
             continue;
           }
@@ -230,6 +258,7 @@ async function scanAgentLogFiles(
             if (fileStat.size <= 0 || fileStat.size > options.maxBytes) continue;
             if (options.cutoffMs > 0 && fileStat.mtimeMs < options.cutoffMs) continue;
             seen.add(fullPath);
+            countBySource.set(sourceKey, (countBySource.get(sourceKey) ?? 0) + 1);
             files.push({
               fullPath,
               rootDir: target.dir,
@@ -250,7 +279,7 @@ async function scanAgentLogFiles(
 
   // Most recent sessions first so users see fresh AI discussions immediately
   files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return files;
+  return { files, limitedSources: [...limitedSourceSet] };
 }
 
 function resolveAgentLogsLimits(settings: Record<string, unknown>, now: Date) {
@@ -284,7 +313,7 @@ function resolveAgentLogsLimits(settings: Record<string, unknown>, now: Date) {
  * Only emit the parsed title, timestamp and conversation summary. */
 export async function* exportAgentSessionSummaries(settings: Record<string, unknown>) {
   const targets = await resolveAgentLogTargets(settings);
-  const files = await scanAgentLogFiles(targets, resolveAgentLogsLimits(settings, new Date()));
+  const { files } = await scanAgentLogFiles(targets, resolveAgentLogsLimits(settings, new Date()));
   for (const item of files) {
     const buffer = await fs.readFile(item.fullPath).catch(() => null);
     if (!buffer) continue;
@@ -303,12 +332,18 @@ export const agentLogsAdapter: ConnectorAdapter = {
   async testConnection(settings, _secrets, context): Promise<ConnectorTestResult> {
     const targets = await resolveAgentLogTargets(settings);
     const limits = resolveAgentLogsLimits(settings, new Date());
-    const files = await scanAgentLogFiles(targets, limits);
+    const { files, limitedSources } = await scanAgentLogFiles(targets, limits);
     const previous = (context?.cursor?.files ?? {}) as Record<string, FileCursorEntry>;
+    const requestedSources = normalizeStringList(settings.sources).map((s) => s.toLowerCase());
     const bySource: Record<string, number> = {};
     const perDir: Record<string, number> = {};
     let pendingCount = 0;
-    for (const t of targets) perDir[t.dir] = 0;
+    for (const src of requestedSources) bySource[src] = 0;
+    for (const t of targets) {
+      perDir[t.dir] = 0;
+      const source = t.agentHint ?? 'custom';
+      if (!(source in bySource)) bySource[source] = 0;
+    }
     for (const f of files) {
       perDir[f.rootDir] += 1;
       const source = f.agentHint ?? 'custom';
@@ -327,7 +362,8 @@ export const agentLogsAdapter: ConnectorAdapter = {
         bySource,
         totalMatched: files.length,
         pendingCount,
-        scanLimitReached: files.length === MAX_SCAN,
+        scanLimitReached: limitedSources.length > 0,
+        limitedSources,
         maxSessionsPerSync: limits.maxSessionsPerSync,
         redactSecrets: limits.redactSecrets
       }
@@ -351,7 +387,7 @@ export const agentLogsAdapter: ConnectorAdapter = {
     }
 
     const limits = resolveAgentLogsLimits(settings, context.now);
-    const files = await scanAgentLogFiles(targets, limits);
+    const { files } = await scanAgentLogFiles(targets, limits);
 
     const prevFiles: Record<string, FileCursorEntry> =
       context.mode === 'full' || !cursor.files || typeof cursor.files !== 'object'

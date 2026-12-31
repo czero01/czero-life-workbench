@@ -47,6 +47,7 @@ interface Scan {
   billScanId?: string;
   pending: number;
   limited: boolean;
+  limitedSources: string[];
   batchSize: number;
   bySource: Record<string, number>;
 }
@@ -116,6 +117,7 @@ async function scanLocal(connectorId: string, settings: Record<string, unknown>)
     billScanId: typeof details?.billScanId === 'string' ? details.billScanId : undefined,
     pending: Number(details?.pendingCount ?? total),
     limited: details?.scanLimitReached === true,
+    limitedSources: Array.isArray(details?.limitedSources) ? details.limitedSources.map(String) : [],
     batchSize: Number(details?.batchSize ?? details?.maxSessionsPerSync ?? (connectorId === 'agent-logs' ? settings.maxSessionsPerSync ?? 80 : Math.max(total, 1))),
     bySource: (details?.bySource ?? details?.directories ?? {}) as Record<string, number>
   };
@@ -401,10 +403,37 @@ export function LocalSourceImport({
     : docs ? (dirs.length > 0 ? `已选 ${dirs.length} 个文件夹` : '本机文件夹')
     : settings.discoverExports ? '下载、文档和桌面' : '已设置的文件夹';
   const sources = Object.entries(scan?.bySource ?? {}).filter(([, count]) => count > 0).map(([id, count]) => {
-    const label = agent ? sourceNames.find((s) => s.id === id)?.label ?? '自定义目录'
-      : docs ? id.split(/[/\\]/).pop() : id;
-    return `${label} ${count.toLocaleString()}${agent ? ' 条' : docs ? ' 份' : ' 个'}`;
+    const label = docs ? id.split(/[/\\]/).pop() : id;
+    return `${label} ${count.toLocaleString()}${docs ? ' 份' : ' 个'}`;
   });
+  const agentBreakdown: Array<{ id: string; label: string; count: number; limited: boolean }> = [];
+  if (agent && scan) {
+    const seenIds = new Set<string>();
+    for (const { id, label } of sourceNames) {
+      if (!sourceIds.has(id)) continue;
+      seenIds.add(id);
+      agentBreakdown.push({
+        id,
+        label,
+        count: scan.bySource[id] ?? 0,
+        limited: scan.limitedSources.includes(id)
+      });
+    }
+    for (const [id, count] of Object.entries(scan.bySource)) {
+      if (seenIds.has(id) || count <= 0) continue;
+      seenIds.add(id);
+      const label = sourceNames.find((s) => s.id === id)?.label ?? '自定义目录';
+      agentBreakdown.push({
+        id,
+        label,
+        count,
+        limited: scan.limitedSources.includes(id)
+      });
+    }
+  }
+  const limitedSourceLabels = agent && scan
+    ? scan.limitedSources.map((id) => sourceNames.find((s) => s.id === id)?.label ?? '自定义目录')
+    : [];
   const hasBills = Boolean(scan?.billScanId && scan.billCount && onImportBills);
   const importBills = async () => {
     if (!scan?.billScanId || !onImportBills) return;
@@ -505,13 +534,16 @@ export function LocalSourceImport({
               <span className="cz-wiz-help">已选 {sourceIds.size} 个应用</span>
             </div>
             <div className="cz-session-apps">
-              {sourceNames.map(({ id, label, pathHint }) => (
-                <label key={id} title={pathHint} className={`cz-subentry-chip${sourceIds.has(id) ? ' is-active' : ''}`}>
-                  <input type="checkbox" checked={sourceIds.has(id)} disabled={saving}
-                    onChange={() => onToggleSource(id)} />
-                  {label}
-                </label>
-              ))}
+              {sourceNames.map(({ id, label, pathHint }) => {
+                const active = sourceIds.has(id);
+                return (
+                  <label key={id} title={pathHint} className={`cz-subentry-chip${active ? ' is-active' : ''}`}>
+                    <input type="checkbox" aria-label={label} checked={active} disabled={saving}
+                      onChange={() => onToggleSource(id)} />
+                    <span>{label}</span>
+                  </label>
+                );
+              })}
             </div>
             {dirs.length > 0 && <p className="cz-wiz-help">
               另有 {dirs.length} 个手动添加的目录，取消勾选应用后仍会扫描。可在「高级选项」中移除。
@@ -551,6 +583,16 @@ export function LocalSourceImport({
           ) : scan.total === 0 ? (
             <>
               <h3 className="cz-wizard-step-heading">{agent ? '暂未发现会话' : '暂未发现可导入的文件'}</h3>
+              {agent && agentBreakdown.length > 0 && (
+                <div className="cz-session-breakdown" role="list" aria-label="各应用检测到的会话数">
+                  {agentBreakdown.map((item) => (
+                    <div key={item.id} role="listitem" className="cz-session-breakdown-item is-zero">
+                      <span className="cz-session-breakdown-name">{item.label}</span>
+                      <span className="cz-session-breakdown-count cz-mono-num">0 条</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               <p className="cz-wizard-step-desc">{online ? "可以直接同步已设置的在线来源。" : info.hint}</p>
             </>
           ) : (
@@ -558,8 +600,30 @@ export function LocalSourceImport({
               <h3 className="cz-wizard-step-heading">
                 发现{scan.limited ? '至少' : ''} <strong className="cz-mono-num">{scan.total.toLocaleString()}</strong> {info.unit}
               </h3>
-              {!docs && sources.length > 0 && <p className="cz-wizard-step-desc">{agent && '本次检测到 '}{sources.join('　·　')}</p>}
-              {agent && scan.limited && <p className="cz-wiz-help">已达到扫描上限，部分已选应用的记录可能未统计。</p>}
+              {agent && agentBreakdown.length > 0 && (
+                <div className="cz-session-breakdown" role="list" aria-label="各应用检测到的会话数">
+                  {agentBreakdown.map((item) => (
+                    <div
+                      key={item.id}
+                      role="listitem"
+                      className={`cz-session-breakdown-item${item.count === 0 ? ' is-zero' : ''}`}
+                    >
+                      <span className="cz-session-breakdown-name">{item.label}</span>
+                      <span className="cz-session-breakdown-count cz-mono-num">
+                        {item.count.toLocaleString()}{item.limited ? '+' : ''} 条
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!docs && !agent && sources.length > 0 && <p className="cz-wizard-step-desc">{sources.join('　·　')}</p>}
+              {agent && scan.limited && (
+                <p className="cz-wiz-help">
+                  {limitedSourceLabels.length > 0
+                    ? `${limitedSourceLabels.join('、')}已达到单应用扫描上限，其余已选应用仍已完整统计。`
+                    : '已达到扫描上限，部分已选应用的记录可能未统计。'}
+                </p>
+              )}
               <p className="cz-wizard-step-desc">
                 {!scan.pending
                   ? (online

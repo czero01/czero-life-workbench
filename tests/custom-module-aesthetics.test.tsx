@@ -817,12 +817,16 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
       expect(screen.getByText(/请勾选应用/)).toBeTruthy();
       expect(screen.getByRole('button', { name: '一键导入' }).hasAttribute('disabled')).toBe(true);
 
-      // A capped scan can report a single app even when several are selected.
+      // A multi-app scan displays every selected app's individual session count, even when one is 0 or capped.
       total = 20_000;
       pending = 12_147;
       const capped = { ...saved, settings: { sources: ['antigravity', 'codex'], directories: ['~/.gemini/antigravity/brain'] } };
       modal.rerender(<ConnectorWizardModal open connector={capped} onClose={vi.fn()} />);
-      expect(await screen.findByText(/本次检测到 Antigravity/)).toBeTruthy();
+      const breakdown = await screen.findByRole('list', { name: '各应用检测到的会话数' });
+      expect(breakdown.textContent).toContain('Codex');
+      expect(breakdown.textContent).toContain('0 条');
+      expect(breakdown.textContent).toContain('Antigravity');
+      expect(breakdown.textContent).toContain('20,000 条');
       expect(screen.getByText(/已达到扫描上限/)).toBeTruthy();
       expect(app('Codex').checked).toBe(true);
       expect(app('Antigravity').checked).toBe(true);
@@ -831,7 +835,10 @@ describe('Unified aesthetic rendering across BentoGrid, all 8 molds, empty state
       fireEvent.click(app('Codex'));
       fireEvent.click(app('Antigravity'));
       expect(screen.getByText('已选 0 个应用')).toBeTruthy();
-      expect(await screen.findByText(/本次检测到 Antigravity/)).toBeTruthy();
+      const manualBreakdown = await screen.findByRole('list', { name: '各应用检测到的会话数' });
+      expect(manualBreakdown.textContent).toContain('Antigravity');
+      expect(manualBreakdown.textContent).toContain('20,000 条');
+      expect(manualBreakdown.textContent).not.toContain('Codex');
       expect(calls.at(-1)?.body.settings.sources).toEqual([]);
       expect(calls.at(-1)?.body.settings.directories).toEqual(capped.settings.directories);
     } finally {

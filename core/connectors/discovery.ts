@@ -252,6 +252,9 @@ async function countMatchingFilesBounded(
         if (entry.name.startsWith('.') && entry.name !== '.system_generated') {
           continue;
         }
+        if (path.basename(currentDir) === '.system_generated' && entry.name !== 'logs') {
+          continue;
+        }
         await walk(fullPath, depth + 1);
       } else if (entry.isFile()) {
         const ext = path.extname(entry.name).toLowerCase();

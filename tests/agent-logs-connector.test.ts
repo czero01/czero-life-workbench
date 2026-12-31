@@ -465,6 +465,10 @@ describe('connectors/agent-logs — End-to-End ConnectorManager & FTS5 KB Integr
       JSON.stringify({ messages: [{ role: 'user', content: 'internal metadata json' }] }),
       'utf-8'
     );
+    // Antigravity tool-output dumps in .system_generated/steps/ must never be counted as sessions
+    const stepsDir = path.join(brainDir, 'conv-aaa', '.system_generated', 'steps', '12');
+    await fs.mkdir(stepsDir, { recursive: true });
+    await fs.writeFile(path.join(stepsDir, 'output.txt'), 'truncated shell output dump\n', 'utf-8');
 
     const manager = new ConnectorManager({ spaceDir });
     await manager.saveConnectorConfig('agent-logs', {
@@ -475,6 +479,23 @@ describe('connectors/agent-logs — End-to-End ConnectorManager & FTS5 KB Integr
         redactSecrets: true
       }
     });
+
+    const preview1 = await manager.testConnector('agent-logs');
+    expect(preview1.details?.totalMatched).toBe(1);
+    expect(preview1.details?.bySource).toEqual({ antigravity: 1 });
+
+    // Multi-source preview always reports every requested app individually (including 0-count apps)
+    const multiPreview = await manager.testConnector('agent-logs', {
+      settings: {
+        sources: ['antigravity', 'codex', 'opencode'],
+        directories: [brainDir],
+        lookbackDays: 0
+      }
+    });
+    const multiBySource = multiPreview.details?.bySource as Record<string, number>;
+    expect(multiBySource.antigravity).toBeGreaterThanOrEqual(1);
+    expect(typeof multiBySource.codex).toBe('number');
+    expect(typeof multiBySource.opencode).toBe('number');
 
     const { docs, ingest } = createMemoryIngestor();
     const sync1 = await manager.syncConnector('agent-logs', { ingestDocuments: ingest });
