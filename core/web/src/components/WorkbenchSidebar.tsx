@@ -114,10 +114,10 @@ function PageWidth({ collapsed, defaultWide }: { collapsed: boolean; defaultWide
         </button>
       ) : <>
         <button type="button" aria-pressed={!wide} title="标准宽度，保留两侧留白" onClick={() => select(false)}>
-          <FoldHorizontal size={15} />标准
+          <FoldHorizontal size={14} strokeWidth={1.9} /><span>标准</span>
         </button>
         <button type="button" aria-pressed={wide} title="宽屏，利用两侧空间" onClick={() => select(true)}>
-          <UnfoldHorizontal size={15} />宽屏
+          <UnfoldHorizontal size={14} strokeWidth={1.9} /><span>宽屏</span>
         </button>
       </>}
     </div>

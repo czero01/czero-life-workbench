@@ -72,6 +72,30 @@
     color: var(--cz-text-primary);
   }
   & .rail-progress::after, & .rail-packs::before { background: #ffffff1a; }
+  & .rail-shortcuts { border-top-color: #ffffff1a; }
+  & .rail-width {
+    background: #ffffff0e;
+    box-shadow: inset 0 1px 2px #0004, inset 0 0 0 1px #ffffff12;
+  }
+  & .rail-width::before {
+    background: #ffffff22;
+    box-shadow: inset 0 1px #ffffff1c, 0 2px 6px #0004;
+  }
+  & .rail-width button { color: var(--cz-text-muted); }
+  & .rail-width button:hover:not([aria-pressed=true]) {
+    color: var(--cz-text-primary);
+    background: #ffffff0d;
+  }
+  & .rail-width button[aria-pressed=true] { color: var(--cz-text-primary); }
+  & .work-rail[data-collapsed=true] .rail-width {
+    background: none;
+    box-shadow: none;
+  }
+  & .work-rail[data-collapsed=true] .rail-width button { color: var(--cz-text-secondary); }
+  & .work-rail[data-collapsed=true] .rail-width button:hover {
+    background: #ffffff10;
+    color: var(--cz-text-primary);
+  }
   & .rail-water { background: linear-gradient(#344b60, #294157); }
   & .rail-water svg { fill: #344b60; stroke: #7191ad; }
   & :is(.ask-button, .cz-shell-toast) { background: #35373c; box-shadow: inset 0 0 0 1px #ffffff1a; }
