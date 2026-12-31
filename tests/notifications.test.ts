@@ -14,7 +14,9 @@ import {
   computeFeishuWebhookSign,
   createNotificationHub,
   isWithinQuietHours,
+  maskWebhookOrSecret,
   normalizeBarkCredentials,
+  parseBarkCredentials,
   sendBarkNotification,
   sendDesktopNotification,
   sendDingtalkWebhook,
@@ -265,6 +267,85 @@ describe('Notification Channels (Feishu, WeCom, DingTalk)', () => {
       serverUrl: 'https://bark.selfhost.local',
       deviceKey: 'BareKey123'
     });
+    // Bark iOS App curl GET / POST / JSON snippets
+    expect(
+      normalizeBarkCredentials(
+        "curl -X GET 'https://api.day.app/PR36arToEbaUumPTCAGVxV/title/body?group=example&ttl=600'"
+      )
+    ).toEqual({
+      serverUrl: 'https://api.day.app',
+      deviceKey: 'PR36arToEbaUumPTCAGVxV'
+    });
+    expect(
+      normalizeBarkCredentials(
+        'curl -X GET "https://api.day.app/PR36arToEbaUumPTCAGVxV/Test Title/Test Body?group=example"'
+      )
+    ).toEqual({
+      serverUrl: 'https://api.day.app',
+      deviceKey: 'PR36arToEbaUumPTCAGVxV'
+    });
+    expect(
+      normalizeBarkCredentials(
+        'curl -X GET ‘https://api.day.app/PR36arToEbaUumPTCAGVxV/title/body?group=example&ttl=600’'
+      )
+    ).toEqual({
+      serverUrl: 'https://api.day.app',
+      deviceKey: 'PR36arToEbaUumPTCAGVxV'
+    });
+    expect(
+      normalizeBarkCredentials(
+        "curl -X POST 'https://api.day.app/PR36arToEbaUumPTCAGVxV' -d 'title=title&body=body&group=example'"
+      )
+    ).toEqual({
+      serverUrl: 'https://api.day.app',
+      deviceKey: 'PR36arToEbaUumPTCAGVxV'
+    });
+    expect(
+      normalizeBarkCredentials(
+        "curl -X POST 'https://api.day.app/push' -d 'device_key=PR36arToEbaUumPTCAGVxV&body=hello'"
+      )
+    ).toEqual({
+      serverUrl: 'https://api.day.app',
+      deviceKey: 'PR36arToEbaUumPTCAGVxV'
+    });
+    expect(
+      normalizeBarkCredentials(
+        `curl -X "POST" "https://api.day.app/push" \\\n  -H 'Content-Type: application/json; charset=utf-8' \\\n  -d $'{"icon":"https://day.app/avatar.jpg","body":"Test","device_key":"PR36arToEbaUumPTCAGVxV"}'`
+      )
+    ).toEqual({
+      serverUrl: 'https://api.day.app',
+      deviceKey: 'PR36arToEbaUumPTCAGVxV'
+    });
+    expect(
+      normalizeBarkCredentials(
+        `curl -d '{"icon":"https://day.app/avatar.jpg","device_keys":["PR36arToEbaUumPTCAGVxV"]}' 'https://bark.selfhost.local/bark/push'`
+      )
+    ).toEqual({
+      serverUrl: 'https://bark.selfhost.local/bark',
+      deviceKey: 'PR36arToEbaUumPTCAGVxV'
+    });
+    // Incomplete or malformed inputs must yield empty deviceKey
+    expect(parseBarkCredentials('https://api.day.app/').deviceKey).toBe('');
+    expect(parseBarkCredentials("curl -X GET 'https://api.day.app/'").deviceKey).toBe('');
+    expect(parseBarkCredentials('https://api.day.app/push').deviceKey).toBe('');
+    expect(
+      parseBarkCredentials(`curl -X POST 'https://api.day.app/push' -d '{"body":"hi"}'`).deviceKey
+    ).toBe('');
+    expect(parseBarkCredentials('curl -X GET').deviceKey).toBe('');
+
+    // Masked previews never leak full Device Key and properly parse curl or multi-segment URLs
+    const curlPreview = maskWebhookOrSecret(
+      'barkDeviceKey',
+      "curl -X GET 'https://api.day.app/PR36arToEbaUumPTCAGVxV/title/body?group=example&ttl=600'"
+    );
+    expect(curlPreview).toBe('https://api.day.app/PR36••••GVxV');
+    expect(curlPreview).not.toContain('PR36arToEbaUumPTCAGVxV');
+    expect(
+      maskWebhookOrSecret(
+        'barkDeviceKey',
+        'https://api.day.app/PR36arToEbaUumPTCAGVxV/title/body'
+      )
+    ).toBe('https://api.day.app/PR36••••GVxV');
 
     let capturedUrl = '';
     let capturedBody: Record<string, unknown> = {};
@@ -604,6 +685,71 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
     });
     expect(afterCooldown.ok).toBe(true);
     expect(calls).toHaveLength(2);
+  });
+
+  it('normalizes Bark curl snippets on save, syncs self-hosted serverUrl, rejects incomplete keys, and handles legacy saved curl secrets', async () => {
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      requests.push({
+        url: String(url),
+        body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      });
+      return makeJsonResponse({ code: 200, message: 'success' });
+    }) as unknown as typeof fetch;
+
+    const hub = createNotificationHub({
+      spaceDir: tmpDir,
+      repoRoot: REPO_ROOT,
+      fetchFn: fetchMock
+    });
+
+    // Rejects incomplete Bark curl / bare host URL
+    await expect(
+      hub.updateConfig({
+        secrets: { barkDeviceKey: "curl -X GET 'https://api.day.app/'" }
+      })
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 });
+
+    // Saves normalized Device Key and syncs serverUrl from pasted curl snippet
+    const saved = await hub.updateConfig({
+      channels: { bark: { enabled: true } },
+      secrets: {
+        barkDeviceKey:
+          "curl -X GET 'https://bark.selfhost.local/PR36arToEbaUumPTCAGVxV/title/body?group=example&ttl=600'"
+      }
+    });
+    expect(saved.config.channels.bark.serverUrl).toBe('https://bark.selfhost.local');
+    expect(saved.readiness.bark.ready).toBe(true);
+    expect(saved.secrets.barkDeviceKey.maskedPreview).toBe(
+      'https://bark.selfhost.local/PR36••••GVxV'
+    );
+
+    const stored = await readConnectorSecrets(tmpDir, 'notifications');
+    expect(stored.barkDeviceKey).toBe('PR36arToEbaUumPTCAGVxV');
+
+    const test1 = await hub.testChannel({ channelId: 'bark' });
+    expect(test1.ok).toBe(true);
+    expect(requests[0]).toMatchObject({
+      url: 'https://bark.selfhost.local/push',
+      body: { device_key: 'PR36arToEbaUumPTCAGVxV' }
+    });
+
+    // Legacy already-saved raw curl string in .secrets also works immediately without re-saving
+    await writeConnectorSecrets(tmpDir, 'notifications', {
+      barkDeviceKey:
+        "curl -X GET 'https://api.day.app/PR36arToEbaUumPTCAGVxV/title/body?group=example&ttl=600'"
+    });
+    const legacyStatus = await hub.getStatus();
+    expect(legacyStatus.readiness.bark.ready).toBe(true);
+    expect(legacyStatus.secrets.barkDeviceKey.maskedPreview).toBe(
+      'https://api.day.app/PR36••••GVxV'
+    );
+    const test2 = await hub.testChannel({ channelId: 'bark' });
+    expect(test2.ok).toBe(true);
+    expect(requests[1]).toMatchObject({
+      url: 'https://api.day.app/push',
+      body: { device_key: 'PR36arToEbaUumPTCAGVxV' }
+    });
   });
 
   it('does not count history-only browser broadcasts as successful tests', async () => {

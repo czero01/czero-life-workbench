@@ -1,10 +1,17 @@
 import { redactSecretsFromText } from '../../connectors/secrets.js';
 import {
-  DEFAULT_BARK_SERVER_URL,
   type BarkLevelMode,
   type NotificationChannelDelivery,
   type NotificationLevel
 } from '../types.js';
+import {
+  maskBarkDeviceKey,
+  normalizeBarkCredentials,
+  parseBarkCredentials,
+  type ParsedBarkCredentials
+} from './barkParser.js';
+
+export { maskBarkDeviceKey, normalizeBarkCredentials, parseBarkCredentials, type ParsedBarkCredentials };
 
 export interface BarkDeliveryPayload {
   title: string;
@@ -23,36 +30,6 @@ export interface BarkSendOptions {
   payload: BarkDeliveryPayload;
   fetchFn?: typeof fetch;
   timeoutMs?: number;
-}
-
-/**
- * Users often paste either a bare Bark Device Key ("aBcDeF12345") OR the full sample URL
- * copied from Bark App ("https://api.day.app/aBcDeF12345/这里改成你自己的推送内容").
- * Normalize both cleanly so setup never fails due to paste format.
- */
-export function normalizeBarkCredentials(
-  rawInput: string,
-  fallbackServerUrl: string = DEFAULT_BARK_SERVER_URL
-): { serverUrl: string; deviceKey: string } {
-  const trimmed = rawInput.trim();
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      const segments = parsed.pathname.split('/').filter(Boolean);
-      const deviceKey = segments[0] ?? '';
-      return {
-        serverUrl: parsed.origin,
-        deviceKey
-      };
-    } catch {
-      // fall through to bare key
-    }
-  }
-
-  return {
-    serverUrl: (fallbackServerUrl.trim() || DEFAULT_BARK_SERVER_URL).replace(/\/+$/, ''),
-    deviceKey: trimmed.replace(/^\/+|\/+$/g, '')
-  };
 }
 
 function resolveBarkLevel(

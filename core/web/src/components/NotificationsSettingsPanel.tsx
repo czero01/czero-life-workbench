@@ -6,6 +6,8 @@ import {
   ChevronDown,
   Copy,
   Dices,
+  Eye,
+  EyeOff,
   Globe, History, PanelsTopLeft, Radio, MessagesSquare, SendHorizontal, Feather,
   AppWindow, BellRing, type LucideIcon,
   Loader2,
@@ -27,6 +29,10 @@ import type {
   NotificationsConfigPatch,
   NotificationsStatusSnapshot
 } from '../../../notifications/types.js';
+import {
+  maskBarkDeviceKey,
+  parseBarkCredentials
+} from '../../../notifications/channels/barkParser.js';
 import {
   cancelScheduledReminder,
   clearNotificationHistoryApi,
@@ -102,6 +108,15 @@ interface SetupIssue {
   message: string;
   invalid?: boolean;
 }
+
+type SecretFieldId =
+  | 'barkDeviceKey'
+  | 'ntfyAccessToken'
+  | 'feishuWebhookUrl'
+  | 'feishuWebhookSecret'
+  | 'wecomWebhookUrl'
+  | 'dingtalkWebhookUrl'
+  | 'dingtalkWebhookSecret';
 
 function webhookIssue(channel: 'feishu' | 'wecom' | 'dingtalk', raw: string, saved?: boolean): SetupIssue | null {
   const field = 'ntf-' + channel + '-webhook';
@@ -229,6 +244,23 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   const [dingtalkWebhookSecret, setDingtalkWebhookSecret] = useState('');
   const [dingtalkKeyword, setDingtalkKeyword] = useState('');
 
+  // Keep pasted Bark & Webhook URLs visible by default so users can verify copied text;
+  // pure tokens/signing secrets start masked and can be revealed on demand.
+  const [maskedFields, setMaskedFields] = useState<Record<SecretFieldId, boolean>>({
+    barkDeviceKey: false,
+    feishuWebhookUrl: false,
+    wecomWebhookUrl: false,
+    dingtalkWebhookUrl: false,
+    ntfyAccessToken: true,
+    feishuWebhookSecret: true,
+    dingtalkWebhookSecret: true
+  });
+  const [dirtySecrets, setDirtySecrets] = useState<Partial<Record<SecretFieldId, boolean>>>({});
+
+  const toggleMaskField = (field: SecretFieldId) => {
+    setMaskedFields((prev) => ({ ...prev, [field]: !prev[field] }));
+  };
+
   // Global policy draft
   const [masterEnabled, setMasterEnabled] = useState(true);
   const [publicBaseUrl, setPublicBaseUrl] = useState('');
@@ -304,16 +336,31 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
         setDingtalkEnabled(cfg.channels.dingtalk.enabled);
         setDingtalkKeyword(cfg.channels.dingtalk.keyword ?? '');
       }
-      if (savedChannel === 'bark') setBarkDeviceKey('');
-      if (savedChannel === 'ntfy') setNtfyAccessToken('');
-      if (savedChannel === 'feishu' && cfg.channels.feishu.mode === 'webhook') {
-        setFeishuWebhookUrl('');
-        setFeishuWebhookSecret('');
+      if (savedChannel === 'bark') {
+        setDirtySecrets((prev) => ({ ...prev, barkDeviceKey: false }));
       }
-      if (savedChannel === 'wecom') setWecomWebhookUrl('');
+      if (savedChannel === 'ntfy') {
+        setNtfyAccessToken('');
+        setDirtySecrets((prev) => ({ ...prev, ntfyAccessToken: false }));
+      }
+      if (savedChannel === 'feishu' && cfg.channels.feishu.mode === 'webhook') {
+        setFeishuWebhookSecret('');
+        setDirtySecrets((prev) => ({
+          ...prev,
+          feishuWebhookUrl: false,
+          feishuWebhookSecret: false
+        }));
+      }
+      if (savedChannel === 'wecom') {
+        setDirtySecrets((prev) => ({ ...prev, wecomWebhookUrl: false }));
+      }
       if (savedChannel === 'dingtalk') {
-        setDingtalkWebhookUrl('');
         setDingtalkWebhookSecret('');
+        setDirtySecrets((prev) => ({
+          ...prev,
+          dingtalkWebhookUrl: false,
+          dingtalkWebhookSecret: false
+        }));
       }
     },
     [onStatusSummaryChange]
@@ -399,13 +446,20 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     }
 
     if (channelId === 'bark') {
+      const trimmedBark = barkDeviceKey.trim();
+      const parsedBark = trimmedBark ? parseBarkCredentials(trimmedBark, barkServerUrl) : null;
       const secrets: NonNullable<NotificationsConfigPatch['secrets']> = {};
-      if (barkDeviceKey.trim()) secrets.barkDeviceKey = barkDeviceKey.trim();
+      if (dirtySecrets.barkDeviceKey && trimmedBark) {
+        secrets.barkDeviceKey = trimmedBark;
+      }
       return {
         channels: {
           bark: {
             enabled: barkEnabled,
-            serverUrl: barkServerUrl.trim() || 'https://api.day.app',
+            serverUrl:
+              dirtySecrets.barkDeviceKey && parsedBark?.hasExplicitServerUrl
+                ? parsedBark.serverUrl
+                : barkServerUrl.trim() || 'https://api.day.app',
             group: barkGroup.trim() || 'C-Zero LifeOS',
             sound: barkSound.trim(),
             levelMode: barkLevelMode
@@ -432,8 +486,12 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
     if (channelId === 'feishu') {
       const secrets: NonNullable<NotificationsConfigPatch['secrets']> = {};
-      if (feishuMode === 'webhook' && feishuWebhookUrl.trim()) secrets.feishuWebhookUrl = feishuWebhookUrl.trim();
-      if (feishuMode === 'webhook' && feishuWebhookSecret.trim()) secrets.feishuWebhookSecret = feishuWebhookSecret.trim();
+      if (feishuMode === 'webhook' && dirtySecrets.feishuWebhookUrl && feishuWebhookUrl.trim()) {
+        secrets.feishuWebhookUrl = feishuWebhookUrl.trim();
+      }
+      if (feishuMode === 'webhook' && feishuWebhookSecret.trim()) {
+        secrets.feishuWebhookSecret = feishuWebhookSecret.trim();
+      }
       return {
         channels: {
           feishu: {
@@ -449,7 +507,9 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
     if (channelId === 'wecom') {
       const secrets: NonNullable<NotificationsConfigPatch['secrets']> = {};
-      if (wecomWebhookUrl.trim()) secrets.wecomWebhookUrl = wecomWebhookUrl.trim();
+      if (dirtySecrets.wecomWebhookUrl && wecomWebhookUrl.trim()) {
+        secrets.wecomWebhookUrl = wecomWebhookUrl.trim();
+      }
       return {
         channels: {
           wecom: {
@@ -461,7 +521,9 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     }
 
     const secrets: NonNullable<NotificationsConfigPatch['secrets']> = {};
-    if (dingtalkWebhookUrl.trim()) secrets.dingtalkWebhookUrl = dingtalkWebhookUrl.trim();
+    if (dirtySecrets.dingtalkWebhookUrl && dingtalkWebhookUrl.trim()) {
+      secrets.dingtalkWebhookUrl = dingtalkWebhookUrl.trim();
+    }
     if (dingtalkWebhookSecret.trim()) secrets.dingtalkWebhookSecret = dingtalkWebhookSecret.trim();
     return {
       channels: {
@@ -584,6 +646,14 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       const snap = await updateNotificationsConfig({
         secrets: { [key]: null }
       });
+      if (key === 'barkDeviceKey') setBarkDeviceKey('');
+      if (key === 'ntfyAccessToken') setNtfyAccessToken('');
+      if (key === 'feishuWebhookUrl') setFeishuWebhookUrl('');
+      if (key === 'feishuWebhookSecret') setFeishuWebhookSecret('');
+      if (key === 'wecomWebhookUrl') setWecomWebhookUrl('');
+      if (key === 'dingtalkWebhookUrl') setDingtalkWebhookUrl('');
+      if (key === 'dingtalkWebhookSecret') setDingtalkWebhookSecret('');
+      setDirtySecrets((prev) => ({ ...prev, [key]: false }));
       hydrateFromSnapshot(snap);
       setFeedback({ type: 'ok', text: `已清除「${label}」。` });
     } catch (err) {
@@ -753,11 +823,22 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   const enabled: Record<GuidedChannel, boolean> = {
     bark: barkEnabled, ntfy: ntfyEnabled, feishu: feishuEnabled, wecom: wecomEnabled, dingtalk: dingtalkEnabled
   };
+  const trimmedBarkInput = barkDeviceKey.trim();
+  const parsedBarkPreview = trimmedBarkInput
+    ? parseBarkCredentials(trimmedBarkInput, barkServerUrl)
+    : null;
   const required: Record<GuideId, SetupIssue | null> = {
-    bark: /^https?:\/\/[^/]+\/*$/i.test(barkDeviceKey.trim())
-      ? { field: 'ntf-bark-key', invalid: true, message: '地址中缺少设备密钥，请从 Bark 首页复制整条推送地址。' }
-      : barkDeviceKey.trim() || (secrets?.barkDeviceKey?.hasSecret && status?.readiness.bark?.ready) ? null
-      : { field: 'ntf-bark-key', message: '请粘贴 Bark 首页的推送地址。' },
+    bark: trimmedBarkInput
+      ? parsedBarkPreview?.deviceKey
+        ? null
+        : {
+            field: 'ntf-bark-key',
+            invalid: true,
+            message: '地址中缺少设备密钥，请从 Bark 首页复制完整推送地址、curl 示例或纯 Device Key。'
+          }
+      : secrets?.barkDeviceKey?.hasSecret && status?.readiness.bark?.ready
+        ? null
+        : { field: 'ntf-bark-key', message: '请粘贴 Bark 首页的推送地址、curl 示例或 Device Key。' },
     ntfy: /^[a-zA-Z0-9_-]{1,64}$/.test(ntfyTopic.trim()) ? null
       : { field: 'ntf-ntfy-topic', invalid: Boolean(ntfyTopic.trim()), message: ntfyTopic.trim()
         ? '请只填频道名，限 64 位以内的字母、数字、短横线或下划线。' : '请生成或填写频道名，并在手机上订阅。' },
@@ -1101,19 +1182,59 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                   </span>
                 )}
               </div>
-              <input
-                id="ntf-bark-key"
-                className="cz-ntf-input"
-                type="password"
-                autoComplete="off"
-                value={barkDeviceKey}
-                onChange={(e) => setBarkDeviceKey(e.target.value)}
-                placeholder={
-                  secrets?.barkDeviceKey?.hasSecret
-                    ? '已保存，留空保持不变；粘贴新地址或 Key 则覆盖'
-                    : '直接粘贴 https://api.day.app/你的Key/... 或纯 Device Key'
-                }
-              />
+              <div className="cz-ntf-input-wrap">
+                <input
+                  id="ntf-bark-key"
+                  className="cz-ntf-input cz-mono-num"
+                  type={maskedFields.barkDeviceKey ? 'password' : 'text'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={barkDeviceKey}
+                  onChange={(e) => {
+                    const nextValue = e.target.value;
+                    setBarkDeviceKey(nextValue);
+                    setDirtySecrets((prev) => ({
+                      ...prev,
+                      barkDeviceKey: nextValue.trim().length > 0
+                    }));
+                  }}
+                  placeholder={
+                    secrets?.barkDeviceKey?.hasSecret
+                      ? '已保存，留空保持不变；粘贴新地址、curl 示例或 Key 则覆盖'
+                      : '直接粘贴 Bark 复制的 curl 示例、https://api.day.app/你的Key/... 或纯 Device Key'
+                  }
+                />
+                <button
+                  type="button"
+                  className="cz-ntf-input-toggle"
+                  aria-label={maskedFields.barkDeviceKey ? '显示 Bark 地址或密钥' : '隐藏 Bark 地址或密钥'}
+                  title={maskedFields.barkDeviceKey ? '显示内容' : '隐藏内容'}
+                  onClick={() => toggleMaskField('barkDeviceKey')}
+                >
+                  {maskedFields.barkDeviceKey ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
+                </button>
+              </div>
+              {parsedBarkPreview && (
+                parsedBarkPreview.deviceKey ? (
+                  <p className="cz-ntf-parse-preview is-ok" aria-live="polite">
+                    <CheckCircle2 size={13} aria-hidden="true" />
+                    <span>
+                      已识别服务器：<code className="cz-mono-num">{parsedBarkPreview.serverUrl}</code>
+                      {' · '}Device Key：
+                      <code className="cz-mono-num">
+                        {maskedFields.barkDeviceKey
+                          ? maskBarkDeviceKey(parsedBarkPreview.deviceKey)
+                          : parsedBarkPreview.deviceKey}
+                      </code>
+                    </span>
+                  </p>
+                ) : (
+                  <p className="cz-ntf-parse-preview is-error" aria-live="polite">
+                    <AlertTriangle size={13} aria-hidden="true" />
+                    <span>未识别到 Device Key，请粘贴 Bark 首页复制的完整推送地址、curl 示例或纯 Device Key。</span>
+                  </p>
+                )
+              )}
             </div>
           </div>
           <details className="ntf-advanced">
@@ -1290,19 +1411,31 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                     </span>
                   )}
                 </div>
-                <input
-                  id="ntf-ntfy-token"
-                  className="cz-ntf-input"
-                  type="password"
-                  autoComplete="off"
-                  value={ntfyAccessToken}
-                  onChange={(e) => setNtfyAccessToken(e.target.value)}
-                  placeholder={
-                    secrets?.ntfyAccessToken?.hasSecret
-                      ? '已保存，留空保持不变'
-                      : '公共随机 Topic 留空即可；私有频道填 tk_...'
-                  }
-                />
+                <div className="cz-ntf-input-wrap">
+                  <input
+                    id="ntf-ntfy-token"
+                    className="cz-ntf-input cz-mono-num"
+                    type={maskedFields.ntfyAccessToken ? 'password' : 'text'}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={ntfyAccessToken}
+                    onChange={(e) => setNtfyAccessToken(e.target.value)}
+                    placeholder={
+                      secrets?.ntfyAccessToken?.hasSecret
+                        ? '已保存，留空保持不变'
+                        : '公共随机 Topic 留空即可；私有频道填 tk_...'
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="cz-ntf-input-toggle"
+                    aria-label={maskedFields.ntfyAccessToken ? '显示 Access Token' : '隐藏 Access Token'}
+                    title={maskedFields.ntfyAccessToken ? '显示内容' : '隐藏内容'}
+                    onClick={() => toggleMaskField('ntfyAccessToken')}
+                  >
+                    {maskedFields.ntfyAccessToken ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
+                  </button>
+                </div>
               </div>
             </div>
           </details>
@@ -1459,19 +1592,38 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       </span>
                     )}
                   </div>
-                  <input
-                    id="ntf-feishu-webhook"
-                    className="cz-ntf-input"
-                    type="password"
-                    autoComplete="off"
-                    value={feishuWebhookUrl}
-                    onChange={(e) => setFeishuWebhookUrl(e.target.value)}
-                    placeholder={
-                      secrets?.feishuWebhookUrl?.hasSecret
-                        ? '已保存，留空保持不变；输入新地址则覆盖'
-                        : 'https://open.feishu.cn/open-apis/bot/v2/hook/...'
-                    }
-                  />
+                  <div className="cz-ntf-input-wrap">
+                    <input
+                      id="ntf-feishu-webhook"
+                      className="cz-ntf-input cz-mono-num"
+                      type={maskedFields.feishuWebhookUrl ? 'password' : 'text'}
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={feishuWebhookUrl}
+                      onChange={(e) => {
+                        const nextValue = e.target.value;
+                        setFeishuWebhookUrl(nextValue);
+                        setDirtySecrets((prev) => ({
+                          ...prev,
+                          feishuWebhookUrl: nextValue.trim().length > 0
+                        }));
+                      }}
+                      placeholder={
+                        secrets?.feishuWebhookUrl?.hasSecret
+                          ? '已保存，留空保持不变；输入新地址则覆盖'
+                          : 'https://open.feishu.cn/open-apis/bot/v2/hook/...'
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="cz-ntf-input-toggle"
+                      aria-label={maskedFields.feishuWebhookUrl ? '显示飞书 Webhook URL' : '隐藏飞书 Webhook URL'}
+                      title={maskedFields.feishuWebhookUrl ? '显示内容' : '隐藏内容'}
+                      onClick={() => toggleMaskField('feishuWebhookUrl')}
+                    >
+                      {maskedFields.feishuWebhookUrl ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
+                    </button>
+                  </div>
                 </div>
                 <div className="cz-ntf-field is-full">
                   <div className="cz-ntf-field-label">
@@ -1489,19 +1641,31 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       </span>
                     )}
                   </div>
-                  <input
-                    id="ntf-feishu-secret"
-                    className="cz-ntf-input"
-                    type="password"
-                    autoComplete="off"
-                    value={feishuWebhookSecret}
-                    onChange={(e) => setFeishuWebhookSecret(e.target.value)}
-                    placeholder={
-                      secrets?.feishuWebhookSecret?.hasSecret
-                        ? '已保存，留空保持不变'
-                        : '如在飞书机器人安全设置中开启了签名校验，请粘贴此处'
-                    }
-                  />
+                  <div className="cz-ntf-input-wrap">
+                    <input
+                      id="ntf-feishu-secret"
+                      className="cz-ntf-input cz-mono-num"
+                      type={maskedFields.feishuWebhookSecret ? 'password' : 'text'}
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={feishuWebhookSecret}
+                      onChange={(e) => setFeishuWebhookSecret(e.target.value)}
+                      placeholder={
+                        secrets?.feishuWebhookSecret?.hasSecret
+                          ? '已保存，留空保持不变'
+                          : '如在飞书机器人安全设置中开启了签名校验，请粘贴此处'
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="cz-ntf-input-toggle"
+                      aria-label={maskedFields.feishuWebhookSecret ? '显示飞书加签密钥' : '隐藏飞书加签密钥'}
+                      title={maskedFields.feishuWebhookSecret ? '显示内容' : '隐藏内容'}
+                      onClick={() => toggleMaskField('feishuWebhookSecret')}
+                    >
+                      {maskedFields.feishuWebhookSecret ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
+                    </button>
+                  </div>
                 </div>
               </div>
             </>
@@ -1548,19 +1712,38 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                   </span>
                 )}
               </div>
-              <input
-                id="ntf-wecom-webhook"
-                className="cz-ntf-input"
-                type="password"
-                autoComplete="off"
-                value={wecomWebhookUrl}
-                onChange={(e) => setWecomWebhookUrl(e.target.value)}
-                placeholder={
-                  secrets?.wecomWebhookUrl?.hasSecret
-                    ? '已保存，留空保持不变；输入新地址则覆盖'
-                    : 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'
-                }
-              />
+              <div className="cz-ntf-input-wrap">
+                <input
+                  id="ntf-wecom-webhook"
+                  className="cz-ntf-input cz-mono-num"
+                  type={maskedFields.wecomWebhookUrl ? 'password' : 'text'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={wecomWebhookUrl}
+                  onChange={(e) => {
+                    const nextValue = e.target.value;
+                    setWecomWebhookUrl(nextValue);
+                    setDirtySecrets((prev) => ({
+                      ...prev,
+                      wecomWebhookUrl: nextValue.trim().length > 0
+                    }));
+                  }}
+                  placeholder={
+                    secrets?.wecomWebhookUrl?.hasSecret
+                      ? '已保存，留空保持不变；输入新地址则覆盖'
+                      : 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'
+                  }
+                />
+                <button
+                  type="button"
+                  className="cz-ntf-input-toggle"
+                  aria-label={maskedFields.wecomWebhookUrl ? '显示企微 Webhook URL' : '隐藏企微 Webhook URL'}
+                  title={maskedFields.wecomWebhookUrl ? '显示内容' : '隐藏内容'}
+                  onClick={() => toggleMaskField('wecomWebhookUrl')}
+                >
+                  {maskedFields.wecomWebhookUrl ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1605,19 +1788,38 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                   </span>
                 )}
               </div>
-              <input
-                id="ntf-dingtalk-webhook"
-                className="cz-ntf-input"
-                type="password"
-                autoComplete="off"
-                value={dingtalkWebhookUrl}
-                onChange={(e) => setDingtalkWebhookUrl(e.target.value)}
-                placeholder={
-                  secrets?.dingtalkWebhookUrl?.hasSecret
-                    ? '已保存，留空保持不变；输入新地址则覆盖'
-                    : 'https://oapi.dingtalk.com/robot/send?access_token=...'
-                }
-              />
+              <div className="cz-ntf-input-wrap">
+                <input
+                  id="ntf-dingtalk-webhook"
+                  className="cz-ntf-input cz-mono-num"
+                  type={maskedFields.dingtalkWebhookUrl ? 'password' : 'text'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={dingtalkWebhookUrl}
+                  onChange={(e) => {
+                    const nextValue = e.target.value;
+                    setDingtalkWebhookUrl(nextValue);
+                    setDirtySecrets((prev) => ({
+                      ...prev,
+                      dingtalkWebhookUrl: nextValue.trim().length > 0
+                    }));
+                  }}
+                  placeholder={
+                    secrets?.dingtalkWebhookUrl?.hasSecret
+                      ? '已保存，留空保持不变；输入新地址则覆盖'
+                      : 'https://oapi.dingtalk.com/robot/send?access_token=...'
+                  }
+                />
+                <button
+                  type="button"
+                  className="cz-ntf-input-toggle"
+                  aria-label={maskedFields.dingtalkWebhookUrl ? '显示钉钉 Webhook URL' : '隐藏钉钉 Webhook URL'}
+                  title={maskedFields.dingtalkWebhookUrl ? '显示内容' : '隐藏内容'}
+                  onClick={() => toggleMaskField('dingtalkWebhookUrl')}
+                >
+                  {maskedFields.dingtalkWebhookUrl ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
+                </button>
+              </div>
             </div>
 
             <div className="cz-ntf-field">
@@ -1636,19 +1838,31 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                   </span>
                 )}
               </div>
-              <input
-                id="ntf-dingtalk-secret"
-                className="cz-ntf-input"
-                type="password"
-                autoComplete="off"
-                value={dingtalkWebhookSecret}
-                onChange={(e) => setDingtalkWebhookSecret(e.target.value)}
-                placeholder={
-                  secrets?.dingtalkWebhookSecret?.hasSecret
-                    ? '已保存，留空保持不变'
-                    : 'SECxxxxxxxxxxxxxxxx...'
-                }
-              />
+              <div className="cz-ntf-input-wrap">
+                <input
+                  id="ntf-dingtalk-secret"
+                  className="cz-ntf-input cz-mono-num"
+                  type={maskedFields.dingtalkWebhookSecret ? 'password' : 'text'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={dingtalkWebhookSecret}
+                  onChange={(e) => setDingtalkWebhookSecret(e.target.value)}
+                  placeholder={
+                    secrets?.dingtalkWebhookSecret?.hasSecret
+                      ? '已保存，留空保持不变'
+                      : 'SECxxxxxxxxxxxxxxxx...'
+                  }
+                />
+                <button
+                  type="button"
+                  className="cz-ntf-input-toggle"
+                  aria-label={maskedFields.dingtalkWebhookSecret ? '显示钉钉加签密钥' : '隐藏钉钉加签密钥'}
+                  title={maskedFields.dingtalkWebhookSecret ? '显示内容' : '隐藏内容'}
+                  onClick={() => toggleMaskField('dingtalkWebhookSecret')}
+                >
+                  {maskedFields.dingtalkWebhookSecret ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
+                </button>
+              </div>
             </div>
 
             <div className="cz-ntf-field">

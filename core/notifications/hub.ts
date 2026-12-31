@@ -27,13 +27,20 @@ import {
   FeishuSyncStateSchema
 } from '../sync/types.js';
 import { NotificationSchedules } from './schedules.js';
-import { normalizeBarkCredentials, sendBarkNotification } from './channels/bark.js';
+import {
+  maskBarkDeviceKey,
+  normalizeBarkCredentials,
+  parseBarkCredentials,
+  sendBarkNotification,
+  type ParsedBarkCredentials
+} from './channels/bark.js';
 import { sendDesktopNotification, type ExecFileFn } from './channels/desktop.js';
 import { sendDingtalkWebhook } from './channels/dingtalk.js';
 import { sendFeishuAppMessage, sendFeishuWebhook } from './channels/feishu.js';
 import { sendNtfyNotification } from './channels/ntfy.js';
 import { sendWecomWebhook } from './channels/wecom.js';
 import {
+  DEFAULT_BARK_SERVER_URL,
   NOTIFICATION_CHANNEL_IDS,
   NOTIFICATION_LEVEL_PRIORITY,
   NOTIFICATION_SECRET_KEYS,
@@ -106,8 +113,22 @@ function makeNotificationId(): string {
   return `ntf-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
 }
 
-export function maskWebhookOrSecret(key: NotificationSecretKey, value: string | undefined): string {
+export function maskWebhookOrSecret(
+  key: NotificationSecretKey,
+  value: string | undefined,
+  barkServerUrl?: string
+): string {
   if (!value || value.length === 0) return '';
+  if (key === 'barkDeviceKey') {
+    const parsed = parseBarkCredentials(value, barkServerUrl);
+    if (parsed.deviceKey) {
+      const maskedKey = maskBarkDeviceKey(parsed.deviceKey);
+      return parsed.hasExplicitServerUrl || barkServerUrl
+        ? `${parsed.serverUrl}/${maskedKey}`
+        : maskedKey;
+    }
+    return maskSecretValue(value);
+  }
   if (key.endsWith('Url') || /^https?:\/\//i.test(value)) {
     try {
       const parsed = new URL(value);
@@ -436,7 +457,8 @@ export class NotificationHub {
   }
 
   private buildMaskedSecrets(
-    secrets: Record<string, string>
+    secrets: Record<string, string>,
+    config?: NotificationsConfig
   ): Record<NotificationSecretKey, MaskedNotificationSecretView> {
     const out = {} as Record<NotificationSecretKey, MaskedNotificationSecretView>;
     for (const key of NOTIFICATION_SECRET_KEYS) {
@@ -444,7 +466,11 @@ export class NotificationHub {
       if (typeof value === 'string' && value.length > 0) {
         out[key] = {
           hasSecret: true,
-          maskedPreview: maskWebhookOrSecret(key, value)
+          maskedPreview: maskWebhookOrSecret(
+            key,
+            value,
+            key === 'barkDeviceKey' ? config?.channels.bark.serverUrl : undefined
+          )
         };
       } else {
         out[key] = {
@@ -490,7 +516,7 @@ export class NotificationHub {
 
     return {
       config,
-      secrets: this.buildMaskedSecrets(secrets),
+      secrets: this.buildMaskedSecrets(secrets, config),
       feishuSyncReuse: feishuReuse.status,
       readiness,
       enabledChannelCount,
@@ -513,6 +539,27 @@ export class NotificationHub {
       );
     }
     const patch = parsed.data;
+
+    const rawBarkSecret = patch.secrets?.barkDeviceKey;
+    let parsedBarkSecret: ParsedBarkCredentials | null = null;
+    if (
+      typeof rawBarkSecret === 'string' &&
+      rawBarkSecret.trim().length > 0 &&
+      !isMaskedPlaceholder(rawBarkSecret.trim()) &&
+      !rawBarkSecret.includes('••••')
+    ) {
+      parsedBarkSecret = parseBarkCredentials(
+        rawBarkSecret,
+        patch.channels?.bark?.serverUrl ?? DEFAULT_BARK_SERVER_URL
+      );
+      if (!parsedBarkSecret.deviceKey) {
+        throw new NotificationError(
+          'VALIDATION_ERROR',
+          'Bark 推送地址中缺少 Device Key，请粘贴 Bark 首页复制的完整推送地址、curl 示例或纯 Device Key。',
+          400
+        );
+      }
+    }
 
     await withSpaceLock(this.spaceDir, async () => {
       const current = await this.readConfig();
@@ -541,7 +588,10 @@ export class NotificationHub {
           },
           bark: {
             ...current.channels.bark,
-            ...(patch.channels?.bark ?? {})
+            ...(patch.channels?.bark ?? {}),
+            ...(parsedBarkSecret?.hasExplicitServerUrl
+              ? { serverUrl: parsedBarkSecret.serverUrl }
+              : {})
           },
           ntfy: {
             ...current.channels.ntfy,
@@ -575,7 +625,9 @@ export class NotificationHub {
           if (trimmed.length === 0 || isMaskedPlaceholder(trimmed) || trimmed.includes('••••')) {
             continue;
           }
-          secretPatch[k] = trimmed;
+          secretPatch[k] = k === 'barkDeviceKey' && parsedBarkSecret
+            ? parsedBarkSecret.deviceKey
+            : trimmed;
         }
       }
       if (Object.keys(secretPatch).length > 0) {

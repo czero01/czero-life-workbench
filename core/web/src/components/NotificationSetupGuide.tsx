@@ -52,17 +52,17 @@ const guides: Record<GuideId, Guide> = {
       },
       {
         label: '复制地址',
-        title: '在 Bark 首页找到这台设备的推送地址',
+        title: '在 Bark 首页复制推送地址或使用示例',
         instructions: [
-          '找到以 https://api.day.app/ 开头的示例地址，点旁边的复制按钮。地址末尾即使有示例文字，也可以整条复制。',
+          '找到以 https://api.day.app/ 开头的推送地址或 curl 使用示例，点旁边的复制按钮即可。无论复制的是完整地址还是 curl 命令，工作台都会自动解析。',
           '如果工作台在 Mac 上，可用通用剪贴板粘贴，或通过隔空投送传给自己。任何拿到地址的人都能向你的设备推送消息。'
         ]
       },
       {
         label: '填入地址',
-        title: '把整条地址粘贴到下方第一个输入框',
+        title: '把复制的内容直接粘贴到下方第一个输入框',
         instructions: [
-          '在「Bark 推送地址或 Device Key」中粘贴。Device Key 是设备专属的一串字符，已复制完整地址就不用再找它。',
+          '在「Bark 推送地址或 Device Key」中粘贴，输入框会直接显示内容并在下方展示识别出的服务器与 Device Key，方便核对是否复制正确。',
           '请保留网址中域名后面的字符。只填 https://api.day.app 无法定位设备。提醒强度、分组和铃声先用默认值。'
         ],
         field: { id: 'ntf-bark-key', label: '去填推送地址' }

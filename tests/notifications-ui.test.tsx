@@ -327,11 +327,84 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     expect(screen.getByRole('button', { name: '保存配置' })).toBeDisabled();
     fireEvent.click(screen.getByRole('tab', { name: /钉钉/ }));
     const webhook = screen.getByLabelText(/钉钉群机器人 Webhook URL/);
+    expect(webhook).toHaveAttribute('type', 'text');
     fireEvent.change(webhook, { target: { value: 'misplaced-key' } });
     expect(screen.getByText(/请复制完整的机器人网址/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存配置' })).toBeDisabled();
     fireEvent.change(webhook, { target: { value: 'https://example.org/hook' } });
     expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeEnabled();
+  });
+
+  it('shows pasted Bark curl snippets visibly, previews parsed credentials, toggles masking, and keeps input visible after save', async () => {
+    const curlSample =
+      "curl -X GET 'https://api.day.app/PR36arToEbaUumPTCAGVxV/title/body?group=example&ttl=600'";
+    let savedStatus = makeSnapshot();
+    const putPayloads: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url === '/api/notifications/status' && method === 'GET') {
+        return Response.json({ ok: true, status: savedStatus });
+      }
+      if (url === '/api/notifications/config' && method === 'PUT') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        putPayloads.push(body);
+        savedStatus = makeSnapshot({
+          secrets: {
+            ...savedStatus.secrets,
+            barkDeviceKey: {
+              hasSecret: true,
+              maskedPreview: 'https://api.day.app/PR36••••GVxV'
+            }
+          },
+          readiness: {
+            ...savedStatus.readiness,
+            bark: { enabled: false, ready: true, mode: 'apns-push', missingFields: [] }
+          }
+        });
+        return Response.json({ ok: true, status: savedStatus });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<NotificationsSettingsPanel />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Bark/ }));
+
+    const input = screen.getByLabelText(/Bark 推送地址或 Device Key/) as HTMLInputElement;
+    // Visible by default so pasted text can be verified immediately
+    expect(input).toHaveAttribute('type', 'text');
+
+    // Incomplete curl snippet is rejected immediately
+    fireEvent.change(input, { target: { value: "curl -X GET 'https://api.day.app/'" } });
+    expect(screen.getByText(/未识别到 Device Key/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeDisabled();
+
+    // Valid Bark curl snippet shows live parsed serverUrl & Device Key
+    fireEvent.change(input, { target: { value: curlSample } });
+    expect(screen.getByText(/已识别服务器：/)).toBeInTheDocument();
+    expect(screen.getByText('PR36arToEbaUumPTCAGVxV')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeEnabled();
+
+    // Toggle mask hides both input and parsed preview key, then reveals again
+    fireEvent.click(screen.getByRole('button', { name: '隐藏 Bark 地址或密钥' }));
+    expect(input).toHaveAttribute('type', 'password');
+    expect(screen.queryByText('PR36arToEbaUumPTCAGVxV')).not.toBeInTheDocument();
+    expect(screen.getByText('PR36••••GVxV')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '显示 Bark 地址或密钥' }));
+    expect(input).toHaveAttribute('type', 'text');
+    expect(screen.getByText('PR36arToEbaUumPTCAGVxV')).toBeInTheDocument();
+
+    // Save keeps the pasted value visible in the input and shows clean masked saved badge
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+    await waitFor(() => {
+      expect(screen.getByText('已保存：https://api.day.app/PR36••••GVxV')).toBeInTheDocument();
+    });
+    expect(input.value).toBe(curlSample);
+    expect(putPayloads[0]).toMatchObject({
+      secrets: { barkDeviceKey: curlSample }
+    });
   });
 
   it('renders in-app toast and invokes browser native Notification when granted', () => {

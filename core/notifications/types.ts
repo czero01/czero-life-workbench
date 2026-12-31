@@ -228,7 +228,7 @@ export const NotificationsSecretsPatchSchema = z
     wecomWebhookUrl: z.union([OptionalHttpUrlSchema, z.null()]).optional(),
     dingtalkWebhookUrl: z.union([OptionalHttpUrlSchema, z.null()]).optional(),
     dingtalkWebhookSecret: z.union([z.string().trim().max(256), z.null()]).optional(),
-    barkDeviceKey: z.union([z.string().trim().max(512), z.null()]).optional(),
+    barkDeviceKey: z.union([z.string().trim().max(2048), z.null()]).optional(),
     ntfyAccessToken: z.union([z.string().trim().max(256), z.null()]).optional()
   })
   .strict();
