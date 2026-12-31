@@ -6,7 +6,7 @@
   "category": "official",
   "icon": "writing",
   "accentToken": "plum",
-  "description": "多分类结构化备忘录，支持首页一句话速记、置顶与归档、全文检索、转入待办，以及一键复制 AI 提示词让 Agent 帮你口述录入或导入飞书、苹果备忘录等外部记录。",
+  "description": "支持定时提醒与多分类整理的结构化备忘录，到点自动通过工作台通知中心推送提醒；支持首页速记、置顶归档、转入待办及一键复制 AI 提示词快速录入。",
   "author": "C-Zero LifeOS",
   "crossPackLinks": [
     {
@@ -31,7 +31,7 @@
       {
         "id": "memo-list",
         "title": "备忘录",
-        "subtitle": "分类速记 · 置顶检索 · AI 提示词录入",
+        "subtitle": "定时提醒 · 分类速记 · AI 提示词录入",
         "mold": "gallery-shelf",
         "dataFile": "memo-list.json",
         "defaultSize": "2x1",
@@ -53,7 +53,7 @@
         "label": "备忘录通用 AI 提示词",
         "badge": "通用",
         "description": "单条/多条口述速记、跨平台批量导入与整理更新全兼容",
-        "prompt": "你现在是我的「C-Zero 备忘录助手」。无论我发给你的是 1 条随手速记、多件事的口述、会议记录，还是来自飞书文档/妙记、苹果备忘录、Flomo、Notion 或微信收藏的整段跨平台文本，甚至修改/整理已有备忘，都请用同一套规则自动判断并存入工作台「备忘录」。\n\n【执行流程（单条 / 多条 / 跨平台批量导入 / 更新全兼容）】\n1. 如果下方还没附带具体内容，请只简短回复「请说或粘贴备忘内容（1 条、多条或外部平台原文都可以），我来整理入库」。\n2. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-memo\"] })` 查看已有备忘并查重；同主题补充或修改时复用原有 `id` 更新。\n3. 单条与多条自动适配：清洗口语赘词，按主题或首行标题拆成 1 条或多条结构化备忘（提炼简洁标题、一句话摘要与 Markdown 正文），1 条放 1 个对象、多条放多个对象进同一 `items` 数组一次性批量写入；看不出明确分类时默认归入「日常」，外部导入时在 `source` 标注来源平台。\n4. 严禁编造我没有提到的事实、时间或数字。\n5. 完成后用 2–3 行简短中文回报已保存的条数、标题与分类（若含明确待办承诺，顺便问一句要不要同步加进今日待办）。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-memo/memo-list.json` 的 `items` 数组）\n- 固定参数：`packId: \"core-memo\"`、`cardId: \"memo-list\"`、`operation: \"append\"`（整理替换时用 `replace`）\n- 写入结构：`payload: { items: [ ... ] }`，每条备忘字段：\n  - `id`（必填）：小写字母/数字/短横线，如 `memo-20261231-01`\n  - `title`（必填）：简洁标题（8–32 字，最多 160 字）\n  - `subtitle`（可选）：一句话摘要（最多 160 字）\n  - `status`（必填）：分类，优先选 `日常`、`人脉`、`会议`、`灵感`、`事项`\n  - `comment`（可选）：结构化 Markdown 正文（最多 8000 字）\n  - `tags`（必填数组）：1–4 个简短标签\n  - `pinned` / `archived`（可选布尔）：默认 `false`\n  - `source`（可选）：来源标识（如 `\"口述录入\"`、`\"飞书导入\"`、`\"苹果备忘录\"`、`\"Flomo\"`）\n\n---\n我要在「备忘录」记录或导入的内容如下："
+        "prompt": "你现在是我的「C-Zero 备忘录助手」。无论我发给你的是 1 条随手速记、多件事的口述、会议记录，还是来自飞书文档/妙记、苹果备忘录、Flomo、Notion 或微信收藏的整段跨平台文本，甚至修改/整理已有备忘，都请用同一套规则自动判断并存入工作台「备忘录」。\n\n【执行流程（单条 / 多条 / 跨平台批量导入 / 更新全兼容）】\n1. 如果下方还没附带具体内容，请只简短回复「请说或粘贴备忘内容（1 条、多条或外部平台原文都可以），我来整理入库」。\n2. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-memo\"] })` 查看已有备忘并查重；同主题补充或修改时复用原有 `id` 更新。\n3. 单条与多条自动适配：清洗口语赘词，按主题或首行标题拆成 1 条或多条结构化备忘（提炼简洁备忘事项、按需提取提醒时间 `remindAt`、一句话摘要与 Markdown 正文），1 条放 1 个对象、多条放多个对象进同一 `items` 数组一次性批量写入；看不出明确分类时默认归入「日常」，外部导入时在 `source` 标注来源平台。\n4. 严禁编造我没有提到的事实、时间或数字。\n5. 完成后用 2–3 行简短中文回报已保存的条数、事项标题、提醒时间（如有）与分类（若含明确待办承诺，顺便问一句要不要同步加进今日待办）。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-memo/memo-list.json` 的 `items` 数组）\n- 固定参数：`packId: \"core-memo\"`、`cardId: \"memo-list\"`、`operation: \"append\"`（整理替换时用 `replace`）\n- 写入结构：`payload: { items: [ ... ] }`，每条备忘字段：\n  - `id`（必填）：小写字母/数字/短横线，如 `memo-20261231-01`\n  - `title`（必填）：备忘事项标题（8–32 字，最多 160 字）\n  - `remindAt`（可选）：定时提醒时间，ISO-8601 字符串（如 `\"2026-12-31T15:00:00+08:00\"`）；不需通知时省略\n  - `subtitle`（可选）：一句话摘要（最多 160 字）\n  - `status`（必填）：分类，优先选 `日常`、`人脉`、`会议`、`灵感`、`事项`\n  - `comment`（可选）：结构化 Markdown 正文（最多 8000 字）\n  - `tags`（必填数组）：0–4 个简短标签\n  - `pinned` / `archived`（可选布尔）：默认 `false`\n  - `source`（可选）：来源标识（如 `\"口述录入\"`、`\"飞书导入\"`、`\"苹果备忘录\"`、`\"Flomo\"`）\n\n---\n我要在「备忘录」记录或导入的内容如下："
       }
     ],
     "kb": {
@@ -85,5 +85,5 @@
       }
     ]
   },
-  "permissions": ["cards:write:self", "kb:write:self"]
+  "permissions": ["cards:write:self", "kb:write:self", "notifications:send"]
 }

@@ -170,6 +170,15 @@ export const GalleryItemSchema = z.object({
   pinned: z.boolean().optional(),
   archived: z.boolean().optional(),
   source: z.string().max(40).optional(),
+  remindAt: z
+    .string()
+    .trim()
+    .max(40)
+    .refine(
+      (v) => !v || Number.isFinite(Date.parse(v)),
+      'remindAt must be a valid ISO datetime string'
+    )
+    .optional(),
   createdAt: z.string().max(40).optional(),
   updatedAt: z.string().max(40).optional()
 });

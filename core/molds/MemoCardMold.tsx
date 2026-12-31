@@ -1,9 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { NotebookPen, Pin, Plus, Sparkles } from 'lucide-react';
+import { BellRing, NotebookPen, Pin, Plus, Sparkles } from 'lucide-react';
 import type { GalleryShelfPayload } from '../schema/molds.js';
 import {
   MEMO_PRESET_CATEGORIES,
   formatMemoDateShort,
+  formatMemoReminderLabel,
   getMemoCategoryTone,
   sortMemoItems,
   stripMarkdownPreview,
@@ -148,6 +149,7 @@ export const MemoCardMold: React.FC<MemoCardMoldProps> = ({
           {visibleItems.map((item) => {
             const preview = item.subtitle?.trim() || stripMarkdownPreview(item.comment, 76);
             const dateLabel = formatMemoDateShort(item.updatedAt ?? item.createdAt);
+            const reminder = formatMemoReminderLabel(item.remindAt);
             const tone = getMemoCategoryTone(item.status);
             return (
               <li
@@ -159,8 +161,18 @@ export const MemoCardMold: React.FC<MemoCardMoldProps> = ({
                     {item.status}
                   </span>
                   <span className="cz-memo-card-row-title">{item.title}</span>
-                  {dateLabel && (
-                    <span className="cz-memo-card-row-time cz-mono-num">{dateLabel}</span>
+                  {reminder ? (
+                    <span
+                      className={`cz-memo-remind-chip is-${reminder.state}`}
+                      title={`提醒时间：${reminder.text}`}
+                    >
+                      <BellRing size={10} aria-hidden="true" />
+                      <span className="cz-mono-num">{reminder.text}</span>
+                    </span>
+                  ) : (
+                    dateLabel && (
+                      <span className="cz-memo-card-row-time cz-mono-num">{dateLabel}</span>
+                    )
                   )}
                   {canEdit && (
                     <button

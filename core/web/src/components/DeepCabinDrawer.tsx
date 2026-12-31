@@ -51,6 +51,7 @@ export interface DeepCabinDrawerProps {
   onSwitchPack: (packId: string) => void;
   onOpenPluginCabin?: (pluginId: string) => void;
   onOpenPluginManager?: () => void;
+  onOpenNotifications?: () => void;
   onDataMutated?: () => void;
   onToggleItem: MoldToggleHandler;
   onMutateCard?: MoldMutationHandler;
@@ -116,6 +117,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   onSwitchPack,
   onOpenPluginCabin,
   onOpenPluginManager,
+  onOpenNotifications,
   onDataMutated,
   onToggleItem,
   onMutateCard,
@@ -492,6 +494,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                 toolsPopoverId={pluginToolsId}
                 energyTick={energyTick}
                 onOpenPluginManager={onOpenPluginManager}
+                onOpenNotifications={onOpenNotifications}
                 onDataMutated={onDataMutated}
                 onToggleItem={onToggleItem}
                 onMutateCard={onMutateCard}

@@ -666,6 +666,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             pack={pack}
             variant={variant}
             onMutateCard={onMutateCard}
+            onOpenNotifications={onOpenNotifications}
             onTriggerQuickPrompt={onTriggerQuickPrompt}
             actionContext={actionContext}
           />

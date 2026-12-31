@@ -1141,6 +1141,9 @@ export function createWorkbenchServer(
           }
         }
       });
+      if (outcome.packId === 'core-memo') {
+        await notificationHub.syncMemoReminders().catch(() => {});
+      }
       watcher?.scheduleBroadcast(
         'card-upsert',
         path.join('data', outcome.packId, outcome.dataFile)
@@ -1531,6 +1534,13 @@ export function createWorkbenchServer(
             timestamp: evt.timestamp
           });
         }
+        if (
+          normalizedRel === 'data/core-memo/memo-list.json' ||
+          normalizedRel === 'layout.json' ||
+          normalizedRel === 'plugins/state.json'
+        ) {
+          void notificationHub.syncMemoReminders().catch(() => {});
+        }
       }
     });
 
@@ -1558,6 +1568,7 @@ export function createWorkbenchServer(
 
     await syncServerRuntimeInfo();
     notificationHub.restoreScheduledNotifications();
+    await notificationHub.syncMemoReminders().catch(() => {});
 
     keepaliveTimer = setInterval(() => {
       const frame = `event: heartbeat\ndata: ${JSON.stringify({ timestamp: new Date().toISOString() })}\n\n`;

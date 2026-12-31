@@ -2533,7 +2533,15 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       </time>
                     </div>
                     <div className="cz-ntf-actions-row">
-                      <span className="cz-ntf-help">{item.source === 'manual' ? '手动预约' : item.source}</span>
+                      <span className="cz-ntf-help">
+                        {item.source === 'manual'
+                          ? '手动预约'
+                          : item.source === 'plugin:core-memo'
+                            ? '备忘录提醒'
+                            : item.source === 'plugin:core-pomodoro'
+                              ? '番茄专注'
+                              : item.source}
+                      </span>
                       {cancelTarget === key ? (
                         <div>
                           <button type="button" className="cz-btn cz-btn-compact" disabled={saving}

@@ -9,6 +9,8 @@ import {
   manageLayout,
   upsertCardData
 } from '../core/mcp-server/store.js';
+import { createNotificationHub } from '../core/notifications/hub.js';
+import type { BrowserNotificationAlertEvent } from '../core/notifications/types.js';
 import { MemoCardMold, MoldRenderer, getGalleryShelfProfile } from '../core/molds/index.js';
 import {
   PluginManifestSchema,
@@ -45,6 +47,7 @@ function buildSampleMemoData(): GalleryShelfPayload {
         pinned: true,
         archived: false,
         source: '飞书导入',
+        remindAt: '2026-12-31T08:30:00.000Z',
         comment: '### 固定议题\n- 回顾上周承诺\n- 核对本周关键交付',
         tags: ['例会', '排期'],
         createdAt: '2026-12-28T08:00:00.000Z',
@@ -194,6 +197,162 @@ describe('core-memo official plugin & MCP contract', () => {
     }
   });
 
+  it('syncs memo remindAt schedules into NotificationHub, fires when due, and cancels on clear/archive/delete', async () => {
+    const spaceDir = await makeTempDir('czero-memo-notify-');
+    await ensureMinimalSpace(REPO_ROOT, spaceDir);
+    const ctx = createMcpStoreContext({ repoRoot: REPO_ROOT, spaceDir });
+
+    let clockMs = Date.parse('2026-12-31T04:00:00.000Z');
+    const deliveredAlerts: BrowserNotificationAlertEvent[] = [];
+    const hub = createNotificationHub({
+      spaceDir,
+      repoRoot: REPO_ROOT,
+      now: () => new Date(clockMs),
+      getLocalWorkbenchUrl: () => 'http://127.0.0.1:4310',
+      hasBrowserClient: () => true,
+      onBrowserNotification: (evt) => {
+        deliveredAlerts.push(evt);
+        return 1;
+      }
+    });
+
+    try {
+      const enabled = await manageLayout(ctx, { enablePacks: ['core-memo'] });
+      expect(enabled.ok).toBe(true);
+
+      const remindAt1 = '2026-12-31T05:00:00.000Z';
+      const remindAt2 = '2026-12-31T06:00:00.000Z';
+
+      await upsertCardData(ctx, {
+        packId: 'core-memo',
+        cardId: 'memo-list',
+        operation: 'replace',
+        payload: {
+          title: '备忘录',
+          columns: 2,
+          items: [
+            {
+              id: 'memo-due-1',
+              title: '给客户发送正式报价单',
+              status: '事项',
+              remindAt: remindAt1,
+              comment: '附上 2026 商务条款',
+              tags: [],
+              pinned: false,
+              archived: false
+            },
+            {
+              id: 'memo-silent-1',
+              title: '不用通知的普通备忘',
+              status: '日常',
+              tags: [],
+              pinned: false,
+              archived: false
+            }
+          ]
+        }
+      });
+
+      const sync1 = await hub.syncMemoReminders();
+      expect(sync1.scheduled).toBe(1);
+      expect(sync1.cancelled).toBe(0);
+
+      const scheduled1 = hub.listScheduledNotifications('plugin:core-memo:memo:');
+      expect(scheduled1).toHaveLength(1);
+      expect(scheduled1[0].scheduleId).toBe('plugin:core-memo:memo:memo-due-1');
+      expect(scheduled1[0].title).toBe('备忘提醒：给客户发送正式报价单');
+      expect(scheduled1[0].deliverAt).toBe(remindAt1);
+
+      // Reschedule to remindAt2
+      await upsertCardData(ctx, {
+        packId: 'core-memo',
+        cardId: 'memo-list',
+        operation: 'replace',
+        payload: {
+          title: '备忘录',
+          columns: 2,
+          items: [
+            {
+              id: 'memo-due-1',
+              title: '给客户发送正式报价单',
+              status: '事项',
+              remindAt: remindAt2,
+              comment: '附上 2026 商务条款',
+              tags: [],
+              pinned: false,
+              archived: false
+            }
+          ]
+        }
+      });
+      const sync2 = await hub.syncMemoReminders();
+      expect(sync2.scheduled).toBe(1);
+      expect(hub.listScheduledNotifications('plugin:core-memo:memo:')[0].deliverAt).toBe(remindAt2);
+
+      // Advance clock past remindAt2 -> notification delivers to browser channel with memo deep link
+      clockMs = Date.parse('2026-12-31T06:00:05.000Z');
+      await hub.runDueNotifications();
+      expect(deliveredAlerts).toHaveLength(1);
+      expect(deliveredAlerts[0].title).toBe('备忘提醒：给客户发送正式报价单');
+      expect(deliveredAlerts[0].category).toBe('memo-reminder');
+      expect(deliveredAlerts[0].source).toBe('plugin:core-memo');
+      expect(deliveredAlerts[0].url).toBe('http://127.0.0.1:4310/#pack/core-memo/memo-list');
+      expect(hub.listScheduledNotifications('plugin:core-memo:memo:')).toHaveLength(0);
+
+      // Schedule a future memo, then archive it -> schedule is cancelled automatically
+      const remindAt3 = '2026-12-31T09:00:00.000Z';
+      await upsertCardData(ctx, {
+        packId: 'core-memo',
+        cardId: 'memo-list',
+        operation: 'replace',
+        payload: {
+          title: '备忘录',
+          columns: 2,
+          items: [
+            {
+              id: 'memo-cancel-1',
+              title: '归档后应取消提醒',
+              status: '日常',
+              remindAt: remindAt3,
+              tags: [],
+              pinned: false,
+              archived: false
+            }
+          ]
+        }
+      });
+      await hub.syncMemoReminders();
+      expect(hub.listScheduledNotifications('plugin:core-memo:memo:')).toHaveLength(1);
+
+      await upsertCardData(ctx, {
+        packId: 'core-memo',
+        cardId: 'memo-list',
+        operation: 'replace',
+        payload: {
+          title: '备忘录',
+          columns: 2,
+          items: [
+            {
+              id: 'memo-cancel-1',
+              title: '归档后应取消提醒',
+              status: '日常',
+              remindAt: remindAt3,
+              tags: [],
+              pinned: false,
+              archived: true
+            }
+          ]
+        }
+      });
+      const syncCancel = await hub.syncMemoReminders();
+      expect(syncCancel.cancelled).toBe(1);
+      expect(hub.listScheduledNotifications('plugin:core-memo:memo:')).toHaveLength(0);
+    } finally {
+      await hub.dispose();
+      ctx.close?.();
+    }
+  });
+
   it('provides memo-native domain profile with zero book/movie/showcase wording', () => {
     const profile = getGalleryShelfProfile('core-memo', 'memo-list');
     expect(profile.emptyText).not.toContain('书影');
@@ -278,7 +437,7 @@ describe('MemoCardMold homepage card', () => {
 });
 
 describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () => {
-  it('collapses optional fields by default, filters/edits memos, splits into focus todo, and creates memos via confirm-to-dismiss modal', async () => {
+  it('enforces the 2 required fields (备忘事项 & 通知时间/不用通知), collapses all optional fields by default, and dismisses modal on confirm', async () => {
     const onMutateCard = vi.fn().mockResolvedValue(undefined);
     const onSplitToFocus = vi.fn().mockResolvedValue(undefined);
     const { plugin, pack } = await buildResolvedMemoFixture(buildSampleMemoData());
@@ -293,28 +452,41 @@ describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () =>
       />
     );
 
-    // Optional fields in detail editor are collapsed by default
+    // All non-required inputs in detail editor (分类, 正文, 标签, 摘要, 来源) are collapsed by default
+    expect(screen.queryByLabelText('选择备忘分类')).toBeNull();
+    expect(screen.queryByLabelText('备忘正文')).toBeNull();
     expect(screen.queryByLabelText('备忘标签')).toBeNull();
     expect(screen.queryByLabelText('备忘摘要')).toBeNull();
     expect(screen.queryByLabelText('备忘来源')).toBeNull();
+    // Required fields (备忘事项 & 通知时间) are immediately visible
+    expect(screen.getByLabelText('备忘事项')).toBeTruthy();
+    expect(screen.getByLabelText('编辑通知时间')).toBeTruthy();
 
-    // Expanding optional fields reveals tags, summary, and source
+    // Expanding optional fields reveals category, body, tags, summary, and source
     const detailOptionalToggle = screen.getByRole('button', { name: /更多选填项/ });
     expect(detailOptionalToggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(detailOptionalToggle);
     expect(detailOptionalToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByLabelText('选择备忘分类')).toBeTruthy();
+    expect(screen.getByLabelText('备忘正文')).toBeTruthy();
     expect(screen.getByLabelText('备忘标签')).toBeTruthy();
     expect(screen.getByLabelText('备忘摘要')).toBeTruthy();
     expect(screen.getByLabelText('备忘来源')).toBeTruthy();
 
-    // Filter to 人脉
+    // Filter to 提醒 -> shows only memos with remindAt
     const categoryBar = screen.getByRole('group', { name: '备忘分类筛选' });
+    fireEvent.click(within(categoryBar).getByRole('button', { name: /提醒/ }));
+    expect(screen.getByText('每周三团队同步固定议程')).toBeTruthy();
+    expect(screen.queryByText('林远航 · 产品合作伙伴')).toBeNull();
+
+    // Filter to 人脉
     fireEvent.click(within(categoryBar).getByRole('button', { name: /人脉/ }));
     expect(screen.getByText('林远航 · 产品合作伙伴')).toBeTruthy();
     expect(screen.queryByText('每周三团队同步固定议程')).toBeNull();
 
     // Selecting another memo resets optional fields back to collapsed
     fireEvent.click(screen.getByText('林远航 · 产品合作伙伴'));
+    expect(screen.queryByLabelText('备忘正文')).toBeNull();
     expect(screen.queryByLabelText('备忘标签')).toBeNull();
 
     // Split selected memo to focus
@@ -329,31 +501,37 @@ describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () =>
     // Preview mode renders a clean reading view without form inputs
     fireEvent.click(screen.getByRole('tab', { name: /预览/ }));
     expect(screen.getByLabelText('备忘正文预览')).toBeTruthy();
-    expect(screen.queryByLabelText('备忘标题')).toBeNull();
+    expect(screen.queryByLabelText('备忘事项')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: /编辑/ }));
 
     // Switch to 已归档 view
     fireEvent.click(within(categoryBar).getByRole('button', { name: /已归档/ }));
     expect(screen.getByText('去年年终总结草稿')).toBeTruthy();
 
-    // Click "+ 新建备忘" -> opens modal dialog with optional fields collapsed by default
+    // 1) Click "+ 新建备忘" -> modal opens with ONLY 备忘事项 + 通知时间 visible, all optional fields collapsed
     fireEvent.click(screen.getByRole('button', { name: /新建备忘/ }));
     const dialog = screen.getByRole('dialog', { name: '新建备忘' });
+    expect(within(dialog).getByLabelText('备忘事项')).toBeTruthy();
+    expect(within(dialog).getByLabelText('通知时间')).toBeTruthy();
+    expect(within(dialog).queryByLabelText('新建备忘正文')).toBeNull();
     expect(within(dialog).queryByLabelText('新建备忘标签')).toBeNull();
     expect(within(dialog).queryByLabelText('新建备忘摘要')).toBeNull();
     expect(within(dialog).queryByLabelText('新建备忘来源')).toBeNull();
 
-    // Submitting with empty title shows inline validation and keeps modal open
+    // Empty title validation keeps modal open
     fireEvent.click(within(dialog).getByRole('button', { name: /确认新建/ }));
-    expect(within(dialog).getByRole('alert').textContent).toContain('请先填写备忘标题');
-    expect(screen.getByRole('dialog', { name: '新建备忘' })).toBeTruthy();
+    expect(within(dialog).getByRole('alert').textContent).toContain('请先填写备忘事项');
 
-    // Expand optional fields inside modal, fill memo fields, and confirm
-    fireEvent.click(within(dialog).getByRole('button', { name: /更多选填项/ }));
-    expect(within(dialog).getByLabelText('新建备忘标签')).toBeTruthy();
-    fireEvent.change(within(dialog).getByLabelText('新建备忘标题'), {
+    // Filled title without reminder time while 定时提醒 is active -> prompts to pick time or choose 不用通知
+    fireEvent.change(within(dialog).getByLabelText('备忘事项'), {
       target: { value: '下周出差打包清单' }
     });
+    fireEvent.click(within(dialog).getByRole('button', { name: /确认新建/ }));
+    expect(within(dialog).getByRole('alert').textContent).toContain('请选择通知时间');
+
+    // Pick quick-time option "1 小时后", expand optional fields to add body & tags, then confirm
+    fireEvent.click(within(dialog).getByRole('button', { name: '1 小时后' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /更多选填项/ }));
     fireEvent.change(within(dialog).getByLabelText('新建备忘正文'), {
       target: { value: '- 身份证与充电器\n- 转换插头' }
     });
@@ -367,10 +545,29 @@ describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () =>
       // Modal disappears after confirm succeeds
       expect(screen.queryByRole('dialog', { name: '新建备忘' })).toBeNull();
     });
-    const lastPayload = onMutateCard.mock.calls.at(-1)?.[3] as GalleryShelfPayload;
-    expect(lastPayload.items[0].title).toBe('下周出差打包清单');
-    expect(lastPayload.items[0].comment).toContain('转换插头');
-    expect(lastPayload.items[0].tags).toEqual(['出差', '清单']);
+    const timedPayload = onMutateCard.mock.calls.at(-1)?.[3] as GalleryShelfPayload;
+    expect(timedPayload.items[0].title).toBe('下周出差打包清单');
+    expect(timedPayload.items[0].remindAt).toBeTruthy();
+    expect(Date.parse(timedPayload.items[0].remindAt!)).toBeGreaterThan(Date.now());
+    expect(timedPayload.items[0].comment).toContain('转换插头');
+    expect(timedPayload.items[0].tags).toEqual(['出差', '清单']);
+
+    // 2) Create another memo choosing "不用通知" -> saves cleanly without remindAt and closes modal
+    fireEvent.click(screen.getByRole('button', { name: /新建备忘/ }));
+    const dialog2 = screen.getByRole('dialog', { name: '新建备忘' });
+    fireEvent.change(within(dialog2).getByLabelText('备忘事项'), {
+      target: { value: '周末买咖啡豆' }
+    });
+    fireEvent.click(within(dialog2).getByRole('button', { name: /不用通知/ }));
+    expect(within(dialog2).queryByLabelText('通知时间')).toBeNull();
+    fireEvent.click(within(dialog2).getByRole('button', { name: /确认新建/ }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '新建备忘' })).toBeNull();
+    });
+    const silentPayload = onMutateCard.mock.calls.at(-1)?.[3] as GalleryShelfPayload;
+    expect(silentPayload.items[0].title).toBe('周末买咖啡豆');
+    expect(silentPayload.items[0].remindAt).toBeUndefined();
   });
 
   it('exposes the unified top-right 2-button AI bar in cabin mode and copies single+multi+platform-import prompt in one click', async () => {
@@ -444,7 +641,8 @@ describe('MemoWorkspace builtin workspace & one-click Agent copy prompts', () =>
     // Clicking "新建第一条备忘" opens the create modal dialog over the empty stage
     fireEvent.click(screen.getByRole('button', { name: /新建第一条备忘/ }));
     const dialog = screen.getByRole('dialog', { name: '新建备忘' });
-    expect(within(dialog).getByLabelText('新建备忘标题')).toBeTruthy();
+    expect(within(dialog).getByLabelText('备忘事项')).toBeTruthy();
+    expect(within(dialog).getByLabelText('通知时间')).toBeTruthy();
 
     // Canceling closes the modal cleanly and returns to the unified empty stage
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));

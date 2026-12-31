@@ -1337,6 +1337,10 @@ export const App: React.FC = () => {
           }}
           onOpenPluginCabin={(pluginId) => navigate(`plugin:${pluginId}`)}
           onOpenPluginManager={() => openPackManager(selectedPackPlugin?.id)}
+          onOpenNotifications={() => {
+            closeSelectedCabin();
+            navigate('notifications');
+          }}
           onDataMutated={handleV2DataMutated}
           onToggleItem={(packId, cardId, itemId, nextChecked) =>
             toggleChecklistItem(packId, cardId, itemId, nextChecked)

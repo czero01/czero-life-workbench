@@ -15,6 +15,7 @@ import {
   resolveSafeChild,
   withSpaceLock,
   type CountdownAlertPayload,
+  type GalleryShelfPayload,
   type Layout
 } from '../schema/index.js';
 import {
@@ -41,6 +42,7 @@ import { sendNtfyNotification } from './channels/ntfy.js';
 import { sendWecomWebhook } from './channels/wecom.js';
 import {
   DEFAULT_BARK_SERVER_URL,
+  MAX_NOTIFICATION_DELAY_MS,
   NOTIFICATION_CHANNEL_IDS,
   NOTIFICATION_LEVEL_PRIORITY,
   NOTIFICATION_SECRET_KEYS,
@@ -81,6 +83,8 @@ const DEDUPE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_CONNECTOR_ERROR_COOLDOWN_MS = 60 * 60 * 1000;
 const DEFAULT_FEISHU_SYNC_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const COUNTDOWN_ALERT_COOLDOWN_MS = 23 * 60 * 60 * 1000;
+const MEMO_PLUGIN_ID = 'core-memo';
+const MEMO_SCHEDULE_PREFIX = 'plugin:core-memo:memo:';
 
 export interface NotificationHubOptions {
   spaceDir: string;
@@ -1199,6 +1203,150 @@ export class NotificationHub {
 
   listScheduledNotifications(prefix?: string): ScheduledNotificationView[] {
     return this.schedules.list(prefix);
+  }
+
+  /**
+   * Reconcile timed reminders stored in `my-space/data/core-memo/memo-list.json`
+   * against the durable kernel notification schedule store (`scheduled.sqlite`).
+   * Ensures reminders survive tab close, server restart, and MCP/file writes.
+   */
+  async syncMemoReminders(): Promise<{
+    scheduled: number;
+    cancelled: number;
+    kept: number;
+  }> {
+    const existingList = this.schedules.list(MEMO_SCHEDULE_PREFIX);
+    const existingMap = new Map(existingList.map((entry) => [entry.scheduleId, entry]));
+
+    const { plugins } = await listAvailablePluginsWithWarnings(this.repoRoot, this.spaceDir);
+    const memoPlugin = plugins.find((p) => p.manifest.id === MEMO_PLUGIN_ID);
+    if (
+      !memoPlugin?.enabled ||
+      !memoPlugin.manifest.permissions.includes('notifications:send')
+    ) {
+      if (existingList.length > 0) {
+        this.schedules.cancelPrefix(MEMO_SCHEDULE_PREFIX);
+      }
+      return { scheduled: 0, cancelled: existingList.length, kept: 0 };
+    }
+
+    const memoCard =
+      memoPlugin.manifest.slots.bentoCards.find((c) => c.id === 'memo-list') ??
+      memoPlugin.manifest.slots.bentoCards[0];
+    if (!memoCard) {
+      return { scheduled: 0, cancelled: 0, kept: existingList.length };
+    }
+
+    const dataPath = resolveSafeChild(this.spaceDir, 'data', MEMO_PLUGIN_ID, memoCard.dataFile);
+    if (!fsSync.existsSync(dataPath)) {
+      if (existingList.length > 0) {
+        this.schedules.cancelPrefix(MEMO_SCHEDULE_PREFIX);
+      }
+      return { scheduled: 0, cancelled: existingList.length, kept: 0 };
+    }
+
+    let payload: GalleryShelfPayload;
+    try {
+      payload = (await readCardDataFile(dataPath, memoCard)) as GalleryShelfPayload;
+    } catch {
+      return { scheduled: 0, cancelled: 0, kept: existingList.length };
+    }
+
+    const config = await this.readConfig();
+    const rawBaseUrl = config.publicBaseUrl.trim() || this.getLocalWorkbenchUrl?.()?.trim() || '';
+    let memoLinkUrl: string | undefined;
+    if (rawBaseUrl) {
+      try {
+        const parsedUrl = new URL(rawBaseUrl);
+        if (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') {
+          memoLinkUrl = `${rawBaseUrl.replace(/\/+$/, '')}/#pack/core-memo/memo-list`;
+        }
+      } catch {
+        memoLinkUrl = undefined;
+      }
+    }
+
+    const nowMs = this.now().getTime();
+    const activeScheduleIds = new Set<string>();
+    let scheduled = 0;
+    let kept = 0;
+
+    for (const item of payload.items ?? []) {
+      if (item.archived || !item.remindAt) continue;
+      const dueMs = Date.parse(item.remindAt);
+      if (!Number.isFinite(dueMs)) continue;
+
+      const scheduleId = `${MEMO_SCHEDULE_PREFIX}${item.id}`;
+      const existing = existingMap.get(scheduleId);
+
+      // Keep an already-armed overdue reminder (e.g. waiting for browser reconnect),
+      // but never freshly schedule historical/past timestamps.
+      if (dueMs <= nowMs) {
+        if (existing && Math.abs(Date.parse(existing.deliverAt) - dueMs) < 1500) {
+          activeScheduleIds.add(scheduleId);
+          kept += 1;
+        }
+        continue;
+      }
+
+      const title = `备忘提醒：${item.title}`.slice(0, 120);
+      if (
+        existing &&
+        Math.abs(Date.parse(existing.deliverAt) - dueMs) < 1500 &&
+        existing.title === title
+      ) {
+        activeScheduleIds.add(scheduleId);
+        kept += 1;
+        continue;
+      }
+
+      const dueDate = new Date(dueMs);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const timeLabel = `${dueDate.getFullYear()}-${pad(dueDate.getMonth() + 1)}-${pad(dueDate.getDate())} ${pad(dueDate.getHours())}:${pad(dueDate.getMinutes())}`;
+      const summaryLine =
+        item.subtitle?.trim() ||
+        item.comment
+          ?.replace(/\r\n/g, '\n')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 220) ||
+        '';
+
+      const bodyLines = [`提醒时间：${timeLabel} · 分类：${item.status}`];
+      if (summaryLine) {
+        bodyLines.push(summaryLine);
+      }
+      const delayMs = Math.min(MAX_NOTIFICATION_DELAY_MS, Math.max(1000, dueMs - nowMs));
+      const dueIso = dueDate.toISOString();
+
+      this.schedules.schedule({
+        scheduleId,
+        delayMs,
+        input: {
+          title,
+          body: bodyLines.join('\n').slice(0, 4000),
+          level: 'warning',
+          category: 'memo-reminder',
+          source: `plugin:${MEMO_PLUGIN_ID}`,
+          ...(memoLinkUrl ? { url: memoLinkUrl } : {}),
+          dedupeKey: `${scheduleId}:${dueIso}`,
+          cooldownMs: DEDUPE_RETENTION_MS
+        }
+      });
+      activeScheduleIds.add(scheduleId);
+      scheduled += 1;
+    }
+
+    let cancelled = 0;
+    for (const existing of existingList) {
+      if (!activeScheduleIds.has(existing.scheduleId)) {
+        if (this.schedules.cancel(existing.scheduleId)) {
+          cancelled += 1;
+        }
+      }
+    }
+
+    return { scheduled, cancelled, kept };
   }
 
   async checkCountdownAlerts(options?: {
