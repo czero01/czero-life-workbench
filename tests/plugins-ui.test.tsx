@@ -432,6 +432,101 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     expect(area.readOnly).toBe(true);
   });
 
+  it('hides the AI repair button for healthy plugins in plugin settings and workspace host, and shows it on actual errors', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          pluginId: 'creator-studio',
+          online: true,
+          kind: 'remote-url',
+          statusCode: 200,
+          latencyMs: 12,
+          checkedAt: new Date().toISOString(),
+          message: '外部服务在线（HTTP 200，12ms）'
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const healthyPlugin = makeRemotePlugin();
+
+    const { rerender, unmount } = render(
+      <PackManagerDrawer
+        open
+        targetId={healthyPlugin.id}
+        layout={SAMPLE_LAYOUT}
+        packs={[SAMPLE_PACK]}
+        plugins={[healthyPlugin]}
+        onClose={vi.fn()}
+        onUpdateLayout={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole('button', { name: '复制 AI 修复提示词' })).not.toBeInTheDocument();
+
+    // Online health probe keeps the button hidden
+    fireEvent.click(screen.getByRole('button', { name: '探测连接' }));
+    await screen.findByText('外部服务在线（HTTP 200，12ms）');
+    expect(screen.queryByRole('button', { name: '复制 AI 修复提示词' })).not.toBeInTheDocument();
+
+    // Offline health probe reveals the repair button
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          pluginId: 'creator-studio',
+          online: false,
+          kind: 'remote-url',
+          latencyMs: 5,
+          checkedAt: new Date().toISOString(),
+          message: '外部服务离线：ECONNREFUSED'
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: '探测连接' }));
+    await screen.findByText('外部服务离线：ECONNREFUSED');
+    expect(screen.getByRole('button', { name: '复制 AI 修复提示词' })).toBeInTheDocument();
+
+    // Webhook failure also reveals the repair button
+    rerender(
+      <PackManagerDrawer
+        open
+        targetId="core-focus"
+        layout={SAMPLE_LAYOUT}
+        packs={[SAMPLE_PACK]}
+        plugins={[{
+          ...healthyPlugin,
+          id: 'core-focus',
+          busDiagnostics: { lastSeq: 3, lastAckedSeq: 2, lastWebhookStatus: 500, webhookFailed: true }
+        }]}
+        onClose={vi.fn()}
+        onUpdateLayout={vi.fn()}
+      />
+    );
+    expect(screen.getByRole('button', { name: '复制 AI 修复提示词' })).toBeInTheDocument();
+    unmount();
+
+    // Healthy workspace host also hides the repair button
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          pluginId: 'creator-studio',
+          online: true,
+          kind: 'remote-url',
+          statusCode: 200,
+          latencyMs: 8,
+          checkedAt: new Date().toISOString(),
+          message: '外部服务在线'
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    render(<PluginWorkspaceHost plugin={healthyPlugin} pack={SAMPLE_PACK} variant="cabin" />);
+    await screen.findByText(/在线 · 8ms/);
+    expect(screen.queryByRole('button', { name: '复制 AI 修复提示词' })).not.toBeInTheDocument();
+  });
+
   it('identifies the failed card in plugin settings without copying raw data or exceptions', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { writeText } });

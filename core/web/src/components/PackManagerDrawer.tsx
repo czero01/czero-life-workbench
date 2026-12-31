@@ -705,6 +705,10 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                 wsKind === 'remote-url' || wsKind === 'local-bundle' || wsKind === 'builtin';
               const health = healthMap[plugin.id];
               const isIngestOpen = expandedIngestId === plugin.id;
+              const hasCardError = Boolean(pack?.cards.some(c => Boolean(c.error)));
+              const hasHealthError = health?.online === false || health?.ok === false;
+              const hasWebhookError = Boolean(plugin.busDiagnostics?.webhookFailed);
+              const hasPluginError = hasCardError || hasHealthError || hasWebhookError;
               const noEntry = expanded && isEnabled && plugin.effectiveNav === 'hidden' &&
                 (!pack || !packPlacements(pack, layout.bentoCards).some(item => !item.hidden));
 
@@ -782,7 +786,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                       <span className="pm-name">
                         <strong>{boardTitle}</strong>
                         <span className="pm-type">{resolvePluginBadgeLabel(plugin)}</span>
-                        {(pack?.cards.some(c => c.error) || health?.online === false || plugin.busDiagnostics?.webhookFailed) &&
+                        {hasPluginError &&
                           <span className="pm-type">需要检查</span>}
                       </span>
                       <span className="pm-summary">
@@ -847,11 +851,13 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                       </div>
                     )}
 
-                    <div className="pm-tools">
-                      <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health}
-                        workbenchVersion={workbenchVersion} failure={health?.ok === false ? 'HEALTH_CHECK_FAILED' : undefined} />
-                      {plugin.busDiagnostics?.webhookFailed && <span className="pm-hint">最近一次事件推送失败</span>}
-                    </div>
+                    {hasPluginError && (
+                      <div className="pm-tools">
+                        <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health}
+                          workbenchVersion={workbenchVersion} failure={health?.ok === false ? 'HEALTH_CHECK_FAILED' : undefined} />
+                        {hasWebhookError && <span className="pm-hint">最近一次事件推送失败</span>}
+                      </div>
+                    )}
 
                     {backedByPluginApi && (
                       <div className="pm-tools">

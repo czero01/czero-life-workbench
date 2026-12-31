@@ -211,6 +211,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   useEffect(() => {
     setForceEmbed(false);
     setIframeLoaded(false);
+    setBridgeFailed(false);
     setLocalProxyActive(false);
     setProxyEnableError(null);
     setCopiedStartCmd(false);
@@ -333,6 +334,14 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     health !== null &&
     !health.online &&
     !forceEmbed;
+
+  const hasWorkspaceError = Boolean(
+    bridgeFailed ||
+      health?.online === false ||
+      health?.ok === false ||
+      pack?.cards.some((card) => Boolean(card.error)) ||
+      plugin.busDiagnostics?.webhookFailed
+  );
 
   const accentStyle = {
     '--cz-plugin-accent': `var(--cz-pack-${plugin.manifest.accentToken})`
@@ -473,9 +482,9 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             </a>
           )}
 
-          {!isOffline && !lanLoopbackMismatch && (
+          {!isOffline && !lanLoopbackMismatch && hasWorkspaceError && (
             <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health}
-              failure={bridgeFailed ? 'BRIDGE_FAILED' : undefined} />
+              failure={bridgeFailed ? 'BRIDGE_FAILED' : health?.ok === false ? 'HEALTH_CHECK_FAILED' : undefined} />
           )}
           {onOpenPluginManager && (
             <button
