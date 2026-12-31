@@ -1173,6 +1173,8 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(screen.getByRole('dialog', { name: '主题外观' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '关闭主题外观' }));
     expect(shortcuts.getByRole('button', { name: '手机扫码看' })).toBeTruthy();
+    expect(shortcuts.getByRole('button', { name: /飞书云空间同步/ })).toBeTruthy();
+    expect(document.querySelector('.work-rail .bar-tools .cz-topbar-sync-badge')).toBeNull();
     view.unmount();
     render(<App />);
     expect(await screen.findByRole('button', { name: '宽屏', pressed: true })).toBeTruthy();

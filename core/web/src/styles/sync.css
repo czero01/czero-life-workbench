@@ -433,9 +433,8 @@
 
 /* Desktop Sidebar Integration */
 .work-rail .cz-topbar-sync-badge {
-  grid-column: 2;
   gap: 5px;
-  padding: 0 7px;
+  padding: 0 8px;
   font-size: 11px;
 }
 

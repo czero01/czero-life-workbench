@@ -279,19 +279,20 @@ export const TopBar: React.FC<TopBarProps> = ({
       )}
     </button>
   ) : null;
+  const syncBadge = onOpenFeishuSync ? (
+    <FeishuSyncMiniBadge
+      summary={feishuSyncSummary ?? null}
+      compact={mobile}
+      onClick={onOpenFeishuSync}
+    />
+  ) : null;
   const tools = (
     <div className="bar-tools">
       {mobile && activeCabin === 'desk' && <span className="local-status" data-online={liveConnected}>{status}</span>}
       {activeCabin !== 'desk' && chat}
       {mobile && bellButton}
       {mobile && phone}
-      {onOpenFeishuSync && (
-        <FeishuSyncMiniBadge
-          summary={feishuSyncSummary ?? null}
-          compact={mobile}
-          onClick={onOpenFeishuSync}
-        />
-      )}
+      {mobile && syncBadge}
       <div className="profile-menu" ref={profileMenu} onBlur={event => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setMenu(false);
       }}>
@@ -345,6 +346,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
           {bellButton}
           {phone}
+          {syncBadge}
         </>}
         extraPackPlugins={extraPackPlugins}
         onSelectPack={onSelectPack}

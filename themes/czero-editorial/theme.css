@@ -96,6 +96,15 @@
     background: #ffffff10;
     color: var(--cz-text-primary);
   }
+  & .work-rail .cz-topbar-sync-badge:not(.is-warn, .is-error) {
+    color: var(--cz-text-secondary);
+    background: #ffffff0e;
+    border-color: #ffffff16;
+  }
+  & .work-rail .cz-topbar-sync-badge:not(.is-warn, .is-error):hover {
+    background: #ffffff18;
+    color: var(--cz-text-primary);
+  }
   & .rail-water { background: linear-gradient(#344b60, #294157); }
   & .rail-water svg { fill: #344b60; stroke: #7191ad; }
   & :is(.ask-button, .cz-shell-toast) { background: #35373c; box-shadow: inset 0 0 0 1px #ffffff1a; }
