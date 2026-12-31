@@ -288,21 +288,180 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps separate progress for group and personal Feishu setup and returns to the current step', async () => {
+  it('keeps separate progress for group and personal Feishu setup and starts linked app guide at step 2', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: makeSnapshot() })));
     render(<NotificationsSettingsPanel />);
     fireEvent.click(await screen.findByRole('tab', { name: /飞书/ }));
     fireEvent.click(screen.getByRole('button', { name: /填写地址/ }));
     fireEvent.click(screen.getByRole('radio', { name: /私聊自己/ }));
-    expect(screen.getByRole('link', { name: '前往同步与访问' })).toHaveAttribute('href', '#feishu-sync');
-    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
-    expect(screen.getByText(/im:message:send_as_bot/)).toBeInTheDocument();
+    const guide = screen.getByRole('region', { name: '新手设置指引' });
+    // Feishu Sync is already linked in makeSnapshot(), so step 1 is marked done and guide opens at step 2
+    expect(within(guide).getByRole('button', { name: /添加机器人/ })).toHaveAttribute('aria-current', 'step');
+    expect(within(guide).getByRole('link', { name: '打开添加应用能力' })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app/cli_reuse_demo'
+    );
+    fireEvent.click(within(guide).getByRole('button', { name: /关联应用/ }));
+    expect(within(guide).getByRole('link', { name: '前往同步与访问' })).toHaveAttribute('href', '#feishu-sync');
+    fireEvent.click(within(guide).getByRole('button', { name: '下一步' }));
+    fireEvent.click(within(guide).getByRole('button', { name: '下一步' }));
+    expect(within(guide).getByRole('button', { name: /开通权限/ })).toHaveAttribute('aria-current', 'step');
+    expect(within(guide).getByText('im:message:send_as_bot')).toBeInTheDocument();
+    expect(within(guide).getByRole('link', { name: '前往权限管理' })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app/cli_reuse_demo/auth'
+    );
+    fireEvent.click(within(guide).getByRole('button', { name: '下一步' }));
+    expect(within(guide).getByRole('link', { name: '前往创建版本' })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app/cli_reuse_demo/version/create'
+    );
     fireEvent.click(screen.getByRole('radio', { name: /发到群聊/ }));
-    expect(screen.getByRole('button', { name: /填写地址/ })).toHaveAttribute('aria-current', 'step');
+    expect(within(screen.getByRole('region', { name: '新手设置指引' })).getByRole('button', { name: /填写地址/ })).toHaveAttribute('aria-current', 'step');
     fireEvent.click(screen.getByRole('tab', { name: /Bark/ }));
     fireEvent.click(screen.getByRole('tab', { name: /飞书/ }));
     fireEvent.click(screen.getByRole('button', { name: '上一步' }));
-    expect(screen.getByRole('button', { name: /添加机器人/ })).toHaveAttribute('aria-current', 'step');
+    expect(within(screen.getByRole('region', { name: '新手设置指引' })).getByRole('button', { name: /添加机器人/ })).toHaveAttribute('aria-current', 'step');
+  });
+
+  it('shows actionable Feishu 99991672 quick-fix links, collapses custom recipient by default, and detects mistaken App Console URLs', async () => {
+    const appSnap = makeSnapshot({
+      config: {
+        ...makeSnapshot().config,
+        channels: {
+          ...makeSnapshot().config.channels,
+          feishu: {
+            enabled: true,
+            mode: 'feishu-sync-app',
+            receiveId: '',
+            receiveIdType: 'open_id'
+          }
+        }
+      },
+      readiness: {
+        ...makeSnapshot().readiness,
+        feishu: { enabled: true, ready: true, mode: 'feishu-sync-app', missingFields: [] }
+      }
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url === '/api/notifications/status' && method === 'GET') {
+        return Response.json({ ok: true, status: appSnap });
+      }
+      if (url === '/api/notifications/config' && method === 'PUT') {
+        return Response.json({ ok: true, status: appSnap });
+      }
+      if (url === '/api/notifications/test' && method === 'POST') {
+        return Response.json({
+          ok: false,
+          sentCount: 0,
+          failedCount: 1,
+          suppressed: false,
+          entry: {
+            id: 'ntf-err-1',
+            title: 'C-Zero LifeOS 多端通知测试',
+            body: '测试',
+            level: 'info',
+            category: 'test',
+            source: 'test',
+            createdAt: '2026-12-31T08:02:00.000Z',
+            deliveries: [
+              {
+                channelId: 'feishu',
+                mode: 'feishu-sync-app',
+                ok: false,
+                statusCode: 403,
+                durationMs: 42,
+                error:
+                  '飞书应用发消息权限未生效（99991672）：未开通应用身份权限 im:message:send_as_bot，或开通后尚未发布新版本。',
+                errorHint:
+                  '请打开 https://open.feishu.cn/app/cli_reuse_demo/auth 开通权限，再打开 https://open.feishu.cn/app/cli_reuse_demo/version/create 发布新版本。'
+              }
+            ]
+          },
+          status: appSnap
+        });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<NotificationsSettingsPanel />);
+    fireEvent.click(await screen.findByRole('tab', { name: /飞书/ }));
+
+    // Custom recipient fields are collapsed under 高级设置 by default when messaging yourself
+    const advancedDetails = screen.getByText(/高级设置 · 改发给其他成员或指定群聊/).closest('details');
+    expect(advancedDetails).not.toHaveAttribute('open');
+
+    // Detect oc_ vs open_id mismatch inside advanced settings
+    fireEvent.change(screen.getByLabelText(/自定义接收人/), { target: { value: 'oc_123456' } });
+    expect(screen.getByText(/建议将「接收人 ID 类型」切为「指定群聊/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/自定义接收人/), { target: { value: '' } });
+
+    // Trigger 99991672 error -> clickable links + quick-fix bar + jump to step 3
+    fireEvent.click(screen.getByRole('button', { name: '保存并发送测试' }));
+    const statusBox = await screen.findByRole('status');
+    expect(statusBox).toHaveTextContent('99991672');
+    expect(
+      within(statusBox).getByRole('link', { name: 'https://open.feishu.cn/app/cli_reuse_demo/auth' })
+    ).toHaveAttribute('href', 'https://open.feishu.cn/app/cli_reuse_demo/auth');
+    expect(within(statusBox).getByRole('button', { name: /复制 im:message:send_as_bot/ })).toBeInTheDocument();
+    expect(within(statusBox).getByRole('link', { name: /前往权限管理/ })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app/cli_reuse_demo/auth'
+    );
+    expect(within(statusBox).getByRole('link', { name: /创建并发布新版本/ })).toHaveAttribute(
+      'href',
+      'https://open.feishu.cn/app/cli_reuse_demo/version/create'
+    );
+
+    fireEvent.click(within(statusBox).getByRole('button', { name: '定位到指引第 3 步' }));
+    const guide = screen.getByRole('region', { name: '新手设置指引' });
+    expect(within(guide).getByRole('button', { name: /开通权限/ })).toHaveAttribute('aria-current', 'step');
+
+    // Switch to Webhook mode -> mistakenly pasting an App Console URL is rejected immediately
+    fireEvent.click(screen.getByRole('radio', { name: /发到群聊/ }));
+    const webhookInput = screen.getByLabelText(/飞书群机器人 Webhook URL/);
+    fireEvent.change(webhookInput, { target: { value: 'https://open.feishu.cn/app/cli_reuse_demo' } });
+    expect(screen.getByText(/这看起来是飞书应用后台网址/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeDisabled();
+
+    fireEvent.change(webhookInput, {
+      target: { value: 'https://open.feishu.cn/open-apis/bot/v2/hook/abc123456789' }
+    });
+    expect(screen.getByText(/已识别为有效的飞书群机器人 Webhook 地址/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeEnabled();
+  });
+
+  it('offers one-click fallback to group bot when Feishu Sync is not configured yet', async () => {
+    const unlinkedSnap = makeSnapshot({
+      feishuSyncReuse: {
+        available: false,
+        configured: false,
+        authorized: false,
+        hasAppCredentials: false,
+        hasOpenId: false,
+        appId: null,
+        apiBaseUrl: 'https://open.feishu.cn',
+        userName: null,
+        openIdMasked: null,
+        consoleUrl: null,
+        reason: '尚未配置飞书云空间同步。'
+      }
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: unlinkedSnap })));
+    render(<NotificationsSettingsPanel />);
+    fireEvent.click(await screen.findByRole('tab', { name: /飞书/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /私聊自己/ }));
+
+    const guide = screen.getByRole('region', { name: '新手设置指引' });
+    expect(within(guide).getByRole('button', { name: /关联应用/ })).toHaveAttribute('aria-current', 'step');
+    expect(within(guide).getByRole('link', { name: '前往同步与访问' })).toHaveAttribute('href', '#feishu-sync');
+
+    fireEvent.click(within(guide).getByRole('button', { name: /改用群机器人/ }));
+    expect(screen.getByRole('radio', { name: /发到群聊/ })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('keeps saved credentials usable and catches an incomplete replacement Bark URL', async () => {
@@ -792,4 +951,3 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     expect(screen.getByRole('tab', { name: '飞书，已启用' })).toBeInTheDocument();
   });
 });
-

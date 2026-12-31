@@ -1,6 +1,7 @@
-import { ArrowRight, ArrowUpRight, ChevronDown, CircleHelp, BookOpen } from 'lucide-react';
-import React, { useEffect, useRef } from 'react';
+import { ArrowRight, ArrowUpRight, BookOpen, Check, ChevronDown, CircleHelp, Copy, Info } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { NotificationChannelId } from '../../../notifications/types.js';
+import { copyTextToClipboard } from '../hooks/useV2Api.js';
 
 export type GuidedChannel = Exclude<NotificationChannelId, 'browser' | 'desktop'>;
 export type GuideId = GuidedChannel | 'feishu-app';
@@ -9,11 +10,27 @@ export interface GuidePosition {
   expanded: boolean;
 }
 
+export interface FeishuGuideContext {
+  available: boolean;
+  hasAppCredentials: boolean;
+  hasOpenId: boolean;
+  appId: string | null;
+  userName: string | null;
+  openIdMasked: string | null;
+  consoleUrl: string | null;
+  onSwitchToWebhook?: () => void;
+}
+
 interface Step {
   label: string;
   title: string;
   instructions: string[];
+  completed?: boolean;
+  callout?: string;
+  copy?: { label: string; value: string; hint?: string };
+  diagram?: { question: string; src: string; alt: string; caption: string };
   link?: { label: string; href: string; scan?: boolean };
+  secondaryAction?: { label: string; onClick: () => void };
   field?: { id: string; label: string };
 }
 
@@ -38,7 +55,117 @@ function testStep(destination: string, switchName: string): Step {
   };
 }
 
-const guides: Record<GuideId, Guide> = {
+function buildFeishuAppGuide(ctx?: FeishuGuideContext): Guide {
+  const consoleBase = ctx?.consoleUrl || 'https://open.feishu.cn/app';
+  const authUrl = ctx?.consoleUrl ? `${ctx.consoleUrl}/auth` : 'https://open.feishu.cn/app';
+  const versionUrl = ctx?.consoleUrl ? `${ctx.consoleUrl}/version/create` : 'https://open.feishu.cn/app';
+
+  const step1: Step = ctx?.available
+    ? {
+        label: '关联应用',
+        completed: true,
+        title: '已完成：已自动复用飞书云同步应用',
+        instructions: [
+          `工作台已读取你的飞书同步应用（${ctx.appId ?? '已绑定'}），默认私聊发给「${ctx.userName ?? '本人'}」（${ctx.openIdMasked ?? 'open_id 已就绪'}）。`,
+          '无需重复填写 App ID / App Secret；直接点「下一步」去飞书后台补开机器人和发消息权限即可。如需更换飞书账号或应用，可前往「同步与访问」调整。'
+        ],
+        link: { label: '前往同步与访问', href: '#feishu-sync' }
+      }
+    : ctx?.hasAppCredentials && !ctx?.hasOpenId
+      ? {
+          label: '关联应用',
+          title: '先完成飞书账号授权，读取默认接收人',
+          instructions: [
+            `已检测到飞书同步应用的 App ID（${ctx.appId ?? '已保存'}），但尚未授权飞书账号，工作台还不知道要私聊发给谁。`,
+            '请前往「同步与访问」完成一次飞书授权（或在下方「高级设置」手动填接收人 ID）。如果不想配置开放平台应用，也可改用群机器人。'
+          ],
+          link: { label: '前往同步与访问', href: '#feishu-sync' },
+          ...(ctx.onSwitchToWebhook
+            ? { secondaryAction: { label: '改用群机器人（更简单）', onClick: ctx.onSwitchToWebhook } }
+            : {})
+        }
+      : {
+          label: '关联应用',
+          title: '先在「同步与访问」连接一次飞书应用',
+          instructions: [
+            '「私聊自己」会直接复用飞书云空间同步里的应用凭证与本人账号。请先点下方「前往同步与访问」，按页面指引创建飞书应用并完成授权，再回到这里继续。',
+            '如果只想快速收到飞书提醒、不想配置应用权限与发布审核，建议直接切换「发到群聊 · 群机器人」。'
+          ],
+          link: { label: '前往同步与访问', href: '#feishu-sync' },
+          ...(ctx?.onSwitchToWebhook
+            ? { secondaryAction: { label: '改用群机器人（更简单）', onClick: ctx.onSwitchToWebhook } }
+            : {})
+        };
+
+  return {
+    steps: [
+      step1,
+      {
+        label: '添加机器人',
+        title: '在飞书应用后台添加「机器人」能力',
+        instructions: [
+          '1. 点下方「打开添加应用能力」，确认左上角应用名称与飞书云同步应用一致。',
+          '2. 在「添加应用能力」列表中找到「机器人」卡片并点击「添加」；如果已显示「已添加」，直接点「下一步」。'
+        ],
+        link: {
+          label: ctx?.consoleUrl ? '打开添加应用能力' : '打开飞书开放平台',
+          href: consoleBase
+        }
+      },
+      {
+        label: '开通权限',
+        title: '开通应用身份权限：以应用的身份发消息',
+        callout:
+          '注意区分权限标签：请保持在左侧「应用身份权限（tenant_access_token）」下搜索，不要切到配置云同步时用的「用户身份权限」。',
+        instructions: [
+          '1. 点下方「前往权限管理」，点击权限列表上方的蓝色「开通权限」按钮。',
+          '2. 复制下方权限名称粘贴到搜索框，勾选「以应用的身份发消息」，点击「确认开通权限」。'
+        ],
+        copy: {
+          label: '应用身份权限',
+          value: 'im:message:send_as_bot',
+          hint: '以应用的身份发消息'
+        },
+        diagram: {
+          question: '找不到「开通权限」按钮在哪里？查看位置图解',
+          src: '/feishu-guide/permissions.jpg',
+          alt: '飞书后台左侧开发配置下选择权限管理，点击批量处理左侧的蓝色开通权限按钮',
+          caption: '左侧「开发配置 → 权限管理」，蓝色「开通权限」按钮就在「批量处理」左侧。'
+        },
+        link: {
+          label: ctx?.consoleUrl ? '前往权限管理' : '打开飞书开放平台',
+          href: authUrl
+        }
+      },
+      {
+        label: '发布版本',
+        title: '创建新版本并发布上线，权限才会生效',
+        callout:
+          '最常见踩坑：即使之前为飞书云同步发布过 1.0.0，新增「机器人」和「发消息权限」后也必须创建更高版本号（如 1.0.1）并发布，否则测试仍会报 99991672 权限错误。',
+        instructions: [
+          '1. 点下方「前往创建版本」，填写新的版本号（如 1.0.1）与更新说明（如「开启机器人通知」），确认「可用范围」包含你自己，点底部「保存」。',
+          '2. 点右上角「申请线上发布」。如提示需要审核，请等管理员通过，并确认应用页面顶部显示绿色「当前修改均已发布」。'
+        ],
+        link: {
+          label: ctx?.consoleUrl ? '前往创建版本' : '打开飞书开放平台',
+          href: versionUrl
+        }
+      },
+      {
+        label: '验证通知',
+        title: '打开飞书推送开关，发送一条私聊测试',
+        instructions: [
+          '1. 打开本页右上角「启用飞书推送」。发给自己时无需展开填写下方「高级设置」。',
+          '2. 点底部「保存并发送测试」，在飞书消息列表中收到该应用机器人发来的「C-Zero LifeOS 多端通知测试」卡片即配置成功。日常自动提醒还需保持页顶的「自动通知」开启。'
+        ]
+      }
+    ],
+    help:
+      '测试报 99991672 时：请核对开通的是「应用身份权限」下的 im:message:send_as_bot（不是用户身份权限），并确认已创建新版本且审批发布为「当前修改均已发布」。报 230006 时请检查是否已添加「机器人」能力并发布；报 230027 时请确认版本「可用范围」包含自己。'
+  };
+}
+
+const staticGuides: Record<GuidedChannel, Guide> = {
   bark: {
     steps: [
       {
@@ -108,65 +235,37 @@ const guides: Record<GuideId, Guide> = {
     steps: [
       {
         label: '选择群聊',
-        title: '在飞书电脑版打开要接收提醒的群',
+        title: '在飞书打开要接收提醒的群聊',
         instructions: [
-          GROUP_NOTICE,
-          '点击群聊右上角的「…」，在「设置」中找「群机器人」，然后点「添加机器人」。'
+          '可以发到工作群，也可以自己建一个专属提醒群（无需开发者权限或应用审核）。群内所有成员都能看到通知，请先确认成员合适。',
+          '打开该群聊，点击右上角「…」，依次进入「设置 → 群机器人 → 添加机器人」。'
         ],
         link: { label: '飞书图文指南', href: 'https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot?lang=zh-CN' }
       },
       {
         label: '添加机器人',
-        title: '选择「自定义机器人」并为它命名',
+        title: '添加「自定义机器人」并复制 Webhook 地址',
         instructions: [
-          '点「添加」，取一个容易认出的名字，例如「工作台提醒」，确认添加到当前群。',
-          '在安全设置中建议勾选「签名校验」，将显示的密钥复制到下方「加签密钥」。保存机器人设置，再复制生成的 Webhook 地址。'
+          '1. 选择「自定义机器人」，取一个容易认出的名字（如「工作台提醒」），点「添加」。',
+          '2. 复制生成的 Webhook 地址（以 https://open.feishu.cn/open-apis/bot/v2/hook/ 开头），这是必填项。',
+          '3. 安全设置（选填）：建议勾选「签名校验」并顺手复制密钥；如果不需要加签，保持默认不勾选直接点「完成」。'
         ],
-        field: { id: 'ntf-feishu-secret', label: '去填加签密钥' }
+        callout:
+          '安全项提示：工作台原生支持「签名校验」；不建议开启「自定义关键词」，否则不包含该词的日常提醒会被飞书拦截。',
+        field: { id: 'ntf-feishu-webhook', label: '去填 Webhook 地址' }
       },
       {
         label: '填写地址',
-        title: '回到工作台，填入机器人的收信地址',
+        title: '回到工作台，粘贴 Webhook 地址',
         instructions: [
           WEBHOOK,
-          '把地址贴到「飞书群机器人 Webhook URL」。如果开启了签名校验，再确认「加签密钥」中填的是同一机器人的密钥。'
+          '把地址贴到下方「飞书群机器人 Webhook URL（必填）」。只有上一步勾选了「签名校验」时，才把密钥填到「加签密钥（选填）」；没勾选请保持留空。'
         ],
         field: { id: 'ntf-feishu-webhook', label: '去填机器人地址' }
       },
       testStep('飞书群聊', '启用飞书推送')
     ],
-    help: '找不到「群机器人」时，请群主检查添加权限。若提示签名错误，重新复制密钥。如果机器人设置了关键词或 IP 白名单，请确认测试消息符合该群的安全要求。'
-  },
-  'feishu-app': {
-    steps: [
-      {
-        label: '关联账号',
-        title: '确认飞书已连接到工作台',
-        instructions: [
-          '下方显示「默认接收人」时，先核对是不是你自己。若尚未连接，请进入「同步与访问」，按页面提示创建应用、填入凭证并完成授权。',
-          '授权后回到「通知 → 飞书」，选择「复用飞书同步应用」。如果只想发给群聊，可直接选择「群机器人」。'
-        ],
-        link: { label: '前往同步与访问', href: '#feishu-sync' }
-      },
-      {
-        label: '开启机器人',
-        title: '给已关联的应用添加发消息的能力',
-        instructions: [
-          '点下方「打开该飞书应用后台」，核对应用名称。在左侧「添加应用能力」中找到「机器人」，点「添加」。',
-          '进入「权限管理」，在应用身份权限中搜索 im:message:send_as_bot，开通「以应用的身份发消息」。'
-        ]
-      },
-      {
-        label: '发布应用',
-        title: '让新增的机器人权限生效',
-        instructions: [
-          '在飞书应用后台打开「版本管理与发布」，创建版本，填写更新说明，确认可用范围包含自己，提交发布。需要审核时请等管理员通过。',
-          '回到这里，打开「启用飞书推送」。发给自己时把「自定义接收人 / 群 ID」留空，ID 类型选「本人私聊」。'
-        ]
-      },
-      testStep('飞书的机器人会话', '启用飞书推送')
-    ],
-    help: '检查应用版本是否已发布、可用范围是否包含接收人，以及发消息权限是否已批准。若没有默认接收人，请回到「同步与访问」重新授权。'
+    help: '找不到「群机器人」入口时，请群主检查添加机器人权限。若测试提示签名错误（19021）：飞书未勾选「签名校验」请清空「加签密钥」，已勾选请重新复制。若提示关键词不匹配（19024），请关闭关键词限制。'
   },
   wecom: {
     steps: [
@@ -250,12 +349,46 @@ function InstallCode({ href }: { href: string }) {
   return <canvas ref={canvas} width={192} height={192} role="img" aria-label="手机扫码打开下载页" />;
 }
 
+function GuideCopyRow({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  const [copied, setCopied] = useState<'ok' | 'fail' | null>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <div className="ntf-guide-copy">
+      <div className="ntf-guide-copy-meta">
+        <span className="ntf-guide-copy-label">{label}</span>
+        {hint && <span className="ntf-guide-copy-hint">{hint}</span>}
+      </div>
+      <div className="ntf-guide-copy-bar">
+        <code className="cz-mono-num">{value}</code>
+        <button
+          type="button"
+          className="ntf-guide-copy-btn"
+          aria-label={`复制 ${value}`}
+          onClick={async () => {
+            const ok = await copyTextToClipboard(value);
+            setCopied(ok ? 'ok' : 'fail');
+          }}
+        >
+          {copied === 'ok' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          <span>{copied === 'ok' ? '已复制' : copied === 'fail' ? '请手动复制' : '复制'}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface Props {
   id: GuideId;
   position: GuidePosition;
   onChange: (position: GuidePosition) => void;
   enabled: boolean;
   missing?: string;
+  feishuContext?: FeishuGuideContext;
 }
 
 function focusControl(control?: HTMLElement | null) {
@@ -263,17 +396,33 @@ function focusControl(control?: HTMLElement | null) {
   control?.scrollIntoView?.({ block: 'center' });
 }
 
-export function NotificationSetupGuide({ id, position, onChange, enabled, missing }: Props) {
-  const guide = guides[id];
-  const { expanded, step } = position;
+export function NotificationSetupGuide({
+  id,
+  position,
+  onChange,
+  enabled,
+  missing,
+  feishuContext
+}: Props) {
+  const guide = id === 'feishu-app' ? buildFeishuAppGuide(feishuContext) : staticGuides[id];
+  const { expanded } = position;
+  const step = Math.min(Math.max(0, position.step), guide.steps.length - 1);
   const current = guide.steps[step];
   const last = step === guide.steps.length - 1;
   const { field } = current;
 
   return (
-    <section className="ntf-guide" aria-label="新手设置指引">
-      <button className="ntf-guide-toggle" type="button" aria-expanded={expanded}
-        onClick={() => onChange({ step, expanded: !expanded })}>
+    <section
+      className="ntf-guide"
+      aria-label="新手设置指引"
+      style={{ '--guide-steps': guide.steps.length } as React.CSSProperties}
+    >
+      <button
+        className="ntf-guide-toggle"
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => onChange({ step, expanded: !expanded })}
+      >
         <BookOpen size={16} aria-hidden="true" />
         设置指引
         <span>第 {step + 1} 步，共 {guide.steps.length} 步</span>
@@ -282,44 +431,115 @@ export function NotificationSetupGuide({ id, position, onChange, enabled, missin
       {expanded && (
         <>
           <nav aria-label="设置步骤">
-            {guide.steps.map(({ label }, index) => (
-              <button key={label} type="button" aria-current={step === index ? 'step' : undefined}
-                onClick={() => onChange({ step: index, expanded })}>
-                <span>{index + 1}</span>{label}
+            {guide.steps.map(({ label, completed }, index) => (
+              <button
+                key={label}
+                type="button"
+                className={completed ? 'is-completed' : undefined}
+                aria-current={step === index ? 'step' : undefined}
+                onClick={() => onChange({ step: index, expanded })}
+              >
+                <span>
+                  {completed && step !== index ? <Check size={13} aria-hidden="true" /> : index + 1}
+                </span>
+                {label}
               </button>
             ))}
           </nav>
           <div className="ntf-guide-body" aria-live="polite">
-            <div>
+            <div className="ntf-guide-content">
               <h5>{current.title}</h5>
               {current.instructions.map((instruction) => <p key={instruction}>{instruction}</p>)}
+              {current.callout && (
+                <div className="ntf-guide-callout" role="note">
+                  <Info size={14} aria-hidden="true" />
+                  <span>{current.callout}</span>
+                </div>
+              )}
+              {current.copy && (
+                <GuideCopyRow
+                  label={current.copy.label}
+                  value={current.copy.value}
+                  hint={current.copy.hint}
+                />
+              )}
+              {current.diagram && (
+                <details className="ntf-guide-diagram">
+                  <summary>
+                    <CircleHelp size={13} aria-hidden="true" />
+                    <span>{current.diagram.question}</span>
+                    <ChevronDown size={13} aria-hidden="true" />
+                  </summary>
+                  <figure>
+                    <img src={current.diagram.src} alt={current.diagram.alt} loading="lazy" />
+                    <figcaption>{current.diagram.caption}</figcaption>
+                  </figure>
+                </details>
+              )}
             </div>
             {current.link?.scan && <InstallCode href={current.link.href} />}
           </div>
           <div className="ntf-guide-actions">
             {current.link && (
-              <a href={current.link.href} target={current.link.href.startsWith('#') ? undefined : '_blank'} rel="noreferrer">
-                {current.link.label}<ArrowUpRight size={14} aria-hidden="true" />
+              <a
+                href={current.link.href}
+                target={current.link.href.startsWith('#') ? undefined : '_blank'}
+                rel="noreferrer"
+              >
+                {current.link.label}
+                <ArrowUpRight size={14} aria-hidden="true" />
               </a>
+            )}
+            {current.secondaryAction && (
+              <button
+                type="button"
+                className="ntf-guide-secondary"
+                onClick={current.secondaryAction.onClick}
+              >
+                {current.secondaryAction.label}
+              </button>
             )}
             {field && (
               <button type="button" onClick={() => focusControl(document.getElementById(field.id))}>
-                {field.label}<ArrowRight size={14} aria-hidden="true" />
+                {field.label}
+                <ArrowRight size={14} aria-hidden="true" />
               </button>
             )}
-            {step > 0 && <button type="button" className="ntf-guide-back"
-              onClick={() => onChange({ step: step - 1, expanded })}>上一步</button>}
+            {step > 0 && (
+              <button
+                type="button"
+                className="ntf-guide-back"
+                onClick={() => onChange({ step: step - 1, expanded })}
+              >
+                上一步
+              </button>
+            )}
             {!last ? (
-              <button type="button" className="ntf-guide-next"
-                onClick={() => onChange({ step: step + 1, expanded })}>下一步<ArrowRight size={14} aria-hidden="true" /></button>
+              <button
+                type="button"
+                className="ntf-guide-next"
+                onClick={() => onChange({ step: step + 1, expanded })}
+              >
+                下一步
+                <ArrowRight size={14} aria-hidden="true" />
+              </button>
             ) : (
-              <button type="button" className="ntf-guide-next" onClick={(event) => {
-                const card = event.currentTarget.closest('.cz-ntf-card');
-                const target = missing ? document.getElementById(missing) : card?.querySelector<HTMLElement>(
-                  enabled ? '.cz-ntf-actions-row .is-primary' : '.cz-ntf-card-head input'
-                );
-                focusControl(target);
-              }}>{missing ? '补全配置' : enabled ? '去测试' : '找到开关'}<ArrowRight size={14} aria-hidden="true" /></button>
+              <button
+                type="button"
+                className="ntf-guide-next"
+                onClick={(event) => {
+                  const card = event.currentTarget.closest('.cz-ntf-card');
+                  const target = missing
+                    ? document.getElementById(missing)
+                    : card?.querySelector<HTMLElement>(
+                        enabled ? '.cz-ntf-actions-row .is-primary' : '.cz-ntf-card-head input'
+                      );
+                  focusControl(target);
+                }}
+              >
+                {missing ? '补全配置' : enabled ? '去测试' : '找到开关'}
+                <ArrowRight size={14} aria-hidden="true" />
+              </button>
             )}
           </div>
         </>

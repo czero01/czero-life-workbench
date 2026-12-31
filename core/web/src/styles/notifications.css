@@ -37,7 +37,28 @@
 .cz-ntf-result.is-ok { --result: var(--positive); }
 .cz-ntf-result.is-error { --result: #df5050; }
 .cz-ntf-result svg { color: var(--result); margin-top: 2px; flex: none; }
-.cz-ntf-result p { margin: 3px 0 0; color: var(--cz-text-secondary); font-size: 13px; }
+.cz-ntf-result-body { flex: 1; min-width: 0; }
+.cz-ntf-result p { margin: 5px 0 0; color: var(--cz-text-secondary); font-size: 13px; line-height: 1.6; }
+.cz-ntf-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: color-mix(in srgb, var(--cz-accent-primary) 82%, var(--cz-text-primary));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+.cz-ntf-inline-link:hover { opacity: .82; }
+.cz-ntf-inline-link svg { color: currentColor; margin-top: 0; }
+.cz-ntf-fix-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed color-mix(in srgb, var(--result) 24%, var(--line));
+}
+.cz-ntf-fix-bar .cz-btn svg { color: currentColor; margin-top: 0; }
 .cz-ntf-workspace {
   display: grid;
   grid-template-columns: clamp(165px, 20cqi, 228px) minmax(0, 1fr);
@@ -118,25 +139,84 @@
   gap: 8px;
 }
 
-.cz-ntf-mode-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border-radius: 9px;
-  border: 1px solid var(--cz-border-subtle);
-  background: var(--cz-bg-surface-muted);
-  color: var(--cz-text-secondary);
-  font-size: 0.83rem;
-  font-weight: 500;
-  cursor: pointer;
+.cz-ntf-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 
-.cz-ntf-mode-btn.is-active {
+.cz-ntf-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--cz-border-subtle);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 65%, var(--cz-bg-surface));
+  color: var(--cz-text-secondary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .16s, background-color .16s, box-shadow .16s;
+}
+
+.cz-ntf-mode-card:hover {
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 45%, var(--cz-border-subtle));
+}
+
+.cz-ntf-mode-card.is-active {
   border-color: var(--cz-accent-primary);
-  background: color-mix(in srgb, var(--cz-accent-primary) 11%, var(--cz-bg-surface));
+  background: color-mix(in srgb, var(--cz-accent-primary) 8%, var(--cz-bg-surface));
   color: var(--cz-text-primary);
-  font-weight: 600;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cz-accent-primary) 22%, transparent);
+}
+
+.cz-ntf-mode-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  font-size: 0.85rem;
+  color: var(--cz-text-primary);
+}
+
+.cz-ntf-mode-card-head svg {
+  color: var(--cz-accent-primary);
+  flex: none;
+}
+
+.cz-ntf-mode-card-head strong {
+  font-weight: 620;
+}
+
+.cz-ntf-mode-tag {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 550;
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-secondary);
+  border: 1px solid var(--cz-border-subtle);
+}
+
+.cz-ntf-mode-tag.is-ready {
+  color: var(--positive);
+  border-color: color-mix(in srgb, #16a34a 32%, transparent);
+  background: color-mix(in srgb, #16a34a 10%, var(--cz-bg-surface));
+}
+
+.cz-ntf-mode-tag.is-fast {
+  color: color-mix(in srgb, var(--cz-accent-primary) 80%, var(--cz-text-primary));
+  border-color: color-mix(in srgb, var(--cz-accent-primary) 28%, transparent);
+  background: color-mix(in srgb, var(--cz-accent-primary) 8%, var(--cz-bg-surface));
+}
+
+.cz-ntf-mode-card-desc {
+  font-size: 0.77rem;
+  line-height: 1.5;
+  color: var(--cz-text-secondary);
 }
 
 .cz-ntf-reuse-box {
@@ -224,17 +304,121 @@
   background: var(--cz-bg-surface);
   box-shadow: inset 0 0 0 1px var(--line);
 }
+.ntf-guide nav button.is-completed:not([aria-current]) span {
+  color: var(--positive);
+  background: color-mix(in srgb, #16a34a 12%, var(--cz-bg-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #16a34a 35%, transparent);
+}
 .ntf-guide nav [aria-current] { color: var(--cz-text-primary); font-weight: 650; }
 .ntf-guide nav [aria-current] span { color: white; background: var(--guide-ink); box-shadow: none; }
-.ntf-guide-body { display: flex; gap: 20px; justify-content: space-between; align-items: center; margin: 15px 0; }
+.ntf-guide-body { display: flex; gap: 20px; justify-content: space-between; align-items: flex-start; margin: 15px 0; }
+.ntf-guide-content { flex: 1; min-width: 0; }
 .ntf-guide-body h5 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
 .ntf-guide p { margin: 4px 0 0; line-height: 1.7; color: var(--cz-text-secondary); }
+.ntf-guide-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #d97706 10%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, #d97706 28%, transparent);
+  color: color-mix(in srgb, #9a4b00 84%, var(--cz-text-primary));
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.ntf-guide-callout svg { flex: none; margin-top: 2px; color: #d97706; }
+.ntf-guide-copy {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--cz-bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ntf-guide-copy-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.ntf-guide-copy-label { font-weight: 600; color: var(--cz-text-primary); }
+.ntf-guide-copy-hint { color: var(--cz-text-secondary); }
+.ntf-guide-copy-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ntf-guide-copy-bar code {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cz-text-primary);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.ntf-guide .ntf-guide-copy-btn {
+  flex: none;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--cz-bg-surface-muted);
+  color: var(--cz-text-primary);
+  font-size: 12px;
+  font-weight: 550;
+}
+.ntf-guide .ntf-guide-copy-btn:hover {
+  border-color: var(--cz-accent-primary);
+  color: var(--guide-ink);
+}
+.ntf-guide-diagram {
+  margin-top: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--cz-bg-surface);
+  padding: 0 12px;
+}
+.ntf-guide-diagram summary {
+  min-height: 36px;
+  font-size: 12.5px;
+  color: var(--cz-text-secondary);
+}
+.ntf-guide-diagram summary svg:last-child { margin-left: auto; }
+.ntf-guide-diagram[open] summary svg:last-child { transform: rotate(180deg); }
+.ntf-guide-diagram figure { margin: 0 0 12px; }
+.ntf-guide-diagram img {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+}
+.ntf-guide-diagram figcaption {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--cz-text-secondary);
+}
 .ntf-guide-body canvas { max-width: 108px; max-height: 108px; border-radius: 8px; flex: none; box-shadow: 0 1px 5px #0001; }
 .ntf-guide-actions { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .ntf-guide-actions > :first-child:not(.ntf-guide-back) { color: var(--guide-ink); font-weight: 550; }
 .ntf-guide-actions > :first-child:not(.ntf-guide-back):hover { text-decoration: underline; text-underline-offset: 3px; }
-.ntf-guide-actions .ntf-guide-back, .ntf-guide-actions :only-child,
-.ntf-guide-actions a + .ntf-guide-next { margin-left: auto; }
+.ntf-guide-actions .ntf-guide-secondary {
+  color: var(--cz-text-secondary);
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ntf-guide-actions .ntf-guide-back,
+.ntf-guide-actions :only-child,
+.ntf-guide-actions a + .ntf-guide-next,
+.ntf-guide-actions .ntf-guide-secondary + .ntf-guide-next,
+.ntf-guide-actions button:not(.ntf-guide-back):not(.ntf-guide-next) + .ntf-guide-next { margin-left: auto; }
 .ntf-guide-actions .ntf-guide-next, .ntf-guide-actions .ntf-guide-next:hover {
   color: var(--cz-bg-surface);
   background: var(--cz-text-primary);
@@ -248,19 +432,33 @@
 .ntf-guide-help summary::-webkit-details-marker, .ntf-advanced summary::-webkit-details-marker { display: none; }
 .ntf-guide-help p { margin: 0 0 14px; }
 .ntf-advanced summary { font-weight: 500; min-height: 28px; }
-.ntf-advanced .cz-ntf-form-grid { padding-top: 12px; }
+.ntf-advanced-note { margin-top: 8px; }
+.ntf-advanced .cz-ntf-form-grid { padding-top: 10px; }
+.ntf-advanced .cz-ntf-parse-preview { margin-top: 8px; }
+.cz-ntf-req-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 550;
+  color: color-mix(in srgb, var(--cz-accent-primary) 85%, var(--cz-text-primary));
+  background: color-mix(in srgb, var(--cz-accent-primary) 11%, var(--cz-bg-surface));
+  vertical-align: 1px;
+}
 .ntf-guided-actions .cz-ntf-result { width: 100%; margin: 0; overflow-wrap: anywhere; }
 .ntf-guided-actions .cz-ntf-help { flex: 1 1 230px; }
 .cz-ntf-field, .cz-ntf-field-label { min-width: 0; overflow-wrap: anywhere; }
 .cz-ntf-field-label { flex-wrap: wrap; }
-.cz-ntf-card :is(.cz-btn, .cz-ntf-switch input, .cz-ntf-reuse-box):focus {
+.cz-ntf-card :is(.cz-btn, .cz-ntf-switch input, .cz-ntf-reuse-box, .cz-ntf-mode-card):focus-visible {
   outline: 2px solid var(--cz-accent-primary);
   outline-offset: 3px;
 }
 @container ntf-card (max-width: 580px) {
+  .cz-ntf-mode-grid { grid-template-columns: minmax(0, 1fr); }
   .ntf-guide { padding-inline: 14px; }
-  .ntf-guide nav { display: grid; grid-template-columns: repeat(4, 1fr); align-items: start; margin-inline: -7px; }
-  .ntf-guide nav button { flex-direction: column; font-size: 12px; gap: 4px; }
+  .ntf-guide nav { display: grid; grid-template-columns: repeat(var(--guide-steps, 4), minmax(0, 1fr)); align-items: start; margin-inline: -7px; }
+  .ntf-guide nav button { flex-direction: column; font-size: 11.5px; gap: 4px; text-align: center; }
   .ntf-guide nav button:not(:last-child)::after { display: none; }
   .ntf-guide-body { gap: 12px; }
   .ntf-guide-body h5 { font-size: 14px; }
@@ -373,6 +571,14 @@
 
 .cz-ntf-parse-preview.is-ok svg {
   color: var(--positive);
+}
+
+.cz-ntf-parse-preview.is-warn {
+  color: color-mix(in srgb, #b45309 88%, var(--cz-text-primary));
+}
+
+.cz-ntf-parse-preview.is-warn svg {
+  color: #d97706;
 }
 
 .cz-ntf-parse-preview.is-error {

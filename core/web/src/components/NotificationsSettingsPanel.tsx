@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Bell,
+  Check,
   CheckCircle2,
   ChevronDown,
   Copy,
@@ -125,7 +126,85 @@ function webhookIssue(channel: 'feishu' | 'wecom' | 'dingtalk', raw: string, sav
   if (!/^https?:\/\//i.test(value) || (URL.canParse && !URL.canParse(value))) {
     return { field, invalid: true, message: '请复制完整的机器人网址，包含开头的 https:// 和末尾的所有字符。' };
   }
+  if (
+    channel === 'feishu' &&
+    /^https?:\/\/open\.(feishu\.cn|larksuite\.com)\/app\/cli_/i.test(value)
+  ) {
+    return {
+      field,
+      invalid: true,
+      message: '这是飞书应用后台地址，不是群机器人 Webhook 地址。若要私聊自己，请切换「私聊自己 · 复用飞书同步应用」。'
+    };
+  }
   return null;
+}
+
+function inspectFeishuWebhookDraft(
+  raw: string
+): { kind: 'ok' | 'warn' | 'error'; message: string } | null {
+  const value = raw.trim();
+  if (!value) return null;
+  if (/^https?:\/\/open\.(feishu\.cn|larksuite\.com)\/app\/cli_/i.test(value)) {
+    return {
+      kind: 'error',
+      message:
+        '这看起来是飞书应用后台网址，不是群机器人 Webhook 地址。若要复用应用私聊自己，请点上方「私聊自己 · 复用飞书同步应用」；群机器人地址应包含 /bot/v2/hook/。'
+    };
+  }
+  if (!/^https?:\/\//i.test(value) || (URL.canParse && !URL.canParse(value))) {
+    return null;
+  }
+  if (/\/open-apis\/bot\/v2\/hook\/[a-zA-Z0-9_-]{6,}/i.test(value)) {
+    return {
+      kind: 'ok',
+      message: '已识别为有效的飞书群机器人 Webhook 地址。'
+    };
+  }
+  return {
+    kind: 'warn',
+    message:
+      '标准飞书群机器人地址通常包含 /open-apis/bot/v2/hook/...，请确认已复制完整地址。'
+  };
+}
+
+function inspectFeishuReceiveIdMismatch(
+  rawId: string,
+  receiveIdType: FeishuReceiveIdType
+): string | null {
+  const value = rawId.trim();
+  if (!value) return null;
+  if (value.startsWith('oc_') && receiveIdType !== 'chat_id') {
+    return '以 oc_ 开头通常是飞书群聊 ID，建议将「接收人 ID 类型」切为「指定群聊 (chat_id)」。';
+  }
+  if (value.startsWith('ou_') && receiveIdType !== 'open_id') {
+    return '以 ou_ 开头通常是成员 open_id，建议将「接收人 ID 类型」切为「私聊成员 (open_id)」。';
+  }
+  return null;
+}
+
+const URL_TOKEN_RE = /(https:\/\/[^\s<>()（）「」【】，。；！、"'`]+)/g;
+
+function renderTextWithLinks(text: string): React.ReactNode {
+  const parts = text.split(URL_TOKEN_RE);
+  if (parts.length === 1) return text;
+  return parts.map((part, index) => {
+    if (index % 2 === 1 && part.startsWith('https://')) {
+      const cleanHref = part.endsWith('?') ? part.slice(0, -1) : part;
+      return (
+        <a
+          key={`${cleanHref}-${index}`}
+          href={cleanHref}
+          target="_blank"
+          rel="noreferrer"
+          className="cz-ntf-inline-link"
+        >
+          <span>{cleanHref}</span>
+          <ArrowUpRight size={12} aria-hidden="true" />
+        </a>
+      );
+    }
+    return <React.Fragment key={index}>{part}</React.Fragment>;
+  });
 }
 
 function generateRandomNtfyTopic(): string {
@@ -233,6 +312,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   const [feishuWebhookSecret, setFeishuWebhookSecret] = useState('');
   const [feishuReceiveId, setFeishuReceiveId] = useState('');
   const [feishuReceiveIdType, setFeishuReceiveIdType] = useState<FeishuReceiveIdType>('open_id');
+  const [feishuAdvancedOpen, setFeishuAdvancedOpen] = useState(false);
 
   // WeCom draft
   const [wecomEnabled, setWecomEnabled] = useState(false);
@@ -355,6 +435,13 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       }
       if (fieldChanged('feishu', (c) => c.feishu.receiveIdType)) {
         setFeishuReceiveIdType(cfg.channels.feishu.receiveIdType ?? 'open_id');
+      }
+      if (
+        fieldChanged('feishu', (c) => c.feishu.receiveId) &&
+        ((cfg.channels.feishu.receiveId ?? '').trim().length > 0 ||
+          (snap.feishuSyncReuse.hasAppCredentials && !snap.feishuSyncReuse.hasOpenId))
+      ) {
+        setFeishuAdvancedOpen(true);
       }
       if (fieldChanged('wecom', (c) => c.wecom.enabled)) {
         setWecomEnabled(cfg.channels.wecom.enabled);
@@ -658,8 +745,9 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       });
       hydrateFromSnapshot(snap, 'feishu');
       setFeedback({
+        channelId: 'feishu',
         type: 'ok',
-        text: '✓ 已启用并复用飞书同步应用凭据！请确认飞书开放平台已开启「机器人」能力与「im:message:send_as_bot」权限，再点「保存并发送测试」。'
+        text: '✓ 已启用并复用飞书同步应用凭据！请按上方指引确认已完成「添加机器人 → 开通 im:message:send_as_bot 应用身份权限 → 发布新版本」，再点「保存并发送测试」。'
       });
     } catch (err) {
       setFeedback({
@@ -977,25 +1065,198 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     dingtalk: webhookIssue('dingtalk', dingtalkWebhookUrl, secrets?.dingtalkWebhookUrl?.hasSecret)
   };
   const missing = guideId && required[guideId];
+  const lastFeishuAppDelivery = status?.recentHistory
+    .flatMap((entry) => entry.deliveries)
+    .find((delivery) => delivery.channelId === 'feishu' && delivery.mode === 'feishu-sync-app');
+  const feishuAppVerified = Boolean(lastFeishuAppDelivery?.ok);
+  const feishuAppLastFailed = Boolean(lastFeishuAppDelivery && !lastFeishuAppDelivery.ok);
+  const feishuWebhookPreview = inspectFeishuWebhookDraft(feishuWebhookUrl);
+  const feishuReceiveIdMismatch = inspectFeishuReceiveIdMismatch(
+    feishuReceiveId,
+    feishuReceiveIdType
+  );
+  const feishuConsoleBase = feishuReuse?.consoleUrl ?? null;
+  const feishuAuthUrl = feishuConsoleBase ? `${feishuConsoleBase}/auth` : null;
+  const feishuVersionUrl = feishuConsoleBase ? `${feishuConsoleBase}/version/create` : null;
+
+  const openFeishuAppGuideStep = (stepIndex: number) => {
+    setGuidePositions((prev) => ({
+      ...prev,
+      'feishu-app': { step: stepIndex, expanded: true }
+    }));
+  };
+
+  const defaultGuidePosition = (gId: GuideId, channel: GuidedChannel): GuidePosition => {
+    const defaultStep = gId === 'feishu-app' && feishuReuse?.available ? 1 : 0;
+    const defaultExpanded =
+      !status?.readiness[channel]?.ready ||
+      !status.readiness[channel].enabled ||
+      (channel === 'feishu' && status.config.channels.feishu.mode !== feishuMode) ||
+      (gId === 'feishu-app' && feishuAppLastFailed);
+    return { step: defaultStep, expanded: defaultExpanded };
+  };
+
   const setupGuide = guidedChannel && guideId && (
     <NotificationSetupGuide
       key={guideId}
       id={guideId}
-      position={guidePositions[guideId] ?? {
-        step: 0, expanded: !status?.readiness[guidedChannel]?.ready ||
-          !status.readiness[guidedChannel].enabled ||
-          (guidedChannel === 'feishu' && status.config.channels.feishu.mode !== feishuMode)
-      }}
+      position={guidePositions[guideId] ?? defaultGuidePosition(guideId, guidedChannel)}
       onChange={(position) => setGuidePositions((prev) => ({ ...prev, [guideId]: position }))}
       enabled={enabled[guidedChannel]}
       missing={missing?.field}
+      feishuContext={
+        guideId === 'feishu-app'
+          ? {
+              available: Boolean(feishuReuse?.available),
+              hasAppCredentials: Boolean(feishuReuse?.hasAppCredentials),
+              hasOpenId: Boolean(feishuReuse?.hasOpenId),
+              appId: feishuReuse?.appId ?? null,
+              userName: feishuReuse?.userName ?? null,
+              openIdMasked: feishuReuse?.openIdMasked ?? null,
+              consoleUrl: feishuConsoleBase,
+              onSwitchToWebhook: () => {
+                setFeishuMode('webhook');
+                setFeedback(null);
+              }
+            }
+          : undefined
+      }
     />
   );
+
+  const feishuErrorQuickFix = (() => {
+    if (
+      !feedback ||
+      feedback.type !== 'error' ||
+      feedback.channelId !== 'feishu' ||
+      feishuMode !== 'feishu-sync-app'
+    ) {
+      return null;
+    }
+    const combined = `${feedback.text} ${feedback.hint ?? ''}`;
+    const isScopeError =
+      combined.includes('99991672') || combined.includes('im:message:send_as_bot');
+    const isBotAbilityError = combined.includes('230006');
+    const isAvailabilityError = combined.includes('230027');
+    if (!isScopeError && !isBotAbilityError && !isAvailabilityError) return null;
+
+    return (
+      <div className="cz-ntf-fix-bar" role="group" aria-label="快捷排查操作">
+        {isScopeError && (
+          <>
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact"
+              onClick={() => void handleCopy('feishu-scope', 'im:message:send_as_bot')}
+            >
+              {copiedKey === 'feishu-scope' ? (
+                <Check size={13} aria-hidden="true" />
+              ) : (
+                <Copy size={13} aria-hidden="true" />
+              )}
+              <span>
+                {copiedKey === 'feishu-scope' ? '已复制权限名' : '复制 im:message:send_as_bot'}
+              </span>
+            </button>
+            {feishuAuthUrl && (
+              <a
+                href={feishuAuthUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="cz-btn cz-btn-compact"
+              >
+                <span>① 前往权限管理</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </a>
+            )}
+            {feishuVersionUrl && (
+              <a
+                href={feishuVersionUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="cz-btn cz-btn-compact"
+              >
+                <span>② 创建并发布新版本</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </a>
+            )}
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact"
+              onClick={() => openFeishuAppGuideStep(2)}
+            >
+              <span>定位到指引第 3 步</span>
+            </button>
+          </>
+        )}
+        {isBotAbilityError && (
+          <>
+            {feishuConsoleBase && (
+              <a
+                href={feishuConsoleBase}
+                target="_blank"
+                rel="noreferrer"
+                className="cz-btn cz-btn-compact"
+              >
+                <span>① 打开添加应用能力</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </a>
+            )}
+            {feishuVersionUrl && (
+              <a
+                href={feishuVersionUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="cz-btn cz-btn-compact"
+              >
+                <span>② 创建并发布新版本</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </a>
+            )}
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact"
+              onClick={() => openFeishuAppGuideStep(1)}
+            >
+              <span>定位到指引第 2 步</span>
+            </button>
+          </>
+        )}
+        {isAvailabilityError && (
+          <>
+            {feishuVersionUrl && (
+              <a
+                href={feishuVersionUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="cz-btn cz-btn-compact"
+              >
+                <span>前往检查可用范围并发布</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </a>
+            )}
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact"
+              onClick={() => openFeishuAppGuideStep(3)}
+            >
+              <span>定位到指引第 4 步</span>
+            </button>
+          </>
+        )}
+      </div>
+    );
+  })();
+
   const showInlineResult = guidedChannel && feedback?.channelId === guidedChannel;
   const result = feedback && (
     <div className={`cz-ntf-result is-${feedback.type}`} role="status">
       {feedback.type === 'ok' ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
-      <div>{feedback.text}{feedback.hint && <p>{feedback.hint}</p>}</div>
+      <div className="cz-ntf-result-body">
+        <div>{renderTextWithLinks(feedback.text)}</div>
+        {feedback.hint && <p>{renderTextWithLinks(feedback.hint)}</p>}
+        {feishuErrorQuickFix}
+      </div>
     </div>
   );
   const guidedActions = guidedChannel && (
@@ -1592,25 +1853,39 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
             </label>
           </div>
 
-          <div className="cz-ntf-mode-row" role="radiogroup" aria-label="飞书推送方式">
+          <div className="cz-ntf-mode-grid" role="radiogroup" aria-label="飞书推送方式">
             <button
               type="button"
               role="radio"
               aria-checked={feishuMode === 'feishu-sync-app'}
-              className={`cz-ntf-mode-btn${feishuMode === 'feishu-sync-app' ? ' is-active' : ''}`}
+              className={`cz-ntf-mode-card${feishuMode === 'feishu-sync-app' ? ' is-active' : ''}`}
               onClick={() => { setFeishuMode('feishu-sync-app'); setFeedback(null); }}
             >
-              <Sparkles size={14} aria-hidden="true" />
-              <span>私聊自己 · 复用飞书同步应用</span>
+              <span className="cz-ntf-mode-card-head">
+                <Sparkles size={14} aria-hidden="true" />
+                <strong>私聊自己 · 复用飞书同步应用</strong>
+                <span className={`cz-ntf-mode-tag${feishuReuse?.available ? ' is-ready' : ''}`}>
+                  {feishuReuse?.available ? '已关联同步' : '需先配飞书同步'}
+                </span>
+              </span>
+              <span className="cz-ntf-mode-card-desc">
+                机器人直接私聊发给你；需在飞书后台添加机器人、开通应用身份权限并发布新版本
+              </span>
             </button>
             <button
               type="button"
               role="radio"
               aria-checked={feishuMode === 'webhook'}
-              className={`cz-ntf-mode-btn${feishuMode === 'webhook' ? ' is-active' : ''}`}
+              className={`cz-ntf-mode-card${feishuMode === 'webhook' ? ' is-active' : ''}`}
               onClick={() => { setFeishuMode('webhook'); setFeedback(null); }}
             >
-              <span>发到群聊 · 群机器人</span>
+              <span className="cz-ntf-mode-card-head">
+                <strong>发到群聊 · 群机器人</strong>
+                <span className="cz-ntf-mode-tag is-fast">30 秒 · 免审核</span>
+              </span>
+              <span className="cz-ntf-mode-card-desc">
+                发到工作群或专属提醒群；复制群机器人 Webhook 地址即可，无需应用权限与审核
+              </span>
             </button>
           </div>
 
@@ -1619,14 +1894,19 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           {feishuMode === 'feishu-sync-app' ? (
             <>
               <div
-                id="ntf-feishu-connection" tabIndex={-1}
+                id="ntf-feishu-connection"
+                tabIndex={-1}
                 className={`cz-ntf-reuse-box${feishuReuse?.available ? '' : ' is-missing'}`}
               >
                 <div className="cz-ntf-reuse-meta">
                   <strong>
                     {feishuReuse?.available
-                      ? '✓ 已检测到飞书云空间同步配置，可直接复用'
-                      : '暂未检测到完整的飞书同步配置'}
+                      ? feishuAppVerified
+                        ? '✓ 已关联飞书同步应用，且已验证可私聊直发'
+                        : '已关联飞书同步应用 · 凭据与接收人已就绪'
+                      : feishuReuse?.hasAppCredentials
+                        ? '已检测到飞书同步应用，但尚未授权默认接收人'
+                        : '暂未配置飞书云空间同步'}
                   </strong>
                   {feishuReuse?.appId && (
                     <span className="cz-badge cz-mono-num">App ID: {feishuReuse.appId}</span>
@@ -1640,7 +1920,13 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                     </span>
                   )}
                 </div>
-                <p className="cz-ntf-help">{feishuReuse?.reason}</p>
+                <p className="cz-ntf-help">
+                  {feishuReuse?.available
+                    ? feishuAppVerified
+                      ? `最近一次私聊测试已成功投递给「${feishuReuse.userName ?? '本人'}」。如需调整机器人能力、权限或可用范围，可直达下方飞书应用后台。`
+                      : `已自动读取飞书同步应用与默认接收人（${feishuReuse.userName ?? '本人'}）。首次启用私聊推送前，请按上方指引在飞书后台完成「① 添加机器人 → ② 开通应用身份权限 → ③ 发布新版本」，再点下方「保存并发送测试」。`
+                    : feishuReuse?.reason}
+                </p>
 
                 <div className="cz-ntf-btn-group">
                   {feishuReuse?.available &&
@@ -1655,61 +1941,127 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                         <span>一键启用并复用飞书同步应用</span>
                       </button>
                     )}
-                  {feishuReuse?.consoleUrl && (
-                    <a
-                      href={feishuReuse.consoleUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="cz-btn cz-btn-compact"
-                    >
-                      <span>打开该飞书应用后台</span>
+                  {feishuConsoleBase && (
+                    <>
+                      <a
+                        href={feishuConsoleBase}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="cz-btn cz-btn-compact"
+                      >
+                        <span>① 添加机器人</span>
+                        <ArrowUpRight size={13} aria-hidden="true" />
+                      </a>
+                      {feishuAuthUrl && (
+                        <a
+                          href={feishuAuthUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="cz-btn cz-btn-compact"
+                        >
+                          <span>② 权限管理</span>
+                          <ArrowUpRight size={13} aria-hidden="true" />
+                        </a>
+                      )}
+                      {feishuVersionUrl && (
+                        <a
+                          href={feishuVersionUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="cz-btn cz-btn-compact"
+                        >
+                          <span>③ 创建版本</span>
+                          <ArrowUpRight size={13} aria-hidden="true" />
+                        </a>
+                      )}
+                    </>
+                  )}
+                  {!feishuReuse?.available && (
+                    <a href="#feishu-sync" className="cz-btn cz-btn-compact is-primary">
+                      <span>前往同步与访问</span>
                       <ArrowUpRight size={13} aria-hidden="true" />
                     </a>
+                  )}
+                  {!feishuReuse?.hasAppCredentials && (
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact"
+                      onClick={() => {
+                        setFeishuMode('webhook');
+                        setFeedback(null);
+                      }}
+                    >
+                      <span>改用群机器人（更简单）</span>
+                    </button>
                   )}
                 </div>
               </div>
 
-              <div className="cz-ntf-form-grid">
-                <div className="cz-ntf-field">
-                  <label className="cz-ntf-field-label" htmlFor="ntf-feishu-receive-id">
-                    <span>自定义接收人 / 群 ID（可选）</span>
-                  </label>
-                  <input
-                    id="ntf-feishu-receive-id"
-                    className="cz-ntf-input"
-                    type="text"
-                    value={feishuReceiveId}
-                    onChange={(e) => setFeishuReceiveId(e.target.value)}
-                    placeholder={
-                      feishuReuse?.openIdMasked
-                        ? `留空默认发给本人（${feishuReuse.openIdMasked}）`
-                        : '留空使用飞书同步本人 open_id，或填 ou_xxx / oc_xxx'
-                    }
-                  />
+              <details
+                className="ntf-advanced"
+                open={feishuAdvancedOpen}
+                onToggle={(e) => setFeishuAdvancedOpen(e.currentTarget.open)}
+              >
+                <summary>
+                  高级设置 · 改发给其他成员或指定群聊（发给自己留空即可）
+                  <ChevronDown size={15} aria-hidden="true" />
+                </summary>
+                <p className="cz-ntf-help ntf-advanced-note">
+                  {feishuReuse?.hasOpenId
+                    ? `留空时默认私聊发给当前已授权账号（${feishuReuse.userName ? `${feishuReuse.userName} · ` : ''}${feishuReuse.openIdMasked ?? '本人 open_id'}）。只有想改发给其他成员或已拉入机器人的群聊时，才需填写以下两项。`
+                    : '尚未自动读取到本人 open_id。完成「同步与访问」飞书授权即可留空私聊自己，也可在此手动填写目标接收人或群聊 ID。'}
+                </p>
+                <div className="cz-ntf-form-grid">
+                  <div className="cz-ntf-field">
+                    <label className="cz-ntf-field-label" htmlFor="ntf-feishu-receive-id">
+                      <span>自定义接收人 / 群 ID（可选）</span>
+                    </label>
+                    <input
+                      id="ntf-feishu-receive-id"
+                      className="cz-ntf-input cz-mono-num"
+                      type="text"
+                      value={feishuReceiveId}
+                      onChange={(e) => setFeishuReceiveId(e.target.value)}
+                      placeholder={
+                        feishuReuse?.openIdMasked
+                          ? `留空默认发给本人（${feishuReuse.openIdMasked}）`
+                          : '填 ou_xxx（私聊）或 oc_xxx（群聊），发给自己请留空'
+                      }
+                    />
+                  </div>
+                  <div className="cz-ntf-field">
+                    <label className="cz-ntf-field-label" htmlFor="ntf-feishu-receive-type">
+                      <span>自定义 ID 类型（仅填写上方 ID 时生效）</span>
+                    </label>
+                    <select
+                      id="ntf-feishu-receive-type"
+                      className="cz-ntf-select"
+                      value={feishuReceiveIdType}
+                      onChange={(e) => setFeishuReceiveIdType(e.target.value as FeishuReceiveIdType)}
+                    >
+                      <option value="open_id">私聊成员 (open_id，ou_ 开头)</option>
+                      <option value="chat_id">指定群聊 (chat_id，oc_ 开头)</option>
+                      <option value="user_id">企业用户 ID (user_id)</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="cz-ntf-field">
-                  <label className="cz-ntf-field-label" htmlFor="ntf-feishu-receive-type">
-                    <span>自定义 ID 类型</span>
-                  </label>
-                  <select
-                    id="ntf-feishu-receive-type"
-                    className="cz-ntf-select"
-                    value={feishuReceiveIdType}
-                    onChange={(e) => setFeishuReceiveIdType(e.target.value as FeishuReceiveIdType)}
-                  >
-                    <option value="open_id">本人私聊 (open_id)</option>
-                    <option value="chat_id">指定群聊 (chat_id)</option>
-                    <option value="user_id">用户 ID (user_id)</option>
-                  </select>
-                </div>
-              </div>
+                {feishuReceiveIdMismatch && (
+                  <p className="cz-ntf-parse-preview is-warn" aria-live="polite">
+                    <AlertTriangle size={13} aria-hidden="true" />
+                    <span>{feishuReceiveIdMismatch}</span>
+                  </p>
+                )}
+              </details>
             </>
           ) : (
             <>
               <div className="cz-ntf-form-grid">
                 <div className="cz-ntf-field is-full">
                   <div className="cz-ntf-field-label">
-                    <label htmlFor="ntf-feishu-webhook">飞书群机器人 Webhook URL</label>
+                    <label htmlFor="ntf-feishu-webhook">
+                      飞书群机器人 Webhook URL
+                      <span className="cz-ntf-req-tag">必填</span>
+                    </label>
                     {secrets?.feishuWebhookUrl?.hasSecret && (
                       <span className="cz-ntf-secret-tag cz-mono-num">
                         <span>已保存：{secrets.feishuWebhookUrl.maskedPreview}</span>
@@ -1741,7 +2093,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       }}
                       placeholder={
                         secrets?.feishuWebhookUrl?.hasSecret
-                          ? '已保存，留空保持不变；输入新地址则覆盖'
+                          ? '已保存，留空保持不变；粘贴新地址则覆盖'
                           : 'https://open.feishu.cn/open-apis/bot/v2/hook/...'
                       }
                     />
@@ -1755,10 +2107,25 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       {maskedFields.feishuWebhookUrl ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
                     </button>
                   </div>
+                  {feishuWebhookPreview && (
+                    <p
+                      className={`cz-ntf-parse-preview is-${feishuWebhookPreview.kind}`}
+                      aria-live="polite"
+                    >
+                      {feishuWebhookPreview.kind === 'ok' ? (
+                        <CheckCircle2 size={13} aria-hidden="true" />
+                      ) : (
+                        <AlertTriangle size={13} aria-hidden="true" />
+                      )}
+                      <span>{feishuWebhookPreview.message}</span>
+                    </p>
+                  )}
                 </div>
                 <div className="cz-ntf-field is-full">
                   <div className="cz-ntf-field-label">
-                    <label htmlFor="ntf-feishu-secret">加签密钥（可选，推荐开启）</label>
+                    <label htmlFor="ntf-feishu-secret">
+                      加签密钥（选填 · 仅在飞书勾选「签名校验」时填写）
+                    </label>
                     {secrets?.feishuWebhookSecret?.hasSecret && (
                       <span className="cz-ntf-secret-tag cz-mono-num">
                         <span>已保存：{secrets.feishuWebhookSecret.maskedPreview}</span>
@@ -1784,7 +2151,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       placeholder={
                         secrets?.feishuWebhookSecret?.hasSecret
                           ? '已保存，留空保持不变'
-                          : '如在飞书机器人安全设置中开启了签名校验，请粘贴此处'
+                          : '飞书机器人未开启「签名校验」时请留空'
                       }
                     />
                     <button
@@ -1797,6 +2164,9 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                       {maskedFields.feishuWebhookSecret ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
                     </button>
                   </div>
+                  <p className="cz-ntf-help">
+                    若飞书机器人安全设置中未开启「签名校验」，请保持此处留空；开启后请粘贴飞书显示的签名密钥。
+                  </p>
                 </div>
               </div>
             </>
@@ -2236,9 +2606,11 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                           .filter((d) => !d.ok)
                           .map((d, idx) => (
                             <div key={idx}>
-                              <span>{d.error}</span>
+                              <span>{d.error ? renderTextWithLinks(d.error) : null}</span>
                               {d.errorHint && (
-                                <p className="cz-ntf-hint-text">排查建议：{d.errorHint}</p>
+                                <p className="cz-ntf-hint-text">
+                                  排查建议：{renderTextWithLinks(d.errorHint)}
+                                </p>
                               )}
                             </div>
                           ))}

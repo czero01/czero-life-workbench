@@ -166,8 +166,48 @@ describe('Notification Channels (Feishu, WeCom, DingTalk)', () => {
 
     const r3 = await sendFeishuAppMessage({ ...baseOpts, fetchFn: scopeFailFetch });
     expect(r3.ok).toBe(false);
+    expect(r3.error).toContain('99991672');
+    expect(r3.error).toContain('im:message:send_as_bot');
     expect(r3.errorHint).toContain('im:message:send_as_bot');
-    expect(r3.errorHint).toContain('cli_a1b2c3d4');
+    expect(r3.errorHint).toContain('https://open.feishu.cn/app/cli_a1b2c3d4/auth');
+    expect(r3.errorHint).toContain('https://open.feishu.cn/app/cli_a1b2c3d4/version/create');
+
+    // Verify 230006 bot ability not enabled hint
+    clearFeishuTenantTokenCache();
+    const botAbilityFailFetch = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes('/tenant_access_token/internal')) {
+        return makeJsonResponse({ code: 0, tenant_access_token: 't-token-003', expire: 7200 });
+      }
+      return makeJsonResponse({ code: 230006, msg: 'bot ability is not activated' }, 400);
+    }) as unknown as typeof fetch;
+
+    const r4 = await sendFeishuAppMessage({ ...baseOpts, fetchFn: botAbilityFailFetch });
+    expect(r4.ok).toBe(false);
+    expect(r4.error).toContain('230006');
+    expect(r4.errorHint).toContain('添加应用能力');
+    expect(r4.errorHint).toContain('https://open.feishu.cn/app/cli_a1b2c3d4/version/create');
+
+    // Verify 230027 availability scope hint & chat_id summary
+    clearFeishuTenantTokenCache();
+    const availFailFetch = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes('/tenant_access_token/internal')) {
+        return makeJsonResponse({ code: 0, tenant_access_token: 't-token-004', expire: 7200 });
+      }
+      return makeJsonResponse({ code: 230027, msg: 'out of availability' }, 403);
+    }) as unknown as typeof fetch;
+    const r5 = await sendFeishuAppMessage({ ...baseOpts, fetchFn: availFailFetch });
+    expect(r5.ok).toBe(false);
+    expect(r5.error).toContain('230027');
+    expect(r5.errorHint).toContain('可用范围');
+
+    clearFeishuTenantTokenCache();
+    const r6 = await sendFeishuAppMessage({
+      ...baseOpts,
+      receiveId: 'oc_group_123',
+      receiveIdType: 'chat_id'
+    });
+    expect(r6.ok).toBe(true);
+    expect(r6.summary).toBe('已通过飞书应用发送到指定群聊');
   });
 
   it('sends WeCom group webhook markdown and provides actionable hint on invalid webhook key (93000)', async () => {

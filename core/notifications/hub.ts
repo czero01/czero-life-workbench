@@ -318,16 +318,16 @@ export class NotificationHub {
     let reason: string;
     if (available) {
       reason = userName
-        ? `已检测到飞书云空间同步应用（${userName}），可直接复用 App 凭据与本人 open_id 私聊直发。`
-        : '已检测到飞书云空间同步应用与本人 open_id，可直接复用私聊直发。';
+        ? `已自动读取飞书同步应用与默认接收人（${userName}）。首次启用私聊推送前，请在飞书后台确认已添加「机器人」能力、开通应用身份权限 im:message:send_as_bot 并发布新版本。`
+        : '已自动读取飞书同步应用与本人 open_id。首次启用私聊推送前，请在飞书后台确认已添加「机器人」能力、开通应用身份权限 im:message:send_as_bot 并发布新版本。';
     } else if (hasAppCredentials && !hasOpenId) {
       reason =
-        '已检测到飞书同步的 App ID / Secret，但尚未完成飞书账号授权（缺少本人 open_id）；请先完成飞书同步授权，或在下方手动填写接收人 ID。';
+        '已检测到飞书同步的应用凭据，但尚未完成账号授权（无法自动获取本人 open_id）。请先到「同步与访问」完成飞书授权，或在下方「高级设置」手动填接收人 ID。';
     } else if (configured) {
-      reason = '已填写飞书同步 App ID，但尚未保存 App Secret，请先在「飞书云空间同步」完成配置。';
+      reason = '已填写飞书同步 App ID，但尚未保存 App Secret，请先前往「同步与访问」补全凭证并授权。';
     } else {
       reason =
-        '尚未配置飞书云空间同步。你可以先配置飞书同步后一键复用，或直接使用下方的「飞书群自定义机器人 Webhook」。';
+        '尚未配置飞书云空间同步。可先前往「同步与访问」连接飞书（一次配置同时支持云同步与私聊通知），或直接切到「发到群聊 · 群机器人」30 秒免审核接入。';
     }
 
     return {

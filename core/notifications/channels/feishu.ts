@@ -136,36 +136,71 @@ export function buildFeishuInteractiveCard(
   };
 }
 
-function resolveFeishuAppErrorHint(code: number | undefined, appId: string): string | undefined {
+function resolveFeishuAppError(
+  code: number | undefined,
+  statusCode: number | undefined,
+  msg: string,
+  appId: string
+): { error: string; errorHint?: string } {
   const consoleUrl = `https://open.feishu.cn/app/${encodeURIComponent(appId)}`;
+  const authUrl = `${consoleUrl}/auth`;
+  const versionUrl = `${consoleUrl}/version/create`;
+
   switch (code) {
     case 99991672:
-      return `飞书应用缺少发消息权限：请打开 ${consoleUrl} → 权限管理 → 应用身份权限，开通「im:message:send_as_bot」（以应用的身份发消息）并发布一个新版本。`;
-    case 230001:
-    case 230002:
+      return {
+        error:
+          '飞书应用发消息权限未生效（99991672）：未开通应用身份权限 im:message:send_as_bot，或开通后尚未发布新版本。',
+        errorHint: `请打开 ${authUrl} → 点击「开通权限」→ 在左侧「应用身份权限」下搜索并开通 im:message:send_as_bot（以应用的身份发消息）；然后打开 ${versionUrl} 创建新版本（如 1.0.1）并发布上线。如果刚才已勾选权限但未发布新版本，飞书仍会报此错误。`
+      };
+    case 230006:
+      return {
+        error: '飞书应用尚未启用「机器人」能力或开启后未发布生效（230006）。',
+        errorHint: `请打开 ${consoleUrl} → 在「添加应用能力」中添加「机器人」，再打开 ${versionUrl} 创建新版本并发布上线。`
+      };
     case 230027:
-      return `飞书应用尚未启用「机器人」能力或当前账号不在应用可用范围内：请打开 ${consoleUrl} → 添加应用能力 → 开启「机器人」，并检查版本可用范围包含本人后重新发布。`;
+      return {
+        error: '当前接收人不在飞书应用的「可用范围」内（230027）。',
+        errorHint: `请打开 ${versionUrl} → 确认「可用范围」包含本人（或目标接收人），保存后申请线上发布。`
+      };
+    case 230002:
     case 230013:
-      return '机器人尚未加入目标群聊，请先在飞书群设置中添加该应用机器人，或改用本人 open_id 私聊直发。';
+      return {
+        error: `飞书机器人尚未加入目标群聊（${code}）。`,
+        errorHint:
+          '请先在飞书群设置中添加该应用机器人；如果要发给自己私聊，请清空「高级设置」中的自定义接收人 ID。'
+      };
+    case 230001:
+      return {
+        error: `飞书接收人 ID 或类型无效（230001）${msg ? `：${msg}` : ''}。`,
+        errorHint:
+          '请检查自定义接收人 ID 与类型是否匹配（私聊 open_id 以 ou_ 开头，群聊 chat_id 以 oc_ 开头，且需属于当前应用）；发给自己时请将自定义接收人留空。'
+      };
     case 99991663:
     case 99991668:
     case 10003:
-      return '飞书 App ID 或 App Secret 校验失败，请先在「飞书云空间同步」检查应用凭据是否正确。';
+    case 10014:
+      return {
+        error: `飞书应用凭证校验失败（${code}）${msg ? `：${msg}` : ''}。`,
+        errorHint: '请前往「同步与访问」核对飞书应用的 App ID 和 App Secret 是否正确。'
+      };
     default:
-      return undefined;
+      return {
+        error: `飞书应用发消息失败（${code ?? statusCode ?? 'ERR'}）：${msg}`
+      };
   }
 }
 
 function resolveFeishuWebhookErrorHint(code: number | undefined): string | undefined {
   switch (code) {
     case 19021:
-      return '飞书群机器人加签校验失败：请核对「加签密钥」是否与飞书群机器人安全设置一致，并检查本机系统时间是否准确。';
+      return '飞书群机器人加签校验失败：若飞书机器人未勾选「签名校验」，请清空下方「加签密钥」；若已勾选，请重新复制飞书中的签名密钥并确认本机系统时间准确。';
     case 19024:
-      return '消息未命中飞书群机器人设置的「自定义关键词」，请在机器人安全设置中改用签名校验或在消息中包含对应关键词。';
+      return '消息未命中飞书群机器人设置的「自定义关键词」：请在飞书机器人安全设置中关闭关键词限制或改用「签名校验」。';
     case 19022:
-      return '当前出口 IP 不在飞书群机器人设置的 IP 白名单中。';
+      return '当前出口 IP 不在飞书群机器人设置的 IP 白名单中，请在飞书机器人安全设置中调整或关闭白名单。';
     case 9499:
-      return '飞书 Webhook 地址无效或机器人已被移除，请重新复制群机器人 Webhook URL。';
+      return '飞书群机器人 Webhook 地址无效或机器人已被移出群聊，请在飞书群设置中重新复制完整的 Webhook 地址。';
     default:
       return undefined;
   }
@@ -426,19 +461,27 @@ export async function sendFeishuAppMessage(
         ok: true,
         statusCode: result.statusCode,
         durationMs,
-        summary: '已复用飞书同步应用私聊直发'
+        summary:
+          receiveIdType === 'chat_id'
+            ? '已通过飞书应用发送到指定群聊'
+            : '已复用飞书同步应用私聊直发'
       };
     }
 
-    const rawErr = `飞书应用发消息失败（${result.code ?? result.statusCode ?? 'ERR'}）：${result.msg}`;
+    const diagnosed = resolveFeishuAppError(
+      result.code,
+      result.statusCode,
+      result.msg,
+      options.appId
+    );
     return {
       channelId: 'feishu',
       mode: 'feishu-sync-app',
       ok: false,
       statusCode: result.statusCode,
       durationMs,
-      error: redactSecretsFromText(rawErr, secretMap),
-      errorHint: resolveFeishuAppErrorHint(result.code, options.appId)
+      error: redactSecretsFromText(diagnosed.error, secretMap),
+      errorHint: diagnosed.errorHint
     };
   } catch (err) {
     const durationMs = Math.max(0, Date.now() - startedAt);
