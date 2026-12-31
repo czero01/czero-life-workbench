@@ -1,3 +1,6 @@
+import type { KbRetrieval } from '../../../schema/kb-retrieval.js';
+export type { KbRetrieval };
+
 export type CoreCabinId = 'desk' | 'connectors' | 'knowledge' | 'vault' | 'autopilot';
 export type PluginCabinId = `plugin:${string}`;
 export type CabinId = CoreCabinId | PluginCabinId;
@@ -269,11 +272,14 @@ export interface KbSemanticStatus {
   modelLoaded: boolean;
   downloadProgress?: number;
   downloadFile?: string;
+  downloadLoadedBytes?: number;
+  downloadTotalBytes?: number;
   indexingProgress?: { done: number; total: number };
   embeddedChunks: number;
   totalChunks: number;
   pendingChunks: number;
   coveragePercent: number;
+  otherIndex?: { modelId: string; embeddedChunks: number };
   activeModelId: string;
   activeDims: number;
   cacheDir: string;
@@ -354,15 +360,12 @@ export interface KbSearchHit {
   semanticScore?: number;
 }
 
-export interface KbSearchResult {
+export interface KbSearchResult extends Partial<KbRetrieval> {
   ok?: boolean;
   query: string;
   total: number;
   tookMs: number;
   hits: KbSearchHit[];
-  mode?: 'lexical' | 'semantic' | 'hybrid';
-  semanticActive?: boolean;
-  semanticModelId?: string;
 }
 
 export interface KbDocumentDetail {
@@ -753,6 +756,7 @@ export interface OnboardingPromptsResponse {
 }
 
 export interface ChatToolTrace {
+  retrieval?: KbRetrieval;
   callId?: string;
   toolName: string;
   server?: string;
@@ -817,6 +821,7 @@ export type AgentStreamEvent =
     }
   | {
       type: 'tool_result';
+      retrieval?: KbRetrieval;
       callId?: string;
       toolName?: string;
       output?: unknown;

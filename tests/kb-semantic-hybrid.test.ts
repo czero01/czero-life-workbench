@@ -369,6 +369,301 @@ describe('KB L1 Dual-Track Local Semantic Engine, Quantization & Hybrid RRF + HT
     }
   });
 
+  it('tracks partial coverage, model mismatch and reuse across web and MCP engines', async () => {
+    const spaceDir = await makeTempSpace();
+    const factory = (preset: KbSemanticModelPreset) => ({
+      ...createMockSemanticProvider(preset),
+      id: `${preset.id}:${preset.dtype}:${preset.dims}`
+    });
+    const kb = createKnowledgeBase(spaceDir, { embeddingProviderFactory: factory });
+    const reader = createKnowledgeBase(spaceDir, { embeddingProviderFactory: factory });
+    const query = { query: '看牙医' };
+    try {
+      await kb.upsertDocuments(['a', 'b', 'c'].map((name) => ({
+        connectorId: 'local-docs', sourceType: 'local-markdown', externalId: name + '.md',
+        title: name, content: '下周去口腔门诊复查', occurredAt: '2026-04-10T10:00:00Z'
+      })));
+      await kb.configureSemantic({ enabled: true, presetId: 'bge-base-zh' }, { autoIndex: false });
+      expect(await reader.search(query)).toMatchObject({ mode: 'lexical', semanticReason: 'not-indexed' });
+      await kb.indexSemanticPending({ maxChunks: 1 });
+      expect(await kb.getSemanticStatus()).toMatchObject({
+        state: 'idle', embeddedChunks: 1, pendingChunks: 2, coveragePercent: 33
+      });
+      expect(await reader.search(query)).toMatchObject({
+        mode: 'hybrid', semanticModelId: 'bge-base-zh:q8:768',
+        semanticCoverage: { embeddedChunks: 1, totalChunks: 3 }
+      });
+      expect((await reader.getSemanticStatus()).state).toBe('idle');
+      await kb.indexSemanticPending();
+      expect((await reader.getSemanticStatus()).state).toBe('ready');
+
+      await kb.configureSemantic({ presetId: 'embeddinggemma-300m' }, { autoIndex: false });
+      expect(await reader.getSemanticStatus()).toMatchObject({
+        state: 'idle', embeddedChunks: 0, pendingChunks: 3, modelLoaded: false,
+        otherIndex: { modelId: 'bge-base-zh:q8:768', embeddedChunks: 3 }
+      });
+      expect(await reader.search(query)).toMatchObject({ mode: 'lexical', semanticReason: 'not-indexed' });
+      const before = (await kb.getSemanticStatus()).otherIndex;
+      expect(before?.embeddedChunks).toBe(3);
+      const reused = await kb.configureSemantic({ presetId: 'bge-base-zh' }, { waitForIndex: true });
+      expect(reused).toMatchObject({ state: 'ready', pendingChunks: 0, embeddedChunks: 3 });
+      expect((await reader.search(query)).mode).toBe('hybrid');
+      expect((await reader.getSemanticStatus()).state).toBe('ready');
+    } finally {
+      reader.close();
+      kb.close();
+    }
+  });
+
+  it('ignores superseded model batches and reports a broken embedding batch without looping', async () => {
+    const spaceDir = await makeTempSpace();
+    let resume!: () => void;
+    let start!: () => void;
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    const started = new Promise<void>((resolve) => { start = resolve; });
+    const kb = createKnowledgeBase(spaceDir, {
+      embeddingProviderFactory(preset) {
+        const provider = createMockSemanticProvider(preset);
+        return {
+          ...provider,
+          async embedDocuments(items) {
+            if (preset.id === 'bge-small-zh') return [];
+            start();
+            await gate;
+            return provider.embedDocuments(items);
+          }
+        };
+      }
+    });
+    try {
+      await kb.upsertDocuments([{
+        connectorId: 'local-docs', sourceType: 'local-markdown', externalId: 'note.md',
+        title: '安排', content: '下周去口腔门诊复查', occurredAt: '2026-04-10T10:00:00Z'
+      }]);
+      await kb.configureSemantic({ enabled: true, presetId: 'bge-base-zh' });
+      await started;
+      await kb.configureSemantic({ presetId: 'bge-small-zh' });
+      resume();
+      await vi.waitFor(async () => {
+        expect(await kb.getSemanticStatus()).toMatchObject({
+          state: 'error', embeddedChunks: 0, pendingChunks: 1, lastError: '模型返回的向量不完整，请重试'
+        });
+      });
+      expect((await kb.getSemanticStatus()).otherIndex).toBeUndefined();
+    } finally {
+      resume();
+      kb.close();
+    }
+  });
+
+  it('tracks download bytes -> loading -> indexing -> ready without premature 100% and handles model-error fallback', async () => {
+    const spaceDir = await makeTempSpace();
+    let failQuery = false;
+    const snapshots: Array<{
+      state: string;
+      downloadProgress?: number;
+      downloadFile?: string;
+      downloadLoadedBytes?: number;
+      downloadTotalBytes?: number;
+      coveragePercent: number;
+      pendingChunks: number;
+    }> = [];
+    let releaseDownload!: () => void;
+    const downloadGate = new Promise<void>((resolve) => { releaseDownload = resolve; });
+    let downloadStarted!: () => void;
+    const onDownloadStart = new Promise<void>((resolve) => { downloadStarted = resolve; });
+
+    const kb = createKnowledgeBase(spaceDir, {
+      onSemanticStatusChange(s) {
+        snapshots.push({
+          state: s.state,
+          downloadProgress: s.downloadProgress,
+          downloadFile: s.downloadFile,
+          downloadLoadedBytes: s.downloadLoadedBytes,
+          downloadTotalBytes: s.downloadTotalBytes,
+          coveragePercent: s.coveragePercent,
+          pendingChunks: s.pendingChunks
+        });
+      },
+      embeddingProviderFactory(preset) {
+        const base = createMockSemanticProvider(preset);
+        let ready = false;
+        return {
+          ...base,
+          id: `${preset.id}:${preset.dtype}:${preset.dims}`,
+          isLoaded: () => ready,
+          async ensureReady(onProgress) {
+            onProgress?.({
+              status: 'progress',
+              progress: 45,
+              file: 'onnx/model_quantized.onnx',
+              loadedBytes: 45 * 1024 * 1024,
+              totalBytes: 100 * 1024 * 1024
+            });
+            downloadStarted();
+            await downloadGate;
+            onProgress?.({ status: 'ready', progress: 100 });
+            ready = true;
+          },
+          async embedQuery(query) {
+            if (failQuery) throw new Error('ONNX runtime crashed');
+            return base.embedQuery(query);
+          }
+        };
+      }
+    });
+
+    try {
+      // Seed 101 chunks (docs) so 100/101 = 99.009% stays strictly 99% (never 100% until last chunk lands)
+      await kb.upsertDocuments(
+        Array.from({ length: 101 }, (_, i) => ({
+          connectorId: 'local-docs',
+          sourceType: 'local-markdown',
+          externalId: `doc-${i}.md`,
+          title: `口腔复查记录 ${i}`,
+          content: i === 0 ? '下周二上午到口腔门诊复诊处理智齿。' : `日常记录编号 ${i} 归档备忘。`,
+          occurredAt: '2026-04-10T10:00:00Z'
+        }))
+      );
+
+      await kb.configureSemantic({ enabled: true, presetId: 'bge-base-zh' }, { autoIndex: false });
+      const idxPromise = kb.indexSemanticPending({ maxChunks: 100, batchSize: 50 });
+      await onDownloadStart;
+
+      // Status mid-download shows bytes + progress, and concurrent search must not reset downloadProgress to 0
+      const midDownload = await kb.getSemanticStatus();
+      expect(midDownload).toMatchObject({
+        state: 'downloading',
+        downloadProgress: 45,
+        downloadLoadedBytes: 45 * 1024 * 1024,
+        downloadTotalBytes: 100 * 1024 * 1024,
+        coveragePercent: 0
+      });
+      // Even if a concurrent search runs mid-download (after 1 chunk is indexed in a separate pass),
+      // calling indexPending() again while downloading reuses the in-flight readyPromise without resetting progress.
+      const dupPromise = kb.indexSemanticPending({ maxChunks: 100, batchSize: 50 });
+      expect((await kb.getSemanticStatus()).downloadProgress).toBe(45);
+
+      releaseDownload();
+      await Promise.all([idxPromise, dupPromise]);
+
+      // Saw downloading -> loading (with cleared file/bytes) -> indexing -> idle (NOT ready while 1 chunk pending!)
+      expect(snapshots.some((s) => s.state === 'downloading' && s.downloadProgress === 45 && s.downloadLoadedBytes === 45 * 1024 * 1024)).toBe(true);
+      expect(snapshots.some((s) => s.state === 'loading' && s.downloadProgress === 100 && s.downloadFile === undefined && s.downloadLoadedBytes === undefined)).toBe(true);
+      expect(snapshots.some((s) => s.state === 'indexing')).toBe(true);
+
+      const almostDone = await kb.getSemanticStatus();
+      expect(almostDone).toMatchObject({
+        state: 'idle',
+        embeddedChunks: 100,
+        totalChunks: 101,
+        pendingChunks: 1,
+        coveragePercent: 99
+      });
+
+      // Finish the final 1 chunk -> now reaches 100% and ready
+      await kb.indexSemanticPending();
+      expect(await kb.getSemanticStatus()).toMatchObject({
+        state: 'ready',
+        embeddedChunks: 101,
+        pendingChunks: 0,
+        coveragePercent: 100
+      });
+
+      // When provider fails during search, gracefully falls back to lexical and reports model-error
+      failQuery = true;
+      const fallback = await kb.search({ query: '看牙医' });
+      expect(fallback).toMatchObject({
+        mode: 'lexical',
+        semanticActive: false,
+        semanticReason: 'model-error'
+      });
+    } finally {
+      releaseDownload();
+      kb.close();
+    }
+  });
+
+  it('detaches abandoned download/indexing when switching back to a complete model so late completion never overwrites ready state', async () => {
+    const spaceDir = await makeTempSpace();
+    let releaseGemma!: () => void;
+    let gemmaStarted!: () => void;
+    const gemmaGate = new Promise<void>((resolve) => { releaseGemma = resolve; });
+    const onGemmaStart = new Promise<void>((resolve) => { gemmaStarted = resolve; });
+    let bgeEmbedCalls = 0;
+
+    const kb = createKnowledgeBase(spaceDir, {
+      embeddingProviderFactory(preset) {
+        const base = createMockSemanticProvider(preset);
+        return {
+          ...base,
+          id: `${preset.id}:${preset.dtype}:${preset.dims}`,
+          async embedDocuments(items) {
+            if (preset.id === 'embeddinggemma-300m') {
+              gemmaStarted();
+              await gemmaGate;
+              return base.embedDocuments(items);
+            }
+            bgeEmbedCalls += 1;
+            return base.embedDocuments(items);
+          }
+        };
+      }
+    });
+
+    try {
+      await kb.upsertDocuments(['x', 'y', 'z'].map((name) => ({
+        connectorId: 'local-docs',
+        sourceType: 'local-markdown',
+        externalId: `${name}.md`,
+        title: name,
+        content: '下周去口腔门诊复查',
+        occurredAt: '2026-04-10T10:00:00Z'
+      })));
+
+      // 1. Build complete BGE Base ZH index (3 chunks)
+      await kb.configureSemantic({ enabled: true, presetId: 'bge-base-zh' }, { waitForIndex: true });
+      expect(bgeEmbedCalls).toBe(1);
+
+      // 2. Switch to EmbeddingGemma (blocks mid-embedding while BGE vectors remain in SQLite)
+      await kb.configureSemantic({ presetId: 'embeddinggemma-300m' });
+      await onGemmaStart;
+      expect(await kb.getSemanticStatus()).toMatchObject({
+        presetId: 'embeddinggemma-300m',
+        state: 'indexing',
+        embeddedChunks: 0,
+        pendingChunks: 3,
+        otherIndex: { modelId: 'bge-base-zh:q8:768', embeddedChunks: 3 }
+      });
+
+      // 3. Immediately switch back to BGE Base ZH while Gemma is still stuck — must NOT wait on Gemma and must NOT recompute!
+      const switchedBack = await kb.configureSemantic({ presetId: 'bge-base-zh' }, { waitForIndex: true });
+      expect(switchedBack).toMatchObject({
+        presetId: 'bge-base-zh',
+        state: 'ready',
+        embeddedChunks: 3,
+        pendingChunks: 0,
+        coveragePercent: 100
+      });
+      expect(bgeEmbedCalls).toBe(1); // Zero recomputation!
+
+      // 4. Abandoned Gemma job finally finishes later -> must NOT overwrite BGE vectors or ready state
+      releaseGemma();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(await kb.getSemanticStatus()).toMatchObject({
+        presetId: 'bge-base-zh',
+        state: 'ready',
+        embeddedChunks: 3,
+        pendingChunks: 0,
+        lastError: null
+      });
+      expect((await kb.search({ query: '看牙医' })).mode).toBe('hybrid');
+    } finally {
+      releaseGemma();
+      kb.close();
+    }
+  });
+
   it('quantizes unit vectors to Int8 with <0.005 max cosine error', () => {
     const dim = 512;
     const makeUnit = (seed: number): Float32Array => {
@@ -450,6 +745,7 @@ describe('KB L1 Dual-Track Local Semantic Engine, Quantization & Hybrid RRF + HT
       const l0Res = await kb.search({ query: '牙疼看牙医' });
       expect(l0Res.mode).toBe('lexical');
       expect(l0Res.semanticActive).toBe(false);
+      expect(l0Res.semanticReason).toBe('disabled');
       expect(l0Res.total).toBe(0);
 
       // Enable L1 semantic search & wait for indexing
@@ -479,6 +775,8 @@ describe('KB L1 Dual-Track Local Semantic Engine, Quantization & Hybrid RRF + HT
       const lexicalOnly = await kb.search({ query: '牙疼看牙医', mode: 'lexical' });
       expect(lexicalOnly.mode).toBe('lexical');
       expect(lexicalOnly.semanticActive).toBe(false);
+      expect(lexicalOnly.semanticReason).toBe('lexical-only');
+      expect(lexicalOnly.semanticModelId).toBeUndefined();
       expect(lexicalOnly.total).toBe(0);
 
       // Metadata filtering applies to semantic search too
@@ -487,6 +785,11 @@ describe('KB L1 Dual-Track Local Semantic Engine, Quantization & Hybrid RRF + HT
         connectorIds: ['agent-logs']
       });
       expect(filtered.hits).toHaveLength(0);
+      expect(filtered).toMatchObject({
+        mode: 'lexical', semanticReason: 'no-match', semanticModelId: enabledStatus.activeModelId
+      });
+      expect(await kb.search({ query: '牙疼看牙医', connectorIds: ['agent-logs'], mode: 'semantic' }))
+        .toMatchObject({ mode: 'semantic', semanticActive: true, total: 0 });
 
       // Switching preset triggers clean re-embedding under the new model ID
       const switched = await kb.configureSemantic(
@@ -607,6 +910,7 @@ describe('KB L1 Dual-Track Local Semantic Engine, Quantization & Hybrid RRF + HT
         });
         expect(mcpRes.ok).toBe(true);
         expect(mcpRes.mode).toBe('lexical');
+        expect(mcpRes.semanticReason).toBe('lexical-only');
         expect((mcpRes.hits as unknown[]).length).toBe(1);
       } finally {
         mcpCtx.close?.();

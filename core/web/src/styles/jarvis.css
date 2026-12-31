@@ -598,7 +598,7 @@ body:has(.j-space) {
 .j-space[data-compact='true'] .j-brand svg {
   width: 29px;
 }
-.j-space[data-compact='true'] .j-handoff-trigger:not(:hover, .is-active) {
+.j-space[data-compact='true'] .j-handoff-trigger:not(:hover, [aria-expanded='true']) {
   background: none;
   border-color: transparent;
   color: #ffc7ab;
@@ -998,6 +998,11 @@ body:has(.j-space) {
   .j-space[data-compact='true'] .j-action > span { display: none; }
   .j-space[data-compact='true'] .j-action { width: 36px; padding: 0; }
 }
+@media (min-width: 860px) and (max-width: 1240px) {
+  .j-space[data-compact='true'] .j-network { width: calc(100% - 740px); }
+  .j-space[data-compact='true'] .j-handoff-trigger { width: auto; padding-inline: 10px; }
+  .j-space[data-compact='true'] .j-handoff-trigger > span { display: inline; }
+}
 @media (max-width: 720px) {
   .j-space[data-compact='true'] {
     --j-width: calc(100% - 24px);
@@ -1284,7 +1289,7 @@ body:has(.j-space) {
 .j-space[data-keyboard='true'] .j-main {
   justify-content: flex-end;
 }
-.j-space[data-keyboard='true'] textarea {
+.j-space[data-keyboard='true'] .j-composer textarea {
   max-height: 75px;
 }
 .j-space[data-keyboard='true'] .j-history-menu {
@@ -2013,280 +2018,440 @@ body:has(.j-space) {
   }
 }
 
-/* External MCP Client Handoff Sheet (WorkBuddy / Antigravity / Cursor / etc.) */
+/* Task handoff lives in the browser's modal layer, outside the transcript layout. */
 .j-handoff-trigger {
-  border: 1px solid color-mix(in srgb, #ff8d5b 36%, var(--j-rule, rgba(255, 255, 255, 0.14)));
-  background: color-mix(in srgb, #ff8d5b 12%, transparent);
-  color: #ffd7c2;
+  white-space: nowrap;
+  color: #ffd1b8;
+  border: 1px solid #ff9e7138;
+  background: #ff946513;
 }
 .j-handoff-trigger:hover,
-.j-handoff-trigger.is-active {
-  background: color-mix(in srgb, #ff8d5b 22%, transparent);
+.j-handoff-trigger[aria-expanded='true'] {
   color: #fff;
+  background: #ff946522;
 }
-
-.j-handoff-sheet {
-  position: relative;
-  z-index: 6;
-  width: var(--j-width, min(760px, 100% - 32px));
-  margin: 8px auto 10px;
-  padding: 14px 16px;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(16, 18, 30, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
-  color: #ececf4;
-  display: grid;
-  gap: 10px;
-  max-height: min(68dvh, 520px);
-  overflow: auto;
+.j-handoff {
+  --sheet-pad: 26px;
+  width: min(638px, 100% - 32px);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 23px;
+  overflow: hidden;
+  background: transparent;
+  color: #f4f3fa;
+  font: 400 14px/1.6 var(--cz-font-body);
+  box-shadow: 0 36px 120px #0009, 0 8px 32px #0004;
 }
-
-.j-handoff-head {
+.j-handoff::backdrop {
+  background: #05060cb3;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.j-handoff-panel {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  max-height: calc(100dvh - 48px);
+  border: 1px solid #ffffff24;
+  border-radius: inherit;
+  background: radial-gradient(ellipse 80% 38% at 0 0, #ff9b6410, transparent), #161720;
+  overflow: hidden;
 }
-
-.j-handoff-title-group {
+.j-handoff-head,
+.j-handoff-head h2,
+.j-handoff-row,
+.j-handoff-row > *,
+.j-handoff-targets > *,
+.j-handoff-presets,
+.j-handoff-presets button,
+.j-handoff-mcp-actions,
+.j-handoff-mcp-actions button,
+.j-handoff-foot,
+.j-handoff-primary {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-
-.j-handoff-title-group strong {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: #fff;
+.j-handoff-head,
+.j-handoff-foot {
+  flex: none;
+  justify-content: space-between;
+  padding-inline: var(--sheet-pad);
 }
-
-.j-handoff-select {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.07);
-  color: #f5f5fa;
-  font-size: 12.5px;
+.j-handoff-head {
+  padding-block: 19px 12px;
 }
-
-.j-handoff-status {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  background: rgba(250, 185, 65, 0.14);
-  color: #ffd07a;
-  border: 1px solid rgba(250, 185, 65, 0.34);
+.j-handoff-head h2 {
+  gap: 11px;
+  margin: 0;
+  font-size: 19px;
+  font-weight: 590;
+  letter-spacing: -0.02em;
 }
-
-.j-handoff-status.is-linked {
-  background: rgba(56, 209, 134, 0.14);
-  color: #82f0b8;
-  border-color: rgba(56, 209, 134, 0.35);
+.j-handoff-head h2 svg {
+  color: #ffa071;
 }
-
+.j-handoff button {
+  font: inherit;
+  transition: color 150ms, background-color 150ms, border-color 150ms;
+}
+.j-handoff button:focus-visible {
+  outline-offset: 2px;
+}
+.j-handoff button:disabled {
+  opacity: 0.5;
+}
 .j-handoff-close {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(255, 255, 255, 0.07);
-  color: #c5c6d4;
   display: grid;
   place-items: center;
-  cursor: pointer;
+  width: 34px;
+  height: 34px;
+  margin-right: -6px;
+  border-radius: 50%;
+  color: var(--j-soft);
 }
-.j-handoff-close:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #fff;
+.j-handoff-close:hover,
+.j-handoff-row button:hover {
+  color: white;
+  background: #ffffff0c;
 }
-
-.j-handoff-mcp-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 11px;
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  font-size: 12px;
-  color: #c5c6d6;
+.j-handoff-body {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff24 transparent;
+  overscroll-behavior: contain;
+  padding: 4px var(--sheet-pad) 20px;
 }
-
-.j-handoff-mcp-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+.j-handoff-row {
+  min-height: 30px;
+  color: #b8bacb;
+  font-size: 13px;
 }
-
-.j-handoff-btn {
-  display: inline-flex;
-  align-items: center;
+.j-handoff-row > span {
+  margin-right: auto;
+  font-weight: 500;
+}
+.j-handoff-row > button {
+  border-radius: 6px;
+  padding: 4px 6px;
   gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f3f3fa;
   font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
 }
-.j-handoff-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.15);
+.j-handoff-row > button:last-child {
+  margin-right: -6px;
 }
-.j-handoff-btn.is-accent {
-  border-color: rgba(255, 134, 82, 0.55);
-  background: rgba(255, 134, 82, 0.22);
-  color: #ffe3d4;
+.j-handoff-status {
+  color: #edbd91;
 }
-.j-handoff-btn.is-ghost {
-  background: transparent;
-  border-color: transparent;
-  color: #b7b8c9;
+.j-handoff-status[data-linked='true'] {
+  color: #94d8c6;
 }
-
-.j-handoff-feedback {
-  margin: 0;
-  font-size: 12px;
-  color: #9cecc4;
+.j-handoff-status i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  margin-right: 2px;
 }
-
-.j-handoff-mcp-preview {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(8, 9, 17, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+.j-handoff-status[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.j-handoff-targets {
   display: grid;
-  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 8px;
+  margin-top: 5px;
 }
-
-.j-handoff-mcp-hint {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11.5px;
-  color: #b9bad0;
+@media (min-width: 611px) {
+  .j-handoff-targets:has(> :last-child:nth-child(2)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .j-handoff-targets:has(> :last-child:nth-child(3)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  }
 }
-
-.j-handoff-mcp-hint code {
-  font-family: var(--cz-font-mono);
-  font-size: 11px;
-  color: #d7d8ea;
-}
-
-.j-handoff-mcp-preview pre {
-  margin: 0;
-  max-height: 130px;
-  overflow: auto;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: #dbe7ff;
-}
-
-.j-handoff-presets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.j-handoff-chip {
-  height: 29px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
-  color: #c8c9d8;
-  font-size: 12px;
-  font-weight: 500;
+.j-handoff-targets > * {
+  position: relative;
+  justify-content: center;
+  min-width: 0;
+  min-height: 43px;
+  padding: 7px 10px;
+  border: 1px solid #ffffff15;
+  border-radius: 11px;
+  background: #ffffff04;
+  color: #d5d6e4;
   cursor: pointer;
 }
-.j-handoff-chip:hover {
-  background: rgba(255, 255, 255, 0.11);
-  color: #fff;
+.j-handoff-targets svg {
+  width: 19px;
+  flex: none;
 }
-.j-handoff-chip[aria-pressed='true'] {
-  border-color: rgba(255, 145, 96, 0.72);
-  background: rgba(255, 134, 82, 0.22);
-  color: #fff;
+.j-handoff-targets button {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.j-handoff-targets span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.j-handoff-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #94d8c6;
+  box-shadow: 0 0 8px #5bdab755;
+}
+.j-handoff-dot[data-state='needs-update'] {
+  background: #edbd91;
+  box-shadow: 0 0 8px #edbd9144;
+}
+.j-handoff-targets > :hover {
+  background: #ffffff0c;
+  color: white;
+}
+.j-handoff-targets button[aria-pressed='true'] {
+  background: #ff9f7010;
+  border-color: #ffac7d99;
+  color: #fff5ed;
+}
+.j-handoff-more {
+  gap: 3px;
+  font-size: 13px;
+  color: #bfc1d0;
+}
+.j-handoff-more select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+.j-handoff-more:focus-within {
+  outline: 2px solid #fb9e6e;
+  outline-offset: 2px;
+}
+.j-handoff-mcp {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid #ffffff14;
+  border-radius: 12px;
+  background: #ffffff04;
+  color: #c2c4d4;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.j-handoff-mcp-actions {
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.j-handoff-mcp-actions button {
+  color: #ffd1b5;
+  border-radius: 8px;
+  background: #fea87616;
+  padding: 5px 10px;
+}
+.j-handoff-mcp-actions button:hover {
+  background: #fea87629;
+}
+.j-handoff-mcp p {
+  margin: 4px 0;
+  color: #e4e3f2;
+}
+.j-handoff-mcp [role='alert'] {
+  color: #ffa49c;
+}
+.j-handoff-mcp-hint {
+  display: block;
+  line-height: 1.55;
+}
+.j-handoff-mcp details {
+  margin-top: 4px;
+}
+.j-handoff-mcp summary {
+  width: fit-content;
+  padding: 3px 0;
+  color: #d6d8e8;
+  cursor: pointer;
+}
+.j-handoff-mcp summary:focus-visible {
+  outline: 2px solid #fb9e6e;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.j-handoff-mcp-path {
+  display: block;
+  margin-top: 6px;
+  color: #a9b2d4;
+  font: 11.5px/1.5 var(--cz-font-mono);
+}
+.j-handoff-mcp-label {
+  margin-top: 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #a3a7bd;
+}
+.j-handoff-mcp pre {
+  max-height: 150px;
+  padding: 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  margin: 5px 0;
+  border: 1px solid #ffffff10;
+  font: 12px/1.6 var(--cz-font-mono);
+  color: #e0e2f0;
+  background: #0d0e16;
+  border-radius: 8px;
+}
+.j-handoff-presets {
+  gap: 22px;
+  margin-top: 18px;
+  border-bottom: 1px solid var(--j-rule);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.j-handoff-presets button {
+  position: relative;
+  justify-content: center;
+  padding-block: 9px 12px;
+  gap: 7px;
+  font-size: 13.5px;
+  color: var(--j-soft);
+  white-space: nowrap;
+}
+.j-handoff-presets button:hover {
+  color: white;
+}
+.j-handoff-presets button[aria-pressed='true'] {
+  color: #ffb48a;
+  font-weight: 540;
+}
+.j-handoff-presets button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: #ffa171;
+  border-radius: 2px;
+}
+.j-handoff-prompt {
+  margin-top: 14px;
+}
+.j-handoff-text {
+  display: block;
+  width: 100%;
+  height: clamp(146px, 28dvh, 254px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff30 transparent;
+  margin-top: 6px;
+  padding: 15px 17px;
+  border: 1px solid #ffffff0e;
+  border-radius: 13px;
+  color: #dddde9;
+  background: #0e0f17;
+  overflow-wrap: anywhere;
+  font: 400 14px/1.78 var(--cz-font-body);
+  resize: none;
+}
+.j-handoff-text:focus-visible {
+  outline: 1px solid #efa778a3;
+}
+.j-handoff-text .j-markdown :is(h1, h2, h3, h4) {
+  font-size: 1.04em;
+  margin-top: 1em;
+}
+.j-handoff-text .j-markdown > :first-child {
+  margin-top: 0;
+}
+.j-handoff-text .j-markdown blockquote {
+  font-size: 0.94em;
+}
+.j-handoff-foot {
+  gap: 16px;
+  padding-block: 16px 20px;
+  border-top: 1px solid #ffffff10;
+}
+.j-handoff-foot > span {
+  color: #a8aabd;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.j-handoff-foot b {
+  color: #d9dbe7;
+  font-weight: 500;
+}
+.j-handoff .j-handoff-primary {
+  flex: none;
+  justify-content: center;
+  min-width: 132px;
+  height: 41px;
+  border-radius: 11px;
+  background: #ffab7b;
+  color: #30180d;
+  font-size: 14px;
   font-weight: 600;
 }
-
-.j-handoff-reset {
-  margin-left: auto;
-  border: none;
-  background: none;
-  color: #a9acc0;
-  font-size: 12px;
-  cursor: pointer;
-  text-decoration: underline;
+.j-handoff-primary:not(:disabled):hover {
+  background: #ffbc97;
 }
-
-.j-handoff-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  border-radius: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(7, 8, 15, 0.72);
-  color: #eef0f9;
-  padding: 10px 12px;
-  font-size: 12.5px;
-  line-height: 1.55;
-  font-family: inherit;
-  resize: vertical;
-  min-height: 120px;
+@media (prefers-reduced-motion: no-preference) {
+  .j-handoff[open] { animation: j-rise 180ms ease-out; }
 }
-.j-handoff-textarea:focus {
-  outline: 1.5px solid rgba(255, 145, 96, 0.65);
+@media (max-width: 610px) {
+  .j-handoff { --sheet-pad: 17px; width: calc(100% - 22px); border-radius: 19px; }
+  .j-handoff-panel { max-height: calc(100dvh - 24px); }
+  .j-handoff-head { padding-block: 13px 8px; }
+  .j-handoff-head h2 { font-size: 17px; }
+  .j-handoff-body { padding-bottom: 14px; }
+  .j-handoff-targets { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .j-handoff-targets > .j-handoff-more:nth-child(3) { grid-column: 1 / -1; }
+  .j-handoff-targets > * { min-height: 40px; padding: 6px; }
+  .j-handoff-targets button { font-size: 13px; }
+  .j-handoff-presets { justify-content: space-between; gap: 4px; margin-top: 13px; }
+  .j-handoff-presets button { font-size: 13px; }
+  .j-handoff-presets svg { display: none; }
+  .j-handoff-prompt { margin-top: 10px; }
+  .j-handoff-text { padding: 12px; height: clamp(136px, 27dvh, 230px); }
+  textarea.j-handoff-text { font-size: 16px; }
+  .j-handoff-foot { gap: 10px; padding-block: 12px 15px; }
+  .j-handoff-foot > span { font-size: 12px; }
+  .j-handoff .j-handoff-primary { min-width: 114px; font-size: 13px; }
 }
-
-.j-handoff-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+@media (max-width: 359px) {
+  .j-handoff { --sheet-pad: 12px; }
+  .j-handoff-targets button, .j-handoff-presets button { font-size: 12px; }
 }
-
-.j-handoff-privacy-note,
-.j-handoff-muted {
-  font-size: 11.5px;
-  color: #9ea0b6;
+@media (max-height: 540px) {
+  .j-handoff-panel { max-height: calc(100dvh - 16px); }
+  .j-handoff-head { padding-block: 8px 6px; }
+  .j-handoff-head h2 { font-size: 16px; }
+  .j-handoff-body { padding-bottom: 12px; }
+  .j-handoff-targets > * { min-height: 36px; padding-block: 5px; }
+  .j-handoff-presets { margin-top: 10px; }
+  .j-handoff-presets button { padding-block: 6px 8px; }
+  .j-handoff-prompt { margin-top: 10px; }
+  .j-handoff-text { height: clamp(104px, 26dvh, 176px); padding: 10px 12px; }
+  .j-handoff-foot { padding-block: 8px 10px; }
+  .j-handoff .j-handoff-primary { height: 36px; }
 }
-
-.j-handoff-copy-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 15px;
-  border-radius: 999px;
-  border: none;
-  background: linear-gradient(145deg, #ffb680, #ff7641);
-  color: #25130c;
-  font-size: 12.5px;
-  font-weight: 650;
-  cursor: pointer;
-  box-shadow: 0 4px 16px rgba(255, 118, 65, 0.32);
+.j-space[data-keyboard='true'] .j-handoff {
+  top: var(--j-offset);
+  bottom: calc(100dvh - var(--j-offset) - var(--j-viewport));
 }
-.j-handoff-copy-primary:hover {
-  filter: brightness(1.06);
+.j-space[data-keyboard='true'] .j-handoff-panel {
+  max-height: calc(var(--j-viewport) - 18px);
+}
+.j-space[data-keyboard='true'] .j-handoff-head,
+.j-space[data-keyboard='true'] .j-handoff-foot {
+  padding-block: 7px;
+}
+.j-space[data-keyboard='true'] .j-handoff-text {
+  height: clamp(110px, calc(var(--j-viewport) - 184px), 210px);
 }

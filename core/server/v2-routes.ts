@@ -1139,6 +1139,9 @@ export async function handleV2ApiRequest(
       sendJson(res, 200, {
         ok: true,
         query: parsed.data.query,
+        mode: 'lexical',
+        semanticActive: false,
+        semanticReason: 'empty',
         total: 0,
         tookMs: 0,
         hits: []
@@ -1266,17 +1269,7 @@ export async function handleV2ApiRequest(
       autoIndex,
       waitForIndex
     });
-    ctx.broadcastEvent('kb-semantic-updated', {
-      enabled: status.enabled,
-      presetId: status.presetId,
-      state: status.state,
-      embeddedChunks: status.embeddedChunks,
-      totalChunks: status.totalChunks,
-      pendingChunks: status.pendingChunks,
-      coveragePercent: status.coveragePercent,
-      lastError: status.lastError,
-      timestamp: new Date().toISOString()
-    });
+    // The semantic engine already broadcasts the complete progress event.
     sendJson(res, 200, {
       ok: true,
       ...status,

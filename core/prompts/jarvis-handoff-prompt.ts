@@ -2,8 +2,7 @@ import { PLUGIN_AUTHORING_GUIDE } from './plugin-authoring.js';
 
 /**
  * Browser-safe builder for copying a structured, MCP-aware handoff prompt from
- * Jarvis Chat to external desktop/IDE MCP clients (WorkBuddy, Antigravity,
- * Cursor, Claude Code, Codex, OpenCode, DeepSeek Harness).
+ * Jarvis Chat to local desktop, CLI and IDE agents.
  *
  * Strictly zero Node imports and strictly on-demand KB references (docId only).
  */
@@ -28,8 +27,8 @@ export const HANDOFF_PRESETS: readonly HandoffPresetMeta[] = [
   {
     id: 'continue',
     label: '当前任务接力',
-    shortLabel: '当前任务接力',
-    description: '带着当前草稿与近期对话上下文，到外部客户端继续执行并同步回工作台'
+    shortLabel: '继续对话',
+    description: '带着当前草稿与近期对话上下文，在所选本地 Agent 中继续执行并同步回工作台'
   },
   {
     id: 'new-module',
@@ -136,7 +135,7 @@ export function buildMcpInstallPrompt(serverConfig: string, repoRoot: string): s
 export function buildExternalAgentHandoffPrompt(
   options: BuildExternalAgentHandoffOptions
 ): string {
-  const clientName = options.targetClientName?.trim() || 'WorkBuddy';
+  const clientName = options.targetClientName?.trim() || '本地 Agent';
   const draft = options.draftText?.trim() ?? '';
   const nickname = options.nickname?.trim();
   const packsLine =
@@ -144,20 +143,25 @@ export function buildExternalAgentHandoffPrompt(
       ? `当前已开启板块：${options.enabledPackNames.slice(0, 10).join('、')}`
       : null;
 
-  const intro = `你好 ${clientName}，请通过已挂载的 **\`czero-workbench\` MCP Server** 接力操作我的 C-Zero LifeOS 个人工作台${nickname ? `（用户：${nickname}）` : ''}。`;
+  const recentBlock =
+    options.preset === 'continue' ? formatRecentTurnsBlock(options.recentTurns) : null;
+  const workspace = nickname ? `${nickname} 的` : '我的';
+  const connection = `请在 ${clientName} 中通过 \`czero-workbench\` MCP 服务连接${workspace} C-Zero LifeOS 工作台。`;
 
   let taskSection: string;
   switch (options.preset) {
     case 'new-module':
-      taskSection = buildPackCreationPrompt(draft);
+      taskSection = `### 新建模块\n\n${buildPackCreationPrompt(draft)}`;
       break;
 
     case 'manage-todos':
       taskSection = [
-        '### 本次接力任务：整理与操作工作台待办及板块卡片',
+        '### 管理待办',
+        '',
         draft
           ? `具体需求：${draft}`
           : '请帮我梳理今天的待办优先级，并按我的指令勾选已完成项、补充新待办或更新相关板块卡片。',
+        '',
         '执行要求：',
         '1. 先调用 `workbench_get_context({ includeCards: true })` 获取真实的 `packId`、`cardId` 与 `itemId`，不要凭空猜测 ID。',
         '2. 使用 `workbench_upsert_data`（`toggle` 勾选、`append` 新增、`merge`/`replace` 更新）或 `workbench_manage_layout` 完成修改。'
@@ -166,10 +170,12 @@ export function buildExternalAgentHandoffPrompt(
 
     case 'kb-briefing':
       taskSection = [
-        '### 本次接力任务：按需检索本地知识库并生成简报',
+        '### 知识库简报',
+        '',
         draft
           ? `聚焦主题：${draft}`
           : '请结合我最近同步的本地笔记、邮件与文档，提炼最值得跟进的 3 项要事与关键洞察。',
+        '',
         '执行要求：',
         '1. 先调用 `workbench_get_context({ includeCards: false })` 了解关注重点与知识库统计。',
         '2. **按需**调用 `kb_search` 检索相关线索，需要核对原文时再调用 `kb_get_doc({ docId, chunkRange })` 局部读取，并在结论句末标注 `[doc:<docId>]`。',
@@ -180,17 +186,14 @@ export function buildExternalAgentHandoffPrompt(
     case 'continue':
     default:
       taskSection = [
-        '### 本次接力任务：继续推进当前工作台指令',
-        draft
-          ? `我的当前指令：\n${draft}`
-          : '请先调用 `workbench_get_context({ includeCards: true })` 了解我的工作台现状，再接着完成当前任务。',
-        '可用 MCP 工具：`workbench_get_context`、`workbench_upsert_data`、`workbench_manage_layout`、`workbench_list_catalog`、`workbench_create_custom_pack`、`kb_search`、`kb_get_doc`。'
-      ].join('\n');
+        '### 当前任务',
+        draft || (recentBlock
+          ? '请根据下方的近期对话，继续处理尚未完成的任务。'
+          : '请先问我想在工作台上完成什么任务。')
+      ].join('\n\n');
       break;
   }
 
-  const recentBlock =
-    options.preset === 'continue' ? formatRecentTurnsBlock(options.recentTurns) : null;
   const docRefsBlock = formatAttachedDocPointers(options.attachedDocRefs);
 
   const guardrails = [
@@ -201,11 +204,15 @@ export function buildExternalAgentHandoffPrompt(
   ].join('\n');
 
   return [
-    intro,
-    packsLine ? `> ${packsLine}` : null,
     taskSection,
     recentBlock,
     docRefsBlock,
+    '### 工作台',
+    connection,
+    packsLine ? `> ${packsLine}` : null,
+    options.preset === 'continue'
+      ? '任务明确后，先调用 `workbench_get_context({ includeCards: true })` 核对工作台现状，再按需使用对应工具。'
+      : null,
     guardrails
   ]
     .filter((block): block is string => Boolean(block && block.trim().length > 0))

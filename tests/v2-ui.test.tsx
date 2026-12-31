@@ -864,6 +864,7 @@ function installMockNetwork(state: MockServerState) {
             callId: 'c1',
             toolName: 'kb_search',
             summary: '命中 1 篇相关邮件',
+            retrieval: { mode: 'hybrid', semanticActive: true, semanticModelId: 'bge-base-zh:q8:768' },
             output: { total: 1 },
             timestamp: new Date().toISOString()
           })}\n\n`,
@@ -1767,6 +1768,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     const process = screen.getByRole('button', { name: /2 次工具调用.*1 次失败/ });
     expect(process.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByText('read_file')).toBeNull();
+    expect(screen.getByText(/工具未返回检索方式/)).toBeTruthy();
     fireEvent.click(process);
     expect(screen.getByText('核对资料中')).toBeTruthy();
     expect(screen.getByText('读取失败')).toBeTruthy();
@@ -1780,6 +1782,44 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.click(process);
     expect(screen.queryByText('核对资料中')).toBeNull();
     expect(screen.getByText('已核对')).toBeTruthy();
+
+    // Transparent retrieval visibility even when tool disclosure stays collapsed across all modes/reasons
+    rerender(
+      <JarvisReply
+        content="已帮你检索本地资料。"
+        traces={[
+          {
+            toolName: 'mcp__czero-workbench__kb_search',
+            summary: '检索命中 2 条',
+            retrieval: {
+              mode: 'hybrid',
+              semanticActive: true,
+              semanticModelId: 'bge-base-zh:q8:768',
+              semanticCoverage: { embeddedChunks: 6, totalChunks: 12 }
+            }
+          },
+          {
+            toolName: 'kb_search',
+            summary: '检索命中 1 条',
+            retrieval: {
+              mode: 'lexical',
+              semanticActive: false,
+              semanticReason: 'no-match',
+              semanticModelId: 'embeddinggemma-300m:q4:512'
+            }
+          },
+          {
+            toolName: 'kb_search',
+            summary: '调用失败',
+            isError: true
+          }
+        ]}
+        onOpenKbDoc={onOpenKbDoc}
+      />
+    );
+    const statuses = screen.getAllByRole('status').map((el) => el.textContent ?? '');
+    expect(statuses.some((s) => s.includes('语义混合') && s.includes('BGE Base ZH v1.5') && s.includes('向量覆盖 6 / 12 段'))).toBe(true);
+    expect(statuses.some((s) => s.includes('关键词结果') && s.includes('EmbeddingGemma 300M') && s.includes('已查询向量，未命中相关段落'))).toBe(true);
   });
 
   it('formats Markdown safely and numbers both plain and backticked document citations in reading order', () => {
@@ -1878,6 +1918,8 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
 
     const chat = within(chatDialog);
     await chat.findByText(/华南区 Q1 报价单总价为 12\.8 万元/);
+    expect(chat.getByText('语义混合')).toBeTruthy();
+    expect(chat.getByText(/BGE Base ZH v1.5/)).toBeTruthy();
     const process = chat.getByRole('button', { name: '1 次工具调用' });
     const sources = chat.getByRole('button', { name: '1 条引用' });
     expect(process.getAttribute('aria-expanded')).toBe('false');

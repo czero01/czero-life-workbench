@@ -1,3 +1,4 @@
+import { KbRetrievalSchema } from '../schema/kb-retrieval.js';
 import { z } from 'zod';
 import { safeIdSchema } from '../schema/ids.js';
 import type { ChunkOptions } from './chunker.js';
@@ -270,9 +271,7 @@ export const KbSearchResultSchema = z.object({
   total: z.number().int().nonnegative(),
   tookMs: z.number().nonnegative(),
   hits: z.array(KbSearchHitSchema),
-  mode: z.enum(['lexical', 'semantic', 'hybrid']).optional(),
-  semanticActive: z.boolean().optional(),
-  semanticModelId: z.string().optional()
+  ...KbRetrievalSchema.partial().shape
 });
 
 export type KbSearchResult = z.infer<typeof KbSearchResultSchema>;
@@ -379,11 +378,14 @@ export interface KbSemanticStatus {
   modelLoaded: boolean;
   downloadProgress?: number;
   downloadFile?: string;
+  downloadLoadedBytes?: number;
+  downloadTotalBytes?: number;
   indexingProgress?: { done: number; total: number };
   embeddedChunks: number;
   totalChunks: number;
   pendingChunks: number;
   coveragePercent: number;
+  otherIndex?: { modelId: string; embeddedChunks: number };
   activeModelId: string;
   activeDims: number;
   cacheDir: string;
@@ -509,6 +511,8 @@ export interface KbEmbeddingProgressEvent {
   progress: number;
   file?: string;
   status?: string;
+  loadedBytes?: number;
+  totalBytes?: number;
 }
 
 export interface KbEmbeddingProvider {

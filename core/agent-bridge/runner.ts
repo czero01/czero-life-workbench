@@ -18,6 +18,7 @@ import {
   buildMcpConfigJson,
   createStreamParseState,
   parseCliStdoutLine,
+  readKbRetrieval,
   resolveEffectiveModel,
   resolveEffectiveThinkingDepth,
   resolveMcpEntrypoint
@@ -367,10 +368,15 @@ export async function runCliChatTurn(
         } else if (evt.type === 'tool_result') {
           const existingIdx =
             evt.callId !== undefined ? toolCallIndexById.get(evt.callId) : undefined;
+          if (!evt.isError) {
+            const toolName = existingIdx !== undefined ? toolCalls[existingIdx].toolName : evt.toolName;
+            evt.retrieval = evt.retrieval ?? readKbRetrieval(toolName, evt.output);
+          }
           if (existingIdx !== undefined) {
             toolCalls[existingIdx] = {
               ...toolCalls[existingIdx],
               output: evt.output,
+              retrieval: evt.retrieval,
               isError: evt.isError,
               summary: evt.summary
             };
@@ -379,6 +385,7 @@ export async function runCliChatTurn(
               callId: evt.callId,
               toolName: evt.toolName ?? 'tool',
               output: evt.output,
+              retrieval: evt.retrieval,
               isError: evt.isError,
               summary: evt.summary
             });
@@ -565,6 +572,7 @@ export async function runCliChatTurn(
                 toolName: t.toolName,
                 server: t.server,
                 summary: t.summary,
+                retrieval: t.retrieval,
                 isError: t.isError
               }))
             }

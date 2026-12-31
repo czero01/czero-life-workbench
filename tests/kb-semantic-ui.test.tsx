@@ -153,6 +153,7 @@ describe('KnowledgeExplorer Dual-Track Local Semantic Search UI', () => {
           enabled: typeof body.enabled === 'boolean' ? body.enabled : currentSemantic.enabled,
           presetId: (body.presetId as KbSemanticStatus['presetId']) ?? currentSemantic.presetId,
           state: (body.enabled ?? currentSemantic.enabled) ? 'ready' : 'disabled',
+          modelCached: true,
           embeddedChunks: (body.enabled ?? currentSemantic.enabled) ? 12 : 0,
           pendingChunks: (body.enabled ?? currentSemantic.enabled) ? 0 : 12,
           coveragePercent: (body.enabled ?? currentSemantic.enabled) ? 100 : 0
@@ -172,6 +173,10 @@ describe('KnowledgeExplorer Dual-Track Local Semantic Search UI', () => {
             tookMs: 6,
             mode: isLexical ? 'lexical' : 'hybrid',
             semanticActive: !isLexical,
+            ...(isLexical ? { semanticReason: 'lexical-only' } : {
+              semanticModelId: 'bge-base-zh:q8:768',
+              semanticCoverage: { embeddedChunks: 12, totalChunks: 12 }
+            }),
             hits: [isLexical ? { ...hybridHit, matchType: 'synonym' } : hybridHit]
           }),
           { status: 200 }
@@ -229,6 +234,40 @@ describe('KnowledgeExplorer Dual-Track Local Semantic Search UI', () => {
       );
     });
     expect(triggerBtn.textContent).toContain('下载模型 64%');
+    const model = within(panel).getByRole('progressbar', { name: '模型下载' });
+    const vectors = within(panel).getByRole('progressbar', { name: '语义向量' });
+    expect(model.getAttribute('aria-valuenow')).toBe('64');
+    expect(vectors.getAttribute('aria-valuenow')).toBe('0');
+
+    const update = (detail: Partial<KbSemanticStatus>) => act(() => {
+      window.dispatchEvent(new CustomEvent('czero:kb-semantic-updated', { detail }));
+    });
+    update({
+      state: 'indexing', modelCached: true, embeddedChunks: 6, totalChunks: 12,
+      pendingChunks: 6, indexingProgress: { done: 2, total: 8 }, coveragePercent: 50
+    });
+    expect(model.getAttribute('aria-valuenow')).toBe('100');
+    expect(vectors.getAttribute('aria-valuenow')).toBe('50');
+    expect(within(panel).getByText(/已建 6 \/ 12 段.*剩余 6 段.*本次已处理 2 \/ 8 段/)).toBeTruthy();
+    expect(within(panel).getByText(/已建好的段落可参与/)).toBeTruthy();
+    fireEvent.click(triggerBtn);
+    expect(screen.getByText('构建中 50%')).toBeTruthy();
+    update({ state: 'error', lastError: '处理失败' });
+    expect(screen.getByRole('alert').textContent).toContain('处理失败');
+    expect(screen.getByRole('button', { name: '补全 6 段向量' })).toBeTruthy();
+    update({
+      state: 'idle', lastError: null, embeddedChunks: 0, pendingChunks: 12, coveragePercent: 0,
+      otherIndex: { modelId: 'embeddinggemma-300m:q4:512', embeddedChunks: 12 }
+    });
+    expect(screen.getByText(/已有 12 段向量属于 EmbeddingGemma 300M/)).toBeTruthy();
+    expect(screen.getByText(/当前仅支持关键词检索/)).toBeTruthy();
+    expect(triggerBtn.textContent).toContain('向量尚未建立');
+    fireEvent.click(screen.getByRole('button', { name: '切回 EmbeddingGemma 300M' }));
+    await waitFor(() => expect(configPayloads).toContainEqual({
+      presetId: 'embeddinggemma-300m', autoIndex: true
+    }));
+    await waitFor(() => expect(triggerBtn.textContent).toContain('就绪'));
+    fireEvent.click(triggerBtn);
 
     // Return to ready via SSE event and perform search
     act(() => {
@@ -246,20 +285,217 @@ describe('KnowledgeExplorer Dual-Track Local Semantic Search UI', () => {
       );
     });
 
+    expect(screen.getByText('已建好 100%')).toBeTruthy();
     const input = screen.getByLabelText('搜索本地知识库');
     fireEvent.change(input, { target: { value: '房租押金' } });
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
 
     await waitFor(() => {
       expect(screen.getByText('语义混合')).toBeTruthy();
+      expect(screen.getByText('本次检索').parentElement?.textContent).toContain('BGE Base ZH v1.5');
       expect(screen.getByText('语义+词法')).toBeTruthy();
     });
+
+    const firstRequestCount = searchUrls.length;
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    await waitFor(() => expect(searchUrls.length).toBeGreaterThan(firstRequestCount));
+    await screen.findByText('语义混合');
 
     // Switch search mode to 精确词法 -> sends mode=lexical
     fireEvent.click(screen.getByRole('button', { name: '精确词法' }));
     await waitFor(() => {
       expect(searchUrls.some((u) => u.includes('mode=lexical'))).toBe(true);
       expect(screen.getByText('近义扩展')).toBeTruthy();
+      expect(screen.getByText('仅关键词')).toBeTruthy();
+      expect(screen.getByText('本次检索').parentElement?.textContent).not.toContain('BGE Base');
+    });
+  });
+
+  it('shows byte download progress -> loading state -> strict 99% cap, one-click switch back during mismatch/active job, and transparent fallback reasons', async () => {
+    let currentSemantic = makeSemanticStatus({
+      enabled: true,
+      presetId: 'embeddinggemma-300m',
+      state: 'idle',
+      modelCached: true,
+      modelLoaded: false,
+      embeddedChunks: 0,
+      totalChunks: 18243,
+      pendingChunks: 18243,
+      coveragePercent: 0,
+      otherIndex: { modelId: 'bge-base-zh:q8:768', embeddedChunks: 18243 }
+    });
+    const configPayloads: unknown[] = [];
+    let nextSearchResponse: Record<string, unknown> = {
+      query: '牙医',
+      total: 0,
+      tookMs: 4,
+      mode: 'lexical',
+      semanticActive: false,
+      semanticReason: 'not-indexed',
+      hits: []
+    };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/kb/stats')) {
+        return new Response(JSON.stringify({ ...sampleStats, totalChunks: 18243 }), { status: 200 });
+      }
+      if (url.includes('/api/kb/semantic/status')) {
+        return new Response(JSON.stringify({ ok: true, status: currentSemantic }), { status: 200 });
+      }
+      if (url.includes('/api/kb/semantic/config')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        configPayloads.push(body);
+        if (body.presetId === 'bge-base-zh') {
+          currentSemantic = makeSemanticStatus({
+            ...currentSemantic,
+            enabled: true,
+            presetId: 'bge-base-zh',
+            state: 'ready',
+            modelCached: true,
+            modelLoaded: true,
+            embeddedChunks: 18243,
+            totalChunks: 18243,
+            pendingChunks: 0,
+            coveragePercent: 100,
+            otherIndex: undefined,
+            activeModelId: 'bge-base-zh:q8:768'
+          });
+        }
+        return new Response(JSON.stringify({ ok: true, status: currentSemantic }), { status: 200 });
+      }
+      if (url.includes('/api/kb/recent')) {
+        return new Response(JSON.stringify({ documents: [sampleDoc], total: 1 }), { status: 200 });
+      }
+      if (url.includes('/api/kb/search')) {
+        return new Response(JSON.stringify(nextSearchResponse), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    render(<KnowledgeExplorer sseTick={0} onOpenDoc={vi.fn()} onAskInChat={vi.fn()} />);
+
+    // 1. Model mismatch (0 / 18,243 EmbeddingGemma vs 18,243 BGE Base ZH): NEVER falsely reports ready
+    const triggerBtn = await screen.findByRole('button', { name: '本地语义检索设置' });
+    await waitFor(() => {
+      expect(triggerBtn.textContent).toContain('向量尚未建立');
+      expect(triggerBtn.textContent).not.toContain('就绪');
+    });
+    expect(screen.getByText(/已建 0 \/ 18,243 段 · 剩余 18,243 段/)).toBeTruthy();
+    expect(screen.getByText(/已有 18,243 段向量属于 BGE Base ZH v1\.5，切回该模型可直接复用/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '补全 18,243 段向量' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '切回 BGE Base ZH v1.5' })).toBeTruthy();
+
+    // 2. Download progress with bytes -> loading state (bar stays 100% even if modelCached is false) -> 99% cap while 1 chunk pending
+    const dispatch = (detail: Partial<KbSemanticStatus>) =>
+      act(() => {
+        window.dispatchEvent(new CustomEvent('czero:kb-semantic-updated', { detail }));
+      });
+
+    dispatch({
+      enabled: true,
+      state: 'downloading',
+      modelCached: false,
+      downloadProgress: 52,
+      downloadFile: 'onnx/model_q4.onnx_data',
+      downloadLoadedBytes: 98 * 1024 * 1024,
+      downloadTotalBytes: 188 * 1024 * 1024,
+      otherIndex: { modelId: 'bge-base-zh:q8:768', embeddedChunks: 18243 }
+    });
+    expect(screen.getByText(/98\.0 MB \/ 188 MB/)).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: '模型下载' }).getAttribute('aria-valuenow')).toBe('52');
+    // One-click switch back remains accessible even mid-download!
+    expect(screen.getByRole('button', { name: '切回 BGE Base ZH v1.5' })).toBeTruthy();
+
+    dispatch({
+      enabled: true,
+      state: 'loading',
+      modelCached: false,
+      downloadProgress: 100,
+      downloadFile: undefined,
+      downloadLoadedBytes: undefined,
+      downloadTotalBytes: undefined,
+      otherIndex: { modelId: 'bge-base-zh:q8:768', embeddedChunks: 18243 }
+    });
+    expect(screen.getByText('已下载 · 加载中')).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: '模型下载' }).getAttribute('aria-valuenow')).toBe('100');
+
+    dispatch({
+      enabled: true,
+      state: 'indexing',
+      modelCached: true,
+      embeddedChunks: 18242,
+      totalChunks: 18243,
+      pendingChunks: 1,
+      coveragePercent: 99,
+      indexingProgress: { done: 18242, total: 18243 },
+      otherIndex: undefined
+    });
+    expect(triggerBtn.textContent).toContain('构建向量 99%');
+    expect(triggerBtn.textContent).not.toContain('100%');
+    expect(screen.getByRole('progressbar', { name: '语义向量' }).getAttribute('aria-valuenow')).toBe('99');
+    expect(screen.getByText(/已建 18,242 \/ 18,243 段 · 剩余 1 段/)).toBeTruthy();
+
+    // 3. Switch back to BGE Base ZH via one-click button -> instantly reuses all 18,243 vectors
+    dispatch({
+      enabled: true,
+      state: 'idle',
+      embeddedChunks: 0,
+      totalChunks: 18243,
+      pendingChunks: 18243,
+      coveragePercent: 0,
+      otherIndex: { modelId: 'bge-base-zh:q8:768', embeddedChunks: 18243 }
+    });
+    fireEvent.click(screen.getByRole('button', { name: '切回 BGE Base ZH v1.5' }));
+    await waitFor(() => {
+      expect(configPayloads).toContainEqual({ presetId: 'bge-base-zh', autoIndex: true });
+      expect(triggerBtn.textContent).toContain('语义混合 · 就绪 100%');
+    });
+
+    // 4. Verify transparent retrieval reasons in KnowledgeExplorer search bar: not-indexed, no-match, model-error
+    const input = screen.getByLabelText('搜索本地知识库');
+    fireEvent.change(input, { target: { value: '牙医' } });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    await waitFor(() => {
+      const info = screen.getByText('本次检索').parentElement?.textContent ?? '';
+      expect(info).toContain('仅关键词');
+      expect(info).toContain('当前模型还没有可用向量');
+    });
+
+    nextSearchResponse = {
+      query: '牙医',
+      total: 1,
+      tookMs: 5,
+      mode: 'lexical',
+      semanticActive: false,
+      semanticReason: 'no-match',
+      semanticModelId: 'bge-base-zh:q8:768',
+      semanticCoverage: { embeddedChunks: 5000, totalChunks: 18243 },
+      hits: [hybridHit]
+    };
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    await waitFor(() => {
+      const info = screen.getByText('本次检索').parentElement?.textContent ?? '';
+      expect(info).toContain('关键词结果');
+      expect(info).toContain('BGE Base ZH v1.5');
+      expect(info).toContain('已查询向量，未命中相关段落');
+      expect(info).toContain('向量覆盖 5,000 / 18,243 段');
+    });
+
+    nextSearchResponse = {
+      query: '牙医',
+      total: 0,
+      tookMs: 3,
+      mode: 'lexical',
+      semanticActive: false,
+      semanticReason: 'model-error',
+      hits: []
+    };
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    await waitFor(() => {
+      const info = screen.getByText('本次检索').parentElement?.textContent ?? '';
+      expect(info).toContain('仅关键词');
+      expect(info).toContain('本地模型调用失败');
     });
   });
 });

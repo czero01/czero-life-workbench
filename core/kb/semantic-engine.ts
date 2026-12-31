@@ -214,17 +214,10 @@ export async function writeSemanticConfig(
 
 export function isModelCachedLocally(cacheDir: string, preset: InternalPresetSpec): boolean {
   const modelDir = path.join(cacheDir, ...preset.repoId.split('/'));
-  const onnxDir = path.join(modelDir, 'onnx');
-  if (!fsSync.existsSync(modelDir) || !fsSync.existsSync(onnxDir)) {
-    return false;
-  }
-  const requiredOnnx = path.join(modelDir, preset.requiredCacheFileHint);
-  if (fsSync.existsSync(requiredOnnx)) {
-    return true;
-  }
+  const files = ['config.json', 'tokenizer.json', 'tokenizer_config.json', preset.requiredCacheFileHint];
+  if (preset.kind === 'embeddinggemma') files.push(`${preset.requiredCacheFileHint}_data`);
   try {
-    const entries = fsSync.readdirSync(onnxDir);
-    return entries.some((f) => f.endsWith('.onnx'));
+    return files.every((file) => fsSync.statSync(path.join(modelDir, file)).size > 0);
   } catch {
     return false;
   }
@@ -356,21 +349,58 @@ export function createOnnxEmbeddingProvider(
       env.remotePathTemplate = endpoint.remotePathTemplate;
     }
 
+    let hasTotal = false;
+    let readyEmitted = false;
     const progressCallback = (info: Record<string, unknown>) => {
-      if (!onProgress) return;
+      // Transformers also emits "download" while reading files from disk.
+      if (!onProgress || !endpoint) return;
       const status = typeof info.status === 'string' ? info.status : undefined;
       const file = typeof info.file === 'string' ? info.file : undefined;
+      if (status === 'done') {
+        // Enter loading state as soon as all required weights are on disk, before ONNX session init.
+        if (!readyEmitted && isModelCachedLocally(options.cacheDir, preset)) {
+          readyEmitted = true;
+          onProgress({ progress: 100, status: 'ready' });
+        }
+        return;
+      }
+      if (status === 'ready') {
+        if (readyEmitted) return;
+        readyEmitted = true;
+        onProgress({ progress: 100, status: 'ready' });
+        return;
+      }
+      if (status === 'progress_total') {
+        // Aggregate totals are best-effort. Until they include the actual weights,
+        // label progress as belonging to the individual tokenizer/config file.
+        const weights = preset.requiredCacheFileHint + (preset.kind === 'embeddinggemma' ? '_data' : '');
+        const files = info.files as Record<string, { total?: number }> | undefined;
+        if (!files?.[weights]?.total) return;
+        hasTotal = true;
+      } else if (hasTotal && (status === 'progress' || status === 'download')) {
+        return;
+      }
+      const loadedBytes =
+        typeof info.loaded === 'number' && Number.isFinite(info.loaded) && info.loaded >= 0
+          ? Math.round(info.loaded)
+          : undefined;
+      const totalBytes =
+        typeof info.total === 'number' && Number.isFinite(info.total) && info.total > 0
+          ? Math.round(info.total)
+          : undefined;
       let progress = 0;
       if (typeof info.progress === 'number' && Number.isFinite(info.progress)) {
-        progress = Math.max(0, Math.min(100, Math.round(info.progress)));
-      } else if (
-        typeof info.loaded === 'number' &&
-        typeof info.total === 'number' &&
-        info.total > 0
-      ) {
-        progress = Math.max(0, Math.min(100, Math.round((info.loaded / info.total) * 100)));
+        progress = Math.max(0, Math.min(100, Math.floor(info.progress)));
+      } else if (loadedBytes !== undefined && totalBytes !== undefined) {
+        progress = Math.max(0, Math.min(100, Math.floor((loadedBytes / totalBytes) * 100)));
       }
-      onProgress({ progress, file, status });
+      onProgress({
+        progress,
+        file,
+        status: status === 'progress_total' ? 'progress' : status,
+        ...(loadedBytes !== undefined ? { loadedBytes } : {}),
+        ...(totalBytes !== undefined ? { totalBytes } : {})
+      });
     };
 
     if (preset.kind === 'embeddinggemma') {
@@ -611,9 +641,13 @@ export class LocalSemanticEngine {
   private state: SemanticEngineState;
   private downloadProgress?: number;
   private downloadFile?: string;
+  private downloadLoadedBytes?: number;
+  private downloadTotalBytes?: number;
   private indexingProgress?: { done: number; total: number };
   private lastError: string | null = null;
   private activeIndexPromise: Promise<KbSemanticIndexResult> | null = null;
+  private providerReadyPromise: Promise<KbEmbeddingProvider> | null = null;
+  private providerReadyTarget: KbEmbeddingProvider | null = null;
   private queuedIndex: { forceRebuild?: boolean; batchSize?: number } | null = null;
   private closed = false;
 
@@ -627,7 +661,34 @@ export class LocalSemanticEngine {
     this.state = this.config.enabled ? 'idle' : 'disabled';
   }
 
+  private applyConfig(next: KbSemanticConfig): void {
+    if (
+      next.presetId !== this.config.presetId ||
+      next.enabled !== this.config.enabled ||
+      next.mirror !== this.config.mirror
+    ) {
+      const previous = this.provider;
+      this.provider = null;
+      this.providerKey = null;
+      this.activeIndexPromise = null;
+      this.providerReadyPromise = null;
+      this.providerReadyTarget = null;
+      this.queuedIndex = null;
+      this.downloadProgress = undefined;
+      this.downloadFile = undefined;
+      this.downloadLoadedBytes = undefined;
+      this.downloadTotalBytes = undefined;
+      this.indexingProgress = undefined;
+      this.lastError = null;
+      this.state = next.enabled ? 'idle' : 'disabled';
+      void previous?.dispose?.();
+    }
+    this.config = next;
+  }
+
   getConfig(): KbSemanticConfig {
+    // MCP and the web server can keep separate engines alive for the same space.
+    this.applyConfig(readSemanticConfigSync(this.spaceDir));
     return this.config;
   }
 
@@ -683,7 +744,7 @@ export class LocalSemanticEngine {
    * Zero-pollution status read: never creates SQLite DB or config files if absent.
    */
   getStatusSync(): KbSemanticStatus {
-    this.config = readSemanticConfigSync(this.spaceDir);
+    this.getConfig();
     const preset = this.getActivePreset();
     const activeModelId = this.getActiveModelId();
     const modelCached =
@@ -706,17 +767,26 @@ export class LocalSemanticEngine {
       lastIndexedAt = embStats.lastIndexedAt;
     }
 
+    const otherCandidate = this.config.enabled && pendingChunks > 0
+      ? this.store.findOtherIndex(activeModelId, this.config.excludedConnectors)
+      : undefined;
+    const otherIndex = otherCandidate && otherCandidate.embeddedChunks > embeddedChunks
+      ? otherCandidate
+      : undefined;
     const coveragePercent =
-      totalChunks > 0 ? Math.min(100, Math.round((embeddedChunks / totalChunks) * 100)) : 0;
-
+      totalChunks > 0
+        ? pendingChunks > 0
+          ? Math.min(99, Math.floor((embeddedChunks * 100) / totalChunks))
+          : 100
+        : 0;
     let effectiveState: SemanticEngineState = this.state;
     if (!this.config.enabled) {
       effectiveState = 'disabled';
-    } else if (
-      effectiveState === 'disabled' ||
-      (effectiveState === 'idle' && (modelLoaded || embeddedChunks > 0))
-    ) {
-      effectiveState = pendingChunks === 0 && (modelLoaded || embeddedChunks > 0) ? 'ready' : 'idle';
+    } else if (['disabled', 'idle', 'ready'].includes(effectiveState)) {
+      effectiveState =
+        totalChunks > 0 && pendingChunks === 0 && (modelCached || modelLoaded)
+          ? 'ready'
+          : 'idle';
     }
 
     return {
@@ -732,11 +802,14 @@ export class LocalSemanticEngine {
       modelLoaded,
       ...(this.downloadProgress !== undefined ? { downloadProgress: this.downloadProgress } : {}),
       ...(this.downloadFile ? { downloadFile: this.downloadFile } : {}),
+      ...(this.downloadLoadedBytes !== undefined ? { downloadLoadedBytes: this.downloadLoadedBytes } : {}),
+      ...(this.downloadTotalBytes !== undefined ? { downloadTotalBytes: this.downloadTotalBytes } : {}),
       ...(this.indexingProgress ? { indexingProgress: this.indexingProgress } : {}),
       embeddedChunks,
       totalChunks,
       pendingChunks,
       coveragePercent,
+      otherIndex,
       activeModelId,
       activeDims: this.provider?.dims ?? preset.dims,
       cacheDir: this.cacheDir,
@@ -752,7 +825,6 @@ export class LocalSemanticEngine {
   ): Promise<KbSemanticStatus> {
     const patch = KbSemanticConfigPatchSchema.parse(rawPatch);
     const prev = readSemanticConfigSync(this.spaceDir);
-    const presetChanged = patch.presetId !== undefined && patch.presetId !== prev.presetId;
 
     const nextConfig = await writeSemanticConfig(this.spaceDir, {
       ...prev,
@@ -768,35 +840,18 @@ export class LocalSemanticEngine {
         : {})
     });
 
-    this.config = nextConfig;
-    this.lastError = null;
-
-    if (presetChanged && this.provider) {
-      await this.provider.dispose?.();
-      this.provider = null;
-      this.providerKey = null;
-    }
-
-    if (!nextConfig.enabled) {
-      this.queuedIndex = null;
-      this.state = 'disabled';
-      this.downloadProgress = undefined;
-      this.downloadFile = undefined;
-      this.indexingProgress = undefined;
-      this.emitStatus();
-      return this.getStatusSync();
-    }
-
-    this.state = 'idle';
+    this.applyConfig(nextConfig);
     this.emitStatus();
+    if (!nextConfig.enabled) return this.getStatusSync();
 
     const shouldAutoIndex = options?.autoIndex !== false;
     if (shouldAutoIndex) {
       if (options?.waitForIndex) {
-        await this.indexPending({ forceRebuild: presetChanged });
+        if (this.activeIndexPromise) await this.activeIndexPromise.catch(() => undefined);
+        await this.indexPending();
       } else {
         // Kick off non-blocking background model download + embedding build
-        this.scheduleBackgroundIndex({ forceRebuild: presetChanged });
+        this.scheduleBackgroundIndex();
       }
     }
 
@@ -805,7 +860,7 @@ export class LocalSemanticEngine {
 
   scheduleBackgroundIndex(options?: { forceRebuild?: boolean; batchSize?: number }): void {
     if (this.closed) return;
-    this.config = readSemanticConfigSync(this.spaceDir);
+    this.getConfig();
     if (!this.config.enabled) return;
     if (this.activeIndexPromise) {
       // The active pass has a fixed chunk count. Coalesce imports that arrive mid-pass.
@@ -821,10 +876,18 @@ export class LocalSemanticEngine {
     });
   }
 
+  private checkProvider(provider: KbEmbeddingProvider): void {
+    this.getConfig();
+    if (this.closed || this.provider !== provider) throw new Error('语义检索配置已更改');
+  }
+
   private async ensureProviderReady(): Promise<KbEmbeddingProvider> {
     const provider = this.getOrCreateProvider();
     if (provider.isLoaded()) {
       return provider;
+    }
+    if (this.providerReadyPromise && this.providerReadyTarget === provider) {
+      return this.providerReadyPromise;
     }
 
     const preset = this.getActivePreset();
@@ -832,38 +895,71 @@ export class LocalSemanticEngine {
     this.state = cached ? 'loading' : 'downloading';
     this.downloadProgress = cached ? 100 : 0;
     this.downloadFile = undefined;
+    this.downloadLoadedBytes = undefined;
+    this.downloadTotalBytes = undefined;
     this.lastError = null;
     this.emitStatus();
 
-    try {
-      let lastEmitAt = 0;
-      await provider.ensureReady((ev) => {
-        if (ev.status === 'download' || ev.status === 'progress') {
-          this.state = 'downloading';
-          this.downloadProgress = ev.progress;
-          this.downloadFile = ev.file;
-          const now = Date.now();
-          if (now - lastEmitAt >= 250 || ev.progress === 100) {
-            lastEmitAt = now;
+    let readyPromise: Promise<KbEmbeddingProvider> | null = null;
+    readyPromise = (async (): Promise<KbEmbeddingProvider> => {
+      try {
+        let lastEmitAt = 0;
+        let lastFile: string | undefined;
+        await provider.ensureReady((ev) => {
+          if (this.closed || provider !== this.provider) return;
+          if (ev.status === 'download' || ev.status === 'progress') {
+            const fileChanged = ev.file !== lastFile;
+            lastFile = ev.file;
+            this.state = 'downloading';
+            this.downloadProgress = ev.progress;
+            this.downloadFile = ev.file;
+            this.downloadLoadedBytes = ev.loadedBytes;
+            this.downloadTotalBytes = ev.totalBytes;
+            const now = Date.now();
+            if (fileChanged || now - lastEmitAt >= 250 || ev.progress === 100) {
+              lastEmitAt = now;
+              this.emitStatus();
+            }
+          } else if (ev.status === 'ready') {
+            this.state = 'loading';
+            this.downloadProgress = 100;
+            this.downloadFile = undefined;
+            this.downloadLoadedBytes = undefined;
+            this.downloadTotalBytes = undefined;
             this.emitStatus();
           }
-        } else if (ev.status === 'ready') {
-          this.state = 'loading';
-          this.downloadProgress = 100;
+        });
+        this.checkProvider(provider);
+        this.downloadProgress = undefined;
+        this.downloadFile = undefined;
+        this.downloadLoadedBytes = undefined;
+        this.downloadTotalBytes = undefined;
+        if (!this.activeIndexPromise) {
+          this.state = 'idle';
           this.emitStatus();
         }
-      });
-      this.downloadProgress = undefined;
-      this.downloadFile = undefined;
-      return provider;
-    } catch (err) {
-      this.state = 'error';
-      this.lastError = err instanceof Error ? err.message : String(err);
-      this.downloadProgress = undefined;
-      this.downloadFile = undefined;
-      this.emitStatus();
-      throw err;
-    }
+        return provider;
+      } catch (err) {
+        if (this.closed || provider !== this.provider) throw err;
+        this.state = 'error';
+        this.lastError = err instanceof Error ? err.message : String(err);
+        this.downloadProgress = undefined;
+        this.downloadFile = undefined;
+        this.downloadLoadedBytes = undefined;
+        this.downloadTotalBytes = undefined;
+        this.emitStatus();
+        throw err;
+      } finally {
+        if (this.providerReadyPromise === readyPromise) {
+          this.providerReadyPromise = null;
+          this.providerReadyTarget = null;
+        }
+      }
+    })();
+
+    this.providerReadyPromise = readyPromise;
+    this.providerReadyTarget = provider;
+    return readyPromise;
   }
 
   async indexPending(options?: {
@@ -871,7 +967,7 @@ export class LocalSemanticEngine {
     forceRebuild?: boolean;
     maxChunks?: number;
   }): Promise<KbSemanticIndexResult> {
-    this.config = readSemanticConfigSync(this.spaceDir);
+    this.getConfig();
     if (!this.config.enabled) {
       const modelId = this.getActiveModelId();
       return {
@@ -885,16 +981,34 @@ export class LocalSemanticEngine {
     }
 
     if (this.activeIndexPromise) {
-      return this.activeIndexPromise;
+      if (options?.forceRebuild) {
+        await this.activeIndexPromise.catch(() => undefined);
+        if (this.closed) {
+          return {
+            modelId: this.getActiveModelId(),
+            embedded: 0,
+            skipped: 0,
+            totalChunks: 0,
+            pendingChunks: 0,
+            tookMs: 0
+          };
+        }
+      } else {
+        return this.activeIndexPromise;
+      }
     }
 
+    let activeProvider: KbEmbeddingProvider | undefined;
     const runPromise = (async (): Promise<KbSemanticIndexResult> => {
       const startMs = performance.now();
       const provider = await this.ensureProviderReady();
+      activeProvider = provider;
+      this.checkProvider(provider);
       const modelId = provider.id;
 
+      this.lastError = null;
       if (!fsSync.existsSync(this.store.dbPath)) {
-        this.state = 'ready';
+        this.state = 'idle';
         this.indexingProgress = undefined;
         this.emitStatus();
         return {
@@ -907,12 +1021,9 @@ export class LocalSemanticEngine {
         };
       }
 
-      if (options?.forceRebuild) {
-        this.store.clearEmbeddings();
-      } else {
-        // Drop embeddings left over from a previously selected model
-        this.store.clearEmbeddings(modelId);
-      }
+      // Each successful batch replaces the old vectors for its chunks. Reuse
+      // matching rows when switching back, and never clear a usable index on load failure.
+      if (options?.forceRebuild) this.store.clearEmbeddings();
 
       const initialStats = this.store.getEmbeddingStats(
         modelId,
@@ -923,7 +1034,8 @@ export class LocalSemanticEngine {
         : initialStats.pendingChunks;
 
       if (totalPending === 0) {
-        this.state = 'ready';
+        this.state =
+          initialStats.totalChunks > 0 && initialStats.pendingChunks === 0 ? 'ready' : 'idle';
         this.indexingProgress = undefined;
         this.emitStatus();
         return {
@@ -931,7 +1043,7 @@ export class LocalSemanticEngine {
           embedded: 0,
           skipped: initialStats.embeddedChunks,
           totalChunks: initialStats.totalChunks,
-          pendingChunks: 0,
+          pendingChunks: initialStats.pendingChunks,
           tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2)))
         };
       }
@@ -944,79 +1056,80 @@ export class LocalSemanticEngine {
       this.lastError = null;
       this.emitStatus();
 
-      try {
-        while (!this.closed && embeddedCount < totalPending) {
-          const remaining = totalPending - embeddedCount;
-          const batch: KbEmbeddingDocumentItem[] = this.store.listChunksPendingEmbedding(
-            modelId,
-            {
-              limit: Math.min(batchSize, remaining),
-              excludedConnectors: this.config.excludedConnectors
-            }
-          );
-          if (batch.length === 0) break;
-
-          const vectors = await provider.embedDocuments(
-            batch.map((item) => ({
-              title: item.title,
-              headingPath: item.headingPath,
-              text: item.text
-            }))
-          );
-
-          const toStore = batch
-            .map((item, idx) => {
-              const vector = vectors[idx];
-              if (!vector || vector.length === 0) return null;
-              return {
-                chunkId: item.chunkId,
-                docId: item.docId,
-                modelId,
-                dims: vector.length,
-                vector,
-                contentHash: item.contentHash
-              };
-            })
-            .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-
-          this.store.upsertChunkEmbeddings(toStore);
-          embeddedCount += toStore.length;
-
-          this.indexingProgress = { done: embeddedCount, total: totalPending };
-          this.emitStatus();
-
-          // Yield cleanly so HTTP/SSE event loop stays responsive on laptops
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
-        const finalStats = this.store.getEmbeddingStats(
+      while (embeddedCount < totalPending) {
+        const remaining = totalPending - embeddedCount;
+        const batch: KbEmbeddingDocumentItem[] = this.store.listChunksPendingEmbedding(
           modelId,
-          this.config.excludedConnectors
+          {
+            limit: Math.min(batchSize, remaining),
+            excludedConnectors: this.config.excludedConnectors
+          }
         );
-        this.state = 'ready';
-        this.indexingProgress = undefined;
+        if (batch.length === 0) break;
+
+        const vectors = await provider.embedDocuments(
+          batch.map((item) => ({
+            title: item.title,
+            headingPath: item.headingPath,
+            text: item.text
+          }))
+        );
+
+        this.checkProvider(provider);
+        const toStore = batch.map((item, idx) => {
+          const vector = vectors[idx];
+          if (!vector || vector.length !== provider.dims) throw new Error('模型返回的向量不完整，请重试');
+          return {
+            chunkId: item.chunkId,
+            docId: item.docId,
+            modelId,
+            dims: vector.length,
+            vector,
+            contentHash: item.contentHash
+          };
+        });
+
+        this.store.upsertChunkEmbeddings(toStore);
+        embeddedCount += toStore.length;
+
+        this.indexingProgress = { done: embeddedCount, total: totalPending };
         this.emitStatus();
 
-        return {
-          modelId,
-          embedded: embeddedCount,
-          skipped: Math.max(0, finalStats.embeddedChunks - embeddedCount),
-          totalChunks: finalStats.totalChunks,
-          pendingChunks: finalStats.pendingChunks,
-          tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2)))
-        };
-      } catch (err) {
-        this.state = 'error';
-        this.lastError = err instanceof Error ? err.message : String(err);
-        this.indexingProgress = undefined;
-        this.emitStatus();
-        throw err;
+        // Yield cleanly so HTTP/SSE event loop stays responsive on laptops
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        this.checkProvider(provider);
       }
+
+      const finalStats = this.store.getEmbeddingStats(
+        modelId,
+        this.config.excludedConnectors
+      );
+      this.state =
+        finalStats.totalChunks > 0 && finalStats.pendingChunks === 0 ? 'ready' : 'idle';
+      this.indexingProgress = undefined;
+      this.emitStatus();
+
+      return {
+        modelId,
+        embedded: embeddedCount,
+        skipped: Math.max(0, finalStats.embeddedChunks - embeddedCount),
+        totalChunks: finalStats.totalChunks,
+        pendingChunks: finalStats.pendingChunks,
+        tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2)))
+      };
     })();
 
     this.activeIndexPromise = runPromise;
     try {
       return await runPromise;
+    } catch (err) {
+      if (!this.closed && activeProvider && activeProvider === this.provider) {
+        this.state = 'error';
+        this.lastError = err instanceof Error ? err.message : String(err);
+        this.indexingProgress = undefined;
+        this.emitStatus();
+      }
+      throw err;
     } finally {
       if (this.activeIndexPromise === runPromise) {
         this.activeIndexPromise = null;
@@ -1027,32 +1140,25 @@ export class LocalSemanticEngine {
     }
   }
 
-  /**
-   * Runs semantic vector search if enabled and vectors are available.
-   * Returns `null` when L1 semantic search is disabled, unindexed, or unavailable
-   * (allowing seamless zero-downtime fallback to L0 lexical search).
-   */
   async trySearchSemantic(
     parsedQuery: ParsedKbSearchQuery,
     options?: { topK?: number; relaxedFloor?: boolean }
-  ): Promise<{ modelId: string; hits: KbSearchHit[] } | null> {
-    this.config = readSemanticConfigSync(this.spaceDir);
-    if (!this.config.enabled || !parsedQuery.query.trim()) {
-      return null;
-    }
-    if (!fsSync.existsSync(this.store.dbPath)) {
-      return null;
-    }
-
+  ): Promise<
+    | { modelId: string; hits: KbSearchHit[]; coverage: { embeddedChunks: number; totalChunks: number } }
+    | { reason: 'disabled' | 'no-query' | 'not-indexed' | 'empty' | 'model-error' }
+  > {
+    this.getConfig();
+    if (!this.config.enabled) return { reason: 'disabled' };
+    if (!parsedQuery.query.trim()) return { reason: 'no-query' };
+    if (!fsSync.existsSync(this.store.dbPath)) return { reason: 'empty' };
     const activeModelId = this.getActiveModelId();
-    const stats = this.store.getEmbeddingStats(activeModelId, this.config.excludedConnectors);
-    if (stats.embeddedChunks === 0) {
-      return null;
-    }
+    const { embeddedChunks, totalChunks } = this.store.getEmbeddingStats(activeModelId, this.config.excludedConnectors);
+    if (!embeddedChunks) return { reason: totalChunks ? 'not-indexed' : 'empty' };
 
     try {
       const provider = await this.ensureProviderReady();
       const queryVec = await provider.embedQuery(parsedQuery.query);
+      this.checkProvider(provider);
       const preset = this.getActivePreset();
       const baseFloor = this.providerFactory ? 0.2 : preset.minSimilarity;
       const minSimilarity = options?.relaxedFloor ? Math.max(0.12, baseFloor - 0.1) : baseFloor;
@@ -1066,11 +1172,12 @@ export class LocalSemanticEngine {
       });
       return {
         modelId: provider.id,
+        coverage: { embeddedChunks, totalChunks },
         hits
       };
     } catch {
-      // Never fail a user search if the optional local semantic model errors out
-      return null;
+      // Keep lexical search available and report why the semantic path wasn't used.
+      return { reason: 'model-error' };
     }
   }
 

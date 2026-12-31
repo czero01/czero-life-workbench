@@ -331,7 +331,7 @@ export function createKnowledgeBase(
           })
         ]);
 
-        if (semanticOut && semanticOut.hits.length > 0) {
+        if ('hits' in semanticOut && (semanticOut.hits.length > 0 || requestedMode === 'semantic')) {
           if (requestedMode === 'semantic') {
             const reranked =
               semanticOut.hits.length > 0
@@ -345,6 +345,7 @@ export function createKnowledgeBase(
               hits: paged,
               mode: 'semantic',
               semanticActive: true,
+              semanticCoverage: semanticOut.coverage,
               semanticModelId: semanticOut.modelId
             };
           }
@@ -368,12 +369,14 @@ export function createKnowledgeBase(
             hits: paged,
             mode: 'hybrid',
             semanticActive: true,
+            semanticCoverage: semanticOut.coverage,
             semanticModelId: semanticOut.modelId
           };
         }
 
         // Semantic unavailable or still indexing -> fall back cleanly to lexical result
-        const fallbackPaged = lexicalRes.hits.slice(
+        const fallback = requestedMode === 'semantic' ? await baseRetriever.search(candidateQuery) : lexicalRes;
+        const fallbackPaged = fallback.hits.slice(
           parsed.data.offset,
           parsed.data.offset + parsed.data.limit
         );
@@ -382,7 +385,14 @@ export function createKnowledgeBase(
             ? await activeReranker.rerank(parsed.data, fallbackPaged)
             : [];
         return {
-          ...lexicalRes,
+          ...fallback,
+          ...('reason' in semanticOut
+            ? { semanticReason: semanticOut.reason }
+            : {
+                semanticReason: 'no-match' as const,
+                semanticModelId: semanticOut.modelId,
+                semanticCoverage: semanticOut.coverage
+              }),
           hits: reranked,
           tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
           mode: 'lexical',
@@ -390,23 +400,16 @@ export function createKnowledgeBase(
         };
       }
 
-      // Fast L0 lexical-only path (0ms semantic overhead)
       const result = await baseRetriever.search(parsed.data);
-      if (result.hits.length > 0) {
-        const rerankedHits = await activeReranker.rerank(parsed.data, result.hits);
-        return {
-          ...result,
-          hits: rerankedHits,
-          tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
-          mode: 'lexical',
-          semanticActive: false
-        };
-      }
-
+      const hits = result.hits.length ? await activeReranker.rerank(parsed.data, result.hits) : [];
       return {
         ...result,
+        hits,
+        tookMs: Math.max(0, Number((performance.now() - startMs).toFixed(2))),
         mode: 'lexical',
-        semanticActive: false
+        semanticActive: false,
+        semanticReason: requestedMode === 'lexical' ? 'lexical-only'
+          : !parsed.data.query.trim() ? 'no-query' : 'disabled'
       };
     },
 

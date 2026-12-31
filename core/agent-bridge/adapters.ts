@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { KbRetrievalSchema } from '../schema/kb-retrieval.js';
 import { buildOnDemandPrivacyGuardrail } from '../prompts/jarvis-system-prompt.js';
 import type {
   AgentStreamEvent,
@@ -600,6 +601,9 @@ function extractCitationsFromToolOutput(
     const obj = asRecord(parsed);
     if (!obj) return;
 
+    const structured = asRecord(obj.structuredContent) ?? asRecord(obj.structured_content);
+    if (structured) inspectObject(structured);
+
     // MCP content array: { content: [{ type: 'text', text: '{"hits":[...]}' }] }
     if (Array.isArray(obj.content)) {
       for (const block of obj.content) {
@@ -685,24 +689,39 @@ function extractInlineCitationsFromText(
 function unwrapMcpOutput(output: unknown): unknown {
   const parsed = tryParseJson(output);
   if (Array.isArray(parsed)) {
+    let firstText: string | undefined;
     for (const block of parsed) {
       const blockObj = asRecord(block);
       if (blockObj && typeof blockObj.text === 'string') {
-        return tryParseJson(blockObj.text);
+        const inner = tryParseJson(blockObj.text);
+        if (typeof inner === 'object' && inner !== null) return inner;
+        if (firstText === undefined) firstText = blockObj.text;
       }
     }
-    return parsed;
+    return firstText ?? parsed;
   }
   const obj = asRecord(parsed);
+  const structured = asRecord(obj?.structuredContent) ?? asRecord(obj?.structured_content);
+  if (structured) return structured;
   if (obj && Array.isArray(obj.content)) {
+    let firstText: string | undefined;
     for (const block of obj.content) {
       const blockObj = asRecord(block);
       if (blockObj && typeof blockObj.text === 'string') {
-        return tryParseJson(blockObj.text);
+        const inner = tryParseJson(blockObj.text);
+        if (typeof inner === 'object' && inner !== null) return inner;
+        if (firstText === undefined) firstText = blockObj.text;
       }
     }
+    if (firstText !== undefined) return firstText;
   }
   return parsed;
+}
+
+export function readKbRetrieval(toolName: string | undefined, output: unknown) {
+  if (!toolName || !/(?:^|[.:/_-])kb_search$/.test(toolName)) return undefined;
+  const parsed = KbRetrievalSchema.safeParse(unwrapMcpOutput(output));
+  return parsed.success ? parsed.data : undefined;
 }
 
 function summarizeToolOutput(output: unknown, isError?: boolean): string {
@@ -925,11 +944,13 @@ export function parseCliStdoutLine(
         const output = isError
           ? (readString(errObj, 'message') ?? errObj)
           : toolInfo?.output;
+        const retrieval = isError ? undefined : readKbRetrieval(normalized.toolName, output);
         events.push({
           type: 'tool_result',
           callId,
           toolName: normalized.toolName,
           output,
+          ...(retrieval ? { retrieval } : {}),
           isError,
           summary: summarizeToolOutput(output, isError),
           timestamp
@@ -1058,11 +1079,13 @@ export function parseCliStdoutLine(
       } else {
         const output = item?.result ?? item?.output ?? item?.error;
         const isError = Boolean(item?.error) || item?.status === 'failed';
+        const retrieval = isError ? undefined : readKbRetrieval(toolName, output);
         events.push({
           type: 'tool_result',
           callId: itemId,
           toolName,
           output,
+          ...(retrieval ? { retrieval } : {}),
           isError,
           summary: summarizeToolOutput(output, isError),
           timestamp
@@ -1185,11 +1208,13 @@ export function parseCliStdoutLine(
           const toolName = callId ? state.toolNameByCallId.get(callId) : undefined;
           const isError = block?.is_error === true;
           const output = block?.content;
+          const retrieval = isError ? undefined : readKbRetrieval(toolName, output);
           events.push({
             type: 'tool_result',
             callId,
             toolName,
             output,
+            ...(retrieval ? { retrieval } : {}),
             isError,
             summary: summarizeToolOutput(output, isError),
             timestamp
@@ -1277,11 +1302,13 @@ export function parseCliStdoutLine(
     if (partState && (status === 'completed' || status === 'error' || partState.output !== undefined)) {
       const output = partState.output ?? partState.error;
       const isError = status === 'error' || Boolean(partState.error);
+      const retrieval = isError ? undefined : readKbRetrieval(toolName, output);
       events.push({
         type: 'tool_result',
         callId,
         toolName,
         output,
+        ...(retrieval ? { retrieval } : {}),
         isError,
         summary: summarizeToolOutput(output, isError),
         timestamp
@@ -1298,11 +1325,13 @@ export function parseCliStdoutLine(
       (callId ? state.toolNameByCallId.get(callId) : undefined);
     const output = obj.output ?? obj.result ?? obj.content;
     const isError = obj.isError === true || obj.status === 'error';
+    const retrieval = isError ? undefined : readKbRetrieval(toolName, output);
     events.push({
       type: 'tool_result',
       callId,
       toolName,
       output,
+      ...(retrieval ? { retrieval } : {}),
       isError,
       summary: summarizeToolOutput(output, isError),
       timestamp

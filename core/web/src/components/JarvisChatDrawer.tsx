@@ -5,13 +5,10 @@ import {
   AudioLines,
   BookOpen,
   BriefcaseBusiness,
-  Check,
   ChevronDown,
   Compass,
-  Copy,
   History,
   Lightbulb,
-  Link2,
   ListChecks,
   MessageCircle,
   Paperclip,
@@ -22,11 +19,7 @@ import {
   Trash2,
   X
 } from 'lucide-react';
-import {
-  HANDOFF_PRESETS,
-  buildExternalAgentHandoffPrompt,
-  type HandoffPresetId
-} from '../../../prompts/jarvis-handoff-prompt.js';
+import { JarvisHandoff } from './JarvisHandoff.js';
 import { JarvisReply, splitReply } from './JarvisReply.js';
 import { JarvisNetwork } from './JarvisNetwork.js';
 import { VoicePanel } from '../voice/VoicePanel.js';
@@ -34,7 +27,7 @@ import { useVoice } from '../voice/useVoice.js';
 import type { VoiceTurn } from '../voice/voiceSession.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import { SourceIcon } from './SourceIcon.js';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   copyTextToClipboard,
   createChatSession,
@@ -42,9 +35,7 @@ import {
   fetchAgentsStatus,
   fetchChatSessions,
   fetchLocalClis,
-  fetchMcpConfigs,
   fetchOnboardingPrompts,
-  linkLocalAgent,
   streamChatTurn,
   updateAgentPreferences
 } from '../hooks/useV2Api.js';
@@ -58,37 +49,9 @@ import type {
   CliAdapterId,
   CliDetectionReport,
   DetectedAgentInfo,
-  LocalAgentId,
-  McpClientCard,
   OnboardingPromptId,
-  SingleMcpClient,
   ThinkingDepth
 } from '../types/v2.js';
-
-interface HandoffClientOption {
-  id: SingleMcpClient;
-  agentId: LocalAgentId;
-  label: string;
-}
-
-const HANDOFF_CLIENT_OPTIONS: readonly HandoffClientOption[] = [
-  { id: 'workbuddy', agentId: 'workbuddy', label: 'WorkBuddy' },
-  { id: 'antigravity', agentId: 'antigravity', label: 'Antigravity' },
-  { id: 'cursor', agentId: 'cursor', label: 'Cursor' },
-  { id: 'claude', agentId: 'claude', label: 'Claude Code' },
-  { id: 'codex', agentId: 'codex', label: 'Codex CLI' },
-  { id: 'opencode', agentId: 'opencode', label: 'OpenCode' },
-  { id: 'deepseek-harness', agentId: 'deepseek-harness', label: 'DeepSeek Harness' }
-] as const;
-
-function pickDefaultHandoffTarget(agents: readonly DetectedAgentInfo[]): SingleMcpClient {
-  const byId = new Map(agents.map((a) => [a.id, a]));
-  if (byId.get('workbuddy')?.available) return 'workbuddy';
-  for (const preferred of ['antigravity', 'cursor', 'deepseek-harness'] as const) {
-    if (byId.get(preferred)?.available) return preferred;
-  }
-  return 'workbuddy';
-}
 
 function isMutatingMcpTool(toolName?: string): boolean {
   if (!toolName) return false;
@@ -244,19 +207,8 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedFallback, setCopiedFallback] = useState(false);
 
-  // External MCP client handoff sheet state (WorkBuddy / Antigravity / Cursor / etc.)
   const [handoffOpen, setHandoffOpen] = useState(false);
-  const [handoffTarget, setHandoffTarget] = useState<SingleMcpClient>('workbuddy');
-  const [handoffPreset, setHandoffPreset] = useState<HandoffPresetId>('continue');
-  const [handoffCustomText, setHandoffCustomText] = useState<string | null>(null);
-  const [handoffCopied, setHandoffCopied] = useState<'prompt' | 'mcp' | null>(null);
-  const [handoffLinking, setHandoffLinking] = useState(false);
-  const [handoffLinkFeedback, setHandoffLinkFeedback] = useState<string | null>(null);
-  const [handoffMcpExpanded, setHandoffMcpExpanded] = useState(false);
-  const [handoffMcpCard, setHandoffMcpCard] = useState<McpClientCard | null>(null);
-  const [handoffMcpLoading, setHandoffMcpLoading] = useState(false);
-  const handoffTargetInitializedRef = useRef(false);
-  const handoffRef = useRef<HTMLDivElement>(null);
+  const handoffTriggerRef = useRef<HTMLButtonElement>(null);
 
   const cliReportLoaded = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -303,13 +255,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
           : clisRes.status === 'fulfilled' && clisRes.value.agents
             ? clisRes.value.agents
             : [];
-      if (resolvedAgents.length > 0) {
-        setDetectedAgents(resolvedAgents);
-        if (!handoffTargetInitializedRef.current) {
-          handoffTargetInitializedRef.current = true;
-          setHandoffTarget(pickDefaultHandoffTarget(resolvedAgents));
-        }
-      }
+      setDetectedAgents(resolvedAgents ?? []);
 
       const validCliIds = new Set<CliAdapterId>([
         'codex',
@@ -504,6 +450,8 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
       dialog.dataset.keyboard = String(resized);
       dialog.style.top = resized ? viewport.offsetTop + 'px' : '';
       dialog.style.height = resized ? viewport.height + 'px' : '';
+      dialog.style.setProperty('--j-viewport', resized ? viewport.height + 'px' : '');
+      dialog.style.setProperty('--j-offset', resized ? viewport.offsetTop + 'px' : '');
     }
     fitKeyboard();
     viewport.addEventListener('resize', fitKeyboard);
@@ -526,7 +474,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
         else if (brief !== null) setBrief(null);
         else onClose();
       }
-      if (e.key === 'Tab') {
+      if (e.key === 'Tab' && !handoffOpen) {
         const items = dialogRef.current?.querySelectorAll<HTMLElement>(
           'button:enabled, select:enabled, textarea:enabled, input:enabled, summary, a[href]'
         );
@@ -564,127 +512,6 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
       }
     };
   }, []);
-
-  const activeHandoffClient = useMemo(
-    () =>
-      HANDOFF_CLIENT_OPTIONS.find((opt) => opt.id === handoffTarget) ??
-      HANDOFF_CLIENT_OPTIONS[0],
-    [handoffTarget]
-  );
-
-  const activeHandoffAgent = useMemo(
-    () => detectedAgents.find((a) => a.id === activeHandoffClient.agentId) ?? null,
-    [detectedAgents, activeHandoffClient.agentId]
-  );
-
-  const generatedHandoffPrompt = useMemo(
-    () =>
-      buildExternalAgentHandoffPrompt({
-        preset: handoffPreset,
-        targetClientName: activeHandoffClient.label,
-        draftText: inputText,
-        recentTurns: messages.map((m) => ({ role: m.role, content: m.content })),
-        attachedDocRefs: attachedSnippets.map((s) => ({
-          docId: s.docId,
-          title: s.title,
-          sourceLabel: s.sourceLabel
-        })),
-        enabledPackNames: packs.map((p) => p.customTitle || p.manifest.name),
-        nickname
-      }),
-    [
-      handoffPreset,
-      activeHandoffClient.label,
-      inputText,
-      messages,
-      attachedSnippets,
-      packs,
-      nickname
-    ]
-  );
-
-  const effectiveHandoffPrompt = handoffCustomText ?? generatedHandoffPrompt;
-
-  const loadHandoffMcpCard = useCallback(
-    async (clientId: SingleMcpClient): Promise<McpClientCard | null> => {
-      setHandoffMcpLoading(true);
-      try {
-        const res = await fetchMcpConfigs(clientId);
-        const card = res.clients.find((c) => c.id === clientId) ?? res.clients[0] ?? null;
-        setHandoffMcpCard(card);
-        return card;
-      } catch (err) {
-        setHandoffLinkFeedback(
-          err instanceof Error ? err.message : '加载 MCP 配置失败'
-        );
-        return null;
-      } finally {
-        setHandoffMcpLoading(false);
-      }
-    },
-    []
-  );
-
-  const handleCopyHandoffPrompt = async () => {
-    const ok = await copyTextToClipboard(effectiveHandoffPrompt);
-    if (ok) {
-      setHandoffCopied('prompt');
-      window.setTimeout(() => {
-        setHandoffCopied((prev) => (prev === 'prompt' ? null : prev));
-      }, 2200);
-    }
-  };
-
-  const handleCopyHandoffMcpConfig = async () => {
-    setHandoffLinkFeedback(null);
-    const card =
-      handoffMcpCard && handoffMcpCard.id === handoffTarget
-        ? handoffMcpCard
-        : await loadHandoffMcpCard(handoffTarget);
-    if (!card) return;
-    setHandoffMcpExpanded(true);
-    const ok = await copyTextToClipboard(card.copyContent);
-    if (ok) {
-      setHandoffCopied('mcp');
-      window.setTimeout(() => {
-        setHandoffCopied((prev) => (prev === 'mcp' ? null : prev));
-      }, 2200);
-    }
-  };
-
-  const handleToggleHandoffMcpConfig = async () => {
-    const next = !handoffMcpExpanded;
-    setHandoffMcpExpanded(next);
-    if (next && (!handoffMcpCard || handoffMcpCard.id !== handoffTarget)) {
-      await loadHandoffMcpCard(handoffTarget);
-    }
-  };
-
-  const handleOneClickLinkHandoffAgent = async () => {
-    setHandoffLinking(true);
-    setHandoffLinkFeedback(null);
-    try {
-      const res = await linkLocalAgent({ agentId: activeHandoffClient.agentId });
-      setHandoffLinkFeedback(res.message);
-      if (res.linked) {
-        const fresh = await fetchAgentsStatus().catch(() => null);
-        if (fresh) {
-          setDetectedAgents(fresh.agents);
-          setAgentPreferences(fresh.agentPreferences);
-        }
-        onWorkbenchMutated?.();
-      } else {
-        setHandoffMcpExpanded(true);
-        if (!handoffMcpCard || handoffMcpCard.id !== handoffTarget) {
-          await loadHandoffMcpCard(handoffTarget);
-        }
-      }
-    } catch (err) {
-      setHandoffLinkFeedback(err instanceof Error ? err.message : '一键接入 MCP 失败');
-    } finally {
-      setHandoffLinking(false);
-    }
-  };
 
   if (!open) return null;
 
@@ -866,6 +693,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                 return {
                   ...trace,
                   output: evt.output,
+                  retrieval: evt.retrieval,
                   summary: evt.summary ?? (evt.isError ? '调用返回错误' : '已完成'),
                   isError: evt.isError
                 };
@@ -879,6 +707,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                   callId: evt.callId,
                   toolName: evt.toolName ?? 'mcp-tool',
                   output: evt.output,
+                  retrieval: evt.retrieval,
                   summary: evt.summary ?? (evt.isError ? '调用返回错误' : '已完成'),
                   isError: evt.isError
                 }
@@ -1162,17 +991,19 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
             <>
               <button
                 type="button"
-                className={`j-action j-handoff-trigger${handoffOpen ? ' is-active' : ''}`}
-                aria-label={`发给 ${activeHandoffClient.label} / 复制接力`}
-                aria-expanded={handoffOpen}
+                ref={handoffTriggerRef}
+                className="j-action j-handoff-trigger"
+                aria-label="发给本地 Agent"
+                aria-haspopup="dialog"
+                aria-expanded={handoffOpen && !inCall}
                 onClick={() => {
                   setHistoryOpen(false);
-                  setHandoffOpen((prev) => !prev);
+                  setHandoffOpen(true);
                 }}
-                title="一键复制接力提示词到 WorkBuddy 或其他外部 MCP 客户端"
+                title="发给本地 Agent"
               >
                 <Send size={15} aria-hidden="true" />
-                <span>发给 {activeHandoffClient.label}</span>
+                <span>发给本地 Agent</span>
               </button>
               <div ref={historyRef} className="j-history">
                 <button
@@ -1254,203 +1085,27 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
         </div>
       </header>
 
+      <JarvisHandoff
+        open={handoffOpen && !inCall}
+        onClose={() => setHandoffOpen(false)}
+        triggerRef={handoffTriggerRef}
+        agents={detectedAgents}
+        adapter={selectedAdapter}
+        nickname={nickname}
+        draft={inputText}
+        messages={messages}
+        snippets={attachedSnippets}
+        packs={packs}
+        onLinked={async () => {
+          const fresh = await fetchAgentsStatus().catch(() => null);
+          if (fresh) {
+            setDetectedAgents(fresh.agents);
+            setAgentPreferences(fresh.agentPreferences);
+          }
+          onWorkbenchMutated?.();
+        }}
+      />
       <div className="j-main">
-        {handoffOpen && !inCall && (
-          <section
-            ref={handoffRef}
-            className="j-handoff-sheet"
-            role="region"
-            aria-label="外部 MCP 客户端接力"
-          >
-            <div className="j-handoff-head">
-              <div className="j-handoff-title-group">
-                <strong>
-                  <Send size={14} aria-hidden="true" /> 外部 MCP 客户端接力
-                </strong>
-                <select
-                  aria-label="选择目标外部客户端"
-                  className="j-handoff-select"
-                  value={handoffTarget}
-                  onChange={(e) => {
-                    const nextTarget = e.target.value as SingleMcpClient;
-                    setHandoffTarget(nextTarget);
-                    setHandoffCustomText(null);
-                    setHandoffLinkFeedback(null);
-                    setHandoffMcpCard(null);
-                    if (handoffMcpExpanded) {
-                      void loadHandoffMcpCard(nextTarget);
-                    }
-                  }}
-                >
-                  {HANDOFF_CLIENT_OPTIONS.map((opt) => {
-                    const info = detectedAgents.find((a) => a.id === opt.agentId);
-                    const suffix = info?.mcpLinked
-                      ? ' · 已接入 MCP'
-                      : info?.available
-                        ? ' · 本机已装'
-                        : '';
-                    return (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                        {suffix}
-                      </option>
-                    );
-                  })}
-                </select>
-                <span
-                  className={`j-handoff-status${activeHandoffAgent?.mcpLinked ? ' is-linked' : ''}`}
-                  role="status"
-                >
-                  {activeHandoffAgent?.mcpLinked ? '已接入 MCP' : '未接入 MCP'}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="j-handoff-close"
-                aria-label="关闭外部接力面板"
-                onClick={() => setHandoffOpen(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {!activeHandoffAgent?.mcpLinked && (
-              <div className="j-handoff-mcp-bar">
-                <span>
-                  {activeHandoffAgent?.canAutoLinkMcp
-                    ? `${activeHandoffClient.label} 尚未关联当前工作台 MCP，可一键自动写入配置。`
-                    : `首次在 ${activeHandoffClient.label} 使用时，请先复制下方 MCP JSON 导入到客户端「设置 → MCP 服务」。`}
-                </span>
-                <div className="j-handoff-mcp-actions">
-                  {activeHandoffAgent?.canAutoLinkMcp && (
-                    <button
-                      type="button"
-                      className="j-handoff-btn is-accent"
-                      disabled={handoffLinking}
-                      onClick={() => void handleOneClickLinkHandoffAgent()}
-                    >
-                      <Link2 size={13} aria-hidden="true" />
-                      <span>{handoffLinking ? '接入中…' : '一键接入 MCP'}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="j-handoff-btn"
-                    disabled={handoffMcpLoading}
-                    onClick={() => void handleCopyHandoffMcpConfig()}
-                  >
-                    {handoffCopied === 'mcp' ? (
-                      <>
-                        <Check size={13} aria-hidden="true" />
-                        <span>已复制 MCP 配置</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy size={13} aria-hidden="true" />
-                        <span>复制 MCP JSON 配置</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="j-handoff-btn is-ghost"
-                    aria-expanded={handoffMcpExpanded}
-                    onClick={() => void handleToggleHandoffMcpConfig()}
-                  >
-                    <span>{handoffMcpExpanded ? '收起配置' : '查看配置'}</span>
-                    <ChevronDown size={13} aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {handoffLinkFeedback && (
-              <p className="j-handoff-feedback" role="status">
-                {handoffLinkFeedback}
-              </p>
-            )}
-
-            {handoffMcpExpanded && (
-              <div className="j-handoff-mcp-preview">
-                {handoffMcpLoading ? (
-                  <span className="j-handoff-muted">正在生成 MCP 配置…</span>
-                ) : handoffMcpCard ? (
-                  <>
-                    <div className="j-handoff-mcp-hint">
-                      <span>{handoffMcpCard.setupHint}</span>
-                      <code>{handoffMcpCard.targetPath}</code>
-                    </div>
-                    <pre>
-                      <code>{handoffMcpCard.copyContent}</code>
-                    </pre>
-                  </>
-                ) : (
-                  <span className="j-handoff-muted">暂未获取到配置片段。</span>
-                )}
-              </div>
-            )}
-
-            <div className="j-handoff-presets" role="group" aria-label="选择接力场景">
-              {HANDOFF_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className="j-handoff-chip"
-                  aria-pressed={handoffPreset === preset.id}
-                  title={preset.description}
-                  onClick={() => {
-                    setHandoffPreset(preset.id);
-                    setHandoffCustomText(null);
-                  }}
-                >
-                  {preset.shortLabel}
-                </button>
-              ))}
-              {handoffCustomText !== null && (
-                <button
-                  type="button"
-                  className="j-handoff-reset"
-                  onClick={() => setHandoffCustomText(null)}
-                >
-                  恢复模板
-                </button>
-              )}
-            </div>
-
-            <textarea
-              className="j-handoff-textarea"
-              aria-label="接力提示词预览"
-              rows={7}
-              value={effectiveHandoffPrompt}
-              onChange={(e) => setHandoffCustomText(e.target.value)}
-            />
-
-            <div className="j-handoff-foot">
-              <span className="j-handoff-privacy-note">
-                {attachedSnippets.length > 0
-                  ? `已附 ${attachedSnippets.length} 篇知识库 docId 索引（严格按需读取，不倾倒原文）`
-                  : 'MCP 写入后桌面自动热更新 · 已内置密钥库物理隔离边界'}
-              </span>
-              <button
-                type="button"
-                className="j-handoff-copy-primary"
-                onClick={() => void handleCopyHandoffPrompt()}
-              >
-                {handoffCopied === 'prompt' ? (
-                  <>
-                    <Check size={15} aria-hidden="true" />
-                    <span>已复制，去 {activeHandoffClient.label} 粘贴运行</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={15} aria-hidden="true" />
-                    <span>一键复制提示词（去 {activeHandoffClient.label} 粘贴运行）</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </section>
-        )}
         <JarvisNetwork
           voice={voice.view}
           onVoiceAction={voice.action}
@@ -1747,6 +1402,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                       setBrief(null);
                       setErrorMsg(null);
                       setHistoryOpen(false);
+                      setHandoffOpen(false);
                       voice.start();
                     }}
                   >

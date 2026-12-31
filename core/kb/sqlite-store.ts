@@ -786,6 +786,17 @@ export class SqliteKbStore {
     };
   }
 
+  findOtherIndex(modelId: string, excluded: string[]) {
+    const filter = excluded.length ? `AND d.connector_id NOT IN (${excluded.map(() => '?').join(', ')})` : '';
+    const row = this.ensureOpen().prepare(
+      `SELECT e.model_id, COUNT(*) AS cnt
+       FROM chunk_embeddings e JOIN documents d ON d.id = e.doc_id
+       WHERE e.model_id != ? AND e.content_hash = d.content_hash ${filter}
+       GROUP BY e.model_id ORDER BY cnt DESC LIMIT 1`
+    ).get(modelId, ...excluded);
+    return row ? { modelId: asString(row.model_id), embeddedChunks: asNumber(row.cnt) } : undefined;
+  }
+
   listChunksPendingEmbedding(
     modelId: string,
     options?: { limit?: number; excludedConnectors?: string[]; forceRebuild?: boolean }
@@ -910,7 +921,7 @@ export class SqliteKbStore {
   ): KbSearchHit[] {
     const db = this.ensureOpen();
     const filter = buildMetadataFilterSql(parsedQuery);
-    const whereParts = [`e.model_id = ?`, `e.dims = ?`, ...filter.clauses];
+    const whereParts = [`e.model_id = ?`, `e.dims = ?`, `e.content_hash = d.content_hash`, ...filter.clauses];
     const params: SQLInputValue[] = [options.modelId, queryVec.length, ...filter.params];
 
     // Phase 1: Lightweight scan over vector blobs + IDs only (keeps memory super low)

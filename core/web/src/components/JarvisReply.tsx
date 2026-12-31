@@ -10,6 +10,7 @@ import {
 import { marked, type MarkedToken, type Token, type Tokens } from 'marked';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage, ChatToolTrace, CitationRef } from '../types/v2.js';
+import { KbRetrievalInfo } from './KbRetrievalInfo.js';
 import { CodeBlockView, isSafeMarkdownHref } from './KbMarkdownView.js';
 
 interface ReplyProps {
@@ -40,11 +41,12 @@ export function splitReply(content: string) {
 
 // Walk Markdown tokens into React nodes. Never insert model HTML or load remote images.
 // Order references by their first appearance, then append sources returned only by tools.
-function renderAnswer(body: string, citations: CitationRef[], onOpen: ReplyProps['onOpenKbDoc']) {
+function renderAnswer(body: string, citations: CitationRef[], onOpen?: ReplyProps['onOpenKbDoc']) {
   const metadata = new Map(citations.map((item) => [item.docId, item]));
   const sources = new Map<string, number>();
 
   function reference(docId: string, key: number) {
+    if (!onOpen) return `[doc:${docId}]`;
     if (!sources.has(docId)) sources.set(docId, sources.size + 1);
     const number = sources.get(docId);
     const title = metadata.get(docId)?.title || docId;
@@ -112,7 +114,7 @@ function renderAnswer(body: string, citations: CitationRef[], onOpen: ReplyProps
         case 'del':
           return React.createElement(token.type, { key }, children(token.tokens));
         case 'codespan': {
-          const cite = !inLink && /^\[doc:([\w.:-]+)\]$/.exec(token.text);
+          const cite = onOpen && !inLink && /^\[doc:([\w.:-]+)\]$/.exec(token.text);
           return cite ? reference(cite[1], key) : <code key={key}>{token.text}</code>;
         }
         case 'code':
@@ -191,6 +193,11 @@ function renderAnswer(body: string, citations: CitationRef[], onOpen: ReplyProps
     answer,
     sources: Array.from(sources.keys(), (docId) => metadata.get(docId) ?? { docId })
   };
+}
+
+export function JarvisMarkdownPreview({ content }: { content: string }) {
+  const { answer } = useMemo(() => renderAnswer(content, []), [content]);
+  return <div className="j-markdown">{answer}</div>;
 }
 
 function ToolStep({ trace, streaming }: { trace: ChatToolTrace; streaming: boolean }) {
@@ -272,6 +279,9 @@ export const JarvisReply = React.memo(function JarvisReply({
     [body, citations, onOpenKbDoc]
   );
   const streaming = statusText !== undefined;
+  const searches = traces.filter((t) => !t.isError && (t.summary || t.output !== undefined || t.retrieval) &&
+    /(?:^|[.:/_-])kb_search$/.test(t.toolName));
+  const retrievals = new Map(searches.map((t) => [JSON.stringify(t.retrieval), t.retrieval]));
   const failures = traces.filter((trace) => trace.isError).length;
   const running =
     streaming && traces.some((t) => !t.summary && t.output === undefined && !t.isError);
@@ -313,6 +323,10 @@ export const JarvisReply = React.memo(function JarvisReply({
           ))}
           {streaming && !running && !body && !thoughts && <span>{statusText}</span>}
         </div>
+      )}
+      {Array.from(retrievals, ([key, retrieval]) => retrieval
+        ? <KbRetrievalInfo key={key} label="本地知识库" retrieval={retrieval} />
+        : <div key="unknown" className="cz-kb-retrieval-info">本地知识库 · 工具未返回检索方式</div>
       )}
       {body && <div className="j-markdown">{answer}</div>}
       {!body && !streaming && (

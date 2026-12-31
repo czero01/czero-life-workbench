@@ -1665,12 +1665,50 @@
   border-top: 1px solid var(--cz-border-subtle);
 }
 
-.cz-kb-semantic-status-line {
-  display: flex;
-  align-items: center;
-  gap: 7px;
+.cz-kb-progress {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px 28px;
   font-size: 0.8rem;
   color: var(--cz-text-secondary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.cz-kb-progress-step {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+}
+
+.cz-kb-progress-step > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  color: var(--cz-text-primary);
+  font-size: 0.86rem;
+}
+
+.cz-kb-progress-note {
+  grid-column: 1 / -1;
+  line-height: 1.55;
+}
+
+.cz-kb-retrieval-info {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  color: var(--cz-text-secondary);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.cz-kb-retrieval-info > strong:not(.cz-kb-mode-tag) {
+  color: var(--cz-text-primary);
+  font-weight: 600;
 }
 
 .cz-kb-semantic-progress-track {
@@ -1713,6 +1751,7 @@
 
 .cz-kb-semantic-btn-group {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }

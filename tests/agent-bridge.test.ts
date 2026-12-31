@@ -502,6 +502,100 @@ describe('core/agent-bridge streaming JSON parsers', () => {
       claudeEvents.some((e) => e.type === 'citation' && e.citation.docId === 'd-9')
     ).toBe(true);
 
+    // Claude multi-block MCP content (leading plain text + JSON retrieval payload) on kb_search
+    const claudeSearchEvents = [
+      ...parseCliStdoutLine(
+        JSON.stringify({
+          type: 'assistant',
+          message: {
+            content: [
+              {
+                type: 'tool_use',
+                id: 'tu-kb-1',
+                name: 'mcp__czero-workbench__kb_search',
+                input: { query: '看牙医' }
+              }
+            ]
+          }
+        }),
+        'claude',
+        claudeState
+      ),
+      ...parseCliStdoutLine(
+        JSON.stringify({
+          type: 'user',
+          message: {
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'tu-kb-1',
+                content: [
+                  { type: 'text', text: '检索完成' },
+                  {
+                    type: 'text',
+                    text: JSON.stringify({
+                      mode: 'lexical',
+                      semanticActive: false,
+                      semanticReason: 'no-match',
+                      semanticModelId: 'embeddinggemma-300m:q4:512',
+                      semanticCoverage: { embeddedChunks: 50, totalChunks: 100 },
+                      hits: []
+                    })
+                  }
+                ]
+              }
+            ]
+          }
+        }),
+        'claude',
+        claudeState
+      )
+    ];
+    expect(claudeSearchEvents.find((e) => e.type === 'tool_result')).toMatchObject({
+      toolName: 'kb_search',
+      retrieval: {
+        mode: 'lexical',
+        semanticActive: false,
+        semanticReason: 'no-match',
+        semanticModelId: 'embeddinggemma-300m:q4:512',
+        semanticCoverage: { embeddedChunks: 50, totalChunks: 100 }
+      }
+    });
+
+    // Antigravity step_update tool_result with structuredContent
+    const agyState = createStreamParseState();
+    const agyEvents = parseCliStdoutLine(
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_type: 'tool',
+          step_index: 2,
+          state: 'DONE',
+          tool_info: {
+            name: 'mcp_czero-workbench_kb_search',
+            output: {
+              structuredContent: {
+                mode: 'hybrid',
+                semanticActive: true,
+                semanticModelId: 'bge-small-zh:q8:512',
+                hits: []
+              }
+            }
+          }
+        }
+      }),
+      'antigravity',
+      agyState
+    );
+    expect(agyEvents.find((e) => e.type === 'tool_result')).toMatchObject({
+      toolName: 'kb_search',
+      retrieval: {
+        mode: 'hybrid',
+        semanticActive: true,
+        semanticModelId: 'bge-small-zh:q8:512'
+      }
+    });
+
     const ocState = createStreamParseState();
     const ocEvents = [
       ...parseCliStdoutLine(
@@ -706,7 +800,10 @@ describe('core/agent-bridge subprocess runner, abort, and session persistence', 
           type: 'mcp_tool_call',
           server: 'czero_workbench',
           tool: 'kb_search',
-          result: JSON.stringify({ hits: [{ docId: 'doc-100', title: '合同草稿', connectorId: 'local-docs', snippet: '签约金额 8 万元' }] })
+          result: { structuredContent: {
+            mode: 'hybrid', semanticActive: true, semanticModelId: 'bge-base-zh:q8:768',
+            semanticCoverage: { embeddedChunks: 7, totalChunks: 12 },
+            hits: [{ docId: 'doc-100', title: '合同草稿', connectorId: 'local-docs', snippet: '签约金额 8 万元' }] } }
         }
       }));
       console.log(JSON.stringify({ type: 'agent_message_delta', delta: '合同金额为 8 万元。' }));
@@ -756,6 +853,13 @@ describe('core/agent-bridge subprocess runner, abort, and session persistence', 
     expect(persisted?.messages).toHaveLength(2);
     expect(persisted?.messages[0].attachedContext?.[0].docId).toBe('doc-attached-1');
     expect(persisted?.messages[1].citations?.[0].docId).toBe('doc-100');
+    const retrieval = {
+      mode: 'hybrid', semanticActive: true, semanticModelId: 'bge-base-zh:q8:768',
+      semanticCoverage: { embeddedChunks: 7, totalChunks: 12 }
+    };
+    expect(events.find((evt) => evt.type === 'tool_result')).toMatchObject({ retrieval });
+    expect(persisted?.messages[1].toolTraces?.[0].retrieval).toEqual(retrieval);
+    expect(persisted?.messages[1].toolTraces?.[0]).not.toHaveProperty('output');
 
     // Turn 2 on the same local sessionId should automatically invoke `codex exec resume`
     const turn2 = await runCliChatTurn({

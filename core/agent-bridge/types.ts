@@ -1,3 +1,4 @@
+import { KbRetrievalSchema, type KbRetrieval } from '../schema/kb-retrieval.js';
 import { z } from 'zod';
 import { safeIdSchema } from '../schema/ids.js';
 import {
@@ -113,6 +114,7 @@ export type AgentStreamEvent =
     }
   | {
       type: 'tool_result';
+      retrieval?: KbRetrieval;
       callId?: string;
       toolName?: string;
       output?: unknown;
@@ -302,6 +304,7 @@ export interface LinkAgentMcpResult {
 }
 
 export const ChatToolTraceSchema = z.object({
+  retrieval: KbRetrievalSchema.optional(),
   callId: z.string().max(120).optional(),
   toolName: z.string().min(1).max(160),
   server: z.string().max(120).optional(),
@@ -372,6 +375,7 @@ export interface RunCliChatTurnOptions {
 }
 
 export interface RunCliChatTurnToolCall {
+  retrieval?: KbRetrieval;
   callId?: string;
   toolName: string;
   server?: string;

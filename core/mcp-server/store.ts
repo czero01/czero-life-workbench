@@ -1368,6 +1368,9 @@ export async function searchKnowledgeBase(
       return {
         ok: true,
         query: parsedInput.data.query,
+        mode: 'lexical',
+        semanticActive: false,
+        semanticReason: 'empty',
         total: 0,
         tookMs: 0,
         hits: []
@@ -1386,6 +1389,8 @@ export async function searchKnowledgeBase(
       total: result.total,
       tookMs: result.tookMs,
       ...(result.mode ? { mode: result.mode } : {}),
+      ...(result.semanticReason ? { semanticReason: result.semanticReason } : {}),
+      ...(result.semanticCoverage ? { semanticCoverage: result.semanticCoverage } : {}),
       ...(result.semanticActive !== undefined ? { semanticActive: result.semanticActive } : {}),
       ...(result.semanticModelId ? { semanticModelId: result.semanticModelId } : {}),
       hits
