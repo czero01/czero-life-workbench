@@ -2064,8 +2064,6 @@ body:has(.j-space) {
 .j-handoff-row,
 .j-handoff-row > *,
 .j-handoff-targets > *,
-.j-handoff-presets,
-.j-handoff-presets button,
 .j-handoff-mcp-actions,
 .j-handoff-mcp-actions button,
 .j-handoff-foot,
@@ -2309,44 +2307,13 @@ body:has(.j-space) {
   background: #0d0e16;
   border-radius: 8px;
 }
-.j-handoff-presets {
-  gap: 22px;
-  margin-top: 18px;
-  border-bottom: 1px solid var(--j-rule);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.j-handoff-presets button {
-  position: relative;
-  justify-content: center;
-  padding-block: 9px 12px;
-  gap: 7px;
-  font-size: 13.5px;
-  color: var(--j-soft);
-  white-space: nowrap;
-}
-.j-handoff-presets button:hover {
-  color: white;
-}
-.j-handoff-presets button[aria-pressed='true'] {
-  color: #ffb48a;
-  font-weight: 540;
-}
-.j-handoff-presets button[aria-pressed='true']::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 2px;
-  background: #ffa171;
-  border-radius: 2px;
-}
 .j-handoff-prompt {
-  margin-top: 14px;
+  margin-top: 18px;
 }
 .j-handoff-text {
   display: block;
   width: 100%;
-  height: clamp(146px, 28dvh, 254px);
+  height: clamp(176px, 34dvh, 300px);
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: #ffffff30 transparent;
@@ -2414,11 +2381,8 @@ body:has(.j-space) {
   .j-handoff-targets > .j-handoff-more:nth-child(3) { grid-column: 1 / -1; }
   .j-handoff-targets > * { min-height: 40px; padding: 6px; }
   .j-handoff-targets button { font-size: 13px; }
-  .j-handoff-presets { justify-content: space-between; gap: 4px; margin-top: 13px; }
-  .j-handoff-presets button { font-size: 13px; }
-  .j-handoff-presets svg { display: none; }
-  .j-handoff-prompt { margin-top: 10px; }
-  .j-handoff-text { padding: 12px; height: clamp(136px, 27dvh, 230px); }
+  .j-handoff-prompt { margin-top: 14px; }
+  .j-handoff-text { padding: 12px; height: clamp(156px, 32dvh, 260px); }
   textarea.j-handoff-text { font-size: 16px; }
   .j-handoff-foot { gap: 10px; padding-block: 12px 15px; }
   .j-handoff-foot > span { font-size: 12px; }
@@ -2426,7 +2390,7 @@ body:has(.j-space) {
 }
 @media (max-width: 359px) {
   .j-handoff { --sheet-pad: 12px; }
-  .j-handoff-targets button, .j-handoff-presets button { font-size: 12px; }
+  .j-handoff-targets button { font-size: 12px; }
 }
 @media (max-height: 540px) {
   .j-handoff-panel { max-height: calc(100dvh - 16px); }
@@ -2434,10 +2398,8 @@ body:has(.j-space) {
   .j-handoff-head h2 { font-size: 16px; }
   .j-handoff-body { padding-bottom: 12px; }
   .j-handoff-targets > * { min-height: 36px; padding-block: 5px; }
-  .j-handoff-presets { margin-top: 10px; }
-  .j-handoff-presets button { padding-block: 6px 8px; }
-  .j-handoff-prompt { margin-top: 10px; }
-  .j-handoff-text { height: clamp(104px, 26dvh, 176px); padding: 10px 12px; }
+  .j-handoff-prompt { margin-top: 12px; }
+  .j-handoff-text { height: clamp(120px, 30dvh, 200px); padding: 10px 12px; }
   .j-handoff-foot { padding-block: 8px 10px; }
   .j-handoff .j-handoff-primary { height: 36px; }
 }

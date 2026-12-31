@@ -1,10 +1,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  HANDOFF_PRESETS,
-  buildExternalAgentHandoffPrompt
-} from '../core/prompts/jarvis-handoff-prompt.js';
+import { buildExternalAgentHandoffPrompt } from '../core/prompts/jarvis-handoff-prompt.js';
 import { JarvisChatDrawer } from '../core/web/src/components/JarvisChatDrawer.js';
 import { resetV2ApiCache } from '../core/web/src/hooks/useV2Api.js';
 import type { ResolvedPack } from '../core/schema/workbench.js';
@@ -67,16 +64,25 @@ afterEach(() => {
 });
 
 describe('buildExternalAgentHandoffPrompt (browser-safe pure builder)', () => {
-  it('places task first across all 4 presets with strict on-demand docId-only refs & vault isolation', () => {
-    expect(HANDOFF_PRESETS.map((p) => p.id)).toEqual([
-      'continue',
-      'new-module',
-      'manage-todos',
-      'kb-briefing'
-    ]);
+  it('builds a single unified MCP connection prompt with on-demand docId-only refs, full MCP read capabilities & vault isolation', () => {
+    const generic = buildExternalAgentHandoffPrompt();
+    expect(generic.startsWith('### 连接工作台\n\n')).toBe(true);
+    expect(generic).toContain('本地 Agent');
+    expect(generic).toContain('czero-workbench');
+    expect(generic).toContain('workbench_get_context({ includeCards: true })');
+    expect(generic).toContain('workbench_upsert_data');
+    expect(generic).toContain('workbench_manage_layout');
+    expect(generic).toContain('workbench_list_catalog({ section: "all" })');
+    expect(generic).toContain('workbench_create_custom_pack');
+    expect(generic).toContain('kb_search');
+    expect(generic).toContain('kb_get_doc');
+    expect(generic).toContain('connector_*');
+    expect(generic).toContain('my-space/.vault/');
+    expect(generic).toContain('my-space/.secrets/');
+    expect(generic).toContain('热更新');
+    expect(generic).not.toContain('### 当前任务');
 
-    const continuePrompt = buildExternalAgentHandoffPrompt({
-      preset: 'continue',
+    const withTask = buildExternalAgentHandoffPrompt({
       targetClientName: 'WorkBuddy',
       draftText: '帮我把明天的产品评审加入今日三件要事',
       recentTurns: [
@@ -90,52 +96,17 @@ describe('buildExternalAgentHandoffPrompt (browser-safe pure builder)', () => {
       nickname: 'Alex'
     });
 
-    expect(continuePrompt.startsWith('### 当前任务\n\n帮我把明天的产品评审')).toBe(true);
-    expect(continuePrompt.indexOf('### 当前任务')).toBeLessThan(continuePrompt.indexOf('### 工作台'));
-    expect(continuePrompt).toContain('WorkBuddy');
-    const generic = buildExternalAgentHandoffPrompt({ preset: 'continue' });
-    expect(generic).toContain('本地 Agent');
-    expect(generic).not.toContain('WorkBuddy');
-    expect(continuePrompt).toContain('czero-workbench');
-    expect(continuePrompt).toContain('帮我把明天的产品评审加入今日三件要事');
-    expect(continuePrompt).toContain('[doc:doc-obs-42]');
-    expect(continuePrompt).toContain('kb_get_doc');
-    expect(continuePrompt).toContain('my-space/.vault/');
-    expect(continuePrompt).toContain('my-space/.secrets/');
-    expect(continuePrompt).toContain('热更新');
-    expect(continuePrompt).toContain('近期对话摘录');
-
-    const newModulePrompt = buildExternalAgentHandoffPrompt({
-      preset: 'new-module',
-      targetClientName: 'WorkBuddy',
-      draftText: '公路骑行训练',
-      recentTurns: [{ role: 'user', content: '无关历史' }]
-    });
-    expect(newModulePrompt.startsWith('### 新建模块\n\n')).toBe(true);
-    expect(newModulePrompt).toContain('workbench_list_catalog');
-    expect(newModulePrompt).toContain('workbench_create_custom_pack');
-    expect(newModulePrompt).toContain('iconSystem');
-    expect(newModulePrompt).toContain('严禁使用原始 Emoji');
-    expect(newModulePrompt).not.toContain('近期对话摘录');
-
-    const todosPrompt = buildExternalAgentHandoffPrompt({
-      preset: 'manage-todos',
-      targetClientName: 'Antigravity',
-      draftText: '把报销提到第一项'
-    });
-    expect(todosPrompt.startsWith('### 管理待办\n\n具体需求：把报销提到第一项')).toBe(true);
-    expect(todosPrompt).toContain('workbench_get_context({ includeCards: true })');
-    expect(todosPrompt).toContain('workbench_upsert_data');
-
-    const kbPrompt = buildExternalAgentHandoffPrompt({
-      preset: 'kb-briefing',
-      targetClientName: 'Cursor',
-      draftText: 'Q2 客户反馈'
-    });
-    expect(kbPrompt.startsWith('### 知识库简报\n\n聚焦主题：Q2 客户反馈')).toBe(true);
-    expect(kbPrompt).toContain('kb_search');
-    expect(kbPrompt).toContain('chunkRange');
-    expect(kbPrompt).toContain('[doc:<docId>]');
+    expect(withTask.startsWith('### 当前任务\n\n帮我把明天的产品评审')).toBe(true);
+    expect(withTask.indexOf('### 当前任务')).toBeLessThan(withTask.indexOf('### 连接工作台'));
+    expect(withTask).toContain('WorkBuddy');
+    expect(withTask).toContain('连接 Alex 的 C-Zero LifeOS 工作台');
+    expect(withTask).toContain('帮我把明天的产品评审加入今日三件要事');
+    expect(withTask).toContain('[doc:doc-obs-42]');
+    expect(withTask).toContain('kb_get_doc');
+    expect(withTask).toContain('my-space/.vault/');
+    expect(withTask).toContain('my-space/.secrets/');
+    expect(withTask).toContain('热更新');
+    expect(withTask).toContain('近期对话摘录');
   });
 });
 
@@ -301,8 +272,15 @@ describe('JarvisChatDrawer — local Agent handoff', () => {
     expect(receiver.value).toBe('antigravity');
     expect(receiver.options).toHaveLength(9);
     expect(button('Antigravity').getAttribute('aria-pressed')).toBe('true');
-    expect(preview().querySelector('h3')?.textContent).toBe('当前任务');
+    expect(ui.queryByRole('group', { name: '选择接力场景' })).toBeNull();
+    expect(ui.queryByRole('button', { name: '继续对话' })).toBeNull();
+    expect(ui.queryByRole('button', { name: '新建模块' })).toBeNull();
+    expect(ui.queryByRole('button', { name: '管理待办' })).toBeNull();
+    expect(ui.queryByRole('button', { name: '知识库简报' })).toBeNull();
+    expect(preview().querySelector('h3')?.textContent).toBe('连接工作台');
     expect(preview().textContent).toContain('Antigravity');
+    expect(preview().textContent).toContain('workbench_get_context({ includeCards: true })');
+    expect(preview().textContent).toContain('workbench_list_catalog({ section: "all" })');
     expect(preview().textContent).toContain('[doc:doc-secret-free-1]');
     expect(preview().textContent).not.toContain('NEVER_DUMP_THIS_RAW_SNIPPET_INTO_HANDOFF');
     expect(preview().textContent).toContain('my-space/.vault/');
@@ -326,14 +304,9 @@ describe('JarvisChatDrawer — local Agent handoff', () => {
     expect(clipboardSpy).toHaveBeenLastCalledWith('**我的任务**');
     expect(sheet.querySelector('.j-handoff-foot')?.textContent).toContain('已复制，请粘贴到 WorkBuddy 发送');
 
-    fireEvent.click(button('新建模块'));
-    expect(preview().textContent).toContain('workbench_create_custom_pack');
-    expect(preview().textContent).toContain('iconSystem');
-    fireEvent.click(button('复制提示词'));
-    await waitFor(() => {
-      expect(clipboardSpy).toHaveBeenLastCalledWith(expect.stringContaining('workbench_create_custom_pack'));
-    });
-    fireEvent.click(button('继续对话'));
+    fireEvent.click(button('Antigravity'));
+    expect(preview().textContent).toContain('Antigravity');
+    fireEvent.click(button('WorkBuddy'));
     expect(preview().textContent).toBe('我的任务');
     fireEvent.click(button('还原'));
     expect(preview().textContent).toContain('WorkBuddy');

@@ -1,11 +1,8 @@
 import {
-  BookOpen, Check, ChevronDown, Copy, FileText, Link2, ListChecks,
-  MessageCircle, Pencil, RotateCcw, Send, Sparkles, Terminal, X
+  Check, ChevronDown, Copy, FileText, Link2, Pencil, RotateCcw, Send, Terminal, X
 } from 'lucide-react';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import {
-  HANDOFF_PRESETS, buildExternalAgentHandoffPrompt, type HandoffPresetId
-} from '../../../prompts/jarvis-handoff-prompt.js';
+import { buildExternalAgentHandoffPrompt } from '../../../prompts/jarvis-handoff-prompt.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import { copyTextToClipboard, fetchMcpConfigs, linkLocalAgent } from '../hooks/useV2Api.js';
 import type {
@@ -27,12 +24,6 @@ const AGENTS: Record<Target, string> = {
   'deepseek-harness': 'DeepSeek Harness'
 };
 const TARGETS = Object.keys(AGENTS) as Target[];
-const ICONS = {
-  continue: MessageCircle,
-  'new-module': Sparkles,
-  'manage-todos': ListChecks,
-  'kb-briefing': BookOpen
-};
 
 interface Props {
   open: boolean;
@@ -174,7 +165,6 @@ export function JarvisHandoff({
   const editor = useRef<HTMLTextAreaElement>(null);
   const startedInside = useRef(false);
   const [chosen, setChosen] = useState<Target>();
-  const [preset, setPreset] = useState<HandoffPresetId>('continue');
   const [showConfig, setShowConfig] = useState(false);
   const [editing, setEditing] = useState(false);
   const [edits, setEdits] = useState<Record<string, { original: string; text: string }>>({});
@@ -232,7 +222,6 @@ export function JarvisHandoff({
   if (!visible.includes(target)) visible[Math.min(visible.length, 2)] = target;
 
   const generated = buildExternalAgentHandoffPrompt({
-    preset,
     targetClientName: name,
     draftText: draft,
     recentTurns: messages.slice(-4).map(({ role, content }) => ({
@@ -242,7 +231,7 @@ export function JarvisHandoff({
     enabledPackNames: packs.map((p) => p.customTitle || p.manifest.name),
     nickname
   });
-  const slot = `${target}:${preset}`;
+  const slot = target;
   const prompt = edits[slot]?.original === generated ? edits[slot].text : generated;
 
   function selectTarget(id: Target) {
@@ -354,17 +343,6 @@ export function JarvisHandoff({
             </label>
           </div>
           {showConfig && <McpSettings key={target} target={target} agent={agent} onLinked={onLinked} />}
-          <div className="j-handoff-presets" role="group" aria-label="选择接力场景">
-            {HANDOFF_PRESETS.map(({ id, shortLabel, description }) => {
-              const Icon = ICONS[id];
-              return (
-                <button type="button" key={id} title={description} aria-pressed={preset === id}
-                  onClick={() => { setPreset(id); setEditing(false); setCopyState('idle'); }}>
-                  <Icon size={15} aria-hidden="true" />{shortLabel}
-                </button>
-              );
-            })}
-          </div>
           <div className="j-handoff-prompt">
             <div className="j-handoff-row">
               <span><FileText size={14} aria-hidden="true" />{editing ? '编辑提示词' : '提示词预览'}</span>

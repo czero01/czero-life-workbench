@@ -1,54 +1,11 @@
 import { PLUGIN_AUTHORING_GUIDE } from './plugin-authoring.js';
 
 /**
- * Browser-safe builder for copying a structured, MCP-aware handoff prompt from
- * Jarvis Chat to local desktop, CLI and IDE agents.
+ * Browser-safe builder for copying a single unified, MCP-aware handoff prompt
+ * from Jarvis Chat to local desktop, CLI and IDE agents.
  *
  * Strictly zero Node imports and strictly on-demand KB references (docId only).
  */
-
-export const HANDOFF_PRESET_IDS = [
-  'continue',
-  'new-module',
-  'manage-todos',
-  'kb-briefing'
-] as const;
-
-export type HandoffPresetId = (typeof HANDOFF_PRESET_IDS)[number];
-
-export interface HandoffPresetMeta {
-  id: HandoffPresetId;
-  label: string;
-  shortLabel: string;
-  description: string;
-}
-
-export const HANDOFF_PRESETS: readonly HandoffPresetMeta[] = [
-  {
-    id: 'continue',
-    label: '当前任务接力',
-    shortLabel: '继续对话',
-    description: '带着当前草稿与近期对话上下文，在所选本地 Agent 中继续执行并同步回工作台'
-  },
-  {
-    id: 'new-module',
-    label: '新建专属模块',
-    shortLabel: '新建模块',
-    description: '按统一视觉与高质感矢量图标规范，通过 MCP 现场新建独立板块上桌'
-  },
-  {
-    id: 'manage-todos',
-    label: '管理待办与板块',
-    shortLabel: '管理待办',
-    description: '读取工作台实时待办，帮你新增、勾选、调整优先级或更新卡片内容'
-  },
-  {
-    id: 'kb-briefing',
-    label: '按需知识库简报',
-    shortLabel: '知识库简报',
-    description: '按需调用本地知识库检索重点资料，生成带原文出处的跨源简报'
-  }
-] as const;
 
 export interface HandoffTurnSummary {
   role: 'user' | 'assistant' | 'system';
@@ -62,7 +19,6 @@ export interface HandoffDocRef {
 }
 
 export interface BuildExternalAgentHandoffOptions {
-  preset: HandoffPresetId;
   targetClientName?: string;
   draftText?: string;
   recentTurns?: readonly HandoffTurnSummary[];
@@ -134,7 +90,7 @@ export function buildMcpInstallPrompt(serverConfig: string, repoRoot: string): s
 }
 
 export function buildExternalAgentHandoffPrompt(
-  options: BuildExternalAgentHandoffOptions
+  options: BuildExternalAgentHandoffOptions = {}
 ): string {
   const clientName = options.targetClientName?.trim() || '本地 Agent';
   const draft = options.draftText?.trim() ?? '';
@@ -144,78 +100,60 @@ export function buildExternalAgentHandoffPrompt(
       ? `当前已开启板块：${options.enabledPackNames.slice(0, 10).join('、')}`
       : null;
 
-  const recentBlock =
-    options.preset === 'continue' ? formatRecentTurnsBlock(options.recentTurns) : null;
-  const workspace = nickname ? `${nickname} 的` : '我的';
-  const connection = `请在 ${clientName} 中通过 \`czero-workbench\` MCP 服务连接${workspace} C-Zero LifeOS 工作台。`;
-
-  let taskSection: string;
-  switch (options.preset) {
-    case 'new-module':
-      taskSection = `### 新建模块\n\n${buildPackCreationPrompt(draft)}`;
-      break;
-
-    case 'manage-todos':
-      taskSection = [
-        '### 管理待办',
-        '',
-        draft
-          ? `具体需求：${draft}`
-          : '请帮我梳理今天的待办优先级，并按我的指令勾选已完成项、补充新待办或更新相关板块卡片。',
-        '',
-        '执行要求：',
-        '1. 先调用 `workbench_get_context({ includeCards: true })` 获取真实的 `packId`、`cardId` 与 `itemId`，不要凭空猜测 ID。',
-        '2. 使用 `workbench_upsert_data`（`toggle` 勾选、`append` 新增、`merge`/`replace` 更新）或 `workbench_manage_layout` 完成修改。'
-      ].join('\n');
-      break;
-
-    case 'kb-briefing':
-      taskSection = [
-        '### 知识库简报',
-        '',
-        draft
-          ? `聚焦主题：${draft}`
-          : '请结合我最近同步的本地笔记、邮件与文档，提炼最值得跟进的 3 项要事与关键洞察。',
-        '',
-        '执行要求：',
-        '1. 先调用 `workbench_get_context({ includeCards: false })` 了解关注重点与知识库统计。',
-        '2. **按需**调用 `kb_search` 检索相关线索，需要核对原文时再调用 `kb_get_doc({ docId, chunkRange })` 局部读取，并在结论句末标注 `[doc:<docId>]`。',
-        '3. 如我确认落盘，可调用 `workbench_upsert_data` 将摘要写入 `core-inbox/quick-inbox`、将跟进项追加到 `core-focus/today-top3`，或写入其他已启用的板块卡片。'
-      ].join('\n');
-      break;
-
-    case 'continue':
-    default:
-      taskSection = [
-        '### 当前任务',
-        draft || (recentBlock
-          ? '请根据下方的近期对话，继续处理尚未完成的任务。'
-          : '请先问我想在工作台上完成什么任务。')
-      ].join('\n\n');
-      break;
-  }
-
+  const recentBlock = formatRecentTurnsBlock(options.recentTurns);
   const docRefsBlock = formatAttachedDocPointers(options.attachedDocRefs);
+  const workspace = nickname ? ` ${nickname} 的` : '我的';
+  const connection = `请在 ${clientName} 中通过 \`czero-workbench\` MCP 服务直接连接${workspace} C-Zero LifeOS 工作台。`;
+
+  const hasTaskContext = Boolean(draft || recentBlock);
+  const taskSection = hasTaskContext
+    ? [
+        '### 当前任务',
+        draft || '请根据下方的近期对话，继续处理尚未完成的任务。'
+      ].join('\n\n')
+    : null;
+
+  const nextActionLine = hasTaskContext
+    ? '请先调用 `workbench_get_context({ includeCards: true })` 读取工作台全量实时上下文（个人配置、布局、所有已开启板块与卡片数据、知识库与连接器状态），再按需使用对应工具完成上述任务。'
+    : '请先调用 `workbench_get_context({ includeCards: true })` 读取工作台全量实时上下文（个人配置、布局、所有已开启板块与卡片数据、知识库与连接器状态），连接就绪后告诉我，并询问我这次想处理什么任务。';
+
+  const capabilities = [
+    '### 可通过 MCP 直接读取与操作',
+    '- **待办、卡片与布局**：基于真实的 `packId`、`cardId`、`itemId` 调用 `workbench_upsert_data` / `workbench_manage_layout` 更新卡片、勾选待办、切换主题或调整排布。',
+    '- **插件目录与新建模块**：查看全部板块/模具/主题或新建自定义模块时，调用 `workbench_list_catalog({ section: "all" })` 读取完整目录与 `moduleDesignSpec`（含图标与插件规范），再通过 `workbench_create_custom_pack` 创建。',
+    '- **本地知识库与数据源**：仅在需要个人笔记、邮件或文档时，按需调用 `kb_search` / `kb_get_doc({ docId, chunkRange })`（结论句末标注 `[doc:<docId>]`）或 `connector_*` 工具。'
+  ].join('\n');
 
   const guardrails = [
     '### 安全边界与实时联动说明',
-    '- **严格按需读取知识库**：仅在任务需要个人笔记/文档时调用 `kb_search` / `kb_get_doc`（优先指定 `chunkRange`），不要主动扫描无关本地文件。',
+    '- **严格按需读取知识库**：仅在任务需要个人笔记/文档时按需检索与局部读取，不要主动扫描无关本地文件或整库倾倒原文。',
     '- **绝对物理隔离红线**：严禁通过任何工具尝试读取、列出或探测 `my-space/.vault/`（本地加密密钥库）与 `my-space/.secrets/`。',
     '- **实时热更新**：你通过 `czero-workbench` MCP 完成的所有写入都会自动实时热更新到我的 C-Zero LifeOS 工作台界面，无需手动刷新。'
   ].join('\n');
 
-  return [
-    taskSection,
-    recentBlock,
-    docRefsBlock,
-    '### 工作台',
-    connection,
-    packsLine ? `> ${packsLine}` : null,
-    options.preset === 'continue'
-      ? '任务明确后，先调用 `workbench_get_context({ includeCards: true })` 核对工作台现状，再按需使用对应工具。'
-      : null,
-    guardrails
-  ]
+  const blocks = hasTaskContext
+    ? [
+        taskSection,
+        recentBlock,
+        docRefsBlock,
+        '### 连接工作台',
+        connection,
+        packsLine ? `> ${packsLine}` : null,
+        nextActionLine,
+        capabilities,
+        guardrails
+      ]
+    : [
+        '### 连接工作台',
+        connection,
+        packsLine ? `> ${packsLine}` : null,
+        nextActionLine,
+        docRefsBlock,
+        capabilities,
+        guardrails
+      ];
+
+  return blocks
     .filter((block): block is string => Boolean(block && block.trim().length > 0))
     .join('\n\n');
 }
