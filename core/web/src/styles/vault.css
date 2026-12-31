@@ -547,6 +547,105 @@
   gap: 12px;
 }
 
+.cz-vault-type-switch {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--cz-bg-surface-muted);
+  border: 1px solid var(--cz-border-subtle);
+}
+
+.cz-vault-type-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--cz-text-secondary);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cz-vault-type-option:hover:not(.is-active) {
+  color: var(--cz-text-primary);
+}
+
+.cz-vault-type-option.is-active {
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  font-weight: 600;
+  border-color: var(--cz-border-subtle);
+  box-shadow: 0 1px 3px rgba(20, 18, 14, 0.08);
+}
+
+.cz-vault-optional-block {
+  border-top: 1px solid var(--cz-border-subtle);
+  padding-top: 10px;
+}
+
+.cz-vault-optional-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cz-text-secondary);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.cz-vault-optional-toggle:hover {
+  color: var(--cz-text-primary);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 65%, transparent);
+}
+
+.cz-vault-optional-chevron {
+  flex: none;
+  transition: transform 160ms ease;
+}
+
+.cz-vault-optional-toggle.is-open .cz-vault-optional-chevron {
+  transform: rotate(90deg);
+}
+
+.cz-vault-optional-hint {
+  margin-left: auto;
+  font-size: 0.78rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-vault-optional-count {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  color: var(--cz-text-primary);
+  background: var(--cz-bg-surface-muted);
+}
+
+.cz-vault-optional-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 10px;
+}
+
 .cz-vault-modal.is-plaintext-export {
   width: min(620px, 100%);
 }

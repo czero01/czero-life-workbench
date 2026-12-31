@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ChevronRight,
   Clock,
   Copy,
   Download,
@@ -80,13 +81,8 @@ const CATEGORY_META: Record<
   'recovery-note': { label: '恢复备忘', shortLabel: '恢复备忘', icon: StickyNote, multiline: true }
 };
 
-const ALL_CATEGORIES: readonly VaultCategory[] = [
-  'api-key',
-  'password',
-  'token',
-  'ssh-cert',
-  'recovery-note'
-];
+const PRIMARY_CATEGORIES: readonly VaultCategory[] = ['password', 'api-key'];
+const LEGACY_CATEGORIES: readonly VaultCategory[] = ['token', 'ssh-cert', 'recovery-note'];
 
 const PLAINTEXT_EXPORT_FORMATS: ReadonlyArray<{
   id: VaultPlaintextExportFormat;
@@ -195,14 +191,12 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const [entryModalOpen, setEntryModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<VaultEntrySummary | null>(null);
   const [formTitle, setFormTitle] = useState('');
-  const [formCategory, setFormCategory] = useState<VaultCategory>('api-key');
+  const [formCategory, setFormCategory] = useState<VaultCategory>('password');
   const [formSecret, setFormSecret] = useState('');
   const [formSecretVisible, setFormSecretVisible] = useState(false);
   const [formUsername, setFormUsername] = useState('');
-  const [formServiceUrl, setFormServiceUrl] = useState('');
-  const [formTags, setFormTags] = useState('');
   const [formNotes, setFormNotes] = useState('');
-  const [formFavorite, setFormFavorite] = useState(false);
+  const [formNotesOpen, setFormNotesOpen] = useState(false);
   const [savingEntry, setSavingEntry] = useState(false);
 
   // Change password modal
@@ -601,14 +595,12 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const openCreateModal = () => {
     setEditingEntry(null);
     setFormTitle('');
-    setFormCategory(categoryFilter === 'all' ? 'password' : categoryFilter);
+    setFormCategory(categoryFilter === 'api-key' ? 'api-key' : 'password');
     setFormSecret('');
     setFormSecretVisible(false);
     setFormUsername('');
-    setFormServiceUrl('');
-    setFormTags('');
     setFormNotes('');
-    setFormFavorite(false);
+    setFormNotesOpen(false);
     setEntryModalOpen(true);
   };
 
@@ -619,10 +611,8 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     setFormSecret('');
     setFormSecretVisible(false);
     setFormUsername(entry.username ?? '');
-    setFormServiceUrl(entry.serviceUrl ?? '');
-    setFormTags(entry.tags.join(', '));
-    setFormFavorite(entry.favorite);
     setFormNotes(revealedMap[entry.id]?.notes ?? '');
+    setFormNotesOpen(false);
     setEntryModalOpen(true);
 
     // If entry has notes and isn't currently revealed, load notes cleanly for editing
@@ -644,18 +634,17 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
 
     const trimmedTitle = formTitle.trim();
     if (!trimmedTitle) {
-      setErrorMsg('请填写密钥名称。');
+      setErrorMsg('请填写标题。');
+      return;
+    }
+    if (formCategory === 'password' && !formUsername.trim()) {
+      setErrorMsg('请填写账号。');
       return;
     }
     if (!editingEntry && !formSecret) {
-      setErrorMsg('请填写密钥内容。');
+      setErrorMsg(formCategory === 'password' ? '请填写密码。' : '请填写内容。');
       return;
     }
-
-    const parsedTags = formTags
-      .split(/[,，\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
 
     setSavingEntry(true);
     try {
@@ -664,11 +653,8 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           title: trimmedTitle,
           category: formCategory,
           ...(formSecret ? { secretValue: formSecret } : {}),
-          username: formUsername.trim() ? formUsername.trim() : null,
-          serviceUrl: formServiceUrl.trim() ? formServiceUrl.trim() : null,
-          notes: formNotes.trim() ? formNotes : null,
-          tags: parsedTags,
-          favorite: formFavorite
+          ...(formCategory === 'password' ? { username: formUsername.trim() } : {}),
+          notes: formNotes.trim() ? formNotes : null
         });
         setEntries((prev) =>
           prev.map((item) => (item.id === editingEntry.id ? res.entry : item))
@@ -686,11 +672,8 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           title: trimmedTitle,
           category: formCategory,
           secretValue: formSecret,
-          username: formUsername.trim() || undefined,
-          serviceUrl: formServiceUrl.trim() || undefined,
-          notes: formNotes.trim() ? formNotes : undefined,
-          tags: parsedTags,
-          favorite: formFavorite
+          username: formCategory === 'password' ? formUsername.trim() : undefined,
+          notes: formNotes.trim() ? formNotes : undefined
         });
         setEntries((prev) => [res.entry, ...prev]);
         setExpiresAtMs(Date.parse(res.expiresAt));
@@ -1011,6 +994,25 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     }
     return map;
   }, [entries]);
+
+  const visibleFilterCategories = useMemo(() => {
+    const legacyVisible = LEGACY_CATEGORIES.filter(
+      (cat) => (countByCategory.get(cat) ?? 0) > 0 || categoryFilter === cat
+    );
+    return [...PRIMARY_CATEGORIES, ...legacyVisible];
+  }, [countByCategory, categoryFilter]);
+
+  const modalCategories = useMemo(() => {
+    if (
+      editingEntry &&
+      !PRIMARY_CATEGORIES.includes(editingEntry.category)
+    ) {
+      return [...PRIMARY_CATEGORIES, editingEntry.category];
+    }
+    return [...PRIMARY_CATEGORIES];
+  }, [editingEntry]);
+
+  const hasNoteContent = Boolean(formNotes.trim() || editingEntry?.hasNotes);
 
   const remainingSessionSeconds =
     expiresAtMs !== null ? Math.max(0, Math.ceil((expiresAtMs - nowTickMs) / 1000)) : 0;
@@ -1517,7 +1519,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 type="search"
                 className="cz-input cz-vault-search-input"
                 aria-label="筛选密钥条目"
-                placeholder="搜索名称、账号、网址或标签…"
+                placeholder="搜索标题或账号…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -1533,7 +1535,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               >
                 全部 ({entries.length})
               </button>
-              {ALL_CATEGORIES.map((cat) => {
+              {visibleFilterCategories.map((cat) => {
                 const meta = CATEGORY_META[cat];
                 const Icon = meta.icon;
                 const count = countByCategory.get(cat) ?? 0;
@@ -1782,7 +1784,11 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           <div className="cz-modal cz-shell-modal cz-vault-modal" onClick={(e) => e.stopPropagation()}>
             <div className="cz-panel-header">
               <div>
-                <h2 className="cz-cabin-title">{editingEntry ? '编辑密钥' : '新增密钥'}</h2>
+                <h2 className="cz-cabin-title">
+                  {editingEntry
+                    ? `编辑${formCategory === 'api-key' ? ' API Key' : CATEGORY_META[formCategory].shortLabel}`
+                    : `新增${formCategory === 'api-key' ? ' API Key' : CATEGORY_META[formCategory].shortLabel}`}
+                </h2>
               </div>
               <button
                 type="button"
@@ -1796,61 +1802,88 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
             </div>
 
             <form className="cz-panel-body cz-vault-modal-form" onSubmit={(e) => void handleSaveEntry(e)}>
-              <div className="cz-vault-form-row">
+              <div className="cz-vault-type-switch" role="radiogroup" aria-label="类型">
+                {modalCategories.map((cat) => {
+                  const meta = CATEGORY_META[cat];
+                  const Icon = meta.icon;
+                  const active = formCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`cz-vault-type-option${active ? ' is-active' : ''}`}
+                      onClick={() => setFormCategory(cat)}
+                    >
+                      <Icon size={15} />
+                      <span>{meta.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="cz-vault-field">
+                <label htmlFor="vault-entry-title">标题 *</label>
+                <input
+                  id="vault-entry-title"
+                  type="text"
+                  className="cz-input"
+                  maxLength={120}
+                  placeholder={
+                    formCategory === 'password'
+                      ? '如：GitHub / 阿里云 / 邮箱'
+                      : '如：OpenAI API Key / DeepSeek'
+                  }
+                  value={formTitle}
+                  onChange={(e) => setFormTitle(e.target.value)}
+                  required
+                />
+              </div>
+
+              {formCategory === 'password' && (
                 <div className="cz-vault-field">
-                  <label htmlFor="vault-entry-title">名称 *</label>
+                  <label htmlFor="vault-entry-user">账号 *</label>
                   <input
-                    id="vault-entry-title"
+                    id="vault-entry-user"
                     type="text"
                     className="cz-input"
-                    maxLength={120}
-                    placeholder="如：OpenAI 生产 API Key / GitHub 恢复码"
-                    value={formTitle}
-                    onChange={(e) => setFormTitle(e.target.value)}
+                    maxLength={200}
+                    placeholder="邮箱、手机号或用户名"
+                    value={formUsername}
+                    onChange={(e) => setFormUsername(e.target.value)}
                     required
                   />
                 </div>
-                <div className="cz-vault-field">
-                  <label htmlFor="vault-entry-cat">类型</label>
-                  <select
-                    id="vault-entry-cat"
-                    className="cz-select"
-                    value={formCategory}
-                    onChange={(e) => setFormCategory(e.target.value as VaultCategory)}
-                  >
-                    {ALL_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {CATEGORY_META[cat].label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+              )}
 
               <div className="cz-vault-field">
                 <div className="cz-vault-field-head">
                   <label htmlFor="vault-entry-secret">
-                    密钥内容 {editingEntry ? '（留空则保留原密钥）' : '*'}
+                    {formCategory === 'password' ? '密码' : '内容'}{' '}
+                    {editingEntry ? '（留空则保留原内容）' : '*'}
                   </label>
                   <div className="cz-vault-inline-tools">
-                    <button
-                      type="button"
-                      className="cz-btn cz-btn-compact"
-                      onClick={() => {
-                        setFormSecret(generateCryptographicSecret(24));
-                        setFormSecretVisible(true);
-                      }}
-                    >
-                      <RefreshCw size={12} aria-hidden="true" />
-                      生成随机强密码
-                    </button>
+                    {formCategory === 'password' && (
+                      <button
+                        type="button"
+                        className="cz-btn cz-btn-compact"
+                        onClick={() => {
+                          setFormSecret(generateCryptographicSecret(20));
+                          setFormSecretVisible(true);
+                        }}
+                      >
+                        <RefreshCw size={12} aria-hidden="true" />
+                        生成强密码
+                      </button>
+                    )}
                     {!CATEGORY_META[formCategory].multiline && (
                       <button
                         type="button"
                         className="cz-btn cz-btn-compact"
                         onClick={() => setFormSecretVisible((v) => !v)}
                       >
-                        {formSecretVisible ? '掩码' : '明文'}
+                        {formSecretVisible ? '隐藏' : '显示'}
                       </button>
                     )}
                   </div>
@@ -1861,11 +1894,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                     className="cz-textarea cz-mono-num"
                     rows={5}
                     spellCheck={false}
-                    placeholder={
-                      editingEntry
-                        ? '留空保留当前已加密内容；输入新内容将覆盖'
-                        : '粘贴 SSH 私钥、PEM 证书或恢复短语…'
-                    }
+                    placeholder={editingEntry ? '留空保留原内容' : '粘贴密钥内容…'}
                     value={formSecret}
                     onChange={(e) => setFormSecret(e.target.value)}
                     required={!editingEntry}
@@ -1879,8 +1908,10 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                     spellCheck={false}
                     placeholder={
                       editingEntry
-                        ? '留空保留当前已加密密钥'
-                        : '粘贴 API Key / 密码 / 访问令牌'
+                        ? '留空保留原内容'
+                        : formCategory === 'password'
+                          ? '输入或粘贴密码'
+                          : '粘贴 API Key'
                     }
                     value={formSecret}
                     onChange={(e) => setFormSecret(e.target.value)}
@@ -1889,66 +1920,39 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 )}
               </div>
 
-              <div className="cz-vault-form-row">
-                <div className="cz-vault-field">
-                  <label htmlFor="vault-entry-user">账号 / Key ID（可选）</label>
-                  <input
-                    id="vault-entry-user"
-                    type="text"
-                    className="cz-input"
-                    maxLength={200}
-                    placeholder="邮箱、用户名或 AccessKey ID"
-                    value={formUsername}
-                    onChange={(e) => setFormUsername(e.target.value)}
-                  />
-                </div>
-                <div className="cz-vault-field">
-                  <label htmlFor="vault-entry-url">服务 / 网址（可选）</label>
-                  <input
-                    id="vault-entry-url"
-                    type="text"
-                    className="cz-input"
-                    maxLength={500}
-                    placeholder="https://platform.openai.com"
-                    value={formServiceUrl}
-                    onChange={(e) => setFormServiceUrl(e.target.value)}
-                  />
-                </div>
-              </div>
+              <div className="cz-vault-optional-block">
+                <button
+                  type="button"
+                  className={`cz-vault-optional-toggle${formNotesOpen ? ' is-open' : ''}`}
+                  aria-expanded={formNotesOpen}
+                  onClick={() => setFormNotesOpen((v) => !v)}
+                >
+                  <ChevronRight size={15} className="cz-vault-optional-chevron" aria-hidden="true" />
+                  <span>备注（可选）</span>
+                  {hasNoteContent ? (
+                    <span className="cz-vault-optional-count">已填写</span>
+                  ) : (
+                    <span className="cz-vault-optional-hint">可填网址或说明</span>
+                  )}
+                </button>
 
-              <div className="cz-vault-field">
-                <label htmlFor="vault-entry-tags">标签（逗号分隔，可选）</label>
-                <input
-                  id="vault-entry-tags"
-                  type="text"
-                  className="cz-input"
-                  placeholder="如：生产环境, AI, 云服务"
-                  value={formTags}
-                  onChange={(e) => setFormTags(e.target.value)}
-                />
+                {formNotesOpen && (
+                  <div className="cz-vault-optional-body">
+                    <div className="cz-vault-field">
+                      <textarea
+                        id="vault-entry-notes"
+                        aria-label="备注"
+                        className="cz-textarea"
+                        rows={3}
+                        maxLength={4000}
+                        placeholder="可填写登录网址、用途说明或备忘"
+                        value={formNotes}
+                        onChange={(e) => setFormNotes(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
-
-              <div className="cz-vault-field">
-                <label htmlFor="vault-entry-notes">加密备注（可选，同样随密文加密）</label>
-                <textarea
-                  id="vault-entry-notes"
-                  className="cz-textarea"
-                  rows={2}
-                  maxLength={4000}
-                  placeholder="用途说明、过期提醒或绑定项目"
-                  value={formNotes}
-                  onChange={(e) => setFormNotes(e.target.value)}
-                />
-              </div>
-
-              <label className="cz-vault-ack-check">
-                <input
-                  type="checkbox"
-                  checked={formFavorite}
-                  onChange={(e) => setFormFavorite(e.target.checked)}
-                />
-                <span>标星置顶为常用密钥</span>
-              </label>
 
               <div className="cz-shell-modal-actions">
                 <button
@@ -1960,7 +1964,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                   取消
                 </button>
                 <button type="submit" className="cz-btn is-primary" disabled={savingEntry}>
-                  {savingEntry ? '正在加密写入…' : editingEntry ? '保存更改' : '加密保存'}
+                  {savingEntry ? '保存中…' : editingEntry ? '保存更改' : '加密保存'}
                 </button>
               </div>
             </form>

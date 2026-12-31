@@ -222,6 +222,10 @@ describe('VaultCabin Plaintext Export UI', () => {
     expect(bottomAddBtn.className).toContain('cz-vault-add-btn-lg');
 
     // Switching to an empty category ("账号密码") renders a prominent category-specific CTA inside empty card
+    expect(screen.queryByRole('tab', { name: /Token/ })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /SSH/ })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /恢复备忘/ })).toBeNull();
+
     fireEvent.click(screen.getByRole('tab', { name: /账号密码/ }));
     expect(await screen.findByText('还没有账号密码')).toBeTruthy();
 
@@ -231,7 +235,35 @@ describe('VaultCabin Plaintext Export UI', () => {
 
     const dialog = await screen.findByRole('dialog', { name: '新增加密密钥' });
     expect(dialog).toBeTruthy();
-    const categorySelect = screen.getByLabelText('类型') as HTMLSelectElement;
-    expect(categorySelect.value).toBe('password');
+
+    // Only 2 categories in the modal switcher: 账号密码 & API Key
+    const passwordRadio = screen.getByRole('radio', { name: '账号密码' });
+    const apiKeyRadio = screen.getByRole('radio', { name: 'API Key' });
+    expect(passwordRadio.getAttribute('aria-checked')).toBe('true');
+    expect(apiKeyRadio.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByRole('radio', { name: /Token/ })).toBeNull();
+
+    // 账号密码 mode: 3 required fields (标题, 账号, 密码); 备注 collapsed by default; URL/tags/favorite removed
+    expect(screen.getByLabelText('标题 *')).toBeTruthy();
+    expect(screen.getByLabelText('账号 *')).toBeTruthy();
+    expect(screen.getByLabelText(/密码 \*/)).toBeTruthy();
+    expect(screen.queryByLabelText('备注')).toBeNull();
+    expect(screen.queryByLabelText('网址')).toBeNull();
+    expect(screen.queryByLabelText('标签')).toBeNull();
+    expect(screen.queryByText('设为常用')).toBeNull();
+
+    // Switching to API Key mode: only 2 required fields (标题, 内容)
+    fireEvent.click(apiKeyRadio);
+    expect(apiKeyRadio.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByLabelText('标题 *')).toBeTruthy();
+    expect(screen.getByLabelText(/内容 \*/)).toBeTruthy();
+    expect(screen.queryByLabelText('账号 *')).toBeNull();
+    expect(screen.queryByLabelText('备注')).toBeNull();
+
+    // Expanding 备注（可选） reveals only the notes textarea
+    fireEvent.click(screen.getByRole('button', { name: /备注（可选）/ }));
+    expect(screen.getByLabelText('备注')).toBeTruthy();
+    expect(screen.queryByLabelText('网址')).toBeNull();
+    expect(screen.queryByLabelText('标签')).toBeNull();
   });
 });
