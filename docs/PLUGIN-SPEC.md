@@ -56,6 +56,7 @@ my-space/
 │   └── <plugin-id>/
 │       ├── m-<sha256>.mp4          # 内容寻址去重的本地媒体文件（通过 media://<plugin-id>/m-<sha256> 引用）
 │       └── m-<sha256>.meta.json    # 媒体元信息（MIME、SHA-256、dataType、localOnly: true、可选 expiresAt）
+├── notifications/scheduled.sqlite  # 仅本机的待发送提醒，随本地升级快照备份
 ├── .runtime/                       # 【仅本机】运行态事件日志（plugin-events.jsonl）与消费者游标（plugin-cursors.json）
 ├── assets/
 │   └── pack-icons/<plugin-id>.webp # 用户或 AI 为自建板块生成的自定义图标（<= 2 MiB）
@@ -202,7 +203,26 @@ my-space/
 ```
 
 - `level` 可选 `info`、`success`、`warning` 或 `urgent`。可用 `channels` 选取用户已配置的 browser、desktop、bark、ntfy、feishu、wecom、dingtalk。检查实际投递结果，尊重用户开关和免打扰设置。
-- 增加 `delayMs`（1000–86400000）与稳定的 `scheduleId` 可设置延时通知。以 `GET /api/plugins/:id/notify` 列出本插件计划，以 `DELETE /api/plugins/:id/notify/:scheduleId` 取消。计时器在内存中，重启后需要根据持久化任务重新核对并安排。
+- 长期预约先检查 `GET /api/plugins/:id/capabilities` 的 `features.persistentNotifications`。旧版客户端没有该标记时，延时可能仅在当前进程内有效，最长 24 小时。
+
+#### 预约 30 天后的提醒
+
+向本插件的 `POST /api/plugins/:id/notify` 提交以下内容。插件使用已有的通知权限和认证方式。
+
+```json
+{
+  "title": "续费提醒",
+  "body": "检查订阅是否仍需续费。",
+  "delayMs": 2592000000,
+  "scheduleId": "renewal-2027-01"
+}
+```
+
+- `delayMs` 为 1000–315360000000 的整数毫秒。30 天表示连续 720 小时。如需在某个本地日期的指定时刻提醒，先按该时区计算目标时间与当前时间的毫秒差。成功落盘后接口才返回 `scheduled: true`，请核对 `schedule.deliverAt` 的 UTC 时间。
+- 同一插件重复提交同一个 `scheduleId` 会覆盖旧计划，按新请求重新起算时间。重启无需重新预约，网络超时后先用 `GET /api/plugins/:id/notify` 检查现有截止时间。以 `DELETE /api/plugins/:id/notify/:scheduleId` 取消。其他插件的同名计划互不影响。
+- 计划保存在本机 `my-space/notifications/scheduled.sqlite`。本地升级快照包含一致性副本，不随飞书同步。待发送内容属于个人数据，请勿在通知标题、正文或跳转链接中夹带密钥。通知通道凭据仍由投递时的工作台配置提供。
+- 工作台服务停止时无法实时发送，启动后自动补发。仅使用浏览器通道时会等待工作台页面连接。发送前会复查插件启用状态和通知权限。未强制发送时遵守通知策略，因免打扰延后的提醒在策略允许时再投递。所有通道失败时按递增间隔重试，已有通道成功时不重复投递整条提醒。
+- 在「设置 → 通知 → 待发送提醒」核对或取消预约。清空投递历史不会取消预约。工作台自身通过 `POST /api/notifications/send` 也可使用相同的 `delayMs` 和 `scheduleId`，与插件的预约分开保存。
 
 ## 6. 跨插件数据互通、事件总线与本地大素材契约（`slots.dataBus` & Local Media Store）
 

@@ -59,7 +59,7 @@ export function isIgnoredWatchPath(filePath: string): boolean {
   ) {
     return true;
   }
-  if (baseName === 'history.json' && segments.includes('notifications')) {
+  if ((baseName === 'history.json' || baseName.startsWith('scheduled.sqlite')) && segments.includes('notifications')) {
     return true;
   }
   return false;

@@ -22,6 +22,7 @@ import { createCustomPack, upsertCardData } from '../mcp-server/store.js';
 import {
   type ExecFileFn,
   type NotificationHub,
+  NotificationError,
   createNotificationHub
 } from '../notifications/index.js';
 import {
@@ -272,6 +273,10 @@ export function createWorkbenchServer(
     fetchFn: options.notificationFetch,
     execFileFn: options.notificationExecFile,
     getLocalWorkbenchUrl: () => `http://127.0.0.1:${boundPort}/#notifications`,
+    hasBrowserClient: () => sseClients.size > 0,
+    onSchedulesChanged: () => broadcastEvent('notifications-updated', {
+      reason: 'schedules-changed', timestamp: new Date().toISOString()
+    }),
     onBrowserNotification: (alert) => {
       broadcastEvent('notification-alert', alert);
       let activeCount = 0;
@@ -586,6 +591,7 @@ export function createWorkbenchServer(
       res.flushHeaders?.();
       res.write(': connected\n\n');
       sseClients.add(res);
+      notificationHub.browserConnected();
 
       const cleanup = () => {
         sseClients.delete(res);
@@ -994,6 +1000,7 @@ export function createWorkbenchServer(
         kb,
         input: body
       });
+      if (outcome.mode === 'clean-start') notificationHub.clearScheduledNotifications();
       const nowIso = new Date().toISOString();
       watcher?.scheduleBroadcast('space-reset', null);
       broadcastEvent('kb-updated', {
@@ -1238,6 +1245,10 @@ export function createWorkbenchServer(
         res.end();
         return;
       }
+      if (err instanceof NotificationError) {
+        sendError(res, err.statusCode, err.code, err.message);
+        return;
+      }
       if (err instanceof SpaceOperationError) {
         sendError(res, err.statusCode, err.code, err.message, {
           ...(err.issues !== undefined ? { issues: err.issues } : {}),
@@ -1341,6 +1352,7 @@ export function createWorkbenchServer(
     }
 
     await syncServerRuntimeInfo();
+    notificationHub.restoreScheduledNotifications();
 
     keepaliveTimer = setInterval(() => {
       const frame = `event: heartbeat\ndata: ${JSON.stringify({ timestamp: new Date().toISOString() })}\n\n`;
@@ -1414,7 +1426,7 @@ export function createWorkbenchServer(
     weatherRoutes.stopBackgroundRefresh();
     updaterManager.stopBackgroundTasks();
     feishuSyncManager.stopBackgroundTasks();
-    notificationHub.dispose();
+    await notificationHub.dispose();
     vaultManager.lockAndZero('shutdown');
     scheduler.stop();
     pluginManager.dispose();

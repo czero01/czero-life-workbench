@@ -2,6 +2,10 @@ import { z } from 'zod';
 
 export const NOTIFICATIONS_DIR_NAME = 'notifications' as const;
 export const NOTIFICATIONS_CONFIG_FILE = 'config.json' as const;
+export const NOTIFICATIONS_SCHEDULE_FILE = 'scheduled.sqlite' as const;
+export const MAX_NOTIFICATION_DELAY_MS = 3650 * 24 * 60 * 60 * 1000;
+export const NotificationDelaySchema = z.number().int().min(1000).max(MAX_NOTIFICATION_DELAY_MS);
+export const NotificationScheduleIdSchema = z.string().trim().regex(/^[a-zA-Z0-9._-]{1,80}$/);
 export const NOTIFICATIONS_HISTORY_FILE = 'history.json' as const;
 export const NOTIFICATIONS_SECRET_ID = 'notifications' as const;
 
@@ -261,9 +265,9 @@ export const NotificationSendInputSchema = z.object({
   body: z.string().trim().min(1, '通知内容不能为空').max(4000),
   level: NotificationLevelSchema.default('info'),
   category: z.string().trim().max(64).default('general'),
-  source: z.string().trim().max(64).default('manual'),
+  source: z.string().trim().max(80).default('manual'),
   url: OptionalHttpUrlSchema.optional(),
-  dedupeKey: z.string().trim().max(160).optional(),
+  dedupeKey: z.string().trim().max(200).optional(),
   cooldownMs: z.number().int().min(0).max(7 * 24 * 60 * 60 * 1000).optional(),
   channels: z.array(NotificationChannelIdSchema).min(1).optional(),
   force: z.boolean().default(false)
@@ -296,6 +300,7 @@ export const NotificationChannelDeliverySchema = z.object({
 export type NotificationChannelDelivery = z.infer<typeof NotificationChannelDeliverySchema>;
 
 export const NotificationHistoryEntrySchema = z.object({
+  scheduleDeliveryId: z.string().optional(),
   id: z.string().min(1),
   title: z.string(),
   body: z.string(),
@@ -366,6 +371,8 @@ export interface NotificationsStatusSnapshot {
   readyChannelCount: number;
   desktopPlatform: string;
   recentHistory: NotificationHistoryEntry[];
+  scheduled?: ScheduledNotificationView[];
+  scheduleError?: string;
   updatedAt: string;
 }
 

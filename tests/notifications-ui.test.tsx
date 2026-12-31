@@ -116,6 +116,26 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows the persisted deadline and only cancels the displayed reminder after confirmation', async () => {
+    const reminder = {
+      scheduleId: 'plugin:renew:next', title: '续费提醒', category: 'renew', source: 'plugin:renew',
+      delayMs: 2592000000, createdAt: '2026-12-31T08:00:00.000Z',
+      deliverAt: '2027-01-30T08:00:00.000Z', level: 'info' as const
+    };
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ status: makeSnapshot({ scheduled: [reminder] }) }))
+      .mockResolvedValueOnce(Response.json({ cancelled: true, status: makeSnapshot({ scheduled: [] }) }));
+    vi.stubGlobal('fetch', request);
+    render(<NotificationsSettingsPanel />);
+    fireEvent.click(await screen.findByText(/待发送提醒（1）/));
+    expect(screen.getByText(/2027/)).toHaveAttribute('datetime', reminder.deliverAt);
+    fireEvent.click(screen.getByRole('button', { name: /取消提醒「续费提醒」/ }));
+    expect(request).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '确认取消' }));
+    await waitFor(() => expect(screen.queryByText('续费提醒')).toBeNull());
+    expect(request.mock.calls[1][0]).toBe('/api/notifications/scheduled/cancel');
+    expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ scheduleId: reminder.scheduleId, deliverAt: reminder.deliverAt });
+  });
+
   it('supports all 7 channels including browser, desktop, Bark, ntfy random topic, and Feishu Sync 1-click reuse', async () => {
     let current = makeSnapshot();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

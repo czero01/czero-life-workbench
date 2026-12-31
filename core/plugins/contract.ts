@@ -48,7 +48,8 @@ export const PLUGIN_HTTP_CAPABILITY_FLAGS = {
   eventBusWebhook: true,
   scopedKbRead: true,
   opaqueCursor: true,
-  notificationsSend: true
+  notificationsSend: true,
+  persistentNotifications: true
 } as const;
 
 export type PluginHttpCapabilityFlags = typeof PLUGIN_HTTP_CAPABILITY_FLAGS;

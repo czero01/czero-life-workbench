@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ZodError, z } from 'zod';
 import {
   NotificationError,
+  NotificationDelaySchema,
+  NotificationScheduleIdSchema,
   NotificationSendInputSchema,
   NotificationTestInputSchema,
   NotificationsConfigPatchSchema,
@@ -9,6 +12,11 @@ import {
 } from '../notifications/index.js';
 import { safeIdSchema } from '../schema/index.js';
 import { assertLocalOrLanRequest, readJsonBody } from './http-utils.js';
+
+const SendRequestSchema = NotificationSendInputSchema.extend({
+  delayMs: NotificationDelaySchema.optional(),
+  scheduleId: NotificationScheduleIdSchema.optional()
+});
 
 const CheckCountdownsInputSchema = z
   .object({
@@ -135,7 +143,7 @@ export async function handleNotificationApiRequest(
     // POST /api/notifications/send
     if (method === 'POST' && pathname === '/api/notifications/send') {
       const raw = await readJsonBody(req);
-      const parsed = NotificationSendInputSchema.safeParse(raw ?? {});
+      const parsed = SendRequestSchema.safeParse(raw ?? {});
       if (!parsed.success) {
         sendNotificationError(
           res,
@@ -146,8 +154,26 @@ export async function handleNotificationApiRequest(
         );
         return true;
       }
-      const result = await notificationHub.send(parsed.data);
+      const { delayMs, scheduleId, ...input } = parsed.data;
+      if (delayMs !== undefined) {
+        const schedule = notificationHub.scheduleNotification({
+          scheduleId: `manual:${scheduleId ?? randomUUID()}`, delayMs, input: { ...input, source: 'manual' }
+        });
+        sendNotificationJson(res, 200, { ok: true, scheduled: true, schedule });
+        return true;
+      }
+      const result = await notificationHub.send(input);
       sendNotificationJson(res, 200, result);
+      return true;
+    }
+
+    // Match the deadline shown to the user so a stale page cannot cancel a rescheduled task.
+    if (method === 'POST' && pathname === '/api/notifications/scheduled/cancel') {
+      const { scheduleId, deliverAt } = z.object({
+        scheduleId: z.string().min(1).max(160), deliverAt: z.string().datetime()
+      }).parse(await readJsonBody(req));
+      const cancelled = notificationHub.cancelScheduledNotification(scheduleId, deliverAt);
+      sendNotificationJson(res, 200, { ok: true, cancelled, status: await notificationHub.getStatus() });
       return true;
     }
 

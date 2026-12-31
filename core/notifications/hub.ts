@@ -26,6 +26,7 @@ import {
   FeishuSyncConfigSchema,
   FeishuSyncStateSchema
 } from '../sync/types.js';
+import { NotificationSchedules } from './schedules.js';
 import { normalizeBarkCredentials, sendBarkNotification } from './channels/bark.js';
 import { sendDesktopNotification, type ExecFileFn } from './channels/desktop.js';
 import { sendDingtalkWebhook } from './channels/dingtalk.js';
@@ -64,6 +65,7 @@ import {
   type NotificationsConfigPatch,
   type NotificationsStatusSnapshot,
   type QuietHoursConfig,
+  type ParsedNotificationSendInput,
   type ScheduledNotificationView
 } from './types.js';
 
@@ -80,6 +82,8 @@ export interface NotificationHubOptions {
   execFileFn?: ExecFileFn;
   platform?: NodeJS.Platform;
   getLocalWorkbenchUrl?: () => string | undefined;
+  hasBrowserClient?: () => boolean;
+  onSchedulesChanged?: () => void;
   onBrowserNotification?: (event: BrowserNotificationAlertEvent) => number | void;
   now?: () => Date;
   onStatusChanged?: (meta: {
@@ -168,10 +172,8 @@ export class NotificationHub {
   private readonly onBrowserNotification?: NotificationHubOptions['onBrowserNotification'];
   private readonly nowFn: () => Date;
   private readonly onStatusChanged?: NotificationHubOptions['onStatusChanged'];
-  private readonly scheduledTimers = new Map<
-    string,
-    { timer: NodeJS.Timeout; meta: ScheduledNotificationView }
-  >();
+  private readonly schedules: NotificationSchedules;
+  private readonly hasBrowserClient?: () => boolean;
 
   constructor(options: NotificationHubOptions) {
     this.spaceDir = options.spaceDir;
@@ -183,6 +185,9 @@ export class NotificationHub {
     this.onBrowserNotification = options.onBrowserNotification;
     this.nowFn = options.now ?? (() => new Date());
     this.onStatusChanged = options.onStatusChanged;
+    this.hasBrowserClient = options.hasBrowserClient;
+    this.schedules = new NotificationSchedules(this.spaceDir, () => this.now().getTime(),
+      (input, deliveryId, current) => this.deliverScheduled(input, deliveryId, current), options.onSchedulesChanged);
   }
 
   private now(): Date {
@@ -492,6 +497,7 @@ export class NotificationHub {
       readyChannelCount,
       desktopPlatform: this.platform,
       recentHistory: history.entries.slice(0, 30),
+      ...this.scheduleStatus(),
       updatedAt: this.now().toISOString()
     };
   }
@@ -578,6 +584,7 @@ export class NotificationHub {
     }
 
     const snapshot = await this.getStatus();
+    this.schedules.wake('settings');
     this.emitStatusChanged('config-updated', snapshot);
     return snapshot;
   }
@@ -819,7 +826,10 @@ export class NotificationHub {
     });
   }
 
-  async send(rawInput: NotificationSendInput): Promise<NotificationDispatchResult> {
+  async send(rawInput: NotificationSendInput, schedule?: {
+    deliveryId: string;
+    stillCurrent: () => boolean;
+  }): Promise<NotificationDispatchResult> {
     const parsed = NotificationSendInputSchema.safeParse(rawInput);
     if (!parsed.success) {
       throw new NotificationError(
@@ -934,6 +944,8 @@ export class NotificationHub {
         ? input.url.trim()
         : config.publicBaseUrl.trim() || undefined;
 
+    // A cancellation or replacement may have committed while configuration was loading.
+    if (schedule && !schedule.stillCurrent()) return makeSuppressed('cancelled');
     const entryId = makeNotificationId();
     const deliveries = await Promise.all(
       targetChannels.map((channelId) =>
@@ -959,6 +971,7 @@ export class NotificationHub {
 
     const entry: NotificationHistoryEntry = {
       id: entryId,
+      ...(schedule && sentCount > 0 ? { scheduleDeliveryId: schedule.deliveryId } : {}),
       title: input.title,
       body: input.body,
       level: input.level,
@@ -1060,11 +1073,56 @@ export class NotificationHub {
     });
   }
 
-  dispose(): void {
-    for (const entry of this.scheduledTimers.values()) {
-      clearTimeout(entry.timer);
+  private async deliverScheduled(input: ParsedNotificationSendInput, deliveryId: string, current: () => boolean) {
+    // If the process died after recording a successful send but before deleting the
+    // leased row, recover the receipt without submitting it to the channel again.
+    const history = await this.readHistoryUnlocked();
+    if (history.entries.some(entry => entry.scheduleDeliveryId === deliveryId)) return 'complete';
+    if (input.source.startsWith('plugin:')) {
+      const pluginId = input.source.slice('plugin:'.length);
+      const { plugins } = await listAvailablePluginsWithWarnings(this.repoRoot, this.spaceDir);
+      const owner = plugins.find(p => p.manifest.id === pluginId);
+      if (!owner?.enabled || !owner.manifest.permissions.includes('notifications:send')) return 'plugin';
     }
-    this.scheduledTimers.clear();
+    const config = await this.readConfig();
+    if (!input.force && (!config.enabled ||
+        NOTIFICATION_LEVEL_PRIORITY[input.level] < NOTIFICATION_LEVEL_PRIORITY[config.minLevel] ||
+        (isWithinQuietHours(config.quietHours, this.now()) &&
+          !(input.level === 'urgent' && config.quietHours.allowUrgent)))) return 'settings';
+    const channels = (input.channels ?? NOTIFICATION_CHANNEL_IDS).filter(id => config.channels[id].enabled);
+    if (!channels.length) return 'settings';
+    // On boot, a browser-only reminder must survive until the first page connects.
+    if (channels.every(c => c === 'browser') && this.hasBrowserClient && !this.hasBrowserClient()) {
+      return 'browser';
+    }
+    const result = await this.send({ ...input, channels }, { deliveryId, stillCurrent: current });
+    if (result.sentCount || result.suppressedReason === 'deduped-cooldown' ||
+        result.suppressedReason === 'cancelled') return 'complete';
+    return result.suppressed ? 'settings' : 'retry';
+  }
+
+  private scheduleStatus() {
+    try {
+      return { scheduled: this.schedules.list() };
+    } catch {
+      return { scheduleError: '定时通知读取失败，请检查本机通知数据库。原文件已保留。' };
+    }
+  }
+
+  restoreScheduledNotifications() {
+    this.schedules.start();
+  }
+
+  browserConnected() {
+    this.schedules.wake('browser');
+  }
+
+  runDueNotifications() {
+    return this.schedules.runDue();
+  }
+
+  dispose() {
+    return this.schedules.close();
   }
 
   scheduleNotification(params: {
@@ -1072,76 +1130,23 @@ export class NotificationHub {
     delayMs: number;
     input: NotificationSendInput;
   }): ScheduledNotificationView {
-    const cleanId = params.scheduleId.trim();
-    if (!cleanId || cleanId.length > 160) {
-      throw new NotificationError('VALIDATION_ERROR', '无效的定时通知 ID。', 400);
-    }
-    const delayMs = Math.round(params.delayMs);
-    if (!Number.isFinite(delayMs) || delayMs < 1000 || delayMs > 24 * 60 * 60 * 1000) {
-      throw new NotificationError(
-        'VALIDATION_ERROR',
-        '定时通知延迟时间需在 1 秒至 24 小时之间。',
-        400
-      );
-    }
-    const parsedInput = NotificationSendInputSchema.safeParse(params.input);
-    if (!parsedInput.success) {
-      throw new NotificationError(
-        'VALIDATION_ERROR',
-        parsedInput.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
-        400,
-        { issues: parsedInput.error.issues }
-      );
-    }
-
-    const existing = this.scheduledTimers.get(cleanId);
-    if (existing) {
-      clearTimeout(existing.timer);
-      this.scheduledTimers.delete(cleanId);
-    }
-
-    const createdDate = this.now();
-    const deliverAt = new Date(createdDate.getTime() + delayMs).toISOString();
-    const meta: ScheduledNotificationView = {
-      scheduleId: cleanId,
-      title: parsedInput.data.title,
-      level: parsedInput.data.level,
-      category: parsedInput.data.category,
-      source: parsedInput.data.source,
-      delayMs,
-      deliverAt,
-      createdAt: createdDate.toISOString()
-    };
-
-    const timer = setTimeout(() => {
-      this.scheduledTimers.delete(cleanId);
-      void this.send(parsedInput.data).catch(() => undefined);
-    }, delayMs);
-    timer.unref?.();
-
-    this.scheduledTimers.set(cleanId, { timer, meta });
-    return meta;
+    return this.schedules.schedule(params);
   }
 
-  cancelScheduledNotification(scheduleId: string): boolean {
-    const cleanId = scheduleId.trim();
-    const existing = this.scheduledTimers.get(cleanId);
-    if (!existing) {
-      return false;
-    }
-    clearTimeout(existing.timer);
-    this.scheduledTimers.delete(cleanId);
-    return true;
+  cancelScheduledNotification(scheduleId: string, expectedDue?: string): boolean {
+    return this.schedules.cancel(scheduleId, expectedDue);
+  }
+
+  cancelPluginSchedules(pluginId: string) {
+    this.schedules.cancelPrefix(`plugin:${pluginId}:`);
+  }
+
+  clearScheduledNotifications() {
+    this.schedules.cancelPrefix('');
   }
 
   listScheduledNotifications(prefix?: string): ScheduledNotificationView[] {
-    const out: ScheduledNotificationView[] = [];
-    for (const { meta } of this.scheduledTimers.values()) {
-      if (!prefix || meta.scheduleId.startsWith(prefix)) {
-        out.push(meta);
-      }
-    }
-    return out.sort((a, b) => a.deliverAt.localeCompare(b.deliverAt));
+    return this.schedules.list(prefix);
   }
 
   async checkCountdownAlerts(options?: {

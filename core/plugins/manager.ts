@@ -8,6 +8,8 @@ import { deriveDocId, type KbDocumentDetail, type KnowledgeBase, type StoredDocu
 import { upsertCardData } from '../mcp-server/store.js';
 import {
   NotificationChannelIdSchema,
+  NotificationDelaySchema,
+  NotificationScheduleIdSchema,
   NotificationLevelSchema,
   type NotificationDispatchResult,
   type NotificationHub,
@@ -292,12 +294,8 @@ export const PluginNotifyInputSchema = z.object({
   cooldownMs: z.number().int().min(0).max(7 * 24 * 60 * 60 * 1000).optional(),
   channels: z.array(NotificationChannelIdSchema).min(1).optional(),
   force: z.boolean().default(false),
-  delayMs: z.number().int().min(1000).max(24 * 60 * 60 * 1000).optional(),
-  scheduleId: z
-    .string()
-    .trim()
-    .regex(/^[a-zA-Z0-9._-]{1,80}$/, 'scheduleId must contain letters, digits, ".", "_", or "-"')
-    .optional()
+  delayMs: NotificationDelaySchema.optional(),
+  scheduleId: NotificationScheduleIdSchema.optional()
 });
 
 export type PluginNotifyInput = z.input<typeof PluginNotifyInputSchema>;
@@ -1017,6 +1015,7 @@ export class PluginManager {
         await this.writeStates(states);
         await deletePluginTokenRecord(this.spaceDir, pluginId);
         await this.eventBus.deleteCursor(pluginId);
+        this.notificationHub?.cancelPluginSchedules(pluginId);
       } catch (err) {
         if (archivedDir && lookup.pluginDir) await fs.rename(archivedDir, lookup.pluginDir);
         throw err;

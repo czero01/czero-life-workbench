@@ -1,9 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { NOTIFICATIONS_DIR_NAME, NOTIFICATIONS_SCHEDULE_FILE } from '../notifications/types.js';
 import {
   LOCAL_ONLY_MEDIA_DIR_NAME,
   isSyncExcludedExtension
 } from '../sync/exclusions.js';
+
+const schedulePath = `${NOTIFICATIONS_DIR_NAME}/${NOTIFICATIONS_SCHEDULE_FILE}`;
 
 export interface SnapshotResult {
   backupDir: string;
@@ -22,6 +26,10 @@ function formatTimestamp(date: Date): string {
 }
 
 export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
+  const normalizedRel = relPath?.replace(/\\/g, '/');
+  // The durable queue is user data. The KB index and other SQLite files remain excluded.
+  if (normalizedRel === schedulePath) return false;
+  if (normalizedRel?.startsWith(schedulePath + '-')) return true;
   const lowerName = name.toLowerCase();
   if (
     name === '.backups' ||
@@ -41,7 +49,6 @@ export function isBackupExcludedEntry(name: string, relPath?: string): boolean {
     return true;
   }
 
-  const normalizedRel = relPath?.replace(/\\/g, '/');
   if (normalizedRel) {
     const lowerRel = normalizedRel.toLowerCase();
     if (
@@ -113,7 +120,18 @@ async function copyDirectoryFiltered(
     if (entry.isDirectory()) {
       count += await copyDirectoryFiltered(srcPath, destPath, entryRel);
     } else if (entry.isFile()) {
-      await fs.copyFile(srcPath, destPath);
+      if (entryRel === schedulePath) {
+        // SQLite snapshots include committed pages even while the workbench is running.
+        const db = new DatabaseSync(srcPath, { readOnly: true });
+        try {
+          await fs.writeFile(destPath, '', { mode: 0o600, flag: 'wx' });
+          db.prepare('VACUUM INTO ?').run(destPath);
+        } finally {
+          db.close();
+        }
+      } else {
+        await fs.copyFile(srcPath, destPath);
+      }
       count += 1;
     } else if (entry.isSymbolicLink()) {
       const linkTarget = await fs.readlink(srcPath);

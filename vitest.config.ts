@@ -39,6 +39,7 @@ export default defineConfig({
             'tests/obsidian-plugin.test.ts',
             'tests/feishu-sync.test.ts',
             'tests/notifications.test.ts',
+            'tests/notification-schedules.test.ts',
             'tests/updater-and-compatibility.test.ts',
             'tests/updater-mcp-resilience.test.ts'
           ]

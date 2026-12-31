@@ -112,3 +112,13 @@ export async function clearNotificationHistoryApi(): Promise<NotificationsStatus
   }
   return data.status;
 }
+
+export async function cancelScheduledReminder(scheduleId: string, deliverAt: string) {
+  const response = await fetch('/api/notifications/scheduled/cancel', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ scheduleId, deliverAt })
+  });
+  if (!response.ok) throw new Error(await parseNotificationError(response, '取消定时通知失败'));
+  return await response.json() as { cancelled: boolean; status: NotificationsStatusSnapshot };
+}

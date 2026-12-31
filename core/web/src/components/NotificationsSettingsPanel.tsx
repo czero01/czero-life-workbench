@@ -28,6 +28,7 @@ import type {
   NotificationsStatusSnapshot
 } from '../../../notifications/types.js';
 import {
+  cancelScheduledReminder,
   clearNotificationHistoryApi,
   fetchNotificationsStatus,
   testNotificationChannel,
@@ -161,6 +162,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<NotificationChannelId>('browser');
   const [guidePositions, setGuidePositions] = useState<Partial<Record<GuideId, GuidePosition>>>({});
+  const [cancelTarget, setCancelTarget] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testingChannel, setTestingChannel] = useState<NotificationChannelId | 'all' | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -684,6 +686,21 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
         text: err instanceof Error ? err.message : '保存推送策略失败'
       });
     } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCancelReminder = async (id: string, deliverAt: string) => {
+    setSaving(true);
+    try {
+      const result = await cancelScheduledReminder(id, deliverAt);
+      hydrateFromSnapshot(result.status);
+      setFeedback(result.cancelled ? { type: 'ok', text: '已取消定时通知。' }
+        : { type: 'error', text: '提醒已发送或改期，列表已刷新。' });
+    } catch (err) {
+      setFeedback({ type: 'error', text: err instanceof Error ? err.message : '取消定时通知失败' });
+    } finally {
+      setCancelTarget(null);
       setSaving(false);
     }
   };
@@ -1781,6 +1798,48 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           </div>
         </div>
       </details>
+
+      {status?.scheduleError && <div className="cz-ntf-result is-error" role="alert">{status.scheduleError}</div>}
+      {status?.scheduled && status.scheduled.length > 0 && (
+        <details className="cz-ntf-details">
+          <summary>
+            <span><BellRing size={15} aria-hidden="true" />待发送提醒（{status.scheduled.length}）</span>
+            <ChevronDown size={15} aria-hidden="true" />
+          </summary>
+          <div className="cz-ntf-details-body">
+            <p className="cz-ntf-help">已保存在本机。工作台关闭期间到期的提醒会在下次启动后补发。</p>
+            <div className="cz-ntf-history-list">
+              {status.scheduled.map(item => {
+                const key = item.scheduleId + ':' + item.deliverAt;
+                return (
+                  <div className="cz-ntf-history-item" key={key}>
+                    <div className="cz-ntf-history-head">
+                      <strong>{item.title}</strong>
+                      <time className="cz-muted-text cz-mono-num" dateTime={item.deliverAt}>
+                        {new Date(item.deliverAt).toLocaleString('zh-CN', { hour12: false })}
+                      </time>
+                    </div>
+                    <div className="cz-ntf-actions-row">
+                      <span className="cz-ntf-help">{item.source === 'manual' ? '手动预约' : item.source}</span>
+                      {cancelTarget === key ? (
+                        <div>
+                          <button type="button" className="cz-btn cz-btn-compact" disabled={saving}
+                            onClick={() => setCancelTarget(null)}>保留</button>
+                          <button type="button" className="cz-btn cz-btn-compact" disabled={saving}
+                            onClick={() => void handleCancelReminder(item.scheduleId, item.deliverAt)}>确认取消</button>
+                        </div>
+                      ) : (
+                        <button type="button" className="cz-btn cz-btn-compact" disabled={saving}
+                          aria-label={`取消提醒「${item.title}」`} onClick={() => setCancelTarget(key)}>取消提醒</button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </details>
+      )}
 
       {/* Delivery History */}
       <details className="cz-ntf-details">
