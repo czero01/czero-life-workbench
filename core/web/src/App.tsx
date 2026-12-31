@@ -23,8 +23,7 @@ import {
   ProfileAppearanceModal,
   TopBar
 } from './components/TopBar.js';
-import { revealFeishuSync, type FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
-import { revealNotifications } from './components/NotificationsSettingsPanel.js';
+import type { FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
 import { NotificationToastHost } from './components/NotificationToastHost.js';
 import { UpdateNoticeBanner } from './components/UpdateNoticeBanner.js';
 import { VaultCabin, type VaultCabinSection } from './components/VaultCabin.js';
@@ -98,10 +97,10 @@ export const App: React.FC = () => {
       return;
     }
     lastCountedAlertIdRef.current = latestNotificationAlert.id;
-    if (activeCabin !== 'autopilot') {
+    if (activeCabin !== 'autopilot' || settingsAnchor !== 'notifications') {
       setUnreadNotificationsCount((prev) => prev + 1);
     }
-  }, [latestNotificationAlert, activeCabin]);
+  }, [latestNotificationAlert, activeCabin, settingsAnchor]);
   const toFeishuBadgeSummary = useCallback((snap: FeishuSyncStatusSnapshot): FeishuSyncBadgeSummary => ({
     configured: snap.configured,
     authorized: snap.authorized,
@@ -168,18 +167,14 @@ export const App: React.FC = () => {
 
   const navigate = useCallback(
     (
-      target: CabinId | 'feishu-sync' | 'notifications',
+      target: CabinId | HashSettingsAnchor,
       source?: HTMLElement,
       opts?: { vaultSection?: VaultCabinSection }
     ) => {
-      const cabin: CabinId =
-        target === 'feishu-sync' || target === 'notifications' ? 'autopilot' : target;
-      const nextAnchor: HashSettingsAnchor | null =
-        target === 'feishu-sync'
-          ? 'feishu-sync'
-          : target === 'notifications'
-            ? 'notifications'
-            : null;
+      const isSettings = target === 'feishu-sync' || target === 'notifications' ||
+        target === 'settings/agents' || target === 'settings/system';
+      const cabin: CabinId = isSettings ? 'autopilot' : target;
+      const nextAnchor = isSettings ? target : null;
       const origin = !mobile && source && cabin !== activeCabin ? cabinOrigin(source) : undefined;
       transitionCabin(origin, 'navigate', () => {
         hashSyncModeRef.current = 'push';
@@ -195,15 +190,7 @@ export const App: React.FC = () => {
         setPackManager(null);
         setSelectedCabin(null);
         setActiveCabin(cabin);
-        if (target === 'feishu-sync') {
-          // The panel follows this anchor after loading. Repeat clicks can scroll immediately.
-          revealFeishuSync();
-        } else if (target === 'notifications') {
-          revealNotifications();
-          window.setTimeout(() => {
-            revealNotifications();
-          }, 80);
-        } else if (window.scrollY) {
+        if (window.scrollY) {
           window.scrollTo({ top: 0, behavior: 'instant' });
         }
       });
@@ -455,12 +442,7 @@ export const App: React.FC = () => {
           setVaultSection(nextSection);
           setVaultInitialSection(nextSection);
         }
-        if (parsed.settingsAnchor === 'feishu-sync') {
-          revealFeishuSync();
-        } else if (parsed.settingsAnchor === 'notifications') {
-          setUnreadNotificationsCount(0);
-          revealNotifications();
-        }
+        if (parsed.settingsAnchor === 'notifications') setUnreadNotificationsCount(0);
       }
     };
     window.addEventListener('hashchange', syncFromLocation);
@@ -1105,7 +1087,9 @@ export const App: React.FC = () => {
           {activeCabin === 'autopilot' && (
             <AutopilotMcpHub
               sseTick={effectiveSchedulerTick}
-              syncSummary={feishuSyncSummary}
+              settingsAnchor={settingsAnchor}
+              onSelectSection={(anchor) => navigate(anchor ?? 'autopilot')}
+              liveConnected={liveConnected}
               syncTick={v2Events.sync ?? 0}
               vaultTick={v2Events.vault ?? 0}
               agentTick={v2Events.agents ?? 0}
@@ -1235,7 +1219,7 @@ export const App: React.FC = () => {
           onRemoveSnippet={handleRemoveSnippet}
           onClearSnippets={handleClearSnippets}
           onOpenKbDoc={(docId) => setActiveKbDocId(docId)}
-          onGoToMcpHub={() => navigate('autopilot')}
+          onGoToMcpHub={() => navigate('settings/agents')}
           preferredAdapterId={preferredChatAdapter}
           onWorkbenchMutated={handleV2DataMutated}
           vaultSessionToken={vaultSessionToken}

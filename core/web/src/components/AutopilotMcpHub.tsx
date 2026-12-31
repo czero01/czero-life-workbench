@@ -5,7 +5,8 @@ import {
 } from './AgentModelPicker.js';
 import { useTheme } from '../../../theme-runtime/index.js';
 import { useMobileLayout } from '../hooks/useMobileLayout.js';
-import { FeishuSyncPanel, resolveFeishuSyncBadgeInfo, type FeishuSyncBadgeSummary } from './FeishuSyncPanel.js';
+import type { HashSettingsAnchor } from '../utils/hashRoute.js';
+import { FeishuSyncPanel } from './FeishuSyncPanel.js';
 import { NotificationsSettingsPanel } from './NotificationsSettingsPanel.js';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
 import { UpdaterSettingsPanel } from './UpdaterSettingsPanel.js';
@@ -15,7 +16,7 @@ import {
   type VaultLanPolicyResponse
 } from '../hooks/useVaultApi.js';
 import {
-  Activity, ArrowRight, ArrowUpCircle, Bell, Bot, ChevronDown, Cloud, CodeXml, Link2, Monitor, Moon,
+  Activity, ArrowUpRight, Bell, Bot, Check, ChevronDown, Cloud, Link2, Monitor, Moon,
   Palette, Puzzle, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Sun, Wifi, WifiOff,
   type LucideIcon
 } from 'lucide-react';
@@ -48,7 +49,9 @@ import type {
 export interface AutopilotMcpHubProps {
   sseTick?: number;
   syncTick?: number;
-  syncSummary?: FeishuSyncBadgeSummary | null;
+  settingsAnchor?: HashSettingsAnchor | null;
+  onSelectSection?: (anchor: HashSettingsAnchor | null) => void;
+  liveConnected?: boolean;
   vaultTick?: number;
   agentTick?: number;
   updaterTick?: number;
@@ -95,44 +98,25 @@ const OVERALL_STATUS_META: Record<
   error: { label: '存在待修复项', className: 'is-error' }
 };
 
-// Keep panels mounted while collapsed so drafts and connection checks survive rotation.
-function SettingsGroup({ title, icon: Icon, status, panel = 'full', label = title, joinNext, children }: React.PropsWithChildren<{
-  title: string;
-  icon: LucideIcon;
-  status?: string;
-  panel?: 'full' | 'half' | 'custom';
-  label?: string;
-  joinNext?: boolean;
-}>) {
-  const mobile = useMobileLayout();
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <details
-      className="cz-settings-group"
-      data-join-next={joinNext}
-      open={!mobile || expanded}
-      onToggle={(event) => {
-        if (mobile) setExpanded(event.currentTarget.open);
-      }}
-    >
-      <summary>
-        <Icon size={19} aria-hidden="true" />
-        <strong>{title}</strong>
-        {status && <span>{status}</span>}
-        <ChevronDown size={16} aria-hidden="true" />
-      </summary>
-      {panel === 'custom' ? children : (
-        <section className={panel === 'full' ? 'cz-v2-panel cz-panel-span-2' : 'cz-v2-panel'} aria-label={label}>
-          {children}
-        </section>
-      )}
-    </details>
-  );
-}
+const SETTINGS_SECTIONS = [
+  { id: null, label: '通用', icon: Palette },
+  { id: 'notifications', label: '通知', icon: Bell },
+  { id: 'feishu-sync', label: '同步与访问', icon: Cloud },
+  { id: 'settings/agents', label: 'AI 与 MCP', icon: Bot },
+  { id: 'settings/system', label: '系统与数据', icon: Activity }
+] as const;
+
+const SETUP_ACTIONS = [
+  { step: 2, title: '接入知识库', detail: '通过 AI 对话添加数据源', icon: Sparkles },
+  { step: 3, title: '定制工作台', detail: '按兴趣创建专属板块', icon: Puzzle },
+  { step: 1, title: '关联 AI 助手', detail: '连接本机的 Agent', icon: Link2 }
+] as const;
 
 export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   syncTick = 0,
-  syncSummary = null,
+  settingsAnchor,
+  onSelectSection,
+  liveConnected,
   vaultTick = 0,
   agentTick = 0,
   updaterTick = 0,
@@ -169,10 +153,8 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [notificationSummary, setNotificationSummary] = useState<{
-    enabledCount: number;
-    readyCount: number;
-  } | null>(null);
+  const [localSection, setLocalSection] = useState<HashSettingsAnchor | null>(null);
+  const section = settingsAnchor === undefined ? localSection : settingsAnchor;
 
   const [selectedThemeId, setSelectedThemeId] = useState(activeTheme ?? '');
   const [selectedColorMode, setSelectedColorMode] = useState<'light' | 'dark' | 'system'>(
@@ -204,6 +186,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   }, [colorMode]);
 
   const loadAll = useCallback(async () => {
+    setLoading(true);
     setError(null);
     const results = await Promise.allSettled([
       fetchDoctorReport(),
@@ -422,9 +405,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   const mobile = useMobileLayout();
   const AgentCard = mobile ? 'details' : 'div';
   const AgentHeading = mobile ? 'summary' : 'div';
-  const syncLabel = syncSummary
-    ? syncSummary.configured ? resolveFeishuSyncBadgeInfo(syncSummary).label : '未连接'
-    : undefined;
   const selectedTheme = themes.find((theme) => theme.id === selectedThemeId) ?? themes[0];
   const showThemePicker = themes.some((theme) => theme.id !== selectedThemeId);
   const selectedMcpCard =
@@ -434,51 +414,28 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
 
   return (
     <main className="cz-main cz-v2-cabin cz-settings" aria-label="工作台设置">
-      <div className="cz-cabin-page-head">
-        <div>
-          <h2 className="cz-cabin-page-title">工作台设置</h2>
-          <p className="cz-cabin-page-desc">管理主题外观、飞书同步与多端通知，检查运行环境和本机 AI 引擎，配置 MCP 客户端。</p>
-        </div>
-
-        <div className="cz-cabin-head-actions">
-          {onOpenZeroBarrierOnboarding && (
-            <>
-              <button
-                type="button"
-                className={mobile ? 'cz-btn' : 'cz-btn is-primary'}
-                onClick={() => onOpenZeroBarrierOnboarding(2)}
-              >
-                <Sparkles size={15} aria-hidden="true" />
-                <span>{mobile ? '接入知识库' : 'AI 对话接入知识库'}</span>
-                {!mobile && <ArrowRight size={14} aria-hidden="true" />}
-              </button>
-              <button
-                type="button"
-                className="cz-btn"
-                onClick={() => onOpenZeroBarrierOnboarding(3)}
-              >
-                {mobile && <Puzzle size={16} aria-hidden="true" />}
-                <span>{mobile ? '定制桌面' : '现场定制爱好模块'}</span>
-              </button>
-              <button
-                type="button"
-                className="cz-btn"
-                onClick={() => onOpenZeroBarrierOnboarding(1)}
-              >
-                {mobile && <Link2 size={16} aria-hidden="true" />}
-                <span>{mobile ? '关联助手' : '管理 Agent 关联'}</span>
-              </button>
-            </>
-          )}
+      <header className="settings-header">
+        <h2 className="cz-cabin-page-title">工作台设置</h2>
+        <button type="button" className="cz-btn" disabled={loading} onClick={() => {
+          (onSelectSection ?? setLocalSection)('settings/system');
+          void loadAll();
+        }}>
+          <RefreshCw className={loading ? 'cz-spin' : undefined} size={15} aria-hidden="true" />
+          {loading ? '检查中' : '重新体检'}
+        </button>
+      </header>
+      <nav className="settings-nav" aria-label="设置分类">
+        {SETTINGS_SECTIONS.map(({ id, label, icon: Icon }) => (
           <button
             type="button"
-            className="cz-btn"
-            onClick={() => void loadAll()}
+            key={label}
+            aria-current={section === id ? 'page' : undefined}
+            onClick={() => (onSelectSection ?? setLocalSection)(id)}
           >
-            {mobile ? <><RefreshCw size={16} aria-hidden="true" />重新体检</> : '↻ 重新体检与刷新'}
+            <Icon size={17} aria-hidden="true" />{label}
           </button>
-        </div>
-      </div>
+        ))}
+      </nav>
 
       {error && (
         <div className="cz-card-error" role="alert">
@@ -492,714 +449,692 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
           <div className="cz-skeleton-card" />
         </div>
       ) : (
-        <div className="cz-autopilot-grid">
-          {(selectedTheme || onChangeTheme) && (
-            <section className="cz-v2-panel cz-panel-span-2" aria-label="主题与明暗模式">
-              <div className="cz-settings-appearance">
-                <div>
-                  <h3 className="cz-v2-panel-title">
-                    <Palette size={18} aria-hidden="true" />
-                    主题与明暗模式
-                  </h3>
-                  <p className="cz-muted-text cz-settings-theme-note">
-                    {selectedTheme?.name}
-                    {selectedColorMode !== 'light' && selectedTheme?.supportsDark === false
-                      ? ' · 当前主题仅提供浅色配色'
-                      : selectedColorMode === 'system' && (
-                          <>{selectedTheme && ' · '}系统当前使用{resolvedColorMode === 'dark' ? '深色' : '浅色'}模式</>
-                        )}
-                  </p>
+        <div className="settings-pages">
+          {/* Preserve drafts and running connection checks when switching sections. */}
+          <div className="settings-page" hidden={section !== null}>
+            {(selectedTheme || onChangeTheme) && (
+              <section className="cz-v2-panel" aria-label="主题与明暗模式">
+                <div className="cz-settings-appearance">
+                  <div>
+                    <h3 className="cz-v2-panel-title">
+                      <Palette size={18} aria-hidden="true" />
+                      主题与明暗模式
+                    </h3>
+                    <p className="cz-muted-text cz-settings-theme-note">
+                      {selectedTheme?.name}
+                      {selectedColorMode !== 'light' && selectedTheme?.supportsDark === false
+                        ? ' · 当前主题仅提供浅色配色'
+                        : selectedColorMode === 'system' && (
+                            <>{selectedTheme && ' · '}系统当前使用{resolvedColorMode === 'dark' ? '深色' : '浅色'}模式</>
+                          )}
+                    </p>
+                  </div>
+                  <div className="cz-color-mode-row" role="radiogroup" aria-label="选择明暗模式">
+                    {COLOR_MODE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selectedColorMode === opt.id}
+                        className={`settings-mode${
+                          selectedColorMode === opt.id ? ' is-active' : ''
+                        }`}
+                        onClick={() => void handleApplyThemePatch({ colorMode: opt.id })}
+                      >
+                        <span className="settings-preview" data-mode={opt.id} aria-hidden="true">
+                          <i /><i /><i />
+                        </span>
+                        <span className="settings-mode-label">
+                          <opt.icon size={16} aria-hidden="true" />{opt.label}
+                          <span>{selectedColorMode === opt.id && <Check size={13} strokeWidth={3} aria-hidden="true" />}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="cz-color-mode-row" role="radiogroup" aria-label="选择明暗模式">
-                  {COLOR_MODE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selectedColorMode === opt.id}
-                      className={`cz-filter-pill${
-                        selectedColorMode === opt.id ? ' is-active' : ''
-                      }`}
-                      onClick={() => void handleApplyThemePatch({ colorMode: opt.id })}
-                    >
-                      {mobile && <opt.icon size={15} aria-hidden="true" />}
-                      {opt.label}
+
+                {showThemePicker && (
+                  <div className="cz-theme-option-grid" role="radiogroup" aria-label="选择工作台主题">
+                    {themes.map((t) => {
+                      const isSelected = selectedThemeId === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={isSelected}
+                          className={`cz-theme-option-card${isSelected ? ' is-active' : ''}`}
+                          onClick={() => void handleApplyThemePatch({ activeTheme: t.id })}
+                        >
+                          <strong>{t.name}</strong>
+                          {t.description && (
+                            <span className="cz-muted-text">{t.description}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {themeFeedback && (
+                  <span className={`cz-settings-inline-feedback is-${themeFeedback.type}`} role="status">
+                    {themeFeedback.text}
+                  </span>
+                )}
+              </section>
+            )}
+
+            {onOpenZeroBarrierOnboarding && (
+              <section className="cz-v2-panel settings-shortcuts" aria-label="快速设置">
+                <h3 className="cz-v2-panel-title">快速设置</h3>
+                <div>
+                  {SETUP_ACTIONS.map(({ step, title, detail, icon: Icon }) => (
+                    <button type="button" key={step} onClick={() => onOpenZeroBarrierOnboarding(step)}>
+                      <Icon size={19} aria-hidden="true" />
+                      <span><strong>{title}</strong><small>{detail}</small></span>
+                      <ArrowUpRight size={16} aria-hidden="true" />
                     </button>
                   ))}
                 </div>
-              </div>
+              </section>
+            )}
+          </div>
 
-              {showThemePicker && (
-                <div className="cz-theme-option-grid" role="radiogroup" aria-label="选择工作台主题">
-                  {themes.map((t) => {
-                    const isSelected = selectedThemeId === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={isSelected}
-                        className={`cz-theme-option-card${isSelected ? ' is-active' : ''}`}
-                        onClick={() => void handleApplyThemePatch({ activeTheme: t.id })}
-                      >
-                        <strong>{t.name}</strong>
-                        {t.description && (
-                          <span className="cz-muted-text">{t.description}</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {themeFeedback && (
-                <span className={`cz-settings-inline-feedback is-${themeFeedback.type}`} role="status">
-                  {themeFeedback.text}
-                </span>
-              )}
-            </section>
-          )}
-
-          {/* LAN Access & Vault Sync Policy */}
-          {vaultLanPolicy && (
-            <SettingsGroup
-              joinNext
-              title="局域网与密钥库"
-              label="局域网访问与实时同步"
-              icon={vaultLanPolicy.allowLanAccess ? Wifi : WifiOff}
-              status={vaultLanPolicy.allowLanAccess ? '已开启' : '已关闭'}
-            >
-              <div className="cz-v2-panel-head">
-                <div>
-                  <h3 className="cz-v2-panel-title cz-panel-title-inline">
-                    {vaultLanPolicy.allowLanAccess ? (
-                      <Wifi size={18} aria-hidden="true" />
-                    ) : (
-                      <WifiOff size={18} aria-hidden="true" />
-                    )}
-                    <span>局域网多端同步与密钥库权限</span>
-                  </h3>
-                  <p className="cz-muted-text">
-                    同一私有 Wi-Fi 下的手机浏览器与本机共用同一份工作台数据，修改后自动实时同步（仅私有内网网段可访问，已拦截公网与跨站请求）。
-                  </p>
-                </div>
-                <div className="cz-cabin-head-actions">
-                  {vaultLanPolicy.isLoopback ? (
-                    <button
-                      type="button"
-                      className={`cz-btn cz-btn-compact${
-                        vaultLanPolicy.allowLanAccess ? ' cz-vault-lan-toggle-btn is-lan-on' : ''
-                      }`}
-                      disabled={togglingVaultLan}
-                      onClick={() => void handleToggleVaultLanPolicy()}
-                    >
-                      {vaultLanPolicy.allowLanAccess ? (
-                        <Wifi size={14} aria-hidden="true" />
-                      ) : (
-                        <WifiOff size={14} aria-hidden="true" />
-                      )}
-                      <span>
-                        {togglingVaultLan
-                          ? '切换中...'
-                          : vaultLanPolicy.allowLanAccess
-                            ? '局域网访问密钥库：已开启'
-                            : '局域网访问密钥库：已关闭'}
-                      </span>
-                    </button>
-                  ) : (
-                    <span className="cz-badge">
-                      {vaultLanPolicy.allowLanAccess
-                        ? '局域网密钥库：已开启（需在电脑端切换）'
-                        : '局域网密钥库：已关闭（需在电脑端开启）'}
-                    </span>
-                  )}
-                </div>
-              </div>
-              {vaultLanPolicy.allowLanAccess && (
-                <p className="cz-muted-text" style={{ marginTop: 8 }}>
-                  提示：局域网通过明文 HTTP 通信，仅建议在家庭等可信私密 Wi-Fi 下开启密钥库局域网访问；外出连接公共 Wi-Fi 时建议在电脑端关闭此开关。
-                </p>
-              )}
-              {vaultLanFeedback && (
-                <div
-                  className={`cz-settings-inline-feedback ${
-                    vaultLanFeedback.type === 'ok' ? 'is-ok' : 'is-error'
-                  }`}
-                  style={{ marginTop: 8, display: 'block' }}
-                  role="status"
-                >
-                  {vaultLanFeedback.text}
-                </div>
-              )}
-            </SettingsGroup>
-          )}
-
-          {/* Feishu Cloud Sync Panel (Token Auto-Refresh, Storage Usage & Encrypted Sync) */}
-          <SettingsGroup title="飞书云空间同步" icon={Cloud} status={syncLabel} panel="custom">
+          <div className="settings-page" hidden={section !== 'feishu-sync'}>
             <FeishuSyncPanel
               syncTick={syncTick}
               vaultUnlocked={vaultUnlocked}
               onStatusChange={onFeishuSyncStatusChange}
               onWorkbenchMutated={onWorkbenchMutated}
             />
-          </SettingsGroup>
-
-          {/* Multi-Channel IM Notifications (Feishu / WeCom / DingTalk) */}
-          <SettingsGroup
-            title="多端消息通知"
-            label="多端消息通知"
-            icon={Bell}
-            panel="full"
-            status={
-              notificationSummary
-                ? notificationSummary.readyCount > 0
-                  ? `已就绪 ${notificationSummary.readyCount} 通道`
-                  : '未配置'
-                : undefined
-            }
-          >
-            <NotificationsSettingsPanel
-              notificationTick={notificationTick}
-              syncTick={syncTick}
-              onStatusSummaryChange={setNotificationSummary}
-            />
-          </SettingsGroup>
-
-          {/* 1. Live Doctor Diagnostics */}
-          <SettingsGroup
-            title="运行环境"
-            icon={Activity}
-            panel="half"
-            joinNext
-            status={doctor ? OVERALL_STATUS_META[doctor.overallStatus].label : undefined}
-          >
-            <div className="cz-v2-panel-head">
-              <div>
-                <h3 className="cz-v2-panel-title">运行环境</h3>
-              </div>
-              {doctor && (
-                <span
-                  className={`cz-status-pill ${OVERALL_STATUS_META[doctor.overallStatus].className}`}
-                >
-                  <span className="cz-status-dot" aria-hidden="true" />
-                  {OVERALL_STATUS_META[doctor.overallStatus].label}
-                </span>
-              )}
-            </div>
-
-            {doctor ? (
-              <>
-                <div className="cz-doctor-summary-strip cz-mono-num">
-                  <span>Node {doctor.nodeVersion}</span>
-                  <span>·</span>
-                  <span>通过 {doctor.summary.pass}</span>
-                  <span>提示 {doctor.summary.warn}</span>
-                  <span>异常 {doctor.summary.fail}</span>
-                </div>
-
-                <ul className="cz-doctor-list">
-                  {doctor.checks.map((item) => (
-                    <li
-                      key={item.id}
-                      className={`cz-doctor-item is-${item.status}`}
-                    >
-                      <div className="cz-doctor-item-head">
-                        <strong>{item.title}</strong>
-                        <span
-                          className={`cz-status-pill ${
-                            item.status === 'pass'
-                              ? 'is-ok'
-                              : item.status === 'warn'
-                                ? 'is-warn'
-                                : 'is-error'
-                          }`}
-                        >
-                          {DOCTOR_STATUS_LABEL[item.status]}
+            {vaultLanPolicy && (
+              <section className="cz-v2-panel" aria-label="局域网访问与实时同步">
+                <div className="cz-v2-panel-head">
+                  <div>
+                    <h3 className="cz-v2-panel-title cz-panel-title-inline">
+                      {vaultLanPolicy.allowLanAccess ? (
+                        <Wifi size={18} aria-hidden="true" />
+                      ) : (
+                        <WifiOff size={18} aria-hidden="true" />
+                      )}
+                      <span>局域网多端同步与密钥库权限</span>
+                    </h3>
+                    <p className="cz-muted-text">
+                      同一私有 Wi-Fi 下的手机浏览器与本机共用同一份工作台数据，修改后自动实时同步（仅私有内网网段可访问，已拦截公网与跨站请求）。
+                    </p>
+                  </div>
+                  <div className="cz-cabin-head-actions">
+                    {vaultLanPolicy.isLoopback ? (
+                      <button
+                        type="button"
+                        className={`cz-btn cz-btn-compact${
+                          vaultLanPolicy.allowLanAccess ? ' cz-vault-lan-toggle-btn is-lan-on' : ''
+                        }`}
+                        disabled={togglingVaultLan}
+                        onClick={() => void handleToggleVaultLanPolicy()}
+                      >
+                        {vaultLanPolicy.allowLanAccess ? (
+                          <Wifi size={14} aria-hidden="true" />
+                        ) : (
+                          <WifiOff size={14} aria-hidden="true" />
+                        )}
+                        <span>
+                          {togglingVaultLan
+                            ? '切换中...'
+                            : vaultLanPolicy.allowLanAccess
+                              ? '局域网访问密钥库：已开启'
+                              : '局域网访问密钥库：已关闭'}
                         </span>
-                      </div>
-                      <p className="cz-doctor-item-summary">{item.summary}</p>
-                      {item.fixHint && (
-                        <p className="cz-muted-text">{item.fixHint}</p>
-                      )}
-                      {item.fixCommand && (
-                        <div className="cz-fix-cmd-row">
-                          <code className="cz-fix-cmd-code">{item.fixCommand}</code>
-                          <button
-                            type="button"
-                            className="cz-btn cz-btn-compact"
-                            onClick={() =>
-                              void handleCopy(`fix-${item.id}`, item.fixCommand!)
-                            }
-                          >
-                            {copiedKey === `fix-${item.id}` ? '✓ 已复制' : '复制修复命令'}
-                          </button>
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : (
-              <div className="cz-muted-text">暂未加载体检结果。</div>
-            )}
-          </SettingsGroup>
-
-          {/* 3. Local CLI & GUI Agent Detection + One-Click MCP Linking */}
-          <SettingsGroup
-            title="本机 AI 引擎"
-            icon={Bot}
-            panel="half"
-            joinNext
-            status={agentsStatus ? `已关联 ${agentsStatus.linkedCount} 个` : undefined}
-          >
-            <div className="cz-v2-panel-head">
-              <div>
-                <h3 className="cz-v2-panel-title">本机 AI 引擎</h3>
-              </div>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                {agentsStatus ? (
-                  <span className="cz-badge cz-mono-num">
-                    发现 {agentsStatus.availableCount} · 已关联 {agentsStatus.linkedCount}
-                  </span>
-                ) : cliReport ? (
-                  <span className="cz-badge cz-mono-num">
-                    可用 {cliReport.availableCount} 个
-                  </span>
-                ) : null}
-              </div>
-            </div>
-
-            {agentFeedback && (
-              <div
-                className={`cz-wizard-result-banner ${
-                  agentFeedback.type === 'ok'
-                    ? 'is-ok'
-                    : agentFeedback.type === 'warn'
-                      ? 'is-warn'
-                      : 'is-error'
-                }`}
-                role="status"
-              >
-                <p>{agentFeedback.text}</p>
-                {agentFeedback.detail?.configPath && (
-                  <p className="cz-muted-text cz-mono-num" style={{ fontSize: '0.78rem' }}>
-                    配置文件：{agentFeedback.detail.configPath}
+                      </button>
+                    ) : (
+                      <span className="cz-badge">
+                        {vaultLanPolicy.allowLanAccess
+                          ? '局域网密钥库：已开启（需在电脑端切换）'
+                          : '局域网密钥库：已关闭（需在电脑端开启）'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {vaultLanPolicy.allowLanAccess && (
+                  <p className="cz-muted-text" style={{ marginTop: 8 }}>
+                    提示：局域网通过明文 HTTP 通信，仅建议在家庭等可信私密 Wi-Fi 下开启密钥库局域网访问；外出连接公共 Wi-Fi 时建议在电脑端关闭此开关。
                   </p>
                 )}
-              </div>
-            )}
-
-            {agentsStatus && agentsStatus.agents.length > 0 ? (
-              <div className="cz-cli-cards-list">
-                {[...agentsStatus.agents]
-                  .sort((a, b) => Number(b.available) - Number(a.available))
-                  .map((agent) => {
-                    const savedModel =
-                      agentsStatus.agentPreferences?.defaultModels?.[agent.id] ?? '';
-                    const savedDepth: ThinkingDepth =
-                      agentsStatus.agentPreferences?.thinkingDepthByAgent?.[agent.id] ??
-                      agentsStatus.agentPreferences?.defaultThinkingDepth ??
-                      'auto';
-                    const isLinking = linkingAgentId === agent.id;
-                    return (
-                      <AgentCard
-                        key={agent.id}
-                        className={`cz-cli-card${agent.available ? ' is-available' : ''}`}
-                      >
-                        <AgentHeading className="cz-cli-card-top">
-                          <div>
-                            <strong>{agent.name}</strong>
-                            <span className="cz-muted-text">
-                              {' '}
-                              · {agent.kind === 'cli' ? 'CLI' : agent.kind === 'hybrid' ? '桌面 + CLI' : '桌面 / IDE'}
-                            </span>
-                          </div>
-                          <span
-                            className={`cz-status-pill ${
-                              agent.mcpLinked
-                                ? 'is-ok'
-                                : agent.available
-                                  ? 'is-warn'
-                                  : 'is-unconfigured'
-                            }`}
-                          >
-                            <span className="cz-status-dot" aria-hidden="true" />
-                            {agent.mcpLinked
-                              ? 'MCP 已关联'
-                              : agent.available
-                                ? '已就绪 · 待关联'
-                                : '未安装'}
-                          </span>
-                          {mobile && <ChevronDown size={16} aria-hidden="true" />}
-                        </AgentHeading>
-
-                        <div className="cz-cli-card-meta">
-                          {agent.version && (
-                            <span className="cz-badge cz-mono-num">{agent.version}</span>
-                          )}
-                          {agent.canDirectChat && (
-                            <span className="cz-badge">工作台直连对话</span>
-                          )}
-                          {agent.canAutoLinkMcp && (
-                            <span className="cz-badge">一键关联 MCP</span>
-                          )}
-                        </div>
-
-                        {!agent.available && agent.installHint && (
-                          <p className="cz-muted-text cz-cli-hint">{agent.installHint}</p>
-                        )}
-
-                        {agent.resolvedPath && (
-                          <div className="cz-cli-path cz-mono-num">{agent.resolvedPath}</div>
-                        )}
-
-                        {agent.available && (
-                          <div className="cz-agent-prefs-row">
-                            <AgentModelPicker
-                              agentId={agent.id}
-                              value={savedModel}
-                              variant="settings"
-                              onChange={(value) => void handleChangeAgentModelFromHub(agent.id, value)}
-                            />
-                            <AgentThinkingDepthPicker
-                              agentId={agent.id}
-                              value={savedDepth}
-                              supported={agent.supportsThinkingDepth}
-                              supportedLevels={agent.supportedThinkingDepths}
-                              variant="settings"
-                              onChange={(depth) =>
-                                void handleChangeAgentThinkingDepthFromHub(agent.id, depth)
-                              }
-                            />
-                          </div>
-                        )}
-
-                        <div className="cz-cli-card-foot" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            className={`cz-btn cz-btn-compact${
-                              agent.available && !agent.mcpLinked ? ' is-primary' : ''
-                            }`}
-                            disabled={isLinking}
-                            onClick={() => void handleLinkAgentFromHub(agent)}
-                          >
-                            <Link2 size={13} aria-hidden="true" />
-                            <span>
-                              {isLinking
-                                ? '正在关联…'
-                                : agent.mcpLinked
-                                  ? '重新同步 MCP'
-                                  : agent.canAutoLinkMcp
-                                    ? '一键关联 MCP'
-                                    : '查看关联指引'}
-                            </span>
-                          </button>
-
-                          {agent.available &&
-                            agent.canDirectChat &&
-                            agent.cliAdapterId &&
-                            onOpenChatWithAdapter && (
-                              <button
-                                type="button"
-                                className="cz-btn cz-btn-compact"
-                                onClick={() => onOpenChatWithAdapter(agent.cliAdapterId!)}
-                              >
-                                <Bot size={13} aria-hidden="true" />
-                                <span>{mobile ? '开启对话' : `用 ${agent.name} 开启对话 →`}</span>
-                              </button>
-                            )}
-                        </div>
-                      </AgentCard>
-                    );
-                  })}
-              </div>
-            ) : cliReport ? (
-              <div className="cz-cli-cards-list">
-                {cliReport.clis.map((cli) => (
+                {vaultLanFeedback && (
                   <div
-                    key={cli.id}
-                    className={`cz-cli-card${cli.available ? ' is-available' : ''}`}
+                    className={`cz-settings-inline-feedback ${
+                      vaultLanFeedback.type === 'ok' ? 'is-ok' : 'is-error'
+                    }`}
+                    style={{ marginTop: 8, display: 'block' }}
+                    role="status"
                   >
-                    <div className="cz-cli-card-top">
-                      <div>
-                        <strong>{cli.name}</strong>
-                        <span className="cz-muted-text cz-mono-num"> ({cli.binary})</span>
-                      </div>
-                      <span
-                        className={`cz-status-pill ${
-                          cli.available ? 'is-ok' : 'is-unconfigured'
-                        }`}
-                      >
-                        <span className="cz-status-dot" aria-hidden="true" />
-                        {cli.available ? '已就绪' : '未安装'}
-                      </span>
-                    </div>
-
-                    {cli.available ? (
-                      <div className="cz-cli-card-meta">
-                        {cli.version && (
-                          <span className="cz-badge cz-mono-num">{cli.version}</span>
-                        )}
-                        {cli.supportsMcpAutoWire && (
-                          <span className="cz-badge">MCP 自动挂载</span>
-                        )}
-                        {cli.supportsSessionResume && (
-                          <span className="cz-badge">多轮会话续接</span>
-                        )}
-                      </div>
-                    ) : (
-                      <p className="cz-muted-text cz-cli-hint">{cli.installHint}</p>
-                    )}
-
-                    {cli.resolvedPath && (
-                      <div className="cz-cli-path cz-mono-num">{cli.resolvedPath}</div>
-                    )}
-
-                    {cli.available && onOpenChatWithAdapter && (
-                      <div className="cz-cli-card-foot">
-                        <button
-                          type="button"
-                          className="cz-btn cz-btn-compact is-primary"
-                          onClick={() => onOpenChatWithAdapter(cli.id)}
-                        >
-                          用 {cli.name} 开启对话 →
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="cz-muted-text">正在探测本机 CLI 工具...</div>
-            )}
-          </SettingsGroup>
-
-          {/* 4. 6-Client Copyable MCP Config Hub */}
-          <SettingsGroup
-            title="MCP 客户端配置"
-            icon={CodeXml}
-            status={mcpConfigs ? `${mcpConfigs.clients.length} 个客户端` : undefined}
-          >
-            <div className="cz-v2-panel-head">
-              <div>
-                <h3 className="cz-v2-panel-title">MCP 客户端配置</h3>
-              </div>
-              {mcpConfigs && (
-                <span className="cz-badge cz-mono-num">
-                  {mcpConfigs.clients.length} 个客户端已适配
-                </span>
-              )}
-            </div>
-
-            {mcpConfigs && mcpConfigs.clients.length > 0 ? (
-              <>
-                <div
-                  className="cz-filter-pill-row"
-                  role="tablist"
-                  aria-label="选择外部 AI 客户端"
-                >
-                  {mcpConfigs.clients.map((card) => (
-                    <button
-                      key={card.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedMcpCard?.id === card.id}
-                      className={`cz-filter-pill${
-                        selectedMcpCard?.id === card.id ? ' is-active' : ''
-                      }`}
-                      onClick={() => setActiveMcpClient(card.id)}
-                    >
-                      {card.displayName}
-                    </button>
-                  ))}
-                </div>
-
-                {selectedMcpCard && (
-                  <div className="cz-mcp-card-body">
-                    <div className="cz-mcp-meta-row">
-                      <div>
-                        <strong>{selectedMcpCard.displayName}</strong>
-                        <span className="cz-badge cz-mono-num">
-                          {selectedMcpCard.format.toUpperCase()}
-                        </span>
-                      </div>
-                      <code className="cz-mcp-target-path">
-                        目标文件：{selectedMcpCard.targetPath}
-                      </code>
-                    </div>
-
-                    <p className="cz-muted-text">{selectedMcpCard.setupHint}</p>
-
-                    <div className="cz-mcp-code-wrap">
-                      <div className="cz-mcp-code-toolbar">
-                        <span className="cz-mono-num">
-                          {mobile ? 'czero-workbench' : 'czero-workbench (11 MCP Tools)'}
-                        </span>
-                        <button
-                          type="button"
-                          className="cz-btn cz-btn-compact is-primary"
-                          onClick={() =>
-                            void handleCopy(
-                              `mcp-${selectedMcpCard.id}`,
-                              selectedMcpCard.copyContent
-                            )
-                          }
-                        >
-                          {copiedKey === `mcp-${selectedMcpCard.id}`
-                            ? '✓ 已复制配置'
-                            : '一键复制配置'}
-                        </button>
-                      </div>
-                      <pre className="cz-mcp-pre">
-                        <code>{selectedMcpCard.copyContent}</code>
-                      </pre>
-                    </div>
-
-                    {selectedMcpCard.cliCommand && (
-                      <div className="cz-fix-cmd-row">
-                        <code className="cz-fix-cmd-code">
-                          {selectedMcpCard.cliCommand}
-                        </code>
-                        <button
-                          type="button"
-                          className="cz-btn cz-btn-compact"
-                          onClick={() =>
-                            void handleCopy(
-                              `mcp-cli-${selectedMcpCard.id}`,
-                              selectedMcpCard.cliCommand!
-                            )
-                          }
-                        >
-                          {copiedKey === `mcp-cli-${selectedMcpCard.id}`
-                            ? '✓ 已复制命令'
-                            : '复制终端一键挂载命令'}
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="cz-muted-text cz-mcp-build-note">
-                      提示：{mcpConfigs.buildNote}（构建命令：<code>{mcpConfigs.buildCommand}</code>）
-                    </div>
-                    <div className="cz-muted-text cz-mcp-build-note">
-                      验证连接：保存配置后，若当前会话未加载 <code>czero-workbench</code>，请先在客户端 MCP 面板刷新并启用（或重启 / 新建对话），再让 AI 调用 <code>workbench_get_context({'{ includeCards: false }'})</code> 列出已启用的看板名称。
-                    </div>
+                    {vaultLanFeedback.text}
                   </div>
                 )}
-              </>
-            ) : (
-              <div className="cz-muted-text">暂未加载 MCP 配置模板。</div>
+              </section>
             )}
-          </SettingsGroup>
+          </div>
 
-          {/* 4b. Workbench Self-Update & Transparent Telemetry Controls */}
-          <SettingsGroup title="版本更新与匿名统计" icon={ArrowUpCircle} panel="custom" joinNext>
+          <div className="settings-page" hidden={section !== 'notifications'}>
+            <section className="cz-v2-panel settings-notifications" aria-label="多端消息通知">
+              <NotificationsSettingsPanel
+                notificationTick={notificationTick}
+                syncTick={syncTick}
+                liveConnected={liveConnected}
+              />
+            </section>
+          </div>
+
+          <div className="settings-page" hidden={section !== 'settings/system'}>
+            <section className="cz-v2-panel" aria-label="运行环境">
+              <div className="cz-v2-panel-head">
+                <div>
+                  <h3 className="cz-v2-panel-title"><Activity size={18} aria-hidden="true" />运行环境</h3>
+                </div>
+                {doctor && (
+                  <span
+                    className={`cz-status-pill ${OVERALL_STATUS_META[doctor.overallStatus].className}`}
+                  >
+                    <span className="cz-status-dot" aria-hidden="true" />
+                    {OVERALL_STATUS_META[doctor.overallStatus].label}
+                  </span>
+                )}
+              </div>
+
+              {doctor ? (
+                <>
+                  <div className="cz-doctor-summary-strip cz-mono-num">
+                    <span>Node {doctor.nodeVersion}</span>
+                    <span>·</span>
+                    <span>通过 {doctor.summary.pass}</span>
+                    <span>提示 {doctor.summary.warn}</span>
+                    <span>异常 {doctor.summary.fail}</span>
+                  </div>
+
+                  <ul className="cz-doctor-list">
+                    {[...doctor.checks].sort((a, b) => Number(a.status === 'pass') - Number(b.status === 'pass')).map((item) => (
+                      <li
+                        key={item.id}
+                        className={`cz-doctor-item is-${item.status}`}
+                      >
+                        <div className="cz-doctor-item-head">
+                          <strong>{item.title}</strong>
+                          <span
+                            className={`cz-status-pill ${
+                              item.status === 'pass'
+                                ? 'is-ok'
+                                : item.status === 'warn'
+                                  ? 'is-warn'
+                                  : 'is-error'
+                            }`}
+                          >
+                            {DOCTOR_STATUS_LABEL[item.status]}
+                          </span>
+                        </div>
+                        <p className="cz-doctor-item-summary">{item.summary}</p>
+                        {item.fixHint && (
+                          <p className="cz-muted-text">{item.fixHint}</p>
+                        )}
+                        {item.fixCommand && (
+                          <div className="cz-fix-cmd-row">
+                            <code className="cz-fix-cmd-code">{item.fixCommand}</code>
+                            <button
+                              type="button"
+                              className="cz-btn cz-btn-compact"
+                              onClick={() =>
+                                void handleCopy(`fix-${item.id}`, item.fixCommand!)
+                              }
+                            >
+                              {copiedKey === `fix-${item.id}` ? '✓ 已复制' : '复制修复命令'}
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <div className="cz-muted-text">暂未加载体检结果。</div>
+              )}
+            </section>
             <UpdaterSettingsPanel
               updaterTick={updaterTick}
               onWorkbenchMutated={onWorkbenchMutated}
             />
-          </SettingsGroup>
-
-          {/* 5. Workspace Data & Clean-Start Reset */}
-          <SettingsGroup title="数据空间与重置" icon={RotateCcw}>
-            <div className="cz-v2-panel-head">
-              <div>
-                <h3 className="cz-v2-panel-title cz-panel-title-inline">
-                  <RotateCcw size={17} aria-hidden="true" />
-                  <span>数据空间与重置</span>
-                </h3>
-                <p className="cz-muted-text">
-                  如果你刚体验完演示内容，可以一键清空内置示例，从干净的空白工作台重新开始。
-                </p>
-              </div>
-            </div>
-
-            <div className="cz-reset-safety-note">
-              <ShieldCheck size={15} aria-hidden="true" />
-              <span>自动备份到 my-space/.backups/，保留密钥与数据源配置</span>
-            </div>
-
-            {resetFeedback && (
-              <div
-                className={`cz-wizard-result-banner ${
-                  resetFeedback.type === 'ok' ? 'is-ok' : 'is-error'
-                }`}
-                role="status"
-              >
-                <p>{resetFeedback.text}</p>
-              </div>
-            )}
-
-            {!resetConfirmOpen ? (
-              <div className="cz-reset-entry-row">
-                <button
-                  type="button"
-                  className="cz-btn"
-                  onClick={() => {
-                    setResetConfirmOpen(true);
-                    setResetFeedback(null);
-                  }}
-                >
-                  清空示例数据 · 从零开始
-                </button>
-              </div>
-            ) : (
-              <div className="cz-reset-confirm-box" role="group" aria-label="确认清空示例数据">
-                <strong>确认要清空示例数据并从零开始吗？</strong>
-                <p className="cz-muted-text">
-                  系统会先创建安全快照备份到 <code>my-space/.backups/</code>，所有已保存的数据源凭证与 <code>.secrets/</code> 均会完整保留。
-                </p>
-
-                <label className="cz-wiz-field">
-                  <span className="cz-wiz-label">重置后的称呼（可选）</span>
-                  <input
-                    type="text"
-                    className="cz-input cz-input-compact"
-                    placeholder="留空保持默认称呼"
-                    value={resetNickname}
-                    onChange={(e) => setResetNickname(e.target.value)}
-                  />
-                </label>
-
-                <div className="cz-reset-options-row">
-                  <label className="cz-wiz-checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={resetClearKb}
-                      onChange={(e) => setResetClearKb(e.target.checked)}
-                    />
-                    <span className="cz-wiz-checkbox-label">同时清空演示知识库文档</span>
-                  </label>
-
-                  <label className="cz-wiz-checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={resetClearChats}
-                      onChange={(e) => setResetClearChats(e.target.checked)}
-                    />
-                    <span className="cz-wiz-checkbox-label">同时清空历史对话会话</span>
-                  </label>
+            <section className="cz-v2-panel" aria-label="数据空间与重置">
+              <div className="cz-v2-panel-head">
+                <div>
+                  <h3 className="cz-v2-panel-title cz-panel-title-inline">
+                    <RotateCcw size={17} aria-hidden="true" />
+                    <span>数据空间与重置</span>
+                  </h3>
+                  <p className="cz-muted-text">
+                    如果你刚体验完演示内容，可以一键清空内置示例，从干净的空白工作台重新开始。
+                  </p>
                 </div>
+              </div>
 
-                <div className="cz-inline-confirm">
-                  <button
-                    type="button"
-                    className="cz-btn cz-btn-danger"
-                    disabled={resettingSpace}
-                    onClick={() => void handleConfirmResetSpace()}
-                  >
-                    {resettingSpace ? '正在备份并重置...' : '确认清空并从零开始'}
-                  </button>
+              <div className="cz-reset-safety-note">
+                <ShieldCheck size={15} aria-hidden="true" />
+                <span>自动备份到 my-space/.backups/，保留密钥与数据源配置</span>
+              </div>
+
+              {resetFeedback && (
+                <div
+                  className={`cz-wizard-result-banner ${
+                    resetFeedback.type === 'ok' ? 'is-ok' : 'is-error'
+                  }`}
+                  role="status"
+                >
+                  <p>{resetFeedback.text}</p>
+                </div>
+              )}
+
+              {!resetConfirmOpen ? (
+                <div className="cz-reset-entry-row">
                   <button
                     type="button"
                     className="cz-btn"
-                    disabled={resettingSpace}
-                    onClick={() => setResetConfirmOpen(false)}
+                    onClick={() => {
+                      setResetConfirmOpen(true);
+                      setResetFeedback(null);
+                    }}
                   >
-                    取消
+                    清空示例数据 · 从零开始
                   </button>
                 </div>
+              ) : (
+                <div className="cz-reset-confirm-box" role="group" aria-label="确认清空示例数据">
+                  <strong>确认要清空示例数据并从零开始吗？</strong>
+                  <p className="cz-muted-text">
+                    系统会先创建安全快照备份到 <code>my-space/.backups/</code>，所有已保存的数据源凭证与 <code>.secrets/</code> 均会完整保留。
+                  </p>
+
+                  <label className="cz-wiz-field">
+                    <span className="cz-wiz-label">重置后的称呼（可选）</span>
+                    <input
+                      type="text"
+                      className="cz-input cz-input-compact"
+                      placeholder="留空保持默认称呼"
+                      value={resetNickname}
+                      onChange={(e) => setResetNickname(e.target.value)}
+                    />
+                  </label>
+
+                  <div className="cz-reset-options-row">
+                    <label className="cz-wiz-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={resetClearKb}
+                        onChange={(e) => setResetClearKb(e.target.checked)}
+                      />
+                      <span className="cz-wiz-checkbox-label">同时清空演示知识库文档</span>
+                    </label>
+
+                    <label className="cz-wiz-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={resetClearChats}
+                        onChange={(e) => setResetClearChats(e.target.checked)}
+                      />
+                      <span className="cz-wiz-checkbox-label">同时清空历史对话会话</span>
+                    </label>
+                  </div>
+
+                  <div className="cz-inline-confirm">
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-danger"
+                      disabled={resettingSpace}
+                      onClick={() => void handleConfirmResetSpace()}
+                    >
+                      {resettingSpace ? '正在备份并重置...' : '确认清空并从零开始'}
+                    </button>
+                    <button
+                      type="button"
+                      className="cz-btn"
+                      disabled={resettingSpace}
+                      onClick={() => setResetConfirmOpen(false)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+
+          <div className="settings-page" hidden={section !== 'settings/agents'}>
+            <section className="cz-v2-panel" aria-label="本机 AI 引擎">
+              <div className="cz-v2-panel-head">
+                <div>
+                  <h3 className="cz-v2-panel-title"><Bot size={18} aria-hidden="true" />本机 AI 引擎</h3>
+                </div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  {agentsStatus ? (
+                    <span className="cz-badge cz-mono-num">
+                      发现 {agentsStatus.availableCount} · 已关联 {agentsStatus.linkedCount}
+                    </span>
+                  ) : cliReport ? (
+                    <span className="cz-badge cz-mono-num">
+                      可用 {cliReport.availableCount} 个
+                    </span>
+                  ) : null}
+                </div>
               </div>
-            )}
-          </SettingsGroup>
+
+              {agentFeedback && (
+                <div
+                  className={`cz-wizard-result-banner ${
+                    agentFeedback.type === 'ok'
+                      ? 'is-ok'
+                      : agentFeedback.type === 'warn'
+                        ? 'is-warn'
+                        : 'is-error'
+                  }`}
+                  role="status"
+                >
+                  <p>{agentFeedback.text}</p>
+                  {agentFeedback.detail?.configPath && (
+                    <p className="cz-muted-text cz-mono-num" style={{ fontSize: '0.78rem' }}>
+                      配置文件：{agentFeedback.detail.configPath}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {agentsStatus && agentsStatus.agents.length > 0 ? (
+                <div className="cz-cli-cards-list">
+                  {[...agentsStatus.agents]
+                    .sort((a, b) => Number(b.available) - Number(a.available))
+                    .map((agent) => {
+                      const savedModel =
+                        agentsStatus.agentPreferences?.defaultModels?.[agent.id] ?? '';
+                      const savedDepth: ThinkingDepth =
+                        agentsStatus.agentPreferences?.thinkingDepthByAgent?.[agent.id] ??
+                        agentsStatus.agentPreferences?.defaultThinkingDepth ??
+                        'auto';
+                      const isLinking = linkingAgentId === agent.id;
+                      return (
+                        <AgentCard
+                          key={agent.id}
+                          className={`cz-cli-card${agent.available ? ' is-available' : ''}`}
+                        >
+                          <AgentHeading className="cz-cli-card-top">
+                            <div>
+                              <strong>{agent.name}</strong>
+                              <span className="cz-muted-text">
+                                {' '}
+                                · {agent.kind === 'cli' ? 'CLI' : agent.kind === 'hybrid' ? '桌面 + CLI' : '桌面 / IDE'}
+                              </span>
+                            </div>
+                            <span
+                              className={`cz-status-pill ${
+                                agent.mcpLinked
+                                  ? 'is-ok'
+                                  : agent.available
+                                    ? 'is-warn'
+                                    : 'is-unconfigured'
+                              }`}
+                            >
+                              <span className="cz-status-dot" aria-hidden="true" />
+                              {agent.mcpLinked
+                                ? 'MCP 已关联'
+                                : agent.available
+                                  ? '已就绪 · 待关联'
+                                  : '未安装'}
+                            </span>
+                            {mobile && <ChevronDown size={16} aria-hidden="true" />}
+                          </AgentHeading>
+
+                          <div className="cz-cli-card-meta">
+                            {agent.version && (
+                              <span className="cz-badge cz-mono-num">{agent.version}</span>
+                            )}
+                            {agent.canDirectChat && (
+                              <span className="cz-badge">工作台直连对话</span>
+                            )}
+                          </div>
+
+                          {!agent.available && agent.installHint && (
+                            <p className="cz-muted-text cz-cli-hint">{agent.installHint}</p>
+                          )}
+
+                          {agent.resolvedPath && (
+                            <div className="cz-cli-path cz-mono-num">{agent.resolvedPath}</div>
+                          )}
+
+                          {agent.available && (
+                            <div className="cz-agent-prefs-row">
+                              <AgentModelPicker
+                                agentId={agent.id}
+                                value={savedModel}
+                                variant="settings"
+                                onChange={(value) => void handleChangeAgentModelFromHub(agent.id, value)}
+                              />
+                              <AgentThinkingDepthPicker
+                                agentId={agent.id}
+                                value={savedDepth}
+                                supported={agent.supportsThinkingDepth}
+                                supportedLevels={agent.supportedThinkingDepths}
+                                variant="settings"
+                                onChange={(depth) =>
+                                  void handleChangeAgentThinkingDepthFromHub(agent.id, depth)
+                                }
+                              />
+                            </div>
+                          )}
+
+                          <div className="cz-cli-card-foot" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className={`cz-btn cz-btn-compact${
+                                agent.available && !agent.mcpLinked ? ' is-primary' : ''
+                              }`}
+                              disabled={isLinking}
+                              onClick={() => void handleLinkAgentFromHub(agent)}
+                            >
+                              <Link2 size={13} aria-hidden="true" />
+                              <span>
+                                {isLinking
+                                  ? '正在关联…'
+                                  : agent.mcpLinked
+                                    ? '重新同步 MCP'
+                                    : agent.canAutoLinkMcp
+                                      ? '一键关联 MCP'
+                                      : '查看关联指引'}
+                              </span>
+                            </button>
+
+                            {agent.available &&
+                              agent.canDirectChat &&
+                              agent.cliAdapterId &&
+                              onOpenChatWithAdapter && (
+                                <button
+                                  type="button"
+                                  className="cz-btn cz-btn-compact"
+                                  onClick={() => onOpenChatWithAdapter(agent.cliAdapterId!)}
+                                >
+                                  <Bot size={13} aria-hidden="true" />
+                                  <span>{mobile ? '开启对话' : `用 ${agent.name} 开启对话 →`}</span>
+                                </button>
+                              )}
+                          </div>
+                        </AgentCard>
+                      );
+                    })}
+                </div>
+              ) : cliReport ? (
+                <div className="cz-cli-cards-list">
+                  {cliReport.clis.map((cli) => (
+                    <div
+                      key={cli.id}
+                      className={`cz-cli-card${cli.available ? ' is-available' : ''}`}
+                    >
+                      <div className="cz-cli-card-top">
+                        <div>
+                          <strong>{cli.name}</strong>
+                          <span className="cz-muted-text cz-mono-num"> ({cli.binary})</span>
+                        </div>
+                        <span
+                          className={`cz-status-pill ${
+                            cli.available ? 'is-ok' : 'is-unconfigured'
+                          }`}
+                        >
+                          <span className="cz-status-dot" aria-hidden="true" />
+                          {cli.available ? '已就绪' : '未安装'}
+                        </span>
+                      </div>
+
+                      {cli.available ? (
+                        <div className="cz-cli-card-meta">
+                          {cli.version && (
+                            <span className="cz-badge cz-mono-num">{cli.version}</span>
+                          )}
+                          {cli.supportsMcpAutoWire && (
+                            <span className="cz-badge">MCP 自动挂载</span>
+                          )}
+                          {cli.supportsSessionResume && (
+                            <span className="cz-badge">多轮会话续接</span>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="cz-muted-text cz-cli-hint">{cli.installHint}</p>
+                      )}
+
+                      {cli.resolvedPath && (
+                        <div className="cz-cli-path cz-mono-num">{cli.resolvedPath}</div>
+                      )}
+
+                      {cli.available && onOpenChatWithAdapter && (
+                        <div className="cz-cli-card-foot">
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact is-primary"
+                            onClick={() => onOpenChatWithAdapter(cli.id)}
+                          >
+                            用 {cli.name} 开启对话 →
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="cz-muted-text">正在探测本机 CLI 工具...</div>
+              )}
+            </section>
+            <section className="cz-v2-panel" aria-label="MCP 客户端配置">
+              <div className="cz-v2-panel-head">
+                <div>
+                  <h3 className="cz-v2-panel-title">MCP 客户端配置</h3>
+                </div>
+                {mcpConfigs && (
+                  <span className="cz-badge cz-mono-num">
+                    {mcpConfigs.clients.length} 个客户端已适配
+                  </span>
+                )}
+              </div>
+
+              {mcpConfigs && mcpConfigs.clients.length > 0 ? (
+                <>
+                  <div
+                    className="cz-filter-pill-row"
+                    role="tablist"
+                    aria-label="选择外部 AI 客户端"
+                  >
+                    {mcpConfigs.clients.map((card) => (
+                      <button
+                        key={card.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selectedMcpCard?.id === card.id}
+                        className={`cz-filter-pill${
+                          selectedMcpCard?.id === card.id ? ' is-active' : ''
+                        }`}
+                        onClick={() => setActiveMcpClient(card.id)}
+                      >
+                        {card.displayName}
+                      </button>
+                    ))}
+                  </div>
+
+                  {selectedMcpCard && (
+                    <div className="cz-mcp-card-body">
+                      <div className="cz-mcp-meta-row">
+                        <div>
+                          <strong>{selectedMcpCard.displayName}</strong>
+                          <span className="cz-badge cz-mono-num">
+                            {selectedMcpCard.format.toUpperCase()}
+                          </span>
+                        </div>
+                        <code className="cz-mcp-target-path">
+                          目标文件：{selectedMcpCard.targetPath}
+                        </code>
+                      </div>
+
+                      <p className="cz-muted-text">{selectedMcpCard.setupHint}</p>
+
+                      <div className="cz-mcp-code-wrap">
+                        <div className="cz-mcp-code-toolbar">
+                          <span className="cz-mono-num">
+                            {mobile ? 'czero-workbench' : 'czero-workbench (11 MCP Tools)'}
+                          </span>
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact is-primary"
+                            onClick={() =>
+                              void handleCopy(
+                                `mcp-${selectedMcpCard.id}`,
+                                selectedMcpCard.copyContent
+                              )
+                            }
+                          >
+                            {copiedKey === `mcp-${selectedMcpCard.id}`
+                              ? '✓ 已复制配置'
+                              : '一键复制配置'}
+                          </button>
+                        </div>
+                        <pre className="cz-mcp-pre">
+                          <code>{selectedMcpCard.copyContent}</code>
+                        </pre>
+                      </div>
+
+                      {selectedMcpCard.cliCommand && (
+                        <div className="cz-fix-cmd-row">
+                          <code className="cz-fix-cmd-code">
+                            {selectedMcpCard.cliCommand}
+                          </code>
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact"
+                            onClick={() =>
+                              void handleCopy(
+                                `mcp-cli-${selectedMcpCard.id}`,
+                                selectedMcpCard.cliCommand!
+                              )
+                            }
+                          >
+                            {copiedKey === `mcp-cli-${selectedMcpCard.id}`
+                              ? '✓ 已复制命令'
+                              : '复制终端一键挂载命令'}
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="cz-muted-text cz-mcp-build-note">
+                        提示：{mcpConfigs.buildNote}（构建命令：<code>{mcpConfigs.buildCommand}</code>）
+                      </div>
+                      <div className="cz-muted-text cz-mcp-build-note">
+                        验证连接：保存配置后，若当前会话未加载 <code>czero-workbench</code>，请先在客户端 MCP 面板刷新并启用（或重启 / 新建对话），再让 AI 调用 <code>workbench_get_context({'{ includeCards: false }'})</code> 列出已启用的看板名称。
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="cz-muted-text">暂未加载 MCP 配置模板。</div>
+              )}
+            </section>
+          </div>
         </div>
       )}
     </main>

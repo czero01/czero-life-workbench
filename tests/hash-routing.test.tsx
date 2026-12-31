@@ -296,6 +296,7 @@ function installMockNetwork(snapshot: WorkbenchSnapshot) {
       return Response.json({
         ok: true,
         overallStatus: 'healthy',
+        summary: { pass: 0, warn: 0, fail: 0 },
         generatedAt: new Date().toISOString(),
         checks: []
       });
@@ -313,7 +314,7 @@ function installMockNetwork(snapshot: WorkbenchSnapshot) {
         }
       });
     }
-    if (p === '/api/mcp/config') {
+    if (p === '/api/mcp-configs') {
       return Response.json({ ok: true, clients: [] });
     }
     if (p === '/api/agents/status') {
@@ -327,12 +328,13 @@ function installMockNetwork(snapshot: WorkbenchSnapshot) {
         inFlight: false,
         config: {
           enabled: false,
+          appId: '',
           folderName: 'C-Zero LifeOS 工作台',
           planQuotaGb: 15,
           autoSync: true,
-          debounceSeconds: 4,
+          autoSyncDebounceMs: 4000,
           autoRefreshToken: true,
-          scopes: { core: true, chat: true, vault: true, secrets: true, kb: false }
+          syncScopes: { core: true, chatSessions: true, vault: true, encryptedSecrets: true, kbSources: false }
         },
         token: { state: 'unconfigured', accessTokenRemainingSeconds: 0 },
         sync: { state: 'idle', isDirty: false, conflict: null, lastSyncAt: null },
@@ -342,25 +344,28 @@ function installMockNetwork(snapshot: WorkbenchSnapshot) {
     if (p === '/api/notifications/status') {
       return Response.json({
         ok: true,
-        enabledChannelCount: 0,
-        readyChannelCount: 0,
-        config: {
-          enabled: true,
-          minLevel: 'info',
-          quietHours: { enabled: false, start: '23:00', end: '08:00', allowUrgent: true },
-          triggers: { countdown: true, connectorErrors: true, feishuSyncAlerts: true },
-          channels: {
-            browser: { enabled: true, desktopPopup: false },
-            desktop: { enabled: false },
-            feishu: { enabled: false, mode: 'webhook' },
-            wecom: { enabled: false },
-            dingtalk: { enabled: false },
-            bark: { enabled: false },
-            ntfy: { enabled: false }
-          }
-        },
-        secrets: {},
-        history: []
+        status: {
+          enabledChannelCount: 0,
+          readyChannelCount: 0,
+          config: {
+            enabled: true,
+            minLevel: 'info',
+            quietHours: { enabled: false, start: '23:00', end: '08:00', allowUrgent: true },
+            triggers: { countdown: true, connectorErrors: true, feishuSyncAlerts: true },
+            channels: {
+              browser: { enabled: true, toastInForeground: true, nativePopup: true },
+              desktop: { enabled: false },
+              feishu: { enabled: false, mode: 'webhook' },
+              wecom: { enabled: false },
+              dingtalk: { enabled: false },
+              bark: { enabled: false },
+              ntfy: { enabled: false }
+            }
+          },
+          secrets: {},
+          readiness: {},
+          recentHistory: []
+        }
       });
     }
     if (p === '/api/updater/status') {
@@ -694,6 +699,8 @@ describe('App hash routing persistence across browser refresh and history naviga
     nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
     expect(within(nav).getByRole('tab', { name: '设置', selected: true })).toBeTruthy();
     expect(window.location.hash).toBe('#notifications');
+    expect(await screen.findByRole('tabpanel', { name: '浏览器通知配置' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: '飞书云空间同步' })).toBeNull();
 
     // #vault/bills stays in Vault with #vault/bills hash intact
     view.unmount();

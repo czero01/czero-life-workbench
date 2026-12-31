@@ -1,6 +1,7 @@
 import { AlertTriangle, Bell, CheckCircle2, Info, Settings, X } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import type { BrowserNotificationAlertEvent } from '../../../notifications/types.js';
+import { notifyBrowser } from '../utils/browserNotification.js';
 import '../styles/notifications.css';
 
 export interface NotificationToastHostProps {
@@ -37,36 +38,7 @@ export const NotificationToastHost: React.FC<NotificationToastHostProps> = ({
       if (first) seenIdsRef.current.delete(first);
     }
 
-    // Trigger native browser Notification API when permitted and either tab is backgrounded or user ran test
-    if (
-      latestAlert.nativePopup &&
-      typeof window !== 'undefined' &&
-      'Notification' in window &&
-      Notification.permission === 'granted' &&
-      (document.hidden || latestAlert.category === 'test')
-    ) {
-      try {
-        const nativeNtf = new Notification(latestAlert.title, {
-          body: latestAlert.body,
-          icon: '/mark.svg',
-          tag: latestAlert.id
-        });
-        nativeNtf.onclick = () => {
-          try {
-            window.focus();
-            if (latestAlert.url) {
-              window.open(latestAlert.url, '_blank', 'noopener,noreferrer');
-            } else {
-              onOpenSettings?.();
-            }
-          } finally {
-            nativeNtf.close();
-          }
-        };
-      } catch {
-        // Ignore browser notification construction restrictions on insecure contexts
-      }
-    }
+    notifyBrowser(latestAlert, onOpenSettings);
 
     if (latestAlert.toastInForeground) {
       setToasts((prev) => [latestAlert, ...prev].slice(0, MAX_VISIBLE_TOASTS));

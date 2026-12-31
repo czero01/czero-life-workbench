@@ -6,7 +6,8 @@ import {
   ChevronDown,
   Copy,
   Dices,
-  Globe,
+  Globe, History, PanelsTopLeft, Radio, MessagesSquare, SendHorizontal, Feather,
+  AppWindow, BellRing, type LucideIcon,
   Loader2,
   Monitor,
   Send,
@@ -16,7 +17,7 @@ import {
   Trash2,
   XCircle
 } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   BarkLevelMode,
   FeishuNotificationMode,
@@ -33,17 +34,12 @@ import {
   updateNotificationsConfig
 } from '../hooks/useNotificationApi.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
+import { browserPermission as getBrowserNotificationPermission, waitForBrowserTest, type TestFeedback } from '../utils/browserNotification.js';
 import '../styles/notifications.css';
-
-export function revealNotifications() {
-  const panel = document.getElementById('notifications');
-  const group = panel?.closest('details');
-  if (group) group.open = true;
-  panel?.scrollIntoView?.({ block: 'start' });
-}
 
 export interface NotificationsSettingsPanelProps {
   notificationTick?: number;
+  liveConnected?: boolean;
   syncTick?: number;
   onStatusSummaryChange?: (summary: { enabledCount: number; readyCount: number }) => void;
 }
@@ -60,33 +56,40 @@ const CHANNEL_ORDER: NotificationChannelId[] = [
 
 const CHANNEL_META: Record<
   NotificationChannelId,
-  { label: string; shortDesc: string }
+  { label: string; shortDesc: string; icon: LucideIcon }
 > = {
   browser: {
+    icon: Globe,
     label: '浏览器',
-    shortDesc: '站内 Toast 提醒 + 浏览器原生系统弹窗（完全免费、开箱即用）'
+    shortDesc: '工作台打开时接收站内横幅和系统通知'
   },
   desktop: {
+    icon: Monitor,
     label: '本机桌面',
     shortDesc: '操作系统原生横幅通知（关掉浏览器也能收到）'
   },
   bark: {
+    icon: Smartphone,
     label: 'Bark',
-    shortDesc: '苹果全家桶免费 APNs 强提醒（iOS / iPad / Mac / Watch）'
+    shortDesc: '通过 Bark 向 Apple 设备推送通知'
   },
   ntfy: {
+    icon: Radio,
     label: 'ntfy',
-    shortDesc: '免费开源跨平台推送（Android / iOS / Web，免注册）'
+    shortDesc: '通过订阅频道接收跨平台通知'
   },
   feishu: {
+    icon: Feather,
     label: '飞书',
     shortDesc: '复用飞书同步应用私聊直发 / 群机器人 Webhook'
   },
   wecom: {
+    icon: MessagesSquare,
     label: '企业微信',
-    shortDesc: '群机器人 Webhook（不受企业可信 IP 限制）'
+    shortDesc: '通过企业微信群机器人发送通知'
   },
   dingtalk: {
+    icon: SendHorizontal,
     label: '钉钉',
     shortDesc: '群机器人 Webhook（加签 / 自定义关键词）'
   }
@@ -107,13 +110,6 @@ function generateRandomNtfyTopic(): string {
     token += alphabet[bytes[i] % alphabet.length];
   }
   return `czero-${token}`;
-}
-
-function getBrowserNotificationPermission(): NotificationPermission | 'unsupported' {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
-    return 'unsupported';
-  }
-  return Notification.permission;
 }
 
 function formatPlatformLabel(platform: string | undefined): string {
@@ -140,6 +136,7 @@ function formatTimeShort(iso: string): string {
 
 export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProps> = ({
   notificationTick = 0,
+  liveConnected,
   syncTick = 0,
   onStatusSummaryChange
 }) => {
@@ -149,14 +146,27 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   const [saving, setSaving] = useState(false);
   const [testingChannel, setTestingChannel] = useState<NotificationChannelId | 'all' | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [browserPermission, setBrowserPermission] = useState<
-    NotificationPermission | 'unsupported'
-  >(() => getBrowserNotificationPermission());
-  const [feedback, setFeedback] = useState<{
-    type: 'ok' | 'warn' | 'error';
-    text: string;
-    hint?: string;
-  } | null>(null);
+  const [browserPermission, setBrowserPermission] = useState(getBrowserNotificationPermission);
+  const [feedback, setFeedback] = useState<TestFeedback | null>(null);
+
+  useEffect(() => {
+    const refresh = () => setBrowserPermission(getBrowserNotificationPermission());
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    let permission: PermissionStatus | undefined;
+    let disposed = false;
+    void navigator.permissions?.query({ name: 'notifications' }).then((result) => {
+      if (disposed) return;
+      permission = result;
+      permission.addEventListener('change', refresh);
+    }).catch(() => { /* Focus events cover browsers without a permission observer. */ });
+    return () => {
+      disposed = true;
+      permission?.removeEventListener('change', refresh);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
 
   // Browser draft
   const [browserEnabled, setBrowserEnabled] = useState(true);
@@ -211,8 +221,10 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   const [triggerConnectorErrors, setTriggerConnectorErrors] = useState(true);
   const [triggerFeishuSyncAlerts, setTriggerFeishuSyncAlerts] = useState(true);
 
+  // History, sync and focus events refresh status even while a form is being edited.
+  const previousConfig = useRef<NotificationsStatusSnapshot['config'] | null>(null);
   const hydrateFromSnapshot = useCallback(
-    (snap: NotificationsStatusSnapshot, resetSecretInputs = false) => {
+    (snap: NotificationsStatusSnapshot, savedChannel?: NotificationChannelId) => {
       setStatus(snap);
       onStatusSummaryChange?.({
         enabledCount: snap.enabledChannelCount,
@@ -220,50 +232,66 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       });
 
       const cfg = snap.config;
-      setMasterEnabled(cfg.enabled);
-      setPublicBaseUrl(cfg.publicBaseUrl ?? '');
-      setMinLevel(cfg.minLevel);
-      setQuietEnabled(cfg.quietHours.enabled);
-      setQuietStart(cfg.quietHours.start);
-      setQuietEnd(cfg.quietHours.end);
-      setQuietAllowUrgent(cfg.quietHours.allowUrgent);
-      setTriggerCountdown(cfg.triggers.countdownAlerts);
-      setTriggerConnectorErrors(cfg.triggers.connectorSyncErrors);
-      setTriggerFeishuSyncAlerts(cfg.triggers.feishuSyncAlerts);
-
-      setBrowserEnabled(cfg.channels.browser.enabled);
-      setBrowserToastInForeground(cfg.channels.browser.toastInForeground);
-      setBrowserNativePopup(cfg.channels.browser.nativePopup);
-
-      setDesktopEnabled(cfg.channels.desktop.enabled);
-      setDesktopSound(cfg.channels.desktop.sound);
-
-      setBarkEnabled(cfg.channels.bark.enabled);
-      setBarkServerUrl(cfg.channels.bark.serverUrl || 'https://api.day.app');
-      setBarkGroup(cfg.channels.bark.group || 'C-Zero LifeOS');
-      setBarkSound(cfg.channels.bark.sound ?? '');
-      setBarkLevelMode(cfg.channels.bark.levelMode ?? 'auto');
-
-      setNtfyEnabled(cfg.channels.ntfy.enabled);
-      setNtfyServerUrl(cfg.channels.ntfy.serverUrl || 'https://ntfy.sh');
-      setNtfyTopic(cfg.channels.ntfy.topic ?? '');
-
-      setFeishuEnabled(cfg.channels.feishu.enabled);
-      setFeishuMode(cfg.channels.feishu.mode);
-      setFeishuReceiveId(cfg.channels.feishu.receiveId ?? '');
-      setFeishuReceiveIdType(cfg.channels.feishu.receiveIdType ?? 'open_id');
-
-      setWecomEnabled(cfg.channels.wecom.enabled);
-
-      setDingtalkEnabled(cfg.channels.dingtalk.enabled);
-      setDingtalkKeyword(cfg.channels.dingtalk.keyword ?? '');
-
-      if (resetSecretInputs) {
-        setBarkDeviceKey('');
-        setNtfyAccessToken('');
+      const prev = previousConfig.current;
+      previousConfig.current = cfg;
+      if (!prev || prev.enabled !== cfg.enabled) setMasterEnabled(cfg.enabled);
+      if (!prev || prev.publicBaseUrl !== cfg.publicBaseUrl || prev.minLevel !== cfg.minLevel ||
+        JSON.stringify(prev.quietHours) !== JSON.stringify(cfg.quietHours) ||
+        JSON.stringify(prev.triggers) !== JSON.stringify(cfg.triggers)) {
+        setPublicBaseUrl(cfg.publicBaseUrl ?? '');
+        setMinLevel(cfg.minLevel);
+        setQuietEnabled(cfg.quietHours.enabled);
+        setQuietStart(cfg.quietHours.start);
+        setQuietEnd(cfg.quietHours.end);
+        setQuietAllowUrgent(cfg.quietHours.allowUrgent);
+        setTriggerCountdown(cfg.triggers.countdownAlerts);
+        setTriggerConnectorErrors(cfg.triggers.connectorSyncErrors);
+        setTriggerFeishuSyncAlerts(cfg.triggers.feishuSyncAlerts);
+      }
+      const changed = (id: NotificationChannelId) => !prev || id === savedChannel ||
+        JSON.stringify(prev.channels[id]) !== JSON.stringify(cfg.channels[id]);
+      if (changed('browser')) {
+        setBrowserEnabled(cfg.channels.browser.enabled);
+        setBrowserToastInForeground(cfg.channels.browser.toastInForeground);
+        setBrowserNativePopup(cfg.channels.browser.nativePopup);
+      }
+      if (changed('desktop')) {
+        setDesktopEnabled(cfg.channels.desktop.enabled);
+        setDesktopSound(cfg.channels.desktop.sound);
+      }
+      if (changed('bark')) {
+        setBarkEnabled(cfg.channels.bark.enabled);
+        setBarkServerUrl(cfg.channels.bark.serverUrl || 'https://api.day.app');
+        setBarkGroup(cfg.channels.bark.group || 'C-Zero LifeOS');
+        setBarkSound(cfg.channels.bark.sound ?? '');
+        setBarkLevelMode(cfg.channels.bark.levelMode ?? 'auto');
+      }
+      if (changed('ntfy')) {
+        setNtfyEnabled(cfg.channels.ntfy.enabled);
+        setNtfyServerUrl(cfg.channels.ntfy.serverUrl || 'https://ntfy.sh');
+        setNtfyTopic(cfg.channels.ntfy.topic ?? '');
+      }
+      if (changed('feishu')) {
+        setFeishuEnabled(cfg.channels.feishu.enabled);
+        setFeishuMode(cfg.channels.feishu.mode);
+        setFeishuReceiveId(cfg.channels.feishu.receiveId ?? '');
+        setFeishuReceiveIdType(cfg.channels.feishu.receiveIdType ?? 'open_id');
+      }
+      if (changed('wecom')) {
+        setWecomEnabled(cfg.channels.wecom.enabled);
+      }
+      if (changed('dingtalk')) {
+        setDingtalkEnabled(cfg.channels.dingtalk.enabled);
+        setDingtalkKeyword(cfg.channels.dingtalk.keyword ?? '');
+      }
+      if (savedChannel === 'bark') setBarkDeviceKey('');
+      if (savedChannel === 'ntfy') setNtfyAccessToken('');
+      if (savedChannel === 'feishu') {
         setFeishuWebhookUrl('');
         setFeishuWebhookSecret('');
-        setWecomWebhookUrl('');
+      }
+      if (savedChannel === 'wecom') setWecomWebhookUrl('');
+      if (savedChannel === 'dingtalk') {
         setDingtalkWebhookUrl('');
         setDingtalkWebhookSecret('');
       }
@@ -271,26 +299,24 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     [onStatusSummaryChange]
   );
 
-  const loadStatus = useCallback(async () => {
-    try {
-      const snap = await fetchNotificationsStatus();
-      hydrateFromSnapshot(snap, false);
-    } catch (err) {
+  useEffect(() => {
+    let obsolete = false;
+    void fetchNotificationsStatus().then((snap) => {
+      if (!obsolete) hydrateFromSnapshot(snap);
+    }).catch((err) => {
+      if (obsolete) return;
       setFeedback({
         type: 'error',
         text: err instanceof Error ? err.message : '加载通知配置失败'
       });
-    } finally {
-      setLoading(false);
-    }
-  }, [hydrateFromSnapshot]);
-
-  useEffect(() => {
-    void loadStatus();
-  }, [loadStatus, notificationTick, syncTick]);
+    }).finally(() => {
+      if (!obsolete) setLoading(false);
+    });
+    return () => { obsolete = true; };
+  }, [hydrateFromSnapshot, notificationTick, syncTick]);
 
   const handleRequestBrowserPermission = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
+    if (typeof window === 'undefined' || !window.Notification) {
       setBrowserPermission('unsupported');
       return;
     }
@@ -300,12 +326,12 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       if (result === 'granted') {
         setFeedback({
           type: 'ok',
-          text: '✓ 已获得浏览器原生通知权限！点击「保存并发送测试」即可立即预览系统弹窗效果。'
+          text: '已获得通知权限，可以保存并发送测试。'
         });
       } else if (result === 'denied') {
         setFeedback({
           type: 'warn',
-          text: '浏览器通知权限被拒绝，可在地址栏左侧的站点权限设置中重新允许（站内 Toast 提醒仍正常可用）。'
+          text: '通知权限已被阻止，可在地址栏的站点设置中重新允许。'
         });
       }
     } catch (err) {
@@ -434,14 +460,14 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     setFeedback(null);
     try {
       const snap = await updateNotificationsConfig(buildChannelPatch(channelId));
-      hydrateFromSnapshot(snap, true);
+      hydrateFromSnapshot(snap, channelId);
       if (!silentSuccess) {
         const needsSecrets = channelId !== 'browser' && channelId !== 'desktop';
         setFeedback({
           type: 'ok',
           text: needsSecrets
-            ? `✓ 已保存${CHANNEL_META[channelId].label}通知配置（密钥已隔离存储至 .secrets/notifications.json）。`
-            : `✓ 已保存${CHANNEL_META[channelId].label}通知配置。`
+            ? `已保存${CHANNEL_META[channelId].label}通知配置，密钥仅保存在本机。`
+            : `已保存${CHANNEL_META[channelId].label}通知配置。`
         });
       }
       return snap;
@@ -464,9 +490,12 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     setFeedback(null);
     try {
       const res = await testNotificationChannel({ channelId });
-      hydrateFromSnapshot(res.status, false);
+      hydrateFromSnapshot(res.status);
       const delivery = res.entry.deliveries[0];
-      if (delivery?.ok) {
+      if (delivery?.ok && channelId === 'browser') {
+        setBrowserPermission(getBrowserNotificationPermission());
+        setFeedback(await waitForBrowserTest(res.entry.id));
+      } else if (delivery?.ok) {
         setFeedback({
           type: 'ok',
           text: `✓ ${delivery.summary ?? `${CHANNEL_META[channelId].label}测试消息发送成功`}（耗时 ${delivery.durationMs}ms）。`
@@ -503,7 +532,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           }
         }
       });
-      hydrateFromSnapshot(snap, false);
+      hydrateFromSnapshot(snap);
       setFeedback({
         type: 'ok',
         text: '✓ 已启用并复用飞书同步应用凭据！请确认飞书开放平台已开启「机器人」能力与「im:message:send_as_bot」权限，再点「保存并发送测试」。'
@@ -528,7 +557,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       const snap = await updateNotificationsConfig({
         secrets: { [key]: null }
       });
-      hydrateFromSnapshot(snap, false);
+      hydrateFromSnapshot(snap);
       setFeedback({ type: 'ok', text: `已清除「${label}」。` });
     } catch (err) {
       setFeedback({
@@ -546,12 +575,13 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     setFeedback(null);
     try {
       const snap = await updateNotificationsConfig({ enabled: next });
-      hydrateFromSnapshot(snap, false);
+      hydrateFromSnapshot(snap);
       setFeedback({
         type: 'ok',
         text: next ? '✓ 已开启多端通知总开关' : '已暂停自动多端通知（手动测试仍可用）'
       });
     } catch (err) {
+      setMasterEnabled(!next);
       setFeedback({
         type: 'error',
         text: err instanceof Error ? err.message : '更新总开关失败'
@@ -566,8 +596,19 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     setFeedback(null);
     try {
       const res = await testNotificationChannel({});
-      hydrateFromSnapshot(res.status, false);
-      if (res.failedCount === 0 && res.sentCount > 0) {
+      hydrateFromSnapshot(res.status);
+      const browser = res.entry.deliveries.find((item) => item.channelId === 'browser');
+      if (browser?.ok) {
+        setBrowserPermission(getBrowserNotificationPermission());
+        const result = await waitForBrowserTest(res.entry.id);
+        const others = res.entry.deliveries.filter((item) => item.channelId !== 'browser');
+        const failed = others.filter((item) => !item.ok);
+        setFeedback({
+          type: failed.length ? 'warn' : result.type,
+          text: result.text + (others.length ? ` 其他通道成功 ${others.length - failed.length}，失败 ${failed.length}。` : ''),
+          hint: [result.hint, failed[0]?.error].filter(Boolean).join(' ')
+        });
+      } else if (res.failedCount === 0 && res.sentCount > 0) {
         setFeedback({
           type: 'ok',
           text: `✓ 已向 ${res.sentCount} 个已启用通道成功发送测试通知！`
@@ -610,8 +651,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           feishuSyncAlerts: triggerFeishuSyncAlerts
         }
       });
-      hydrateFromSnapshot(snap, false);
-      setFeedback({ type: 'ok', text: '✓ 已保存推送策略与自动触发规则。' });
+      hydrateFromSnapshot(snap);
+      setFeedback({ type: 'ok', text: '已保存通知规则与免打扰时段。' });
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -626,7 +667,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     setSaving(true);
     try {
       const snap = await clearNotificationHistoryApi();
-      hydrateFromSnapshot(snap, false);
+      hydrateFromSnapshot(snap);
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -636,12 +677,6 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       setSaving(false);
     }
   };
-
-  useEffect(() => {
-    if (!loading && window.location.hash === '#notifications') {
-      revealNotifications();
-    }
-  }, [loading]);
 
   if (loading && !status) {
     return (
@@ -653,7 +688,20 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
   const feishuReuse = status?.feishuSyncReuse;
   const secrets = status?.secrets;
-  const isSecureCtx = typeof window === 'undefined' ? true : window.isSecureContext;
+  const permissionLabel = {
+    granted: '已允许', denied: '已阻止', default: '尚未允许', unsupported: '不支持', insecure: '连接不安全'
+  }[browserPermission];
+  const permissionHelp = {
+    granted: '若未看到弹窗，请检查系统通知设置和专注模式。',
+    denied: '请在地址栏的站点设置中允许通知。',
+    default: '允许后，浏览器才能发送系统通知。',
+    unsupported: '当前浏览器仅支持站内横幅。',
+    insecure: '请通过 HTTPS 或本机地址打开工作台。'
+  }[browserPermission];
+  const noBrowserOutput = browserEnabled && !browserToastInForeground && !browserNativePopup;
+  const savedBrowser = status?.config.channels.browser;
+  const browserNeedsAttention = liveConnected === false ||
+    (!savedBrowser?.toastInForeground && (!savedBrowser?.nativePopup || browserPermission !== 'granted'));
   const ntfySubscribeUrl = ntfyTopic.trim()
     ? `${(ntfyServerUrl.trim() || 'https://ntfy.sh').replace(/\/+$/, '')}/${ntfyTopic.trim()}`
     : '';
@@ -663,25 +711,13 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       {/* Summary Header Bar */}
       <div className="cz-ntf-hero">
         <div className="cz-ntf-hero-main">
-          <div className="cz-ntf-hero-title">
-            <Bell size={17} aria-hidden="true" />
-            <span>全端免费通知中心（浏览器 · 桌面 · 手机）</span>
-            <span
-              className={`cz-status-pill ${
-                (status?.readyChannelCount ?? 0) > 0 && masterEnabled
-                  ? 'is-ok'
-                  : 'is-unconfigured'
-              }`}
-            >
-              <span className="cz-status-dot" aria-hidden="true" />
-              {masterEnabled
-                ? `已就绪 ${status?.readyChannelCount ?? 0} / ${CHANNEL_ORDER.length} 通道`
-                : '已暂停推送'}
-            </span>
+          <span className="cz-ntf-mark"><Bell size={22} aria-hidden="true" /></span>
+          <div>
+            <h3>消息通知</h3>
+            <p className="cz-ntf-help">
+              {masterEnabled ? `已启用 ${status?.enabledChannelCount ?? 0} 个通道` : '已暂停自动通知，仍可手动测试'}
+            </p>
           </div>
-          <p className="cz-ntf-help">
-            全部通道零成本接入，覆盖浏览器、本机桌面与手机多端；外部密钥与 Webhook 仅隔离存储于本机 0600 文件（.secrets/notifications.json）。
-          </p>
         </div>
 
         <div className="cz-ntf-hero-actions">
@@ -692,7 +728,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               disabled={saving}
               onChange={(e) => void handleToggleMaster(e.target.checked)}
             />
-            <span>总开关</span>
+            <span>自动通知</span>
           </label>
 
           <button
@@ -710,150 +746,124 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
             ) : (
               <Send size={13} aria-hidden="true" />
             )}
-            <span>测试全部已启用</span>
+            <span>测试已启用通道</span>
           </button>
         </div>
       </div>
 
-      {/* Feedback Banner */}
       {feedback && (
-        <div
-          className={`cz-wizard-result-banner ${
-            feedback.type === 'ok'
-              ? 'is-ok'
-              : feedback.type === 'warn'
-                ? 'is-warn'
-                : 'is-error'
-          }`}
-          role="status"
-        >
-          <p>{feedback.text}</p>
-          {feedback.hint && (
-            <p className="cz-ntf-hint-text" style={{ marginTop: 4 }}>
-              排查建议：{feedback.hint}
-            </p>
-          )}
+        <div className={`cz-ntf-result is-${feedback.type}`} role="status">
+          {feedback.type === 'ok' ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
+          <div>{feedback.text}{feedback.hint && <p>{feedback.hint}</p>}</div>
         </div>
       )}
 
-      {/* Channel Tabs */}
-      <div className="cz-ntf-tabs" role="tablist" aria-label="通知通道">
-        {CHANNEL_ORDER.map((id) => {
-          const r = status?.readiness[id];
-          const dotClass =
-            r?.enabled && r.ready
-              ? 'is-ready'
-              : r?.enabled && !r.ready
-                ? 'is-warn'
-                : '';
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === id}
-              className={`cz-ntf-tab${activeTab === id ? ' is-active' : ''}`}
-              onClick={() => {
-                setActiveTab(id);
-                setFeedback(null);
-              }}
-            >
-              <span className={`cz-ntf-tab-dot ${dotClass}`} aria-hidden="true" />
-              <span>{CHANNEL_META[id].label}</span>
-              {id === 'feishu' && feishuReuse?.available && (
-                <span className="cz-badge">可复用同步</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      <div className="cz-ntf-workspace">
+        <div className="cz-ntf-tabs" role="tablist" aria-label="通知通道">
+          {CHANNEL_ORDER.map((id) => {
+            const r = status?.readiness[id];
+            const ready = r?.ready && (id !== 'browser' || !browserNeedsAttention);
+            const Icon = CHANNEL_META[id].icon;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                tabIndex={activeTab === id ? 0 : -1}
+                onKeyDown={(event) => {
+                  const tabs = event.currentTarget.parentElement!.querySelectorAll('button');
+                  const index = CHANNEL_ORDER.indexOf(id);
+                  const next = {
+                    ArrowRight: (index + 1) % tabs.length,
+                    ArrowDown: (index + 1) % tabs.length,
+                    ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                    ArrowUp: (index + tabs.length - 1) % tabs.length,
+                    Home: 0,
+                    End: tabs.length - 1
+                  }[event.key];
+                  if (next === undefined) return;
+                  event.preventDefault();
+                  tabs[next].focus();
+                  tabs[next].click();
+                }}
+                title={CHANNEL_META[id].shortDesc}
+                aria-selected={activeTab === id}
+                aria-label={`${CHANNEL_META[id].label}，${r?.enabled ? ready ? '已启用' : '需要检查' : '未启用'}`}
+                className={`cz-ntf-tab${activeTab === id ? ' is-active' : ''}`}
+                onClick={() => {
+                  setActiveTab(id);
+                  setFeedback(null);
+                }}
+              >
+                <Icon size={17} aria-hidden="true" />
+                {CHANNEL_META[id].label}
+                {r?.enabled && <span className={`cz-ntf-tab-dot ${ready ? 'is-ready' : 'is-warn'}`} aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
 
       {/* 1. Browser Channel */}
       {activeTab === 'browser' && (
         <div className="cz-ntf-card" role="tabpanel" aria-label="浏览器通知配置">
-          <div className="cz-ntf-card-head">
-            <h4 className="cz-ntf-card-title">
-              <Globe size={16} aria-hidden="true" />
-              <span>浏览器通知</span>
-              <span className="cz-badge">零配置 · 开箱即用</span>
-            </h4>
-            <label className="cz-ntf-switch">
-              <input
-                type="checkbox"
-                checked={browserEnabled}
-                onChange={(e) => setBrowserEnabled(e.target.checked)}
-              />
-              <span>启用浏览器推送</span>
-            </label>
-          </div>
-
-          <div className="cz-ntf-note">
-            通过工作台现有的 SSE 长连接实时送达所有已打开的电脑与局域网手机标签页。前台弹出精致站内横幅并点亮铃铛角标；标签页切到后台时自动调用浏览器原生系统弹窗。
-          </div>
-
-          <div className="cz-ntf-triggers-grid">
-            <label className="cz-ntf-switch">
-              <input
-                type="checkbox"
-                checked={browserToastInForeground}
-                onChange={(e) => setBrowserToastInForeground(e.target.checked)}
-              />
-              <span>前台显示站内 Toast 提醒横幅</span>
-            </label>
-            <label className="cz-ntf-switch">
-              <input
-                type="checkbox"
-                checked={browserNativePopup}
-                onChange={(e) => setBrowserNativePopup(e.target.checked)}
-              />
-              <span>后台标签页触发浏览器原生系统弹窗</span>
-            </label>
-          </div>
-
-          <div
-            className={`cz-ntf-reuse-box${
-              !isSecureCtx || browserPermission === 'denied' ? ' is-missing' : ''
-            }`}
-          >
-            <div className="cz-ntf-reuse-meta">
-              <strong>当前浏览器原生弹窗权限：</strong>
-              <span className="cz-badge">
-                {!isSecureCtx
-                  ? '局域网 HTTP 仅支持站内横幅'
-                  : browserPermission === 'granted'
-                    ? '✓ 已授权'
-                    : browserPermission === 'denied'
-                      ? '已拒绝（需在地址栏站点设置中恢复）'
-                      : browserPermission === 'unsupported'
-                        ? '当前浏览器不支持原生弹窗'
-                        : '尚未授权'}
-              </span>
+          <div className="cz-ntf-card-head cz-ntf-browser-head">
+            <div>
+              <h4 className="cz-ntf-card-title">
+                浏览器通知
+                {liveConnected !== undefined && (
+                  <span className={`cz-ntf-connection${liveConnected ? '' : ' is-offline'}`}>
+                    {liveConnected ? '实时连接正常' : '等待重新连接'}
+                  </span>
+                )}
+              </h4>
+              <p className="cz-ntf-help">请保持工作台页面打开。</p>
             </div>
-            {!isSecureCtx ? (
-              <p className="cz-ntf-help">
-                提示：浏览器安全策略禁止在局域网明文 HTTP（如 192.168.x.x）调用原生弹窗，但<strong>站内 Toast 提醒与铃铛红点依然完全正常</strong>；手机端后台强提醒推荐使用 Bark、ntfy 或飞书。
-              </p>
-            ) : browserPermission === 'default' ? (
-              <div className="cz-ntf-btn-group">
-                <button
-                  type="button"
-                  className="cz-btn cz-btn-compact is-primary"
-                  onClick={() => void handleRequestBrowserPermission()}
-                >
-                  <Bell size={13} aria-hidden="true" />
-                  <span>一键授权浏览器系统弹窗</span>
-                </button>
-              </div>
-            ) : null}
+            <label className="cz-ntf-switch">
+              <input type="checkbox" aria-label="启用浏览器推送" checked={browserEnabled}
+                onChange={(e) => setBrowserEnabled(e.target.checked)} />
+            </label>
           </div>
 
+          <div className="cz-ntf-options">
+            <label className="cz-ntf-switch">
+              <PanelsTopLeft size={18} aria-hidden="true" />
+              <span>站内横幅<small>在工作台顶部显示新消息。</small></span>
+              <input type="checkbox" checked={browserToastInForeground} disabled={!browserEnabled}
+                onChange={(e) => setBrowserToastInForeground(e.target.checked)} />
+            </label>
+            <label className="cz-ntf-switch">
+              <BellRing size={18} aria-hidden="true" />
+              <span>系统通知<small>{browserToastInForeground
+                ? '切换到其他页面或应用时提醒，测试时也会触发。'
+                : '通过系统通知中心提醒，包括工作台在前台时。'}</small></span>
+              <input type="checkbox" checked={browserNativePopup} disabled={!browserEnabled}
+                onChange={(e) => setBrowserNativePopup(e.target.checked)} />
+            </label>
+            {browserNativePopup && browserEnabled && (
+              <div className="cz-ntf-permission">
+                <AppWindow size={18} aria-hidden="true" />
+                <span>浏览器权限<small>{permissionHelp}</small></span>
+                {browserPermission === 'default' ? (
+                  <button type="button" className="cz-btn cz-btn-compact" onClick={() => void handleRequestBrowserPermission()}>
+                    允许通知
+                  </button>
+                ) : (
+                  <strong className={browserPermission === 'granted' ? 'is-granted' : ''}>
+                    {browserPermission === 'granted' && <CheckCircle2 size={14} aria-hidden="true" />}
+                    {permissionLabel}
+                  </strong>
+                )}
+              </div>
+            )}
+          </div>
           <div className="cz-ntf-actions-row">
-            <span className="cz-ntf-help">浏览器通道随时就绪，点击右侧立即看到站内横幅与弹窗效果。</span>
+            <span className="cz-ntf-help">{noBrowserOutput ? '请至少选择一种提醒方式。'
+              : !browserEnabled ? '保存后将关闭此通道。' : !masterEnabled ? '自动通知已暂停。' : ''}</span>
             <div className="cz-ntf-btn-group">
               <button
                 type="button"
                 className="cz-btn cz-btn-compact"
-                disabled={saving || testingChannel !== null}
+                disabled={saving || testingChannel !== null || noBrowserOutput}
                 onClick={() => void handleSaveChannel('browser')}
               >
                 保存配置
@@ -861,7 +871,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               <button
                 type="button"
                 className="cz-btn cz-btn-compact is-primary"
-                disabled={saving || testingChannel !== null}
+                disabled={saving || testingChannel !== null || !browserEnabled || noBrowserOutput}
                 onClick={() => void handleSaveAndTestChannel('browser')}
               >
                 {testingChannel === 'browser' ? (
@@ -882,7 +892,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           <div className="cz-ntf-card-head">
             <h4 className="cz-ntf-card-title">
               <Monitor size={16} aria-hidden="true" />
-              <span>本机桌面原生通知</span>
+              <span>本机桌面通知</span>
               <span className="cz-badge">{formatPlatformLabel(status?.desktopPlatform)}</span>
             </h4>
             <label className="cz-ntf-switch">
@@ -896,11 +906,11 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           </div>
 
           <div className="cz-ntf-note">
-            由本地 Node 后端直接调用当前操作系统原生通知中心，<strong>即使关掉浏览器标签页、完全离线也能准时弹窗提醒</strong>，零外部服务依赖、完全免费。
+            只要工作台服务在运行，关闭浏览器后也能在这台电脑上收到通知。
             {status?.desktopPlatform === 'darwin' && (
               <>
                 <br />
-                macOS 提示：如测试时未看到横幅，请检查「系统设置 → 通知」允许「脚本编辑器」或终端弹窗；如本机已安装 <code>terminal-notifier</code>，将自动优先使用并支持点击直达工作台。
+                如果未看到横幅，请在「系统设置 → 通知」中检查终端、脚本编辑器或 <code>terminal-notifier</code> 的通知权限。
               </>
             )}
           </div>
@@ -912,7 +922,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 checked={desktopSound}
                 onChange={(e) => setDesktopSound(e.target.checked)}
               />
-              <span>弹窗时播放系统默认提示音</span>
+              <span>播放系统提示音</span>
             </label>
           </div>
 
@@ -920,7 +930,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
             <span className="cz-ntf-help">
               {status?.readiness.desktop.missingFields.length
                 ? status.readiness.desktop.missingFields.join('、')
-                : '本机桌面通知无需额外配置，开启即可使用'}
+                : '仅在运行工作台的电脑上提醒'}
             </span>
             <div className="cz-ntf-btn-group">
               <button
@@ -955,8 +965,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           <div className="cz-ntf-card-head">
             <h4 className="cz-ntf-card-title">
               <Smartphone size={16} aria-hidden="true" />
-              <span>Bark（苹果全家桶推送）</span>
-              <span className="cz-badge">免费开源 · 零注册 · 走 APNs 秒达</span>
+              <span>Bark 通知</span>
+              <span className="cz-badge">Apple 设备</span>
             </h4>
             <label className="cz-ntf-switch">
               <input
@@ -969,7 +979,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           </div>
 
           <div className="cz-ntf-note">
-            <strong>30 秒开通（无需注册任何账号）：</strong>在 iPhone / iPad / Mac 的 App Store 免费下载 <strong>Bark</strong>，打开首页直接复制那条示例推送地址（如 <code>https://api.day.app/你的Key/...</code>）或单独复制 Device Key 粘贴到下方即可——系统会自动识别并隔离保存。
+            在 Apple 设备上打开 Bark，复制首页的推送地址或 Device Key，粘贴到下方。
           </div>
 
           <div className="cz-ntf-form-grid">
@@ -1006,7 +1016,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
             <div className="cz-ntf-field">
               <label className="cz-ntf-field-label" htmlFor="ntf-bark-level">
-                <span>提醒强度（支持穿透专注模式）</span>
+                <span>提醒强度</span>
               </label>
               <select
                 id="ntf-bark-level"
@@ -1014,9 +1024,9 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 value={barkLevelMode}
                 onChange={(e) => setBarkLevelMode(e.target.value as BarkLevelMode)}
               >
-                <option value="auto">智能匹配（紧急自动走时效性通知 timeSensitive）</option>
+                <option value="auto">自动（紧急消息使用时效性通知）</option>
                 <option value="active">常规响铃亮屏 (active)</option>
-                <option value="timeSensitive">全部时效性强提醒 (timeSensitive)</option>
+                <option value="timeSensitive">时效性通知 (timeSensitive)</option>
                 <option value="passive">静默收入通知中心 (passive)</option>
               </select>
             </div>
@@ -1103,8 +1113,8 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           <div className="cz-ntf-card-head">
             <h4 className="cz-ntf-card-title">
               <Smartphone size={16} aria-hidden="true" />
-              <span>ntfy（跨平台开源推送）</span>
-              <span className="cz-badge">Android / iOS / Web · 免费免注册</span>
+              <span>ntfy 通知</span>
+              <span className="cz-badge">Android / iOS / Web</span>
             </h4>
             <label className="cz-ntf-switch">
               <input
@@ -1117,11 +1127,10 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           </div>
 
           <div className="cz-ntf-note is-warn">
-            <strong>隐私与使用提示：</strong>
+            在 ntfy 应用或网页中订阅下方频道。
             <ol>
-              <li>在公共服 <code>https://ntfy.sh</code> 上，<strong>Topic 名称等同于密码</strong>，请务必使用下方「生成随机私密 Topic」，不要使用易被猜到的短名称；</li>
-              <li>在手机免费安装 <strong>ntfy</strong> App（Android / iOS）或打开网页，订阅同一 Topic 即可秒收提醒；</li>
-              <li>无 Google 服务的国产安卓手机，请在 ntfy App 设置中开启「即时投递（Instant Delivery）」并允许后台运行。</li>
+              <li>公共服务器上，知道频道名的人也能订阅。请生成随机名称并妥善保管。</li>
+              <li>没有 Google 服务的安卓设备可开启「即时投递」并允许后台运行。</li>
             </ol>
           </div>
 
@@ -1156,7 +1165,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 type="text"
                 value={ntfyTopic}
                 onChange={(e) => setNtfyTopic(e.target.value)}
-                placeholder="建议点击右上角生成随机串，例如 czero-k8m3p9x2q7v4n6w1"
+                placeholder="输入或生成随机频道名"
               />
               {ntfySubscribeUrl && (
                 <p className="cz-ntf-help cz-mono-num">
@@ -1167,7 +1176,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
             <div className="cz-ntf-field">
               <label className="cz-ntf-field-label" htmlFor="ntf-ntfy-server">
-                <span>ntfy 服务器地址（默认官方免费服）</span>
+                <span>ntfy 服务器地址</span>
               </label>
               <input
                 id="ntf-ntfy-server"
@@ -1250,9 +1259,6 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           <div className="cz-ntf-card-head">
             <h4 className="cz-ntf-card-title">
               <span>飞书通知</span>
-              <span className="cz-badge">
-                {feishuMode === 'feishu-sync-app' ? '复用飞书同步应用' : '群自定义机器人'}
-              </span>
             </h4>
             <label className="cz-ntf-switch">
               <input
@@ -1273,7 +1279,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               onClick={() => setFeishuMode('feishu-sync-app')}
             >
               <Sparkles size={14} aria-hidden="true" />
-              <span>复用飞书同步应用 · 私聊直发</span>
+              <span>复用飞书同步应用</span>
             </button>
             <button
               type="button"
@@ -1282,7 +1288,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               className={`cz-ntf-mode-btn${feishuMode === 'webhook' ? ' is-active' : ''}`}
               onClick={() => setFeishuMode('webhook')}
             >
-              <span>飞书群自定义机器人 Webhook（免发版审核）</span>
+              <span>群机器人 Webhook</span>
             </button>
           </div>
 
@@ -1339,10 +1345,10 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
               </div>
 
               <div className="cz-ntf-note">
-                <strong>为什么不是复用成「群自定义机器人」？</strong>
-                飞书群自定义机器人 Webhook 与开放平台自建应用是两套体系，无法互相转换；但复用已配置的飞书同步自建应用（App ID + Secret + 你的 open_id）更方便——<strong>不用建群，消息直接以机器人私聊发到你手机和电脑</strong>。首次使用只需在该应用后台确认两件事并发布一次版本：
+                使用已连接的飞书应用向自己发私聊消息。首次使用时，在飞书开放平台完成以下设置并发布版本。
+
                 <ol>
-                  <li>「添加应用能力」中开启 <strong>机器人</strong>；</li>
+                  <li>在「添加应用能力」中开启机器人。</li>
                   <li>「权限管理 → 应用身份权限」中开通 <code>im:message:send_as_bot</code>（以应用的身份发消息）。</li>
                 </ol>
               </div>
@@ -1385,7 +1391,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           ) : (
             <>
               <div className="cz-ntf-note">
-                <strong>30 秒免审核接入：</strong>在飞书里建一个只有你自己的单人群 → 群设置 → 群机器人 → 添加「自定义机器人」→ 复制 Webhook 地址粘贴到下方（建议顺手勾选「签名校验」并复制密钥）。
+                在飞书「群设置 → 群机器人」中添加自定义机器人，复制 Webhook 地址。若开启签名校验，请一并填写密钥。
               </div>
               <div className="cz-ntf-form-grid">
                 <div className="cz-ntf-field is-full">
@@ -1491,7 +1497,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           <div className="cz-ntf-card-head">
             <h4 className="cz-ntf-card-title">
               <span>企业微信群机器人</span>
-              <span className="cz-badge">Webhook · 无可信 IP 限制</span>
+              <span className="cz-badge">Webhook</span>
             </h4>
             <label className="cz-ntf-switch">
               <input
@@ -1504,7 +1510,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           </div>
 
           <div className="cz-ntf-note">
-            在企业微信群聊右上角 → 添加群机器人 → 复制 Webhook 地址粘贴到下方即可使用，<strong>不受企业可信 IP 限制</strong>，家庭动态宽带与笔记本切换网络均可稳定送达。
+            在企业微信群聊中添加群机器人，将它的 Webhook 地址粘贴到下方。
           </div>
 
           <div className="cz-ntf-form-grid">
@@ -1579,7 +1585,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           <div className="cz-ntf-card-head">
             <h4 className="cz-ntf-card-title">
               <span>钉钉群机器人</span>
-              <span className="cz-badge">Webhook · 加签 / 关键词</span>
+              <span className="cz-badge">Webhook</span>
             </h4>
             <label className="cz-ntf-switch">
               <input
@@ -1592,7 +1598,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           </div>
 
           <div className="cz-ntf-note">
-            在钉钉群设置 → 智能群助手 → 添加「自定义」机器人。安全设置推荐勾选<strong>「加签」</strong>（复制 <code>SEC...</code> 密钥到下方）；如勾选了「自定义关键词」，请在下方填写同一关键词，发送时会自动确保命中。
+            在钉钉「群设置 → 智能群助手」中添加自定义机器人。按机器人的安全设置填写加签密钥或关键词。
           </div>
 
           <div className="cz-ntf-form-grid">
@@ -1706,12 +1712,14 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
         </div>
       )}
 
+      </div>
+
       {/* Global Routing Policy & Auto-Triggers */}
       <details className="cz-ntf-details">
         <summary>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
             <ShieldCheck size={15} aria-hidden="true" />
-            <span>自动触发规则、免打扰时段与外部跳转地址</span>
+            <span>通知规则与免打扰</span>
           </span>
           <ChevronDown size={15} aria-hidden="true" />
         </summary>
@@ -1723,7 +1731,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 checked={triggerCountdown}
                 onChange={(e) => setTriggerCountdown(e.target.checked)}
               />
-              <span>倒计时卡片到期提醒（今天 / 明天 / 紧急逾期）</span>
+              <span>倒计时到期或逾期</span>
             </label>
             <label className="cz-ntf-switch">
               <input
@@ -1731,7 +1739,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 checked={triggerConnectorErrors}
                 onChange={(e) => setTriggerConnectorErrors(e.target.checked)}
               />
-              <span>后台数据源同步失败告警（60 分钟内去重）</span>
+              <span>数据源同步失败（每小时一次）</span>
             </label>
             <label className="cz-ntf-switch">
               <input
@@ -1739,7 +1747,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 checked={triggerFeishuSyncAlerts}
                 onChange={(e) => setTriggerFeishuSyncAlerts(e.target.checked)}
               />
-              <span>飞书云同步冲突 / 授权过期提醒</span>
+              <span>飞书同步冲突或授权过期</span>
             </label>
           </div>
 
@@ -1755,14 +1763,14 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 onChange={(e) => setMinLevel(e.target.value as NotificationLevel)}
               >
                 <option value="info">全部通知（普通及以上）</option>
-                <option value="warning">仅提醒与紧急（warning / urgent）</option>
-                <option value="urgent">仅紧急告警（urgent）</option>
+                <option value="warning">提醒与紧急通知</option>
+                <option value="urgent">仅紧急通知</option>
               </select>
             </div>
 
             <div className="cz-ntf-field">
               <label className="cz-ntf-field-label" htmlFor="ntf-public-url">
-                <span>外部访问基址（可选，用于手机端跳转）</span>
+                <span>手机跳转地址（可选）</span>
               </label>
               <input
                 id="ntf-public-url"
@@ -1770,7 +1778,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                 type="url"
                 value={publicBaseUrl}
                 onChange={(e) => setPublicBaseUrl(e.target.value)}
-                placeholder="如 Tailscale / Cloudflare Tunnel 地址，留空则不附跳转链接"
+                placeholder="留空则不附加链接"
               />
             </div>
 
@@ -1819,7 +1827,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
           <div className="cz-ntf-actions-row">
             <span className="cz-ntf-help">
-              其他本地脚本也可 POST <code>/api/notifications/send</code> 调用此处已配置通道。
+              规则适用于所有已启用的通道，手动测试除外。
             </span>
             <button
               type="button"
@@ -1836,7 +1844,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       {/* Delivery History */}
       <details className="cz-ntf-details">
         <summary>
-          <span>最近投递记录（{status?.recentHistory.length ?? 0}）</span>
+          <span><History size={15} aria-hidden="true" />最近投递记录（{status?.recentHistory.length ?? 0}）</span>
           <ChevronDown size={15} aria-hidden="true" />
         </summary>
         <div className="cz-ntf-details-body">
@@ -1869,7 +1877,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                               <XCircle size={12} aria-hidden="true" />
                             )}
                             <span>
-                              {CHANNEL_META[d.channelId]?.label ?? d.channelId} · {d.ok ? `${d.durationMs}ms` : '失败'}
+                              {CHANNEL_META[d.channelId]?.label ?? d.channelId} · {d.ok ? d.channelId === 'browser' ? '已广播' : `${d.durationMs}ms` : '失败'}
                             </span>
                           </span>
                         ))}

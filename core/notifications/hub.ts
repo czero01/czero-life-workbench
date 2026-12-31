@@ -330,12 +330,13 @@ export class NotificationHub {
     secrets: Record<string, string>,
     feishuReuse: InternalFeishuSyncReuseData
   ): Record<NotificationChannelId, ChannelReadinessView> {
-    // 1. Browser (built-in SSE toast + Notification API, always ready)
+    // Browser permission is per client and can only be verified by the page.
+    const browserVisible = config.channels.browser.toastInForeground || config.channels.browser.nativePopup;
     const browserReadiness: ChannelReadinessView = {
       enabled: config.channels.browser.enabled,
-      ready: true,
+      ready: browserVisible,
       mode: config.channels.browser.nativePopup ? 'sse-toast+native' : 'sse-toast',
-      missingFields: []
+      missingFields: browserVisible ? [] : ['站内横幅或系统通知']
     };
 
     // 2. Desktop OS Native (macOS / Windows / Linux, zero external credentials)
@@ -646,12 +647,13 @@ export class NotificationHub {
       return {
         channelId: 'browser',
         mode: bc.nativePopup ? 'sse-toast+native' : 'sse-toast',
-        ok: true,
+        ok: clientCount > 0 && (bc.toastInForeground || bc.nativePopup),
         durationMs: Math.max(0, Date.now() - startedAt),
-        summary:
-          clientCount > 0
-            ? `已推送至 ${clientCount} 个在线浏览器标签页`
-            : '已写入站内通知中心（当前无在线浏览器标签页）'
+        ...(clientCount === 0
+          ? { error: '没有在线的工作台页面', errorHint: '请打开工作台并检查实时连接后重试。' }
+          : !bc.toastInForeground && !bc.nativePopup
+            ? { error: '站内横幅和系统通知均已关闭' }
+            : { summary: `已向 ${clientCount} 个在线页面广播，系统通知由浏览器控制` })
       };
     }
 

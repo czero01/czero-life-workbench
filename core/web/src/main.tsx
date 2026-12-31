@@ -11,6 +11,7 @@ import './styles/voice.css';
 import './styles/mobile.css';
 import './styles/mobile-cabins.css';
 import './styles/sidebar.css';
+import './styles/settings.css';
 
 const rootElement = document.getElementById('root');
 if (rootElement) {

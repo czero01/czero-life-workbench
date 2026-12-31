@@ -1,6 +1,6 @@
 import { extractPluginIdFromCabin, type CabinId } from '../types/v2.js';
 
-export type HashSettingsAnchor = 'feishu-sync' | 'notifications';
+export type HashSettingsAnchor = 'feishu-sync' | 'notifications' | 'settings/agents' | 'settings/system';
 export type HashOverlay = 'jarvis' | 'tour' | 'onboarding';
 export type HashVaultSection = 'entries' | 'bills';
 
@@ -113,24 +113,8 @@ export function parseHashRoute(hash: string): ParsedHashRoute {
     };
   }
 
-  if (raw === 'feishu-sync') {
-    return {
-      raw,
-      recognized: true,
-      hasExplicitCabin: true,
-      cabin: 'autopilot',
-      settingsAnchor: 'feishu-sync'
-    };
-  }
-
-  if (raw === 'notifications') {
-    return {
-      raw,
-      recognized: true,
-      hasExplicitCabin: true,
-      cabin: 'autopilot',
-      settingsAnchor: 'notifications'
-    };
+  if (raw === 'feishu-sync' || raw === 'notifications' || raw === 'settings/agents' || raw === 'settings/system') {
+    return { raw, recognized: true, hasExplicitCabin: true, cabin: 'autopilot', settingsAnchor: raw };
   }
 
   if (raw.startsWith('plugin/')) {
@@ -227,9 +211,7 @@ export function serializeHashRoute(state: SerializableHashRouteState): string {
     case 'vault':
       return state.vaultSection === 'bills' ? '#vault/bills' : '#vault';
     case 'autopilot':
-      if (state.settingsAnchor === 'feishu-sync') return '#feishu-sync';
-      if (state.settingsAnchor === 'notifications') return '#notifications';
-      return '#autopilot';
+      return state.settingsAnchor ? `#${state.settingsAnchor}` : '#autopilot';
     case 'desk':
     default:
       return '';

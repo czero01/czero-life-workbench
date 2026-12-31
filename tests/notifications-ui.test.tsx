@@ -8,6 +8,7 @@ import type {
 } from '../core/notifications/types.js';
 import { NotificationsSettingsPanel } from '../core/web/src/components/NotificationsSettingsPanel.js';
 import { NotificationToastHost } from '../core/web/src/components/NotificationToastHost.js';
+import { notifyBrowser, waitForBrowserTest } from '../core/web/src/utils/browserNotification.js';
 import { PomodoroWorkspace } from '../core/web/src/components/pomodoro/PomodoroWorkspace.js';
 import type { ResolvedPlugin } from '../core/schema/plugin.js';
 
@@ -190,9 +191,9 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
 
     // 1. Default tab is Browser
     await waitFor(() => {
-      expect(screen.getByText('已就绪 1 / 7 通道')).toBeInTheDocument();
+      expect(screen.getByText('已启用 1 个通道')).toBeInTheDocument();
     });
-    expect(screen.getByText(/前台显示站内 Toast 提醒横幅/)).toBeInTheDocument();
+    expect(screen.getByText('站内横幅')).toBeInTheDocument();
 
     // 2. Desktop tab
     fireEvent.click(screen.getByRole('tab', { name: /本机桌面/ }));
@@ -273,6 +274,96 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /关闭通知/ }));
     expect(screen.queryByText('测试浏览器提醒')).not.toBeInTheDocument();
+  });
+
+  const testAlert: BrowserNotificationAlertEvent = {
+    id: 'browser-test', title: '测试', body: '测试内容', level: 'info', category: 'test',
+    source: 'test', toastInForeground: true, nativePopup: true, createdAt: '2026-12-31T08:05:00.000Z'
+  };
+
+  it('waits for this page to receive the matching test even when HTTP returns first', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      status: makeSnapshot(), sentCount: 1, failedCount: 0,
+      entry: { id: 'http-first', deliveries: [{ channelId: 'browser', ok: true }] }
+    })));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('Notification', { permission: 'denied' });
+    render(<NotificationsSettingsPanel liveConnected />);
+    fireEvent.click(await screen.findByRole('button', { name: '测试已启用通道' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    notifyBrowser({ ...testAlert, id: 'unrelated' });
+    expect(screen.queryByRole('status')).toBeNull();
+    notifyBrowser({ ...testAlert, id: 'http-first' });
+    expect(await screen.findByRole('status')).toHaveTextContent('站点通知权限已被阻止');
+  });
+
+  it('preserves browser drafts on live updates and refreshes site permission on focus', async () => {
+    const mock = { permission: 'default' };
+    vi.stubGlobal('Notification', mock);
+    const fetchMock = vi.fn(async () => Response.json({ status: makeSnapshot() }));
+    vi.stubGlobal('fetch', fetchMock);
+    const view = render(<NotificationsSettingsPanel />);
+    const banner = await screen.findByRole('checkbox', { name: /站内横幅/ });
+    fireEvent.click(banner);
+    expect(screen.getByRole('button', { name: '允许通知' })).toBeInTheDocument();
+    mock.permission = 'granted';
+    fireEvent.focus(window);
+    view.rerender(<NotificationsSettingsPanel notificationTick={1} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('已允许')).toBeInTheDocument();
+    expect(banner).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /系统通知/ }));
+    expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeDisabled();
+  });
+
+  it('distinguishes native show, error, construction failure and missing receipts', async () => {
+    vi.useFakeTimers();
+    try {
+      let popup: MockNotification;
+      class MockNotification {
+        static permission = 'granted';
+        onshow?: () => void;
+        onerror?: () => void;
+        constructor() { popup = this; }
+      }
+      vi.stubGlobal('Notification', MockNotification);
+      notifyBrowser({ ...testAlert, id: 'shown' });
+      popup!.onshow?.();
+      expect(await waitForBrowserTest('shown')).toMatchObject({ type: 'ok' });
+      notifyBrowser({ ...testAlert, id: 'failed' });
+      popup!.onerror?.();
+      expect((await waitForBrowserTest('failed')).text).toContain('显示失败');
+      notifyBrowser({ ...testAlert, id: 'unknown' });
+      const unknown = waitForBrowserTest('unknown');
+      const missing = waitForBrowserTest('no-sse');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect((await unknown).text).toContain('未确认');
+      expect((await missing).text).toContain('没有收到');
+      vi.stubGlobal('Notification', class {
+        static permission = 'granted';
+        constructor() { throw new Error('unsupported'); }
+      });
+      notifyBrowser(testAlert);
+      expect((await waitForBrowserTest(testAlert.id)).text).toContain('无法创建');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses native alerts when the window loses focus or native is the only output', () => {
+    const created = vi.fn();
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted';
+      constructor() { created(); }
+    });
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const normal = { ...testAlert, category: 'general' };
+    notifyBrowser(normal);
+    expect(created).not.toHaveBeenCalled();
+    notifyBrowser({ ...normal, toastInForeground: false });
+    focus.mockReturnValue(false);
+    notifyBrowser(normal);
+    expect(created).toHaveBeenCalledTimes(2);
   });
 
   it('PomodoroWorkspace schedules & cancels kernel plugin notifications and supports 5-second quick test', async () => {

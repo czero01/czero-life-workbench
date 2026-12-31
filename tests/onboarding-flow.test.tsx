@@ -855,11 +855,11 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
 
     // Navigate to Settings cabin where the onboarding actions now live
     fireEvent.click(screen.getByRole('tab', { name: '设置' }));
-    expect(await screen.findByRole('button', { name: /AI 对话接入知识库/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /现场定制爱好模块/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /接入知识库/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /定制工作台/ })).toBeTruthy();
 
     // Clicking "管理 Agent 关联" launches ZeroBarrierOnboardingModal
-    fireEvent.click(screen.getByRole('button', { name: /管理 Agent 关联/ }));
+    fireEvent.click(screen.getByRole('button', { name: /关联 AI 助手/ }));
     const modal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });
 
     // Selecting a different assistant switches the single, optional model picker without linking.
@@ -1241,18 +1241,19 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
       />
     );
 
-    const kbGuideBtn = await screen.findByRole('button', { name: /AI 对话接入知识库/ });
+    const kbGuideBtn = await screen.findByRole('button', { name: /接入知识库/ });
     fireEvent.click(kbGuideBtn);
     expect(onOpenOnboarding).toHaveBeenCalledWith(2);
 
-    const hobbyGuideBtn = screen.getByRole('button', { name: /现场定制爱好模块/ });
+    const hobbyGuideBtn = screen.getByRole('button', { name: /定制工作台/ });
     fireEvent.click(hobbyGuideBtn);
     expect(onOpenOnboarding).toHaveBeenCalledWith(3);
 
-    const manageAgentBtn = screen.getByRole('button', { name: /管理 Agent 关联/ });
+    const manageAgentBtn = screen.getByRole('button', { name: /关联 AI 助手/ });
     fireEvent.click(manageAgentBtn);
     expect(onOpenOnboarding).toHaveBeenCalledWith(1);
 
+    fireEvent.click(screen.getByRole('button', { name: 'AI 与 MCP' }));
     const agentPanel = screen.getByRole('region', { name: '本机 AI 引擎' });
     expect(await within(agentPanel).findByText('Antigravity')).toBeTruthy();
     expect(within(agentPanel).getByText('Codex')).toBeTruthy();
@@ -1361,6 +1362,7 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
 
     // Triggering a clean-start reset from Settings resets the guard and auto-opens onboarding again upon returning to Desk
     fireEvent.click(screen.getByRole('tab', { name: '设置' }));
+    fireEvent.click(await screen.findByRole('button', { name: '系统与数据' }));
     const resetRegion = await screen.findByRole('region', { name: '数据空间与重置' });
     fireEvent.click(within(resetRegion).getByRole('button', { name: '清空示例数据 · 从零开始' }));
     fireEvent.click(within(resetRegion).getByRole('button', { name: '确认清空并从零开始' }));

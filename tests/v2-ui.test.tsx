@@ -975,7 +975,7 @@ afterEach(() => {
 });
 
 describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
-  it('opens Feishu sync after settings load and scrolls again on repeat sidebar clicks', async () => {
+  it('opens the sync section after settings load and on repeat sidebar visits', async () => {
     const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
     restoreNetwork = installMockNetwork(state).restore;
     const fetchMock = window.fetch;
@@ -984,9 +984,6 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       if (String(input) === '/api/doctor') await gate.promise;
       return fetchMock(input, init);
     };
-    const original = HTMLElement.prototype.scrollIntoView;
-    const scroll = vi.fn();
-    HTMLElement.prototype.scrollIntoView = scroll;
     const startUrl = window.location.href;
     try {
       render(<App />);
@@ -997,19 +994,17 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       expect(sidebar.getByRole('tab', { name: '设置', selected: true })).toBeTruthy();
       expect(document.getElementById('feishu-sync')).toBeNull();
       gate.resolve();
-      await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'start' }));
-      const panel = document.getElementById('feishu-sync');
-      expect(scroll.mock.contexts.at(-1)).toBe(panel);
-      scroll.mockClear();
+      const panel = await screen.findByRole('region', { name: '飞书云空间同步' });
+      expect(panel.id).toBe('feishu-sync');
+      fireEvent.click(screen.getByRole('button', { name: '通用' }));
+      expect(screen.queryByRole('region', { name: '飞书云空间同步' })).toBeNull();
       fireEvent.click(sync);
-      expect(scroll.mock.contexts).toEqual([panel]);
+      expect(screen.getByRole('region', { name: '飞书云空间同步' })).toBe(panel);
       fireEvent.click(sidebar.getByRole('tab', { name: '工作台' }));
       expect(window.location.hash).toBe('');
     } finally {
       gate.resolve();
       window.history.replaceState(null, '', startUrl);
-      if (original) HTMLElement.prototype.scrollIntoView = original;
-      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
     }
   });
 
@@ -1025,28 +1020,21 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       render(<App />);
       fireEvent.click(await screen.findByRole('tab', { name: '设置' }));
       const sync = await screen.findByRole('button', { name: /飞书云空间同步：/ });
-      const reset = (await screen.findByText('数据空间与重置', { selector: 'summary strong' })).closest('details')!;
-      const cloud = document.getElementById('feishu-sync')!.closest('details')!;
-      expect([reset.open, cloud.open]).toEqual([false, false]);
+      expect(screen.queryByRole('region', { name: '数据空间与重置' })).toBeNull();
       fireEvent.click(sync);
-      await waitFor(() => expect(cloud.open).toBe(true));
-      fireEvent.click(cloud.querySelector('summary')!);
-      expect(cloud.open).toBe(false);
-      fireEvent.click(sync);
-      expect(cloud.open).toBe(true);
-      expect(reset.open).toBe(false);
-
-      fireEvent.click(reset.querySelector('summary')!);
+      await screen.findByRole('region', { name: '飞书云空间同步' });
+      fireEvent.click(screen.getByRole('button', { name: '系统与数据' }));
+      const reset = screen.getByRole('region', { name: '数据空间与重置' });
       fireEvent.click(within(reset).getByRole('button', { name: /清空示例数据/ }));
       const nickname = within(reset).getByRole('textbox');
       fireEvent.change(nickname, { target: { value: '小泽' } });
-      fireEvent.click(reset.querySelector('summary')!);
-      expect(reset.open).toBe(false);
+      fireEvent.click(sync);
+      expect(screen.queryByRole('region', { name: '数据空间与重置' })).toBeNull();
       act(() => {
         viewport.matches = false;
         viewport.dispatchEvent(new Event('change'));
       });
-      expect(reset.open).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: '系统与数据' }));
       expect(within(reset).getByDisplayValue('小泽')).toBe(nickname);
     } finally {
       window.history.replaceState(null, '', startUrl);
@@ -1861,11 +1849,11 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
     fireEvent.click(within(nav).getByRole('tab', { name: '设置' }));
 
+    fireEvent.click(await screen.findByRole('button', { name: '系统与数据' }));
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: '工作台设置' })).toBeTruthy();
-      for (const name of ['运行环境', '本机 AI 引擎', 'MCP 客户端配置']) {
-        expect(screen.getByRole('region', { name })).toBeTruthy();
-      }
+      expect(screen.getByRole('region', { name: '运行环境' })).toBeTruthy();
+      expect(window.location.hash).toBe('#settings/system');
       expect(screen.queryByRole('region', { name: '每日晨报' })).toBeNull();
       expect(screen.getByText('Node.js 与内置 SQLite FTS5')).toBeTruthy();
     });
@@ -1877,6 +1865,11 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       expect(net.writeTextMock).toHaveBeenCalledWith('npm run build');
     });
 
+    fireEvent.click(screen.getByRole('button', { name: 'AI 与 MCP' }));
+    expect(window.location.hash).toBe('#settings/agents');
+    for (const name of ['本机 AI 引擎', 'MCP 客户端配置']) {
+      expect(screen.getByRole('region', { name })).toBeTruthy();
+    }
     // Verify all 6 MCP client tabs & copy functionality
     const mcpTabList = screen.getByRole('tablist', { name: '选择外部 AI 客户端' });
     for (const label of [
@@ -2179,6 +2172,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     fireEvent.click(within(appearance).getByRole('radio', { name: '深色' }));
     expect(onChangeTheme).toHaveBeenCalledWith({ colorMode: 'dark' });
 
+    fireEvent.click(screen.getByRole('button', { name: '系统与数据' }));
     // Two-step clean-start workspace reset
     const resetRegion = screen.getByRole('region', { name: '数据空间与重置' });
     expect(within(resetRegion).getByText(/自动备份到 my-space\/\.backups\//)).toBeTruthy();

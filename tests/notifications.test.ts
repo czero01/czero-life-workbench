@@ -606,6 +606,15 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('does not count history-only browser broadcasts as successful tests', async () => {
+    const hub = createNotificationHub({
+      spaceDir: tmpDir, repoRoot: REPO_ROOT, onBrowserNotification: () => 0
+    });
+    const result = await hub.testChannel({ channelId: 'browser' });
+    expect(result).toMatchObject({ ok: false, sentCount: 0, failedCount: 1 });
+    expect(result.entry.deliveries[0].error).toContain('没有在线');
+  });
+
   it('scans countdown-alert cards and deduplicates alerts per event per day', async () => {
     // Seed minimal layout + core-subscriptions countdown card data
     await fs.writeFile(
@@ -719,6 +728,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
 
     const port = await server.start();
     const base = `http://127.0.0.1:${port}`;
+    const stream = await fetch(`${base}/api/events`);
     try {
       // Enable DingTalk so we observe external kernel delivery
       await fetch(`${base}/api/notifications/config`, {
@@ -879,6 +889,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
       expect(checkSubJson.checkedPacks).toBe(1);
       expect(checkSubJson.checkedEvents).toBeGreaterThanOrEqual(1);
     } finally {
+      await stream.body?.cancel();
       await server.close();
     }
   });
@@ -913,6 +924,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
 
     const port = await server.start();
     const base = `http://127.0.0.1:${port}`;
+    const stream = await fetch(`${base}/api/events`);
     try {
       // 1. Initial status: browser channel is enabled & ready by default
       const s0 = await fetch(`${base}/api/notifications/status`);
@@ -1000,6 +1012,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
       };
       expect(delJson.status.recentHistory).toHaveLength(0);
     } finally {
+      await stream.body?.cancel();
       await server.close();
     }
   });
