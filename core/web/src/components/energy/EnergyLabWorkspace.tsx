@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  ArrowUpRight,
   Check,
   Clock,
   Flame,
@@ -41,6 +40,7 @@ import {
   updateWorkoutPreferencesApi,
   upsertDailyEnergyApi
 } from '../../hooks/useEnergyApi.js';
+import { PluginAiActionBar } from '../PluginAiActionBar.js';
 import type { PluginQuickPromptPayload } from '../PluginWorkspaceHost.js';
 import { DailyCalendarTimeline } from './DailyCalendarTimeline.js';
 import { EnergyAnalyticsPanel } from './EnergyAnalyticsPanel.js';
@@ -167,14 +167,6 @@ export const EnergyLabWorkspace: React.FC<EnergyLabWorkspaceProps> = ({
     }
     return map;
   }, [kpis.todaySubtotals]);
-
-  const quickPrompts = useMemo(
-    () =>
-      (pack?.manifest.quickPrompts?.length
-        ? pack.manifest.quickPrompts
-        : plugin.manifest.slots.quickPrompts) ?? [],
-    [pack?.manifest.quickPrompts, plugin.manifest.slots.quickPrompts]
-  );
 
   const handleInstantCheckin = async (exerciseId: string, amount: number) => {
     if (busy) return;
@@ -478,37 +470,13 @@ export const EnergyLabWorkspace: React.FC<EnergyLabWorkspaceProps> = ({
         </div>
       </header>
 
-      {/* Optional Jarvis Quick Prompts Strip */}
-      {quickPrompts.length > 0 && onTriggerQuickPrompt && (
-        <div className="cz-energy-jarvis-bar" aria-label="问问贾维斯">
-          <span className="cz-energy-jarvis-kicker">
-            <Sparkles size={13} aria-hidden="true" />
-            <span>问问贾维斯</span>
-          </span>
-          <div className="cz-energy-jarvis-pills">
-            {quickPrompts.map((qp) => (
-              <button
-                key={qp.id}
-                type="button"
-                className="cz-energy-jarvis-pill"
-                title={qp.description || qp.prompt}
-                onClick={() =>
-                  onTriggerQuickPrompt({
-                    packId: plugin.id,
-                    packName: plugin.manifest.name,
-                    promptId: qp.id,
-                    label: qp.label,
-                    prompt: qp.prompt
-                  })
-                }
-              >
-                <span>{qp.label}</span>
-                <ArrowUpRight size={13} aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Unified AI Write Prompt Copy + Jarvis Quick Trigger Bar */}
+      <PluginAiActionBar
+        plugin={plugin}
+        pack={pack}
+        variant="strip"
+        onTriggerQuickPrompt={onTriggerQuickPrompt}
+      />
 
       {/* KPI Overview Strip */}
       <section className="cz-energy-kpi-grid" aria-label="运动与精力关键指标">

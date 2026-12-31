@@ -48,6 +48,22 @@
         "prompt": "帮我在订阅管理里加一条新的续费或到期提醒，我告诉你名称、金额和到期日期。"
       }
     ],
+    "aiWritePrompts": [
+      {
+        "id": "add-subscription-event",
+        "label": "快速录入订阅或到期提醒",
+        "badge": "快速写入",
+        "description": "复制给本地 AI Agent，口述会员、域名、保险或证件到期日即可按规则写入",
+        "prompt": "你现在是我的「C-Zero 订阅与到期提醒录入助手」。请把我口述或粘贴的会员续费、域名、保险、证件或周期耗材信息整理并写入工作台「订阅管理」。\n\n【处理流程】\n1. 若下方未提供具体项目，请先简短回复「请告诉我名称、金额/周期和到期日期，我帮你写入订阅管理」。\n2. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-subscriptions\"] })` 查重；同项目续费更新时复用原有 `id`。\n3. 严禁编造到期日期，日期不明确时先向我确认。\n4. 写入后用 2–3 行简短回报项目名、到期日期和提醒级别。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-subscriptions/renewal-calendar.json`）\n- 固定参数：`packId: \"core-subscriptions\"`、`cardId: \"renewal-calendar\"`、`operation: \"append\"`\n- 写入结构：`payload: { events: [ ... ] }`，每条对象字段：\n  - `id`（必填）：小写字母/数字/短横线，如 `sub-icloud-2027`\n  - `label`（必填）：清晰名称（可附价格与周期，如 `\"iCloud 云空间（¥21/月）\"`，最多 80 字）\n  - `targetDate`（必填）：严格 `YYYY-MM-DD` 格式\n  - `cycleDays`（可选正整数）：续费/更换周期天数（如月付 `30`、季付 `90`、年付 `365`）\n  - `severity`（必填）：`\"urgent\"`（临近/高风险）| `\"warning\"`（需关注）| `\"info\"`（常规）\n  - `category`（可选）：分类如 `\"云服务\"`、`\"影音会员\"`、`\"AI 工具\"`、`\"保险证件\"`、`\"居家周期\"`\n  - `note`（可选）：扣费方式或是否打算取消的备注（最多 160 字）\n\n---\n我要录入的订阅或到期提醒如下："
+      },
+      {
+        "id": "audit-import-subscriptions",
+        "label": "批量导入账单或续费清单",
+        "badge": "批量导入",
+        "description": "粘贴微信/支付宝扣费记录、邮件通知或清单文字，自动去重拆条入库",
+        "prompt": "请帮我从下面粘贴的账单记录、扣费短信或邮件摘录中识别所有周期订阅与到期事项，批量写入 C-Zero 工作台「订阅管理（`core-subscriptions` / `renewal-calendar`）」。\n\n【执行步骤】\n1. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-subscriptions\"] })` 检查已有订阅，避免重复写入。\n2. 逐条提取名称、金额、周期（`cycleDays`）和下次扣费/到期日（`targetDate: \"YYYY-MM-DD\"`），无法确定具体日期的先列出向我确认。\n3. 使用 `workbench_upsert_data({ packId: \"core-subscriptions\", cardId: \"renewal-calendar\", operation: \"append\", payload: { events: [...] } })` 一次性追加，并在完成后汇总月均/年均固定支出。\n\n---\n待识别的扣费记录或清单如下："
+      }
+    ],
     "kb": {
       "enabled": true,
       "defaultSourceType": "subscription-note",

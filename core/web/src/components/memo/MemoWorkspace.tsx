@@ -1,6 +1,7 @@
 import {
   Archive,
   ArchiveRestore,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronUp,
@@ -14,6 +15,7 @@ import {
   PinOff,
   Plus,
   Search,
+  Send,
   Sparkles,
   Tag,
   Trash2,
@@ -36,6 +38,9 @@ import type { GalleryShelfPayload } from '../../../../schema/molds.js';
 import type { ResolvedPlugin } from '../../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../../schema/workbench.js';
 import { copyTextToClipboard } from '../../hooks/useV2Api.js';
+import { triggerJarvis } from '../../utils/jarvisTrigger.js';
+import { resolvePluginQuickPrompts } from '../../../../prompts/plugin-ai-prompts.js';
+import type { PluginQuickPromptPayload } from '../PluginWorkspaceHost.js';
 import {
   MEMO_IMPORT_PLATFORMS,
   MEMO_PROMPT_SCENARIOS,
@@ -50,6 +55,7 @@ export interface MemoWorkspaceProps {
   pack?: ResolvedPack | null;
   variant?: 'cabin' | 'drawer';
   onMutateCard?: MoldMutationHandler;
+  onTriggerQuickPrompt?: (payload: PluginQuickPromptPayload) => void;
   actionContext?: MoldActionContext;
 }
 
@@ -239,6 +245,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   pack,
   variant = 'cabin',
   onMutateCard,
+  onTriggerQuickPrompt,
   actionContext
 }) => {
   const defaultCategory = readStringSetting(plugin, 'defaultCategory', '日常');
@@ -724,6 +731,33 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     [promptScenario]
   );
 
+  const quickPrompts = useMemo(
+    () => resolvePluginQuickPrompts({ plugin, pack }),
+    [plugin, pack]
+  );
+
+  const dispatchJarvisPrompt = useCallback(
+    (payload: { promptId: string; label: string; prompt: string }) => {
+      const fullPayload: PluginQuickPromptPayload = {
+        packId,
+        packName: pack?.customTitle?.trim() || pack?.manifest.name || plugin.manifest.name,
+        promptId: payload.promptId,
+        label: payload.label,
+        prompt: payload.prompt
+      };
+      if (onTriggerQuickPrompt) {
+        onTriggerQuickPrompt(fullPayload);
+      } else {
+        triggerJarvis({
+          ...fullPayload,
+          mode: 'prefill',
+          source: 'builtin-workspace'
+        });
+      }
+    },
+    [onTriggerQuickPrompt, pack?.customTitle, pack?.manifest.name, packId, plugin.manifest.name]
+  );
+
   const handleCopyPrompt = async (
     scenarioId: MemoPromptScenarioId = promptScenario,
     platformId: MemoImportPlatformId = importPlatform
@@ -778,6 +812,25 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         <div className="cz-memo-topbar-actions">
           <button
             type="button"
+            className="cz-memo-icon-btn"
+            title="一键复制当前场景的 AI 写入提示词给外部 Agent"
+            onClick={() => void handleCopyPrompt()}
+          >
+            {isCurrentPromptCopied ? (
+              <>
+                <Check size={14} aria-hidden="true" />
+                <span>已复制写入提示词</span>
+              </>
+            ) : (
+              <>
+                <Copy size={14} aria-hidden="true" />
+                <span>复制写入提示词</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             className={`cz-memo-prompt-toggle${promptPanelOpen ? ' is-open' : ''}`}
             aria-expanded={promptPanelOpen}
             onClick={() => setPromptPanelOpen((v) => !v)}
@@ -790,6 +843,25 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
               <ChevronDown size={13} aria-hidden="true" />
             )}
           </button>
+
+          {quickPrompts.length > 0 && (
+            <button
+              type="button"
+              className="cz-memo-icon-btn"
+              title={quickPrompts[0].description || quickPrompts[0].prompt}
+              onClick={() =>
+                dispatchJarvisPrompt({
+                  promptId: quickPrompts[0].id,
+                  label: quickPrompts[0].label,
+                  prompt: quickPrompts[0].prompt
+                })
+              }
+            >
+              <Sparkles size={14} aria-hidden="true" />
+              <span>问贾维斯</span>
+              <ArrowUpRight size={13} aria-hidden="true" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -871,23 +943,39 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
                 <strong>{activeScenarioMeta.title}</strong>
                 <p>{activeScenarioMeta.summary}</p>
               </div>
-              <button
-                type="button"
-                className={`cz-memo-copy-prompt-btn${isCurrentPromptCopied ? ' is-copied' : ''}`}
-                onClick={() => void handleCopyPrompt()}
-              >
-                {isCurrentPromptCopied ? (
-                  <>
-                    <Check size={14} aria-hidden="true" />
-                    <span>已复制提示词</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={14} aria-hidden="true" />
-                    <span>一键复制提示词</span>
-                  </>
-                )}
-              </button>
+              <div style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8 }}>
+                <button
+                  type="button"
+                  className={`cz-memo-copy-prompt-btn${isCurrentPromptCopied ? ' is-copied' : ''}`}
+                  onClick={() => void handleCopyPrompt()}
+                >
+                  {isCurrentPromptCopied ? (
+                    <>
+                      <Check size={14} aria-hidden="true" />
+                      <span>已复制提示词</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} aria-hidden="true" />
+                      <span>一键复制提示词</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="cz-memo-icon-btn"
+                  onClick={() =>
+                    dispatchJarvisPrompt({
+                      promptId: `memo-${promptScenario}`,
+                      label: activeScenarioMeta.shortLabel,
+                      prompt: activePromptText
+                    })
+                  }
+                >
+                  <Send size={13} aria-hidden="true" />
+                  <span>直接带入贾维斯</span>
+                </button>
+              </div>
             </div>
 
             {promptScenario === 'platform-import' && (

@@ -149,6 +149,16 @@ export const PackQuickPromptSchema = z.object({
   prompt: z.string().trim().min(1).max(1200)
 });
 
+export const PackAiWritePromptSchema = z
+  .object({
+    id: safeIdSchema,
+    label: z.string().trim().min(1).max(40),
+    description: z.string().trim().max(160).optional(),
+    badge: z.string().trim().max(16).optional(),
+    prompt: z.string().trim().min(1).max(4000)
+  })
+  .passthrough();
+
 export const PackManifestSchema = z.object({
   schemaVersion: z.string().default(SUPPORTED_MOLD_SCHEMA),
   id: safeIdSchema,
@@ -162,6 +172,7 @@ export const PackManifestSchema = z.object({
   crossPackLinks: z.array(CrossPackLinkSchema).default([]),
   connectorRefs: z.array(safeIdSchema).max(16).optional(),
   quickPrompts: z.array(PackQuickPromptSchema).max(6).optional(),
+  aiWritePrompts: z.array(PackAiWritePromptSchema).max(6).optional(),
   cards: z.array(PackCardDefSchema).min(1).max(12)
 });
 
@@ -169,6 +180,7 @@ export type PackCardDef = z.infer<typeof PackCardDefSchema>;
 export type CardDefinition = PackCardDef;
 export type CrossPackLink = z.infer<typeof CrossPackLinkSchema>;
 export type PackQuickPrompt = z.infer<typeof PackQuickPromptSchema>;
+export type PackAiWritePrompt = z.infer<typeof PackAiWritePromptSchema>;
 export type PackManifest = z.infer<typeof PackManifestSchema>;
 
 export interface ResolvedPackAesthetic {

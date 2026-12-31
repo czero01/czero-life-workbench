@@ -8,6 +8,8 @@ import {
 import {
   CrossPackLinkSchema,
   PackAestheticSchema,
+  type PackAiWritePrompt,
+  PackAiWritePromptSchema,
   PackCardDefSchema,
   type PackManifest,
   PackManifestSchema,
@@ -462,6 +464,9 @@ export type PluginKbSlotConfig = z.infer<typeof PluginKbSlotConfigSchema>;
 export const PluginQuickPromptSchema = PackQuickPromptSchema;
 export type PluginQuickPrompt = PackQuickPrompt;
 
+export const PluginAiWritePromptSchema = PackAiWritePromptSchema;
+export type PluginAiWritePrompt = PackAiWritePrompt;
+
 const RawPluginSlotsSchema = z
   .object({
     nav: PluginNavSlotSchema.default('pack'),
@@ -472,7 +477,8 @@ const RawPluginSlotsSchema = z
     kb: PluginKbSlotConfigSchema.optional(),
     dataBus: PluginDataBusSlotSchema.optional(),
     settingsSchema: z.array(PluginSettingFieldSchema).max(24).default([]),
-    quickPrompts: z.array(PluginQuickPromptSchema).max(6).default([])
+    quickPrompts: z.array(PluginQuickPromptSchema).max(6).default([]),
+    aiWritePrompts: z.array(PluginAiWritePromptSchema).max(6).optional()
   })
   .passthrough();
 
@@ -568,6 +574,20 @@ const RawPluginManifestSchema = z
         });
       }
       seenQuickPromptIds.add(qp.id);
+    }
+
+    const aiWritePrompts = manifest.slots.aiWritePrompts ?? [];
+    const seenAiWritePromptIds = new Set<string>();
+    for (let i = 0; i < aiWritePrompts.length; i += 1) {
+      const wp = aiWritePrompts[i];
+      if (seenAiWritePromptIds.has(wp.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['slots', 'aiWritePrompts', i, 'id'],
+          message: `Duplicate aiWritePrompt id "${wp.id}" in plugin "${manifest.id}".`
+        });
+      }
+      seenAiWritePromptIds.add(wp.id);
     }
   });
 
@@ -957,6 +977,9 @@ export function pluginToPackManifest(
       crossPackLinks: manifest.crossPackLinks,
       connectorRefs: manifest.connectorRefs,
       quickPrompts: manifest.slots.quickPrompts,
+      ...(manifest.slots.aiWritePrompts && manifest.slots.aiWritePrompts.length > 0
+        ? { aiWritePrompts: manifest.slots.aiWritePrompts }
+        : {}),
       cards: manifest.slots.bentoCards
     });
   }
@@ -1002,6 +1025,9 @@ export function pluginToPackManifest(
     crossPackLinks: manifest.crossPackLinks,
     connectorRefs: manifest.connectorRefs,
     quickPrompts: manifest.slots.quickPrompts,
+    ...(manifest.slots.aiWritePrompts && manifest.slots.aiWritePrompts.length > 0
+      ? { aiWritePrompts: manifest.slots.aiWritePrompts }
+      : {}),
     cards: manifest.slots.bentoCards
   });
 
@@ -1071,7 +1097,10 @@ export function packManifestToPluginManifest(
         defaultTags: [pack.name]
       },
       settingsSchema: [],
-      quickPrompts: pack.quickPrompts ?? []
+      quickPrompts: pack.quickPrompts ?? [],
+      ...(pack.aiWritePrompts && pack.aiWritePrompts.length > 0
+        ? { aiWritePrompts: pack.aiWritePrompts }
+        : {})
     },
     permissions: ['cards:write:self', 'kb:write:self']
   });

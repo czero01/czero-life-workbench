@@ -27,6 +27,7 @@ import {
   type PackCardDef,
   PackCardDefSchema,
   PLUGIN_SCHEMA_VERSION,
+  PluginAiWritePromptSchema,
   PluginCategorySchema,
   PluginDataBusSlotSchema,
   type PluginHealthResult,
@@ -133,7 +134,8 @@ const RawRegisterPluginSlotsSchema = z.object({
   kb: PluginKbSlotConfigSchema.optional(),
   dataBus: PluginDataBusSlotSchema.optional(),
   settingsSchema: z.array(PluginSettingFieldSchema).max(24).default([]),
-  quickPrompts: z.array(PluginQuickPromptSchema).max(6).default([])
+  quickPrompts: z.array(PluginQuickPromptSchema).max(6).default([]),
+  aiWritePrompts: z.array(PluginAiWritePromptSchema).max(6).optional()
 });
 
 const RegisterPluginSlotsSchema = z.preprocess((raw) => {
@@ -179,13 +181,19 @@ export const RegisterPluginInputSchema = z.preprocess((raw) => {
     return raw;
   }
   const obj = { ...(raw as Record<string, unknown>) };
-  if (Array.isArray(obj.cards)) {
+  if (Array.isArray(obj.cards) || Array.isArray(obj.quickPrompts) || Array.isArray(obj.aiWritePrompts)) {
     const existingSlots =
       obj.slots && typeof obj.slots === 'object' && !Array.isArray(obj.slots)
         ? { ...(obj.slots as Record<string, unknown>) }
         : {};
-    if (existingSlots.bentoCards === undefined && existingSlots.cards === undefined) {
+    if (Array.isArray(obj.cards) && existingSlots.bentoCards === undefined && existingSlots.cards === undefined) {
       existingSlots.bentoCards = obj.cards;
+    }
+    if (Array.isArray(obj.quickPrompts) && existingSlots.quickPrompts === undefined) {
+      existingSlots.quickPrompts = obj.quickPrompts;
+    }
+    if (Array.isArray(obj.aiWritePrompts) && existingSlots.aiWritePrompts === undefined) {
+      existingSlots.aiWritePrompts = obj.aiWritePrompts;
     }
     obj.slots = existingSlots;
     delete obj.cards;
@@ -223,6 +231,7 @@ export const UpdatePluginInputSchema = z.object({
   kb: PluginKbSlotConfigSchema.optional(),
   dataBus: PluginDataBusSlotSchema.optional(),
   quickPrompts: z.array(PluginQuickPromptSchema).max(6).optional(),
+  aiWritePrompts: z.array(PluginAiWritePromptSchema).max(6).optional(),
   settings: z.record(z.string(), PluginSettingValueSchema).optional()
 });
 
@@ -743,7 +752,10 @@ export class PluginManager {
           ...(input.slots.kb ? { kb: input.slots.kb } : {}),
           ...(input.slots.dataBus ? { dataBus: input.slots.dataBus } : {}),
           settingsSchema: input.slots.settingsSchema,
-          quickPrompts: input.slots.quickPrompts
+          quickPrompts: input.slots.quickPrompts,
+          ...(input.slots.aiWritePrompts && input.slots.aiWritePrompts.length > 0
+            ? { aiWritePrompts: input.slots.aiWritePrompts }
+            : {})
         },
         permissions: input.permissions
       });
@@ -893,7 +905,8 @@ export class PluginManager {
           bentoCards: nextCards,
           ...(patch.kb !== undefined ? { kb: patch.kb } : {}),
           ...(patch.dataBus !== undefined ? { dataBus: patch.dataBus } : {}),
-          ...(patch.quickPrompts !== undefined ? { quickPrompts: patch.quickPrompts } : {})
+          ...(patch.quickPrompts !== undefined ? { quickPrompts: patch.quickPrompts } : {}),
+          ...(patch.aiWritePrompts !== undefined ? { aiWritePrompts: patch.aiWritePrompts } : {})
         };
 
         updatedManifest = PluginManifestSchema.parse({
@@ -1683,6 +1696,10 @@ export class PluginManager {
       chartEsmUrl: string;
       chartUmdUrl: string;
       chartPresets: readonly string[];
+      jarvisEsmUrl: string;
+      jarvisUmdUrl: string;
+      jarvisBridgeAction: 'jarvis.trigger';
+      jarvisDeepLinkHash: '#jarvis';
     };
   }> {
     const lookup = await this.authenticatePlugin(pluginId, token);
@@ -1698,7 +1715,11 @@ export class PluginManager {
         manifestUrl: '/api/plugin-sdk/manifest.json',
         chartEsmUrl: '/api/plugin-sdk/czero-chart.js',
         chartUmdUrl: '/api/plugin-sdk/czero-chart.umd.js',
-        chartPresets: PLUGIN_SDK_CHART_PRESETS
+        chartPresets: PLUGIN_SDK_CHART_PRESETS,
+        jarvisEsmUrl: '/api/plugin-sdk/czero-jarvis.js',
+        jarvisUmdUrl: '/api/plugin-sdk/czero-jarvis.umd.js',
+        jarvisBridgeAction: 'jarvis.trigger',
+        jarvisDeepLinkHash: '#jarvis'
       }
     };
   }

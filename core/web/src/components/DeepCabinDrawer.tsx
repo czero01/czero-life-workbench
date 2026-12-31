@@ -9,9 +9,9 @@ import {
 } from './PackCabinActionStrip.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowUpRight, CalendarDays, ChartNoAxesCombined, ChartPie, Check, ChevronDown,
+  CalendarDays, ChartNoAxesCombined, ChartPie, Check, ChevronDown,
   Coffee, CookingPot, Dumbbell, Ellipsis, GalleryHorizontalEnd, LayoutGrid, ListChecks, Maximize2, NotebookPen,
-  Search, SearchX, Sparkles, Timer, X
+  Search, SearchX, Timer, X
 } from 'lucide-react';
 import {
   MoldRenderer,
@@ -28,6 +28,7 @@ import {
   type ResolvedPlugin
 } from '../../../schema/plugin.js';
 import type { ResolvedCard, ResolvedPack } from '../../../schema/workbench.js';
+import { PluginAiActionBar } from './PluginAiActionBar.js';
 import { PluginWorkspaceHost } from './PluginWorkspaceHost.js';
 import '../styles/cabin-drawer.css';
 
@@ -160,13 +161,6 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   const showDomainActionStrip =
     keyword.trim().length === 0 &&
     Boolean(pack && hasPackCabinActionStrip(pack.manifest.id));
-  const quickPrompts = useMemo(
-    () =>
-      (pack?.manifest.quickPrompts?.length
-        ? pack.manifest.quickPrompts
-        : plugin?.manifest.slots.quickPrompts) ?? [],
-    [pack?.manifest.quickPrompts, plugin?.manifest.slots.quickPrompts]
-  );
 
   const effectiveReviewTrigger =
     onTriggerWeeklyReview ?? actionContext?.onTriggerWeeklyReview;
@@ -453,46 +447,14 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
             </div>
           )}
 
-          {!query && !workspace && quickPrompts.length > 0 && (
-            <section
-              className="cabin-quick-prompts"
-              aria-label={`${packTitle} AI 快捷指令`}
-            >
-              <div className="cabin-quick-prompts-head">
-                <span className="cabin-quick-prompts-kicker">
-                  <Sparkles size={13} aria-hidden="true" />
-                  <span>问问贾维斯</span>
-                </span>
-                <span className="cabin-quick-prompts-hint">点击后带入对话</span>
-              </div>
-              <div className="cabin-quick-prompts-list">
-                {quickPrompts.map((qp) => (
-                  <button
-                    key={qp.id}
-                    type="button"
-                    className="cabin-quick-prompt-btn"
-                    title={qp.description || qp.prompt}
-                    onClick={() =>
-                      onTriggerQuickPrompt?.({
-                        packId: pack.manifest.id,
-                        packName: packTitle,
-                        promptId: qp.id,
-                        label: qp.label,
-                        prompt: qp.prompt
-                      })
-                    }
-                  >
-                    <span className="cabin-quick-prompt-copy">
-                      <span className="cabin-quick-prompt-label">{qp.label}</span>
-                      {qp.description && (
-                        <span className="cabin-quick-prompt-desc">{qp.description}</span>
-                      )}
-                    </span>
-                    <ArrowUpRight size={14} className="cabin-quick-prompt-arrow" aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-            </section>
+          {!query && !workspace && (
+            <PluginAiActionBar
+              plugin={plugin}
+              pack={pack}
+              variant="strip"
+              ariaLabel={`${packTitle} AI 快捷指令`}
+              onTriggerQuickPrompt={onTriggerQuickPrompt}
+            />
           )}
 
           {showDomainActionStrip && (

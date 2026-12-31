@@ -43,6 +43,7 @@ import {
 } from './pack-icons.js';
 import {
   PLUGIN_SCHEMA_VERSION,
+  PluginAiWritePromptSchema,
   type PluginCategory,
   type PluginDataBusSlot,
   PluginDataBusSlotSchema,
@@ -51,6 +52,7 @@ import {
   PluginManifestSchema,
   PluginNavSlotSchema,
   PluginPermissionSchema,
+  PluginQuickPromptSchema,
   type PluginSettingField,
   PluginSettingFieldSchema,
   type PluginSource,
@@ -1511,7 +1513,9 @@ export const CustomPackSlotsInputSchema = z.object({
   workspace: PluginWorkspaceConfigSchema.optional(),
   kb: PluginKbSlotConfigSchema.optional(),
   dataBus: PluginDataBusSlotSchema.optional(),
-  settingsSchema: z.array(PluginSettingFieldSchema).max(24).optional()
+  settingsSchema: z.array(PluginSettingFieldSchema).max(24).optional(),
+  quickPrompts: z.array(PluginQuickPromptSchema).max(6).optional(),
+  aiWritePrompts: z.array(PluginAiWritePromptSchema).max(6).optional()
 });
 
 export const CustomPackInputSchema = z
@@ -1646,6 +1650,19 @@ export async function createCustomPackInSpace(
       } else if (Array.isArray(sl.bentoCards)) {
         obj.cards = sl.bentoCards;
       }
+    }
+    if (Array.isArray(obj.quickPrompts) || Array.isArray(obj.aiWritePrompts)) {
+      const sl =
+        obj.slots && typeof obj.slots === 'object' && !Array.isArray(obj.slots)
+          ? { ...(obj.slots as Record<string, unknown>) }
+          : {};
+      if (sl.quickPrompts === undefined && Array.isArray(obj.quickPrompts)) {
+        sl.quickPrompts = obj.quickPrompts;
+      }
+      if (sl.aiWritePrompts === undefined && Array.isArray(obj.aiWritePrompts)) {
+        sl.aiWritePrompts = obj.aiWritePrompts;
+      }
+      obj.slots = sl;
     }
     return obj;
   })();
@@ -1896,7 +1913,13 @@ export async function createCustomPackInSpace(
         defaultTags: [input.name]
       },
       ...(input.slots?.dataBus ? { dataBus: input.slots.dataBus } : {}),
-      settingsSchema: input.slots?.settingsSchema ?? []
+      settingsSchema: input.slots?.settingsSchema ?? [],
+      ...(input.slots?.quickPrompts && input.slots.quickPrompts.length > 0
+        ? { quickPrompts: input.slots.quickPrompts }
+        : {}),
+      ...(input.slots?.aiWritePrompts && input.slots.aiWritePrompts.length > 0
+        ? { aiWritePrompts: input.slots.aiWritePrompts }
+        : {})
     },
     permissions: input.permissions ?? ['cards:write:self', 'kb:write:self']
   });

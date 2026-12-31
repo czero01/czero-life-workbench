@@ -26,6 +26,7 @@ import { VoicePanel } from '../voice/VoicePanel.js';
 import { useVoice } from '../voice/useVoice.js';
 import type { VoiceTurn } from '../voice/voiceSession.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
+import type { PendingJarvisPrompt } from '../utils/jarvisTrigger.js';
 import { SourceIcon } from './SourceIcon.js';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -85,7 +86,7 @@ export interface JarvisChatDrawerProps {
   vaultSessionToken?: string | null;
   billsAiSummary?: { billsCount: number; allowAiRead: boolean };
   onOpenVaultBills?: () => void;
-  pendingPrompt?: { id: number; prompt: string; label?: string } | null;
+  pendingPrompt?: PendingJarvisPrompt | null;
   onConsumePendingPrompt?: () => void;
 }
 
@@ -202,6 +203,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
 
   const [inputText, setInputText] = useState('');
+  const [triggerBadgeLabel, setTriggerBadgeLabel] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [streamingTurn, setStreamingTurn] = useState<StreamingTurnState | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -413,6 +415,7 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
     if (text) {
       setInputText(text);
       previousPrompt.current = text;
+      setTriggerBadgeLabel(pendingPrompt.label?.trim() || pendingPrompt.packName?.trim() || null);
       setBrief(null);
       setErrorMsg(null);
       setHistoryOpen(false);
@@ -606,7 +609,10 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
 
     followLatest.current = true;
     setMessages((prev) => [...prev, userMsg]);
-    if (!spoken) setInputText('');
+    if (!spoken) {
+      setInputText('');
+      setTriggerBadgeLabel(null);
+    }
     if (contextToSend.length > 0) {
       onClearSnippets();
     }
@@ -1228,8 +1234,22 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
             )}
             <div className="j-composer">
               {(attachedSnippets.length > 0 ||
+                Boolean(triggerBadgeLabel) ||
                 (Boolean(vaultSessionToken) && Boolean(billsAiSummary?.billsCount))) && (
                 <div className="cz-attached-chips-bar" aria-label="已附加的知识库上下文片段">
+                  {triggerBadgeLabel && (
+                    <span className="cz-context-chip is-jarvis-trigger" role="status">
+                      <Sparkles size={13} aria-hidden="true" />
+                      <span className="cz-context-chip-title">来自：{triggerBadgeLabel}</span>
+                      <button
+                        type="button"
+                        aria-label="清除快捷指令来源"
+                        onClick={() => setTriggerBadgeLabel(null)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )}
                   {Boolean(vaultSessionToken) && Boolean(billsAiSummary?.billsCount) && (
                     <button
                       type="button"

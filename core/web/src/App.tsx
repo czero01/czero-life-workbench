@@ -60,6 +60,12 @@ import {
   type HashSettingsAnchor,
   type HashVaultSection
 } from './utils/hashRoute.js';
+import {
+  type NormalizedJarvisTriggerPayload,
+  type PendingJarvisPrompt,
+  normalizeJarvisTriggerPayload,
+  subscribeJarvisTrigger
+} from './utils/jarvisTrigger.js';
 
 export const App: React.FC = () => {
   const {
@@ -279,13 +285,25 @@ export const App: React.FC = () => {
   );
   const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3>(1);
   const zeroBarrierAutoLaunchedRef = useRef(false);
+  const quickPromptSeqRef = useRef(initialRoute.jarvisTrigger ? 1 : 0);
   const [chatOpen, setChatOpen] = useState(() => initialRoute.overlay === 'jarvis');
-  const [pendingChatPrompt, setPendingChatPrompt] = useState<{
-    id: number;
-    prompt: string;
-    label?: string;
-  } | null>(null);
-  const quickPromptSeqRef = useRef(0);
+  const [pendingChatPrompt, setPendingChatPrompt] = useState<PendingJarvisPrompt | null>(() =>
+    initialRoute.jarvisTrigger
+      ? {
+          id: 1,
+          prompt: initialRoute.jarvisTrigger.prompt,
+          label:
+            initialRoute.jarvisTrigger.packName && initialRoute.jarvisTrigger.label
+              ? `${initialRoute.jarvisTrigger.packName} · ${initialRoute.jarvisTrigger.label}`
+              : initialRoute.jarvisTrigger.label ?? initialRoute.jarvisTrigger.packName,
+          packId: initialRoute.jarvisTrigger.packId,
+          packName: initialRoute.jarvisTrigger.packName,
+          promptId: initialRoute.jarvisTrigger.promptId,
+          mode: initialRoute.jarvisTrigger.mode,
+          source: initialRoute.jarvisTrigger.source
+        }
+      : null
+  );
   const [preferredChatAdapter, setPreferredChatAdapter] = useState<CliAdapterId | null>(null);
   const [attachedSnippets, setAttachedSnippets] = useState<AttachedKbSnippet[]>([]);
   const [activeKbDocId, setActiveKbDocId] = useState<string | null>(null);
@@ -406,6 +424,51 @@ export const App: React.FC = () => {
     [snapshot?.profile.onboarding, updateLayout]
   );
 
+  const applyJarvisTrigger = useCallback((payload: NormalizedJarvisTriggerPayload) => {
+    hashSyncModeRef.current = 'push';
+    setSelectedCabin(null);
+    setPackManager(null);
+    setTourOpen(false);
+    setOnboardingOpen(false);
+    if (payload.snippets && payload.snippets.length > 0) {
+      setAttachedSnippets((prev) => {
+        const next = [...prev];
+        for (const snippet of payload.snippets ?? []) {
+          if (!next.some((s) => s.docId === snippet.docId)) {
+            next.push(snippet);
+          }
+        }
+        return next;
+      });
+      setActiveKbDocId(null);
+    }
+    const displayLabel =
+      payload.packName && payload.label
+        ? `${payload.packName} · ${payload.label}`
+        : payload.label ?? payload.packName;
+    setPendingChatPrompt({
+      id: ++quickPromptSeqRef.current,
+      prompt: payload.prompt,
+      ...(displayLabel ? { label: displayLabel } : {}),
+      ...(payload.packId ? { packId: payload.packId } : {}),
+      ...(payload.packName ? { packName: payload.packName } : {}),
+      ...(payload.promptId ? { promptId: payload.promptId } : {}),
+      mode: payload.mode,
+      source: payload.source
+    });
+    setChatOpen(true);
+  }, []);
+
+  // Subscribe to the unified Jarvis Trigger substrate (built-in plugins, custom cabins, iframe bridge, SDK)
+  useEffect(() => subscribeJarvisTrigger(applyJarvisTrigger), [applyJarvisTrigger]);
+
+  // Clean query params from initial `#jarvis?prompt=...` deep link after capture
+  useEffect(() => {
+    if (initialRoute.jarvisTrigger && window.location.hash.startsWith('#jarvis?')) {
+      writeWindowHash('#jarvis', 'replace');
+    }
+  }, [initialRoute]);
+
   // Synchronize React route state with browser hash navigation (Back/Forward & direct links).
   useEffect(() => {
     const syncFromLocation = () => {
@@ -413,6 +476,14 @@ export const App: React.FC = () => {
       if (!parsed.recognized) return;
 
       hashSyncModeRef.current = 'replace';
+      if (parsed.jarvisTrigger) {
+        applyJarvisTrigger(parsed.jarvisTrigger);
+        if (window.location.hash.startsWith('#jarvis?')) {
+          writeWindowHash('#jarvis', 'replace');
+        }
+        return;
+      }
+
       setChatOpen(parsed.overlay === 'jarvis');
       setTourOpen(parsed.overlay === 'tour');
       if (parsed.overlay === 'onboarding') {
@@ -451,15 +522,16 @@ export const App: React.FC = () => {
       window.removeEventListener('hashchange', syncFromLocation);
       window.removeEventListener('popstate', syncFromLocation);
     };
-  }, []);
+  }, [applyJarvisTrigger]);
 
   // Reflect the active page/cabin/drawer into window.location.hash so refreshes stay on the current view.
   useLayoutEffect(() => {
     const currentHash = window.location.hash;
+    const isJarvisHash = currentHash === '#jarvis' || currentHash.startsWith('#jarvis?');
 
     // Preserve active opt-in direct-link overlay hashes (#jarvis, #tour, #onboarding)
     if (
-      (chatOpen && currentHash === '#jarvis') ||
+      (chatOpen && isJarvisHash) ||
       (tourOpen && currentHash === '#tour') ||
       (onboardingOpen && currentHash === '#onboarding')
     ) {
@@ -468,7 +540,7 @@ export const App: React.FC = () => {
     }
 
     const dismissedOverlayHash =
-      (!chatOpen && currentHash === '#jarvis') ||
+      (!chatOpen && isJarvisHash) ||
       (!tourOpen && currentHash === '#tour') ||
       (!onboardingOpen && currentHash === '#onboarding');
 
@@ -853,17 +925,25 @@ export const App: React.FC = () => {
       promptId: string;
       label: string;
       prompt: string;
+      mode?: 'prefill' | 'send';
     }) => {
-      hashSyncModeRef.current = 'push';
-      setSelectedCabin(null);
-      setPendingChatPrompt({
-        id: ++quickPromptSeqRef.current,
-        label: `${item.packName} · ${item.label}`,
-        prompt: item.prompt
-      });
-      setChatOpen(true);
+      const normalized = normalizeJarvisTriggerPayload(
+        {
+          packId: item.packId,
+          packName: item.packName,
+          promptId: item.promptId,
+          label: item.label,
+          prompt: item.prompt,
+          mode: item.mode ?? 'prefill',
+          source: 'plugin-action-bar'
+        },
+        { defaultSource: 'plugin-action-bar' }
+      );
+      if (normalized) {
+        applyJarvisTrigger(normalized);
+      }
     },
-    []
+    [applyJarvisTrigger]
   );
 
   const enabledPacks = useMemo(() => {

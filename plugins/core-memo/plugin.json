@@ -53,6 +53,22 @@
         "prompt": "我待会发给你一段从飞书、苹果备忘录或其他平台复制的内容，帮我逐条拆解去重、自动分类后存进备忘录。"
       }
     ],
+    "aiWritePrompts": [
+      {
+        "id": "dictate-memo-write",
+        "label": "口述 / 速记写入备忘录",
+        "badge": "快速写入",
+        "description": "复制给本地 AI Agent，口述或随手输入几句话自动提炼标题、分类并存入备忘录",
+        "prompt": "你现在是我的「C-Zero 备忘录速记助手」。我将用口述或随手打字的方式发给你一段内容（可能包含多件事），请你帮我整理并存入工作台备忘录。\n\n【处理流程】\n1. 如果我还没发出具体内容，请只简短回复「请说，我来记」，等我口述或粘贴后再写入；如果下方已附带内容，立即处理。\n2. 将口语化内容清洗为清晰条理的标题、一句话摘要与 Markdown 正文；看不出明确分类时默认归入「日常」。\n3. 严禁编造我没有提到的事实、时间或数字。\n4. 写入完成后，用 2–3 行简短回报：已保存的标题、分类、标签（如果里面有明确待办承诺，顺便问一句要不要同步加进今日待办）。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-memo/memo-list.json` 的 `items` 数组）\n- 固定参数：`packId: \"core-memo\"`、`cardId: \"memo-list\"`、`operation: \"append\"`\n- 写入结构：`payload: { items: [ ... ] }`，每条备忘字段：\n  - `id`（必填）：小写字母/数字/短横线，如 `memo-20261231-01`\n  - `title`（必填）：简洁标题（8–32 字，最多 160 字）\n  - `subtitle`（可选）：一句话摘要（最多 160 字）\n  - `status`（必填）：分类，优先选 `日常`、`人脉`、`会议`、`灵感`、`事项`\n  - `comment`（可选）：结构化 Markdown 正文（最多 8000 字）\n  - `tags`（必填数组）：1–4 个简短标签\n  - `pinned` / `archived`（可选布尔）：默认 `false`\n  - `source`（可选）：来源标识（如 `\"口述录入\"`）\n\n---\n我要记录的内容如下："
+      },
+      {
+        "id": "import-platform-memos-write",
+        "label": "跨平台导入外部备忘",
+        "badge": "跨平台",
+        "description": "粘贴飞书文档、苹果备忘录、Flomo、Notion 或微信收藏内容，拆条去重批量存入",
+        "prompt": "你现在是我的「C-Zero 备忘录跨平台导入助手」。请帮我把来自飞书、苹果备忘录、Flomo、Notion/语雀或微信收藏的原始文本拆条清洗并导入备忘录。\n\n【导入要求】\n1. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-memo\"] })` 查看已有备忘，避免重复导入；同主题补充可复用原 `id` 更新。\n2. 按主题或首行标题拆成独立条目，保留关键结论、日期、链接与标签，写入 `source` 标注来源平台。\n3. 使用 `workbench_upsert_data({ packId: \"core-memo\", cardId: \"memo-list\", operation: \"append\", payload: { items: [...] } })` 批量入库，完成后汇报导入条数与分类。\n\n---\n待导入的外部平台备忘内容（或本地文件路径）如下："
+      }
+    ],
     "kb": {
       "enabled": true,
       "defaultSourceType": "memo-note",

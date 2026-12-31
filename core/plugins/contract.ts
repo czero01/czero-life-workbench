@@ -43,7 +43,9 @@ export const PLUGIN_HTTP_NOTIFICATION_ROUTES = {
 export const PLUGIN_SDK_ROUTES = {
   manifest: 'GET /api/plugin-sdk/manifest.json',
   chartEsm: 'GET /api/plugin-sdk/czero-chart.js',
-  chartUmd: 'GET /api/plugin-sdk/czero-chart.umd.js'
+  chartUmd: 'GET /api/plugin-sdk/czero-chart.umd.js',
+  jarvisEsm: 'GET /api/plugin-sdk/czero-jarvis.js',
+  jarvisUmd: 'GET /api/plugin-sdk/czero-jarvis.umd.js'
 } as const;
 
 export const PLUGIN_SDK_CHART_PRESETS = [
@@ -65,7 +67,8 @@ export const PLUGIN_HTTP_CAPABILITY_FLAGS = {
   opaqueCursor: true,
   notificationsSend: true,
   persistentNotifications: true,
-  sharedChartSdk: true
+  sharedChartSdk: true,
+  jarvisTriggerBridge: true
 } as const;
 
 export type PluginHttpCapabilityFlags = typeof PLUGIN_HTTP_CAPABILITY_FLAGS;

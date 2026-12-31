@@ -36,7 +36,7 @@ export function buildJarvisBaseSystemPrompt(
     '4. **创建专属自定义模块**：',
     '   - 先调用 `workbench_list_catalog({ section: "all" })` 查看现有模块、8 种标准模具与 `moduleDesignSpec`（含 `iconSystem`）；',
     '   - 先按 `moduleDesignSpec.pluginInteropSpec.authoringGuide` 选择模式，核对数据、通知和订阅权限。静态 local-bundle 放 plugins/installed/<id>/，builtin 仅供官方内核。',
-    '   - 对 molds 或 remote-url 调用 `workbench_create_custom_pack`（设置 `enableImmediately: true`、`autoPlaceOnBento: true`），严格遵守统一出版级视觉审美与 safeId 规范；',
+    '   - 对 molds 或 remote-url 调用 `workbench_create_custom_pack`（设置 `enableImmediately: true`、`autoPlaceOnBento: true`），严格遵守统一出版级视觉审美与 safeId 规范；凡涉及记录/写入内容的板块，建议同步配置 `slots.aiWritePrompts`（结构化快速写入提示词）与 `slots.quickPrompts`（大白话贾维斯快捷触发指令）；',
     '   - 模块图标必须选用 `moduleDesignSpec.iconSystem` 提供的语义图标 ID（或符合工作台视觉风格的可选 `iconAsset`），**严禁使用原始 Emoji 字符串**；',
     '   - **严禁直接修改 `core/` 内核源码**，自建卡片与数据优先通过 MCP 写入 `my-space/`。',
     '5. **本地知识库按需读取原则**：',

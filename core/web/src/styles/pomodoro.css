@@ -9,6 +9,10 @@
   align-items: start;
 }
 
+.cz-pomo-ai-row {
+  grid-column: 1 / -1;
+}
+
 .cz-pomo-main-card,
 .cz-pomo-side-card {
   border-radius: clamp(14px, var(--cz-radius-md, 16px), 20px);

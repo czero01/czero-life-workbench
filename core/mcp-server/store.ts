@@ -45,6 +45,7 @@ import {
   type MarkdownNotePayload,
   MetricPointSchema,
   type MetricTrendPayload,
+  type PackAiWritePrompt,
   type PackCardDef,
   type PackQuickPrompt,
   type Profile,
@@ -502,6 +503,7 @@ export async function getWorkbenchContext(
       crossPackLinks: resolved.manifest.crossPackLinks,
       connectorRefs: resolved.manifest.connectorRefs ?? [],
       quickPrompts: resolved.manifest.quickPrompts ?? [],
+      aiWritePrompts: resolved.manifest.aiWritePrompts ?? [],
       cards: resolved.cards.map((card) => ({
         id: card.id,
         title: card.title,
@@ -555,6 +557,7 @@ export async function getWorkbenchContext(
         : {}),
       connectorRefs: resolvedPlugin.manifest.connectorRefs,
       quickPrompts: resolvedPlugin.manifest.slots.quickPrompts,
+      aiWritePrompts: resolvedPlugin.manifest.slots.aiWritePrompts ?? [],
       ...(resolvedPlugin.settings ? { settings: resolvedPlugin.settings } : {}),
       ...(resolvedPlugin.lastIngestAt ? { lastIngestAt: resolvedPlugin.lastIngestAt } : {}),
       ...(resolvedPlugin.lastIngestStats
@@ -1243,6 +1246,7 @@ export interface ConnectorCatalogItem {
 export type ExtendedPackCatalogItem = NonNullable<CatalogResponse['packs']>[number] & {
   connectorRefs: string[];
   quickPrompts: PackQuickPrompt[];
+  aiWritePrompts: PackAiWritePrompt[];
 };
 
 export type ExtendedPluginCatalogItem = Omit<
@@ -1251,6 +1255,7 @@ export type ExtendedPluginCatalogItem = Omit<
 > & {
   slots: NonNullable<CatalogResponse['plugins']>[number]['slots'] & {
     quickPrompts: PackQuickPrompt[];
+    aiWritePrompts: PackAiWritePrompt[];
   };
 };
 
@@ -1294,7 +1299,8 @@ export async function getCatalogInfo(
         return {
           ...pack,
           connectorRefs: manifest?.connectorRefs ?? [],
-          quickPrompts: manifest?.slots.quickPrompts ?? []
+          quickPrompts: manifest?.slots.quickPrompts ?? [],
+          aiWritePrompts: manifest?.slots.aiWritePrompts ?? []
         };
       });
     }
@@ -1305,7 +1311,8 @@ export async function getCatalogInfo(
           ...plugin,
           slots: {
             ...plugin.slots,
-            quickPrompts: manifest?.slots.quickPrompts ?? []
+            quickPrompts: manifest?.slots.quickPrompts ?? [],
+            aiWritePrompts: manifest?.slots.aiWritePrompts ?? []
           }
         };
       });

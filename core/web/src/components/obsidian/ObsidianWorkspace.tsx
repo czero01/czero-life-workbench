@@ -79,6 +79,8 @@ import {
   uploadObsidianAsset
 } from '../../hooks/useObsidianApi.js';
 import type { AttachedKbSnippet } from '../../types/v2.js';
+import { PluginAiActionBar } from '../PluginAiActionBar.js';
+import type { PluginQuickPromptPayload } from '../PluginWorkspaceHost.js';
 import {
   ObsidianEditor,
   type ObsidianEditorHandle,
@@ -92,6 +94,7 @@ export interface ObsidianWorkspaceProps {
   plugin: ResolvedPlugin;
   sseTick?: number;
   onAskInChat?: (snippet: AttachedKbSnippet) => void;
+  onTriggerQuickPrompt?: (payload: PluginQuickPromptPayload) => void;
   onOpenConnectors?: (connectorId?: string) => void;
   onOpenPluginManager?: () => void;
   onDataMutated?: () => void;
@@ -279,6 +282,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   plugin,
   sseTick = 0,
   onAskInChat,
+  onTriggerQuickPrompt,
   onOpenConnectors,
   onOpenPluginManager,
   onDataMutated
@@ -1369,6 +1373,14 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
               </button>
             )}
           </div>
+
+          <div style={{ width: '100%', textAlign: 'left', marginTop: 12 }}>
+            <PluginAiActionBar
+              plugin={plugin}
+              variant="strip"
+              onTriggerQuickPrompt={onTriggerQuickPrompt}
+            />
+          </div>
         </div>
 
         {dialog && dialog.kind === 'connect-vault' && (
@@ -1805,6 +1817,11 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
           </div>
 
           <div className="obs-tabbar-right">
+            <PluginAiActionBar
+              plugin={plugin}
+              variant="toolbar"
+              onTriggerQuickPrompt={onTriggerQuickPrompt}
+            />
             <button
               type="button"
               className={`obs-icon-btn${activeTab?.kind === 'graph' ? ' is-active' : ''}`}

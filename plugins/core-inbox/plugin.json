@@ -28,6 +28,36 @@
         "description": "承载临时闪念、灵感片段、待看书单与日常备忘。"
       }
     ],
+    "quickPrompts": [
+      {
+        "id": "capture-idea",
+        "label": "顺手记一条新灵感",
+        "description": "口述或发一句碎片想法、书单或链接，自动整理保存",
+        "prompt": "我有一个刚冒出来的想法或想记的书单链接，待会发给你，帮我润色成精炼的一条记录写进灵感记录。"
+      },
+      {
+        "id": "turn-ideas-to-actions",
+        "label": "把零散灵感整理成行动清单",
+        "description": "梳理近期记下的闪念，归类主题并挑出能落地的动作",
+        "prompt": "帮我看看灵感记录里已经记下的内容，按主题整理一下，并挑出最值得立刻落地的 2–3 条行动建议。"
+      }
+    ],
+    "aiWritePrompts": [
+      {
+        "id": "append-inbox-idea",
+        "label": "快速写入一条灵感记录",
+        "badge": "快速写入",
+        "description": "复制给本地 AI Agent，口述闪念、摘录或链接即可追加到灵感笔记",
+        "prompt": "你现在是我的「C-Zero 灵感速记助手」。我将发给你一段口述想法、读书摘录或临时灵感，请帮我精炼后追加写入工作台的「灵感记录」。\n\n【处理流程】\n1. 若下方还没附带内容，请先简短回复「请说或粘贴你的灵感，我帮你整理记下来」。\n2. 保留我原本的语感与核心洞见，清洗口语赘词，整理为干净的 Markdown 列表项或小节，必要时补充 1–3 个简短标签。\n3. 写入后用 2 行中文简短回报已追加的要点。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可直接追加到 `my-space/data/core-inbox/quick-inbox.md` 正文末尾，保留原 frontmatter）\n- 固定参数：`packId: \"core-inbox\"`、`cardId: \"quick-inbox\"`、`operation: \"append\"`\n- 写入结构：`payload: { content: \"- 精炼后的灵感正文\", tags?: [\"标签\"], mood?: \"当前状态\" }`\n\n---\n我要记录的灵感如下："
+      },
+      {
+        "id": "organize-inbox-notes",
+        "label": "归类整理灵感并提炼金句",
+        "badge": "整理沉淀",
+        "description": "让 AI 梳理现有灵感笔记、去重分主题，并可把行动项同步到待办",
+        "prompt": "请帮我梳理 C-Zero 工作台里的「灵感记录（`core-inbox` / `quick-inbox`）」。\n\n【执行步骤】\n1. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-inbox\", \"core-focus\"] })` 读取当前完整灵感内容。\n2. 按主题归类整理、去重冗余碎片，可提炼一句置顶金句（`pinnedQuote`）与精炼 `tags`；改写整篇内容前先给我预览，经确认后使用 `workbench_upsert_data({ packId: \"core-inbox\", cardId: \"quick-inbox\", operation: \"replace\", payload: { title: \"灵感记录\", content, tags, mood, pinnedQuote } })` 落盘。\n3. 若其中有明确要办的事，顺便问我是否同步追加进 `core-focus/today-top3`。\n\n请先帮我看看当前的灵感记录："
+      }
+    ],
     "kb": {
       "enabled": true,
       "defaultSourceType": "inbox-note",

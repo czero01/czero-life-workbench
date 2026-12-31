@@ -28,6 +28,36 @@
         "description": "首页快速记录与勾选待办，点开放大进入多栏进度看板拖拽流转。"
       }
     ],
+    "quickPrompts": [
+      {
+        "id": "plan-today-top3",
+        "label": "梳理今天最关键的 3 件事",
+        "description": "按紧急与重要程度重排待办，挑出当下最值得先推进的要事",
+        "prompt": "帮我看看今天的待办列表，按优先级帮我挑出今天最关键的 3 件事并排好执行顺序。"
+      },
+      {
+        "id": "add-todo-quickly",
+        "label": "口述几件事帮我记进待办",
+        "description": "随口说出待办事项、时间和优先级，自动拆条写入",
+        "prompt": "我口述几件接下来要办的事，帮我拆成清晰的待办事项，分好优先级后直接写进我的待办列表。"
+      }
+    ],
+    "aiWritePrompts": [
+      {
+        "id": "write-todo-items",
+        "label": "快速写入待办事项",
+        "badge": "快速写入",
+        "description": "复制给本地 AI Agent，口述或粘贴会议纪要即可自动拆条写入待办看板",
+        "prompt": "你现在是我的「C-Zero 待办速记助手」。请把我口述或粘贴的事项整理成清晰可执行的待办条目写入工作台。\n\n【处理流程】\n1. 若下方尚未提供具体事项，请先简短回复「请说或粘贴要记进待办的事，我来帮你整理写入」。\n2. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-focus\"] })` 检查已有待办，避免重复添加。\n3. 严禁编造我没有提到的日期或承诺；将笼统想法拆解为动词开头的短行动项。\n4. 写入完成后，用 2–3 行简洁中文汇报新增了哪些待办及优先级。\n\n【固定写入规则（MCP 优先）】\n- 目标工具：`workbench_upsert_data`（未挂载 MCP 时可更新 `my-space/data/core-focus/today-top3.json`）\n- 固定参数：`packId: \"core-focus\"`、`cardId: \"today-top3\"`、`operation: \"append\"`\n- 写入结构：`payload: { groupId: \"todo\", items: [ ... ] }`（可选分组 `todo` 待处理 / `doing` 进行中 / `done` 已完成），每条对象字段：\n  - `id`（必填）：小写字母/数字/短横线，如 `todo-20261231-01`\n  - `text`（必填）：具体待办文案（最多 200 字）\n  - `checked`（必填）：新建设为 `false`\n  - `priority`（可选）：`\"high\"` | `\"normal\"` | `\"low\"`\n  - `meta`（可选）：简短时间点或场景标签（如 `\"下午 3 点\"`、`\"25 分钟\"`，最多 60 字）\n  - `due`（可选）：截止日期提示（最多 40 字）\n\n---\n我要加入待办的事项如下："
+      },
+      {
+        "id": "organize-todos",
+        "label": "勾选完成与重排待办",
+        "badge": "进度更新",
+        "description": "让 AI 读取当前待办列表，批量勾选已完成项或调整栏位与优先级",
+        "prompt": "请帮我更新 C-Zero 工作台里的「待办（`core-focus` / `today-top3`）」。\n\n【执行步骤】\n1. 先调用 `workbench_get_context({ includeCards: true, packIds: [\"core-focus\"] })` 获取所有分组与真实的 `itemId`。\n2. 勾选或取消完成某一项时，使用 `workbench_upsert_data({ packId: \"core-focus\", cardId: \"today-top3\", operation: \"toggle\", payload: { itemId: \"<真实id>\", checked: true } })`（会自动流转到「已完成」栏）。\n3. 调整多个任务排序、优先级或清理重复项时，先向我简要确认变更，再调用 `workbench_upsert_data`（`operation: \"replace\"`）保留未变更条目落盘。\n\n我的待办更新说明如下："
+      }
+    ],
     "kb": {
       "enabled": true,
       "defaultSourceType": "focus-note",

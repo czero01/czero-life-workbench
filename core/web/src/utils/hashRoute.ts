@@ -1,4 +1,8 @@
 import { extractPluginIdFromCabin, type CabinId } from '../types/v2.js';
+import {
+  type NormalizedJarvisTriggerPayload,
+  parseJarvisDeepLinkParams
+} from './jarvisTrigger.js';
 
 export type HashSettingsAnchor = 'feishu-sync' | 'notifications' | 'settings/agents' | 'settings/system';
 export type HashOverlay = 'jarvis' | 'tour' | 'onboarding';
@@ -27,6 +31,8 @@ export interface ParsedHashRoute {
   packDrawer?: HashPackDrawerTarget;
   packManager?: HashPackManagerTarget;
   overlay?: HashOverlay;
+  /** Populated when opening `#jarvis?prompt=...` deep links. Always clamped to `mode: "prefill"`. */
+  jarvisTrigger?: NormalizedJarvisTriggerPayload;
 }
 
 export interface SerializableHashRouteState {
@@ -166,7 +172,21 @@ export function parseHashRoute(hash: string): ParsedHashRoute {
     };
   }
 
-  if (raw === 'jarvis' || raw === 'tour' || raw === 'onboarding') {
+  if (raw === 'jarvis' || raw.startsWith('jarvis?')) {
+    const queryIndex = raw.indexOf('?');
+    const jarvisTrigger =
+      queryIndex >= 0 ? parseJarvisDeepLinkParams(raw.slice(queryIndex + 1)) : null;
+    return {
+      raw,
+      recognized: true,
+      hasExplicitCabin: false,
+      cabin: 'desk',
+      overlay: 'jarvis',
+      ...(jarvisTrigger ? { jarvisTrigger } : {})
+    };
+  }
+
+  if (raw === 'tour' || raw === 'onboarding') {
     return {
       raw,
       recognized: true,

@@ -6,6 +6,13 @@ import {
 import type { MoldMutationHandler } from '../../../molds/index.js';
 import type { ResolvedPlugin } from '../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
+import {
+  JARVIS_BRIDGE_ACTION,
+  JARVIS_DEEP_LINK_HASH,
+  type NormalizedJarvisTriggerPayload,
+  normalizeJarvisTriggerPayload,
+  triggerJarvis
+} from './jarvisTrigger.js';
 
 export const PLUGIN_HOST_BRIDGE_PROTOCOL = 'czero-plugin-bridge-v1' as const;
 
@@ -27,7 +34,8 @@ export interface PluginBridgeRequestMessage {
     | 'kb.query'
     | 'kb.getDoc'
     | 'bus.pull'
-    | 'bus.ack';
+    | 'bus.ack'
+    | 'jarvis.trigger';
   params?: Record<string, unknown>;
 }
 
@@ -108,7 +116,14 @@ export function buildPluginBridgeInitPayload(
       manifestUrl: '/api/plugin-sdk/manifest.json',
       chartEsmUrl: '/api/plugin-sdk/czero-chart.js',
       chartUmdUrl: '/api/plugin-sdk/czero-chart.umd.js',
-      chartPresets: [...CZERO_CHART_SUPPORTED_PRESETS]
+      chartPresets: [...CZERO_CHART_SUPPORTED_PRESETS],
+      jarvisEsmUrl: '/api/plugin-sdk/czero-jarvis.js',
+      jarvisUmdUrl: '/api/plugin-sdk/czero-jarvis.umd.js'
+    },
+    jarvis: {
+      protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+      action: JARVIS_BRIDGE_ACTION,
+      deepLinkHash: JARVIS_DEEP_LINK_HASH
     },
     permissions: plugin.manifest.permissions,
     cardIds: pack?.cards.map((c) => c.id) ?? []
@@ -158,17 +173,71 @@ export async function handlePluginBridgeRequest(options: {
   pack?: ResolvedPack | null;
   request: PluginBridgeRequestMessage;
   onMutateCard?: MoldMutationHandler;
+  onTriggerJarvis?: (payload: NormalizedJarvisTriggerPayload) => void;
+  /** Restricts untrusted remote-url iframes to safe UI-only actions (`theme.get`, `jarvis.trigger`). */
+  allowedActions?: ReadonlySet<PluginBridgeRequestMessage['action']>;
   fetchFn?: typeof fetch;
 }): Promise<PluginBridgeResponseMessage> {
-  const { plugin, pack, request, onMutateCard } = options;
+  const { plugin, pack, request, onMutateCard, onTriggerJarvis, allowedActions } = options;
   const fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
   const requestId = request.requestId;
   const params = request.params ?? {};
   const perms = new Set(plugin.manifest.permissions);
   const encodedId = encodeURIComponent(plugin.id);
 
+  if (allowedActions && !allowedActions.has(request.action)) {
+    return makeErrorResponse(
+      requestId,
+      'PERMISSION_DENIED',
+      `Bridge action "${String(request.action)}" is not permitted in this workspace mode.`
+    );
+  }
+
   try {
     switch (request.action) {
+      case 'jarvis.trigger': {
+        const promptText = typeof params.prompt === 'string' ? params.prompt : '';
+        const normalized = normalizeJarvisTriggerPayload(
+          {
+            prompt: promptText,
+            label: typeof params.label === 'string' ? params.label : undefined,
+            promptId: typeof params.promptId === 'string' ? params.promptId : undefined,
+            mode: 'prefill',
+            source: 'bridge-iframe'
+          },
+          {
+            forcePrefill: true,
+            overridePackId: plugin.id,
+            overridePackName: plugin.manifest.name,
+            defaultSource: 'bridge-iframe'
+          }
+        );
+        if (!normalized) {
+          return makeErrorResponse(
+            requestId,
+            'VALIDATION_ERROR',
+            'Missing non-empty "prompt" string for jarvis.trigger.'
+          );
+        }
+        if (onTriggerJarvis) {
+          onTriggerJarvis(normalized);
+        } else {
+          triggerJarvis(normalized);
+        }
+        return {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:response',
+          requestId,
+          ok: true,
+          data: {
+            triggered: true,
+            mode: normalized.mode,
+            packId: normalized.packId,
+            ...(normalized.label ? { label: normalized.label } : {})
+          }
+        };
+      }
+
       case 'theme.get':
         return {
           protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,

@@ -107,6 +107,19 @@ export interface PluginInteropSpec {
     readonly scopedKbQuery: string;
     readonly scopedKbDoc: string;
   };
+  readonly jarvisTriggerFoundation: {
+    readonly bridgeProtocol: 'czero-plugin-bridge-v1';
+    readonly bridgeAction: 'jarvis.trigger';
+    readonly deepLinkTemplate: string;
+    readonly sdkEsmUrl: string;
+    readonly sdkUmdUrl: string;
+    readonly globalName: 'CZeroJarvis';
+    readonly manifestSlots: {
+      readonly aiWritePrompts: string;
+      readonly quickPrompts: string;
+    };
+    readonly safetyRule: string;
+  };
   readonly evolutionAndSafetyRules: readonly string[];
 }
 
@@ -496,6 +509,22 @@ export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
       scopedKbQuery: 'GET /api/plugins/:id/kb/query',
       scopedKbDoc: 'GET /api/plugins/:id/kb/docs/:docId'
     },
+    jarvisTriggerFoundation: {
+      bridgeProtocol: 'czero-plugin-bridge-v1',
+      bridgeAction: 'jarvis.trigger',
+      deepLinkTemplate: '#jarvis?prompt=<prompt>&packId=<pluginId>&label=<label>',
+      sdkEsmUrl: '/api/plugin-sdk/czero-jarvis.js',
+      sdkUmdUrl: '/api/plugin-sdk/czero-jarvis.umd.js',
+      globalName: 'CZeroJarvis',
+      manifestSlots: {
+        aiWritePrompts:
+          '1–3 条面向外部本地 Agent 的结构化快速写入提示词（明确 packId、cardId、operation/写入接口与字段规则，供用户一键复制）',
+        quickPrompts:
+          '1–3 条面向工作台内置贾维斯的大白话快捷触发提示词（不含工程术语，点击经统一底层跳转打开贾维斯并带入）'
+      },
+      safetyRule:
+        'iframe 桥接 jarvis.trigger 与 #jarvis?prompt=... 深链均由工作台宿主强绑定来源 pluginId 并强制锁定为安全 prefill 模式（打开贾维斯并填入输入框由用户确认发送），绝不静默自动执行写操作。'
+    },
     evolutionAndSafetyRules: [
       '严禁插件 A 直接硬编码调用插件 B 或跨目录读写其他插件的数据/Token。',
       '所有消费权限均为零信任最小范围授权：仅能读取与 slots.dataBus.consumes（或 connectorRefs）匹配的文档与媒体，绝不泄露邮件/密钥库/无关板块。',
@@ -544,8 +573,9 @@ export function formatModuleDesignSpecForPrompt(): string {
     `   - \`.md\` 后缀仅允许用于 \`markdown-note\`，其余 7 种模具必须用 \`.json\`。`,
     `   - 优先填入用户真实信息；若用户未给细节，个人记录留空，可提供操作指引，严禁出现 \`test\` / \`todo 1\` / \`示例数据\` 等敷衍占位符。`,
     `7. **统一图表体系与风格标准（C-Zero Editorial ECharts）**：单指标曲线/柱状优先用 \`metric-trend\` 模具；自定义 \`local-bundle\` / \`remote-url\` 页面绘制常用图表（\`line\` / \`area\` / \`bar\` / \`horizontal-bar\` / \`pie\` / \`donut\`）统一引入离线共享 SDK \`/api/plugin-sdk/czero-chart.js\`（或 \`/api/plugin-sdk/czero-chart.umd.js\`）调用 \`createChart()\`，自动注册 \`czero-editorial\` 主题（无轴框线、细虚线网格、6px 圆角柱帽、0.34 平滑曲线、毛玻璃卡片 Tooltip、等宽数字、明暗自适应）；严禁出现 ECharts 默认蓝绿配色、\`toolbox\` 工具条、3D 拟物或蜘蛛网饼图标签。`,
+    `8. **AI 快速写入提示词与统一贾维斯触发底层（推荐必配）**：只要插件支持写入/记录内容，就在 \`slots\` 中同时补充 \`aiWritePrompts\`（1–3 条带准确 \`packId\`/\`cardId\`/\`operation\` 或写入接口规范的快速写入提示词，方便一键复制给外部 Agent）和 \`quickPrompts\`（1–3 条大白话贾维斯快捷触发指令）；自定义 \`local-bundle\` / \`remote-url\` 页面统一通过 \`/api/plugin-sdk/czero-jarvis.js\`（或 \`czero-plugin-bridge-v1\` 的 \`jarvis.trigger\` 与深链 \`#jarvis?prompt=...&packId=...&label=...\`）唤醒和跳转贾维斯，保持全工作台底层统一。`,
     PLUGIN_AUTHORING_GUIDE,
-    '8. **8 种标准模具速查**：',
+    '9. **8 种标准模具速查**：',
     moldLines
   ].join('\n');
 }

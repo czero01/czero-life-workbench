@@ -621,6 +621,8 @@ export function createWorkbenchServer(
         const sdkDir = path.join(repoRoot, 'dist', 'plugin-sdk');
         const esmPath = path.join(sdkDir, 'czero-chart.js');
         const umdPath = path.join(sdkDir, 'czero-chart.umd.js');
+        const jarvisEsmPath = path.join(sdkDir, 'czero-jarvis.js');
+        const jarvisUmdPath = path.join(sdkDir, 'czero-jarvis.umd.js');
 
         if (pathname === '/api/plugin-sdk/manifest.json') {
           const payload = JSON.stringify(
@@ -629,6 +631,12 @@ export function createWorkbenchServer(
               sdkVersion: '1.0.0',
               workbenchVersion: updaterManager.getCurrentVersion(),
               bridgeProtocol: 'czero-plugin-bridge-v1',
+              jarvisBridge: {
+                protocol: 'czero-plugin-bridge-v1',
+                action: 'jarvis.trigger',
+                deepLinkHash: '#jarvis',
+                deepLinkTemplate: '#jarvis?prompt=<prompt>&packId=<pluginId>&label=<label>'
+              },
               engine: 'echarts',
               themeName: 'czero-editorial',
               supportedPresets: PLUGIN_SDK_CHART_PRESETS,
@@ -655,6 +663,17 @@ export function createWorkbenchServer(
                   format: 'umd',
                   globalName: 'CZeroChart',
                   available: fsSync.existsSync(umdPath)
+                },
+                jarvisEsm: {
+                  url: '/api/plugin-sdk/czero-jarvis.js',
+                  format: 'esm',
+                  available: fsSync.existsSync(jarvisEsmPath)
+                },
+                jarvisUmd: {
+                  url: '/api/plugin-sdk/czero-jarvis.umd.js',
+                  format: 'umd',
+                  globalName: 'CZeroJarvis',
+                  available: fsSync.existsSync(jarvisUmdPath)
                 }
               }
             },
@@ -671,7 +690,9 @@ export function createWorkbenchServer(
 
         const assetMap: Record<string, string> = {
           '/api/plugin-sdk/czero-chart.js': esmPath,
-          '/api/plugin-sdk/czero-chart.umd.js': umdPath
+          '/api/plugin-sdk/czero-chart.umd.js': umdPath,
+          '/api/plugin-sdk/czero-jarvis.js': jarvisEsmPath,
+          '/api/plugin-sdk/czero-jarvis.umd.js': jarvisUmdPath
         };
         const targetFile = assetMap[pathname];
         if (!targetFile) {

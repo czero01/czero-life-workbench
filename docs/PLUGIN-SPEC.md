@@ -158,7 +158,40 @@ my-space/
 用户可自建前三种。工作区决定如何显示和运行，来源决定在哪里安装、谁负责维护，导航只决定入口。需要持续处理事件或定时采集时，应准备独立服务或脚本。卡片和静态页面本身没有常驻后台。
 
 - `workbench_create_custom_pack` 接受 `molds` 和 `remote-url`，传顶层 `cards`，落盘后为 `slots.bentoCards`。纯卡片需 1–12 张，外部工作区可为 0–12 张。
-- 自建 `local-bundle` 直接安装到 `plugins/installed/<id>/`。使用 `czero-plugin-bridge-v1`，就绪后按请求 ID 调用 `theme.get`、`self.cards.list`、`self.card.mutate`、`kb.query`、`kb.getDoc`、`bus.pull`、`bus.ack`。桥接未开放直接发通知和上传文件，禁止向静态页面注入插件 Token。
+- 自建 `local-bundle` 直接安装到 `plugins/installed/<id>/`。使用 `czero-plugin-bridge-v1`，就绪后按请求 ID 调用 `theme.get`、`self.cards.list`、`self.card.mutate`、`kb.query`、`kb.getDoc`、`bus.pull`、`bus.ack`、`jarvis.trigger`。桥接未开放直接发通知和上传文件，禁止向静态页面注入插件 Token。
+
+### AI 快速写入提示词与统一贾维斯触发底层（`slots.aiWritePrompts` / `slots.quickPrompts` / `CZeroJarvis`）
+
+为保证所有核心插件、AI 自建板块与外部前端插件都具备一致的「一键复制 AI 写入提示词」与「贾维斯快捷触发并跳转」体验，工作台提供统一的声明式槽位与固定触发底层：
+
+1. **清单声明（纯 `molds` 与内置插件零前端代码自动渲染）**：
+   - `slots.aiWritePrompts`（1–6 条，可选）：面向外部本地 Agent（Antigravity / Codex / Claude Code / Cursor / WorkBuddy 等）的一键复制结构化写入提示词，明确写清目标工具（`workbench_upsert_data` 或写入接口）、`packId`、`cardId`、`operation` 与字段规范；若未显式配置，工作台会根据 `slots.bentoCards` 的模具定义自动生成默认写入提示词。
+   - `slots.quickPrompts`（1–6 条，可选）：面向工作台内置「贾维斯」的大白话快捷触发指令（不含工程术语），点击后经统一底层自动跳转打开贾维斯并带入上下文与来源标识。
+2. **自定义前端（`local-bundle` / `remote-url`）统一贾维斯触发底层**：
+   - **离线共享 SDK（推荐）**：
+     - ESM：`GET /api/plugin-sdk/czero-jarvis.js`
+     - UMD：`GET /api/plugin-sdk/czero-jarvis.umd.js`（全局对象 `window.CZeroJarvis`）
+     - 暴露 `triggerJarvis({ prompt, label?, promptId?, packId?, packName?, workbenchBaseUrl? })`、`copyAiWritePrompt(text)` 与 `buildJarvisDeepLink(options, baseUrl?)`；在 iframe 内自动走 `czero-plugin-bridge-v1` 桥接，在独立浏览器窗口打开时自动回落至标准深链。
+   - **标准 iframe 桥接动作（`czero-plugin-bridge-v1`）**：向 `window.parent` 发送 `{ protocol: "czero-plugin-bridge-v1", type: "bridge:request", requestId, action: "jarvis.trigger", params: { prompt, label?, promptId? } }`（同时支持 `local-bundle` 与嵌入的 `remote-url` iframe，宿主强制绑定真实 `plugin.id` 并锁定安全 `prefill` 模式）。
+   - **标准 Hash 深链**：`#jarvis?prompt=<encodeURIComponent>&packId=<pluginId>&label=<label>`（工作台统一解析、打开贾维斯并预填到输入框，由用户确认后发送，防止恶意链接静默执行）。
+
+```html
+<script type="module">
+  import { triggerJarvis, copyAiWritePrompt } from '/api/plugin-sdk/czero-jarvis.js';
+
+  document.querySelector('#ask-jarvis').addEventListener('click', () => {
+    void triggerJarvis({
+      prompt: '帮我梳理当前板块的最新记录并给出下一步建议',
+      label: '梳理重点',
+      promptId: 'review-latest'
+    });
+  });
+
+  document.querySelector('#copy-write-prompt').addEventListener('click', async () => {
+    await copyAiWritePrompt('请调用 workbench_upsert_data 将我的口述内容写入当前插件…');
+  });
+</script>
+```
 
 ### 统一图表运行时（`CZeroChart` 离线共享 SDK）
 

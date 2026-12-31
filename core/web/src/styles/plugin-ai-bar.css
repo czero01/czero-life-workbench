@@ -1,0 +1,454 @@
+/* =========================================================
+   Unified Plugin AI Action Bar (Quick Copy Write Prompt + Jarvis Trigger)
+   ========================================================= */
+
+.cz-plugin-ai-bar {
+  --ai-accent: var(--cz-card-accent, var(--cz-plugin-accent, var(--cz-accent-primary, #f46532)));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--ai-accent) 20%, var(--cz-border-subtle, #e7e5e0));
+  background: color-mix(in srgb, var(--ai-accent) 4.5%, var(--cz-bg-surface, #ffffff));
+}
+
+.cz-plugin-ai-bar-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.cz-plugin-ai-bar-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.cz-plugin-ai-bar .cabin-quick-prompts-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--ai-accent);
+}
+
+.cz-plugin-ai-bar .cabin-quick-prompts-hint {
+  font-size: 11.5px;
+  color: var(--cz-text-muted, #686d76);
+}
+
+.cz-plugin-ai-bar .cabin-quick-prompts-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 8px;
+}
+
+.cz-plugin-ai-bar .cabin-quick-prompt-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--ai-accent) 16%, var(--cz-border-subtle, #e7e5e0));
+  background: var(--cz-bg-surface, #ffffff);
+  color: var(--cz-text-primary, #1f2328);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    transform 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.cz-plugin-ai-bar .cabin-quick-prompt-btn:hover {
+  border-color: color-mix(in srgb, var(--ai-accent) 44%, var(--cz-border-subtle, #e7e5e0));
+  background: color-mix(in srgb, var(--ai-accent) 5%, var(--cz-bg-surface, #ffffff));
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px -8px color-mix(in srgb, var(--ai-accent) 34%, transparent);
+}
+
+.cz-plugin-ai-bar .cabin-quick-prompt-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cz-plugin-ai-bar .cabin-quick-prompt-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cz-text-primary, #1f2328);
+  line-height: 1.3;
+}
+
+.cz-plugin-ai-bar .cabin-quick-prompt-desc {
+  font-size: 11.5px;
+  color: var(--cz-text-muted, #686d76);
+  line-height: 1.35;
+}
+
+.cz-plugin-ai-bar .cabin-quick-prompt-arrow {
+  flex: none;
+  color: var(--cz-text-muted, #686d76);
+  transition: color 160ms ease, transform 160ms ease;
+}
+
+.cz-plugin-ai-bar .cabin-quick-prompt-btn:hover .cabin-quick-prompt-arrow {
+  color: var(--ai-accent);
+  transform: translate(1px, -1px);
+}
+
+.cz-plugin-ai-bar-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Split pill buttons for instant copy / Jarvis trigger + optional dropdown */
+.cz-ai-split-btn {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 26%, var(--cz-border-subtle, #e2dfd8));
+  background: var(--cz-bg-surface, #ffffff);
+  box-shadow: 0 1px 2px rgba(24, 20, 16, 0.04);
+}
+
+.cz-ai-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 29px;
+  padding: 0 11px;
+  border: 0;
+  background: transparent;
+  color: var(--cz-text-primary, #1f2328);
+  font-size: 12px;
+  font-weight: 580;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.cz-ai-pill:hover {
+  background: color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 9%, transparent);
+  color: var(--ai-accent, var(--cz-accent-primary, #f46532));
+}
+
+.cz-ai-pill.is-copy.is-copied {
+  background: color-mix(in srgb, #219766 13%, var(--cz-bg-surface, #ffffff));
+  color: #16794f;
+}
+
+.cz-ai-pill.is-jarvis {
+  background: color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 11%, var(--cz-bg-surface, #ffffff));
+  color: var(--ai-accent, var(--cz-accent-primary, #f46532));
+}
+
+.cz-ai-pill.is-jarvis:hover {
+  background: color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 18%, var(--cz-bg-surface, #ffffff));
+}
+
+.cz-ai-pill.is-caret,
+.cz-ai-pill.is-jarvis-caret {
+  padding: 0 7px;
+  border-left: 1px solid color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 18%, var(--cz-border-subtle, #e2dfd8));
+  color: var(--cz-text-muted, #686d76);
+}
+
+.cz-ai-pill.is-open {
+  background: color-mix(in srgb, var(--ai-accent, var(--cz-accent-primary, #f46532)) 10%, transparent);
+  color: var(--ai-accent, var(--cz-accent-primary, #f46532));
+}
+
+/* Toolbar compact variant (Obsidian / Memo / Host Header) */
+.cz-ai-toolbar {
+  --ai-accent: var(--cz-card-accent, var(--cz-plugin-accent, var(--cz-accent-primary, #f46532)));
+  position: relative;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-ai-jarvis-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: min(320px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--cz-border-subtle, #e5e2dc);
+  background: var(--cz-bg-surface, #ffffff);
+  box-shadow: 0 14px 36px rgba(24, 20, 16, 0.16), 0 2px 8px rgba(24, 20, 16, 0.06);
+}
+
+.cz-ai-jarvis-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ai-accent);
+  border-bottom: 1px solid var(--cz-border-subtle, #eae7e1);
+}
+
+.cz-ai-jarvis-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--cz-text-primary, #1f2328);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.cz-ai-jarvis-menu-item:hover {
+  background: color-mix(in srgb, var(--ai-accent) 9%, transparent);
+}
+
+.cz-ai-jarvis-menu-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cz-ai-jarvis-menu-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.cz-ai-jarvis-menu-copy small {
+  font-size: 11px;
+  color: var(--cz-text-muted, #686d76);
+  line-height: 1.35;
+}
+
+/* Expandable AI Write Prompt Drawer */
+.cz-ai-write-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 2px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--ai-accent) 22%, var(--cz-border-subtle, #e4e1db));
+  background: var(--cz-bg-surface, #ffffff);
+}
+
+.cz-ai-write-drawer.is-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 42;
+  width: min(540px, calc(100vw - 28px));
+  margin-top: 0;
+  box-shadow: 0 18px 48px rgba(24, 20, 16, 0.2), 0 3px 10px rgba(24, 20, 16, 0.08);
+}
+
+.cz-ai-write-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cz-ai-write-drawer-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cz-ai-write-drawer-titles strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--cz-text-primary, #1f2328);
+}
+
+.cz-ai-write-drawer-titles p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cz-text-muted, #686d76);
+  line-height: 1.45;
+}
+
+.cz-ai-write-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cz-text-muted, #686d76);
+  cursor: pointer;
+}
+
+.cz-ai-write-close:hover {
+  background: var(--cz-bg-surface-muted, #f3f1ec);
+  color: var(--cz-text-primary, #1f2328);
+}
+
+.cz-ai-write-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cz-ai-write-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cz-border-subtle, #e5e2dc);
+  background: var(--cz-bg-surface-muted, #f5f3ef);
+  color: var(--cz-text-secondary, #495059);
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.cz-ai-write-tab.is-active {
+  border-color: color-mix(in srgb, var(--ai-accent) 46%, transparent);
+  background: color-mix(in srgb, var(--ai-accent) 11%, var(--cz-bg-surface, #ffffff));
+  color: var(--ai-accent);
+}
+
+.cz-ai-write-badge {
+  font-style: normal;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ai-accent) 14%, transparent);
+  color: var(--ai-accent);
+}
+
+.cz-ai-write-copy-error {
+  margin: 0;
+  font-size: 12px;
+  color: #b53a28;
+}
+
+.cz-ai-write-preview {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cz-border-subtle, #e6e3dd);
+  background: var(--cz-bg-canvas, #f9f7f3);
+  color: var(--cz-text-primary, #1f2328);
+  font-family: var(--cz-font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cz-ai-write-drawer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cz-ai-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 31px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cz-border-subtle, #e2dfd8);
+  background: var(--cz-bg-surface, #ffffff);
+  color: var(--cz-text-primary, #1f2328);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.cz-ai-action-btn.is-copy {
+  border-color: color-mix(in srgb, var(--ai-accent) 36%, transparent);
+  background: var(--ai-accent);
+  color: #ffffff;
+}
+
+.cz-ai-action-btn.is-copy:hover {
+  filter: brightness(0.95);
+}
+
+.cz-ai-action-btn.is-copy.is-copied {
+  border-color: #1c8559;
+  background: #1c8559;
+  color: #ffffff;
+}
+
+.cz-ai-action-btn.is-jarvis:hover {
+  border-color: color-mix(in srgb, var(--ai-accent) 44%, transparent);
+  color: var(--ai-accent);
+  background: color-mix(in srgb, var(--ai-accent) 7%, var(--cz-bg-surface, #ffffff));
+}
+
+:root[data-color-mode="dark"] .cz-plugin-ai-bar {
+  background: color-mix(in srgb, var(--ai-accent) 9%, var(--cz-bg-surface));
+  border-color: color-mix(in srgb, var(--ai-accent) 28%, var(--cz-border-subtle));
+}
+
+:root[data-color-mode="dark"] .cz-plugin-ai-bar .cabin-quick-prompt-btn,
+:root[data-color-mode="dark"] .cz-ai-write-drawer,
+:root[data-color-mode="dark"] .cz-ai-jarvis-menu {
+  background: color-mix(in srgb, var(--cz-bg-surface) 94%, var(--cz-bg-canvas));
+}
+
+:root[data-color-mode="dark"] .cz-ai-pill.is-copy.is-copied {
+  color: #6ce0ad;
+  background: rgba(34, 165, 110, 0.18);
+}
+
+@media (max-width: 720px) {
+  .cz-plugin-ai-bar {
+    padding: 11px 12px;
+    border-radius: 14px;
+  }
+  .cz-plugin-ai-bar .cabin-quick-prompts-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cz-ai-write-drawer.is-popover {
+    left: 0;
+    right: 0;
+    width: auto;
+  }
+}

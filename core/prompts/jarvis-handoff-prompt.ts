@@ -115,6 +115,7 @@ export function buildPackCreationPrompt(draft?: string): string {
     PLUGIN_AUTHORING_GUIDE,
     '创建与验收',
     '- 对 molds 或 remote-url，调用 workbench_create_custom_pack，传 id、name、description、slots、permissions 和顶层 cards，设置 enableImmediately: true 和 autoPlaceOnBento: true。日常板块建议 2–4 张互补卡片，1–2 张设 homeFeatured: true。按 moduleDesignSpec.iconSystem 选矢量图标，严禁使用原始 Emoji。按模具填写 initialData，未知个人记录留空。',
+    '- 凡涉及写入/录入内容的插件，建议在 slots 中一并配置 aiWritePrompts（1–3 条面向外部 AI Agent 的结构化快速写入提示词，写明目标工具/接口、packId、cardId 与字段规范）和 quickPrompts（1–3 条大白话贾维斯快捷触发指令）；若是 local-bundle 或 remote-url 自定义页面，请统一通过 /api/plugin-sdk/czero-jarvis.js（或 czero-plugin-bridge-v1 的 jarvis.trigger 与深链 #jarvis?prompt=...）接入贾维斯快速触发与跳转，以及一键复制 AI 写入提示词按钮。',
     '- 未接入 MCP 时按 AGENTS.md 使用本地 POST /api/custom-packs 或 POST /api/plugins（后者用 slots.bentoCards 和 enabled）。校验失败按字段修正，同名先检查原插件。不要修改 core/、读取密钥、在对话中展示 Token 或擅自发送外部测试消息。',
     '- 核对工作区、重载后数据、通知权限和订阅匹配。涉及上下游时验证去重、离线补拉及上游不可用时的降级。说明实际验证结果、入口和未配置项。外部服务令牌由用户在「插件管理 → 数据推送与 Token」中配置。'
   ].join('\n');

@@ -510,12 +510,37 @@ export function registerWorkbenchTools(
                     })
                     .passthrough()
                 )
+                .optional(),
+              quickPrompts: z
+                .array(
+                  z
+                    .object({
+                      id: z.string(),
+                      label: z.string(),
+                      description: z.string().optional(),
+                      prompt: z.string()
+                    })
+                    .passthrough()
+                )
+                .optional(),
+              aiWritePrompts: z
+                .array(
+                  z
+                    .object({
+                      id: z.string(),
+                      label: z.string(),
+                      description: z.string().optional(),
+                      badge: z.string().optional(),
+                      prompt: z.string()
+                    })
+                    .passthrough()
+                )
                 .optional()
             })
             .passthrough()
             .optional()
             .describe(
-              'Optional Plugin v2 capability slots: { nav?: "pack"|"primary"|"hidden", navLabel?: string, navOrder?: number, workspace?: { kind: "molds"|"remote-url", url?: string, healthUrl?: string, useProxy?: boolean, offlineHint?: string }, kb?: { enabled?: boolean, defaultSourceType?: string, defaultTags?: string[] }, dataBus?: { version?: 1, produces?: Array<{ dataType, description?, includesMedia? }>, consumes?: Array<{ dataTypes, fromPlugins?, delivery?: "pull"|"webhook"|"both", webhookPath?, includeMedia? }> }, settingsSchema?: Array<{ key, label, type: "text"|"number"|"boolean"|"select"|"url", description?, defaultValue?, options? }> }.'
+              'Optional Plugin v2 capability slots: { nav?: "pack"|"primary"|"hidden", navLabel?: string, navOrder?: number, workspace?: { kind: "molds"|"remote-url", url?: string, healthUrl?: string, useProxy?: boolean, offlineHint?: string }, kb?: { enabled?: boolean, defaultSourceType?: string, defaultTags?: string[] }, dataBus?: { version?: 1, produces?: Array<{ dataType, description?, includesMedia? }>, consumes?: Array<{ dataTypes, fromPlugins?, delivery?: "pull"|"webhook"|"both", webhookPath?, includeMedia? }> }, settingsSchema?: Array<{ key, label, type: "text"|"number"|"boolean"|"select"|"url", description?, defaultValue?, options? }>, quickPrompts?: Array<{ id, label, description?, prompt }> (plain-language Jarvis triggers), aiWritePrompts?: Array<{ id, label, description?, badge?, prompt }> (one-click copy prompts for external AI Agents to write structured data into this plugin) }.'
             ),
           permissions: z
             .array(PluginPermissionSchema)

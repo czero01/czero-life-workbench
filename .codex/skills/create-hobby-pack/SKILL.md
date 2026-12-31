@@ -52,6 +52,7 @@ Call `workbench_list_catalog({ section: "all" })` (or `{ section: "design-spec" 
 ### Step 4: Register via `workbench_create_custom_pack`
 Call `workbench_create_custom_pack` with:
 - `id`, `name`, `icon` (curated semantic ID from `moduleDesignSpec.iconSystem`, or `"module"` fallback), optional `iconAsset` (validated `.webp`/`.png`/`.jpg` filename inside `my-space/assets/pack-icons/`), `accentToken`, `description`, `aesthetic`, `crossPackLinks`
+- `slots`: include `aiWritePrompts` (1–3 structured copy-ready write prompts stating exact `packId`, `cardId`, `operation`, and mold fields for external Agents) and `quickPrompts` (1–3 plain-Chinese Jarvis trigger prompts without MCP jargon). For custom `local-bundle` / `remote-url` UIs, trigger Jarvis exclusively through the unified substrate: `/api/plugin-sdk/czero-jarvis.js` (`CZeroJarvis.triggerJarvis` / `copyAiWritePrompt`), `czero-plugin-bridge-v1` `jarvis.trigger`, or deep link `#jarvis?prompt=...&packId=...&label=...`.
 - `cards[]`: each with `id`, `title`, `eyebrow`, `subtitle`, `tone`, `mold`, `dataFile?`, `defaultSize`, `homeFeatured`, and schema-valid `initialData`.
 - `enableImmediately: true` and `autoPlaceOnBento: true` so the new module immediately appears gracefully arranged on the Bento desk.
 

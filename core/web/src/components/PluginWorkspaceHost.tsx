@@ -35,6 +35,11 @@ import {
   isLanLoopbackRemoteMismatch,
   readHostThemeSnapshot
 } from '../utils/pluginHostBridge.js';
+import {
+  type NormalizedJarvisTriggerPayload,
+  triggerJarvis
+} from '../utils/jarvisTrigger.js';
+import { PluginAiActionBar } from './PluginAiActionBar.js';
 import { PluginRenderBoundary, PluginRepairButton } from './PluginRepair.js';
 import { PackMark } from './PackMark.js';
 import '../styles/plugins.css';
@@ -158,6 +163,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
       plugin.effectiveWorkspace.builtinKey
   );
   const isLocalBundleWorkspace = plugin.effectiveWorkspace?.kind === 'local-bundle';
+  const isRemoteUrlWorkspace = plugin.effectiveWorkspace?.kind === 'remote-url';
   const effectiveUseProxy = Boolean(plugin.effectiveWorkspace?.useProxy || localProxyActive);
   const resolvedWorkspaceSrc =
     localProxyActive && plugin.effectiveWorkspace?.kind === 'remote-url'
@@ -232,11 +238,33 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     }
   }, [plugin.id, plugin.workspaceSrc, hasDedicatedWorkspace, isBuiltinWorkspace, runHealthCheck]);
 
-  // Sandboxed `postMessage` Host Bridge for `local-bundle` iframes (keeps `allow-same-origin` disabled!)
+  // Sandboxed `postMessage` Host Bridge:
+  // - `local-bundle`: full scoped bridge (`theme.get`, `self.cards.*`, `kb.*`, `bus.*`, `jarvis.trigger`)
+  // - `remote-url`: UI-only safe subset (`theme.get`, `jarvis.trigger`) so external web apps
+  //   can trigger the unified Jarvis foundation without exposing any cards/KB/bus bridge surface.
   useEffect(() => {
-    if (!isLocalBundleWorkspace || typeof window === 'undefined') {
+    if ((!isLocalBundleWorkspace && !isRemoteUrlWorkspace) || typeof window === 'undefined') {
       return;
     }
+
+    const remoteAllowedActions = new Set<PluginBridgeRequestMessage['action']>([
+      'theme.get',
+      'jarvis.trigger'
+    ]);
+
+    const handleBridgeJarvisTrigger = (payload: NormalizedJarvisTriggerPayload) => {
+      if (onTriggerQuickPrompt) {
+        onTriggerQuickPrompt({
+          packId: payload.packId ?? plugin.id,
+          packName: payload.packName ?? plugin.manifest.name,
+          promptId: payload.promptId ?? 'bridge-jarvis',
+          label: payload.label ?? '插件快捷触发',
+          prompt: payload.prompt
+        });
+      } else {
+        triggerJarvis(payload);
+      }
+    };
 
     const postToFrame = (payload: unknown) => {
       try {
@@ -266,9 +294,11 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
           plugin,
           pack,
           request: msg as unknown as PluginBridgeRequestMessage,
-          onMutateCard
+          onMutateCard,
+          onTriggerJarvis: handleBridgeJarvisTrigger,
+          ...(isRemoteUrlWorkspace ? { allowedActions: remoteAllowedActions } : {})
         }).then((reply) => {
-          if (!reply.ok) setBridgeFailed(true);
+          if (!reply.ok && isLocalBundleWorkspace) setBridgeFailed(true);
           postToFrame(reply);
         });
       }
@@ -295,7 +325,14 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
       window.removeEventListener('message', onMessage);
       observer?.disconnect();
     };
-  }, [isLocalBundleWorkspace, plugin, pack, onMutateCard]);
+  }, [
+    isLocalBundleWorkspace,
+    isRemoteUrlWorkspace,
+    plugin,
+    pack,
+    onMutateCard,
+    onTriggerQuickPrompt
+  ]);
 
   const handleEnableLanProxy = async () => {
     setEnablingProxy(true);
@@ -430,6 +467,15 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         </div>
 
         <div className="cz-plugin-host-actions">
+          {hasExternalWorkspace && (
+            <PluginAiActionBar
+              plugin={plugin}
+              pack={pack}
+              variant="toolbar"
+              onTriggerQuickPrompt={onTriggerQuickPrompt}
+            />
+          )}
+
           {variant === 'cabin' && hasDedicatedWorkspace && hasCards && (
             <div className="cz-plugin-view-switch" role="tablist" aria-label="板块视图切换">
               <button
@@ -545,6 +591,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             plugin={plugin}
             sseTick={obsidianTick}
             onAskInChat={onAskInChat}
+            onTriggerQuickPrompt={onTriggerQuickPrompt}
             onOpenConnectors={onOpenConnectors}
             onOpenPluginManager={onOpenPluginManager}
             onDataMutated={onDataMutated}
@@ -566,6 +613,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             pack={pack}
             onMutateCard={onMutateCard}
             onOpenNotifications={onOpenNotifications}
+            onTriggerQuickPrompt={onTriggerQuickPrompt}
           />
         </Suspense>
       ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'energy-lab' ? (
@@ -604,6 +652,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             pack={pack}
             variant={variant}
             onMutateCard={onMutateCard}
+            onTriggerQuickPrompt={onTriggerQuickPrompt}
             actionContext={actionContext}
           />
         </Suspense>

@@ -22,6 +22,8 @@ import {
   cancelPluginNotificationApi,
   sendPluginNotificationApi
 } from '../../hooks/usePluginApi.js';
+import { PluginAiActionBar } from '../PluginAiActionBar.js';
+import type { PluginQuickPromptPayload } from '../PluginWorkspaceHost.js';
 import '../../styles/pomodoro.css';
 
 export interface PomodoroWorkspaceProps {
@@ -29,6 +31,7 @@ export interface PomodoroWorkspaceProps {
   pack?: ResolvedPack | null;
   onMutateCard?: MoldMutationHandler;
   onOpenNotifications?: () => void;
+  onTriggerQuickPrompt?: (payload: PluginQuickPromptPayload) => void;
 }
 
 type PomodoroPhase = 'focus' | 'short-break' | 'long-break';
@@ -103,7 +106,8 @@ export const PomodoroWorkspace: React.FC<PomodoroWorkspaceProps> = ({
   plugin,
   pack,
   onMutateCard,
-  onOpenNotifications
+  onOpenNotifications,
+  onTriggerQuickPrompt
 }) => {
   const focusMinutes = readNumericSetting(plugin, 'focusMinutes', 25);
   const shortBreakMinutes = readNumericSetting(plugin, 'shortBreakMinutes', 5);
@@ -459,6 +463,15 @@ export const PomodoroWorkspace: React.FC<PomodoroWorkspaceProps> = ({
 
   return (
     <div className="cz-pomo-wrap" aria-label="番茄专注工作区">
+      <div className="cz-pomo-ai-row">
+        <PluginAiActionBar
+          plugin={plugin}
+          pack={pack}
+          variant="strip"
+          onTriggerQuickPrompt={onTriggerQuickPrompt}
+        />
+      </div>
+
       {/* Main Timer Card */}
       <section className="cz-pomo-main-card">
         <div className="cz-pomo-phase-tabs" role="tablist" aria-label="番茄阶段">
