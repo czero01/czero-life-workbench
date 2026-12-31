@@ -77,7 +77,7 @@ export const CatalogOfficialPluginSchema = z.object({
   id: safeIdSchema,
   name: z.string().trim().min(1).max(60),
   version: SemverStringSchema,
-  minWorkbenchVersion: SemverStringSchema.default('2.0.0'),
+  minWorkbenchVersion: SemverStringSchema.default('0.1.0'),
   icon: z.string().trim().min(1).max(32).default('module'),
   accentToken: AccentTokenSchema.default('indigo'),
   category: PluginCategorySchema.default('official'),

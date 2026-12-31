@@ -328,7 +328,7 @@ export function createWorkbenchServer(
     } catch {
       // fallback
     }
-    return '2.0.0';
+    return '0.1.0';
   };
 
   const syncServerRuntimeInfo = async (): Promise<void> => {

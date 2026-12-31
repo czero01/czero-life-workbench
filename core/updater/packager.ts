@@ -357,7 +357,7 @@ export async function buildSignedOfficialPluginBundle(options: {
   }
 
   const minWorkbenchVersion =
-    options.minWorkbenchVersion?.trim() || manifest.minWorkbenchVersion || '2.0.0';
+    options.minWorkbenchVersion?.trim() || manifest.minWorkbenchVersion || '0.1.0';
   const archiveBuffer = await packTarGzEntries(entries);
   const fileSize = archiveBuffer.length;
   const sha256 = sha256Hex(archiveBuffer);

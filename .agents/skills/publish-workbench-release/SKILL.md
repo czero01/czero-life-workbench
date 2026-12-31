@@ -54,7 +54,7 @@ description: 发布 C-Zero LifeOS 工作台新版本或上架/更新官方插件
 6. **MCP 外部挂载路径与 11 工具契约稳定**
    - `npm run build` 后必须产出 `dist/server/core/mcp-server/index.js`（由打包器强制校验），且 11 个标准 MCP 工具名称、4 个原生 Prompt 名称与已有参数保持向后兼容，避免用户外部挂载的 Antigravity / Claude Code / Codex / Cursor MCP 失效。
 7. **老用户桌面零打扰与旧版永久可用**
-   - 新增非核心官方板块对老用户默认不自动开启（通过更新横幅「一键开启」或「插件管理」按需启用）；非底层刚需不抬高 `minNodeVersion`（默认 `22.5.0`）；独立云端插件若未依赖新内核 API，其 `minWorkbenchVersion` 应保持 `"2.0.0"`，让未更新主程序的老用户也能直接安装使用。
+   - 新增非核心官方板块对老用户默认不自动开启（通过更新横幅「一键开启」或「插件管理」按需启用）；非底层刚需不抬高 `minNodeVersion`（默认 `22.5.0`）；独立云端插件若未依赖新内核 API，其 `minWorkbenchVersion` 应保持 `"0.1.0"`，让未更新主程序的老用户也能直接安装使用。
 
 ---
 

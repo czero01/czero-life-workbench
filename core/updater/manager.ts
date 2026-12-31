@@ -99,14 +99,14 @@ export function readWorkbenchPackageJsonSync(repoRoot: string): {
     const version =
       typeof parsed.version === 'string' && parsed.version.trim()
         ? parsed.version.trim()
-        : '2.0.0';
+        : '0.1.0';
     return {
       version,
       dependenciesHash: computeDependenciesHash(raw)
     };
   } catch {
     return {
-      version: '2.0.0',
+      version: '0.1.0',
       dependenciesHash: computeDependenciesHash({})
     };
   }
