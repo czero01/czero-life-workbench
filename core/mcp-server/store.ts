@@ -264,7 +264,7 @@ export function isSpaceInitialized(spaceDir: string): boolean {
   );
 }
 
-function summarizeCardPayload(card: PackCardDef, payload: AnyMoldPayload | null): Record<string, unknown> {
+function summarizeCardPayload(card: Pick<PackCardDef, 'mold' | 'title'>, payload: AnyMoldPayload | null): Record<string, unknown> {
   if (!payload) {
     return { status: 'missing' };
   }
@@ -591,7 +591,9 @@ export async function getWorkbenchContext(
       const pulled = await bus
         .pullEventsForConsumer(pluginLookup.manifest, { limit: 10 })
         .catch(() => null);
-      if (pulled && pulled.events.length > 0) {
+      if (!pulled) {
+        warnings.push(`插件 ${pluginLookup.manifest.id} 读取事件失败，请检查本机事件日志和游标。`);
+      } else if (pulled.events.length > 0 || pulled.historyGap) {
         pendingDataBusTasks.push({
           consumerPluginId: pluginLookup.manifest.id,
           consumerName: pluginLookup.manifest.name,
@@ -599,6 +601,8 @@ export async function getWorkbenchContext(
           pendingCount: pulled.events.length,
           hasMore: pulled.hasMore,
           nextCursor: pulled.cursor,
+          historyGap: pulled.historyGap,
+          oldestAvailableSeq: pulled.oldestAvailableSeq,
           events: pulled.events.map((evt) => ({
             seq: evt.seq,
             eventId: evt.eventId,

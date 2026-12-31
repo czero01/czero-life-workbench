@@ -19,6 +19,7 @@ import type { CardSize, Layout } from '../../../schema/layout.js';
 import { PACK_ICON_MAX_BYTES } from '../../../schema/pack-icons.js';
 import {
   type PluginHealthResult,
+  type PluginLoadIssue,
   type PluginNavSlot,
   type ResolvedPlugin,
   packManifestToPluginManifest
@@ -42,6 +43,8 @@ import '../styles/pack-manager.css';
 import { OfficialPluginCatalogSection } from './OfficialPluginCatalogSection.js';
 import { PackMark } from './PackMark.js';
 import { PluginManagerPanel, navSlotLabel, usePluginCreationPrompt } from './PluginManagerPanel.js';
+import { ISSUE_LABELS, type RepairAction } from '../../../prompts/plugin-repair.js';
+import { PluginRepairButton } from './PluginRepair.js';
 import { SheetHandle } from './SheetHandle.js';
 
 export interface PackManagerDrawerProps {
@@ -50,6 +53,8 @@ export interface PackManagerDrawerProps {
   layout: Layout;
   packs: ResolvedPack[];
   plugins?: ResolvedPlugin[];
+  pluginIssues?: PluginLoadIssue[];
+  workbenchVersion?: string;
   isCleanStart?: boolean;
   profileConstraints?: Partial<CrossPackConstraints>;
   onClose: () => void;
@@ -133,6 +138,8 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   layout,
   packs,
   plugins = [],
+  pluginIssues = [],
+  workbenchVersion,
   isCleanStart = false,
   profileConstraints,
   onClose,
@@ -154,7 +161,10 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
 
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ message: string; plugin?: ResolvedPlugin; action?: RepairAction }>();
+  const errorMsg = failure?.message;
+  const setErrorMsg = (message: string | null, plugin?: ResolvedPlugin, action?: RepairAction) =>
+    setFailure(message ? { message, plugin, action } : undefined);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [revealedToken, setRevealedToken] = useState<{
     plugin: ResolvedPlugin;
@@ -341,7 +351,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       setConfirmRevokeTokenId(null);
       setExpandedIngestId(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '切换插件状态失败');
+      setErrorMsg(err instanceof Error ? err.message : '切换插件状态失败', plugin, '切换插件状态');
     } finally {
       setBusyPluginId(null);
     }
@@ -354,7 +364,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       await updatePluginApi(plugin.id, { nav: nextNav });
       await onRefreshWorkbench?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '更新导航位置失败');
+      setErrorMsg(err instanceof Error ? err.message : '更新导航位置失败', plugin, '更新导航位置');
     } finally {
       setBusyPluginId(null);
     }
@@ -373,7 +383,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       );
       await onRefreshWorkbench?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '更新代理配置失败');
+      setErrorMsg(err instanceof Error ? err.message : '更新代理配置失败', plugin, '更新代理配置');
     } finally {
       setBusyPluginId(null);
     }
@@ -390,7 +400,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       setExpandedIngestId(plugin.id);
       await onRefreshWorkbench?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '生成 Token 失败');
+      setErrorMsg(err instanceof Error ? err.message : '生成 Token 失败', plugin, '生成 Token');
     } finally {
       setBusyPluginId(null);
     }
@@ -409,7 +419,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       setNoticeMsg(`已关闭「${plugin.manifest.name}」的推送 Token，原 Token 已失效。`);
       await onRefreshWorkbench?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '关闭 Token 失败');
+      setErrorMsg(err instanceof Error ? err.message : '关闭 Token 失败', plugin, '关闭 Token');
     } finally {
       setBusyPluginId(null);
     }
@@ -422,7 +432,10 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       const res = await checkPluginHealthApi(plugin.id);
       setHealthMap((prev) => ({ ...prev, [plugin.id]: res }));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '连接探测失败');
+      setHealthMap(prev => ({ ...prev, [plugin.id]: {
+        pluginId: plugin.id, online: false, ok: false, kind: plugin.effectiveWorkspace?.kind ?? 'molds',
+        checkedAt: new Date().toISOString(), latencyMs: 0, message: '连接探测失败，请检查工作台服务。'
+      } }));
     } finally {
       setCheckingId(null);
     }
@@ -442,7 +455,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       setNoticeMsg(`已删除插件「${plugin.manifest.name}」，本地卡片数据已保留。`);
       await onRefreshWorkbench?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '删除插件失败');
+      setErrorMsg(err instanceof Error ? err.message : '删除插件失败', plugin, '删除插件');
     } finally {
       setBusyPluginId(null);
     }
@@ -524,7 +537,8 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     try {
       await onUpdateLayout({ bentoCards: setHomeChoice(layout.bentoCards, pack, cardId, choice) });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '首页布局保存失败，请重试');
+      setErrorMsg(err instanceof Error ? err.message : '首页布局保存失败，请重试',
+        unifiedEntries.find(entry => entry.id === pack.manifest.id)?.plugin, '保存首页布局');
     } finally {
       setBusyPluginId(null);
     }
@@ -579,7 +593,13 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
             <X size={19} />
           </button>
         </header>
-        {errorMsg && <div className="cz-pack-upload-note is-error" role="alert">{errorMsg}</div>}
+        {errorMsg && (
+          <div className="cz-pack-upload-note is-error" role="alert">
+            {errorMsg}
+            {failure?.plugin && <PluginRepairButton plugin={failure.plugin}
+              failure="PLUGIN_UPDATE_FAILED" action={failure.action} />}
+          </div>
+        )}
         {noticeMsg && <div className="cz-pack-upload-note" role="status">{noticeMsg}</div>}
         {showSearchToolbar && (
           <div className="pm-toolbar" role="region" aria-label="筛选插件">
@@ -631,7 +651,20 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
             onRevealToken={setRevealedToken}
             onError={setErrorMsg}
           >
-            {!formOpen && !unifiedEntries.length && (
+            {!formOpen && pluginIssues.map((issue, index) => {
+              const sharedFile = issue.code === 'INVALID_STATE' || issue.code === 'BUS_CURSOR_UNREADABLE';
+              const affected = plugins.find(p => p.id === issue.id && (sharedFile || p.source === issue.source));
+              return (
+                <section className="pm-plugin-issue" key={`${issue.id}:${issue.code}:${index}`}>
+                  <div>
+                    <strong>{issue.id ?? '插件系统'} · {ISSUE_LABELS[issue.code]}</strong>
+                    {issue.fields?.length ? issue.fields.join('、') : '请将诊断信息粘贴给本机 AI 助手。'}
+                  </div>
+                  <PluginRepairButton issue={issue} plugin={affected} workbenchVersion={workbenchVersion} />
+                </section>
+              );
+            })}
+            {!formOpen && !unifiedEntries.length && !pluginIssues.length && (
               <p className="cz-empty-state">还没有插件。点击「AI创造插件」添加第一个板块。</p>
             )}
             {!formOpen && unifiedEntries.length > 0 && visibleEntries.length === 0 && (
@@ -749,6 +782,8 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                       <span className="pm-name">
                         <strong>{boardTitle}</strong>
                         <span className="pm-type">{resolvePluginBadgeLabel(plugin)}</span>
+                        {(pack?.cards.some(c => c.error) || health?.online === false || plugin.busDiagnostics?.webhookFailed) &&
+                          <span className="pm-type">需要检查</span>}
                       </span>
                       <span className="pm-summary">
                         {expanded || !isEnabled ? plugin.manifest.description : [
@@ -811,6 +846,12 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                         </span>}
                       </div>
                     )}
+
+                    <div className="pm-tools">
+                      <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health}
+                        workbenchVersion={workbenchVersion} failure={health?.ok === false ? 'HEALTH_CHECK_FAILED' : undefined} />
+                      {plugin.busDiagnostics?.webhookFailed && <span className="pm-hint">最近一次事件推送失败</span>}
+                    </div>
 
                     {backedByPluginApi && (
                       <div className="pm-tools">

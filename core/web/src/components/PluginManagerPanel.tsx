@@ -157,6 +157,14 @@ export const PluginManagerPanel: React.FC<PluginManagerPanelProps> = ({
               </li>
             </ol>
 
+            <details className="cz-plugin-mode-guide">
+              <summary>该选哪种插件？</summary>
+              <p><strong>标准卡片</strong> · 清单、进度、打卡和到期提醒，直接在工作台编辑。</p>
+              <p><strong>本地扩展包</strong> · 自定义页面和交互，适合无需后台的工具。</p>
+              <p><strong>外部服务</strong> · 接入已有网页或持续运行的采集、分析和通知服务。</p>
+              <p>内置工作区仅供官方使用。提示词已包含数据存放、插件通信和通知权限说明。</p>
+            </details>
+
             <div className="cz-plugin-prompt-edit">
               <label className="cz-plugin-form-field">
                 <span>把你的想法写进提示词（选填）</span>

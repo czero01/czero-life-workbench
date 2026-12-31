@@ -1,3 +1,4 @@
+import { PLUGIN_AUTHORING_GUIDE } from './plugin-authoring.js';
 import type { AccentToken } from '../schema/ids.js';
 import type { CardSize } from '../schema/layout.js';
 import type { MoldId } from '../schema/molds.js';
@@ -86,12 +87,17 @@ export interface PluginInteropSpec {
     readonly typicalConsumer: string;
   }>;
   readonly requiredPermissions: {
+    readonly notifications: readonly string[];
     readonly producerTextOnly: readonly string[];
     readonly producerWithMedia: readonly string[];
     readonly consumerTextOnly: readonly string[];
     readonly consumerWithMedia: readonly string[];
   };
+  readonly authoringGuide: string;
   readonly endpoints: {
+    readonly notify: string;
+    readonly listScheduledNotify: string;
+    readonly cancelNotify: string;
     readonly capabilities: string;
     readonly uploadMedia: string;
     readonly readMedia: string;
@@ -355,7 +361,7 @@ export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
     withUserDetails:
       '如果用户在对话里提到了真实物品、目标数字、日期或计划，必须立刻把这些真实细节填进对应卡片的 initialData，让模块一诞生就属于用户本人。',
     withoutUserDetails:
-      '如果用户只说了爱好大类，请为每张卡预置 1–3 条高度贴切、审美自然、可直接勾选/编辑的起步示例（或语义清晰的空清单/空指标骨架），并确保每条 ID 均符合 safeId 规范。',
+      '若用户未提供个人记录，请保留符合模具规范的空结构，可附操作指引，不编造记录。',
     forbiddenPlaceholders: ['test', 'todo 1', 'item 1', '示例数据', 'Lorem ipsum', 'foo/bar']
   },
   crossPackSynergyGuidelines: [
@@ -408,18 +414,21 @@ export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
       }
     ],
     requiredPermissions: {
-      producerTextOnly: ['cards:write:self', 'kb:write:self'],
-      producerWithMedia: ['cards:write:self', 'kb:write:self', 'media:write:self'],
-      consumerTextOnly: ['cards:write:self', 'kb:write:self', 'kb:read', 'events:consume'],
+      notifications: ['notifications:send'],
+      producerTextOnly: ['kb:write:self'],
+      producerWithMedia: ['kb:write:self', 'media:write:self'],
+      consumerTextOnly: ['kb:read', 'events:consume'],
       consumerWithMedia: [
-        'cards:write:self',
-        'kb:write:self',
         'kb:read',
         'media:read',
         'events:consume'
       ]
     },
+    authoringGuide: PLUGIN_AUTHORING_GUIDE,
     endpoints: {
+      notify: 'POST /api/plugins/:id/notify',
+      listScheduledNotify: 'GET /api/plugins/:id/notify',
+      cancelNotify: 'DELETE /api/plugins/:id/notify/:scheduleId',
       capabilities: 'GET /api/plugins/:id/capabilities',
       uploadMedia: 'POST /api/plugins/:id/media',
       readMedia: 'GET /api/plugins/:id/media/:ownerPluginId/:assetId',
@@ -435,7 +444,7 @@ export const MODULE_DESIGN_SPEC: ModuleDesignSpec = {
       '消费者写入派生结果时必须使用新的输出 dataType（如 media.video -> video.analysis）并携带 derivedFromDocId / parentEventId，配合内核 visitedPlugins 与最大跳数限制彻底防环。',
       '多端同步降级：由于 my-space/media/ 仅存本机不同步到飞书，消费者必须将 mediaRef 视为本机可选资产，遇到 404 MEDIA_NOT_FOUND 时降级为纯文本处理或跳过并正常 ack 游标，严禁无限重试卡死。',
       'Webhook 仅允许指向插件自身的 remote-url 同源路径或本机 loopback，且始终搭配持久化游标（cursor / since）拉取作为离线补齐兜底。',
-      'Plugin HTTP Contract v1（X-CZero-Plugin-Api-Version: 1）与 slots.dataBus / permissions 均遵循只增不破与宽容前向兼容原则，确保内核升级重构永不影响存量用户插件。'
+      'Plugin HTTP Contract v1（X-CZero-Plugin-Api-Version: 1）与 slots.dataBus / permissions 均遵循只增不破与宽容前向兼容原则，升级前使用旧清单与历史数据做兼容性回归。'
     ]
   }
 };
@@ -463,7 +472,7 @@ export function formatModuleDesignSpecForPrompt(): string {
 
   return [
     '## 独立模块统一视觉与结构规范（严格遵守）',
-    `1. **卡片数量与桌面呼吸感**：每个模块编排 **2–4 张互补标准模具卡**，仅选 **1–2 张核心卡**设 \`homeFeatured: true\` 上桌（\`autoPlaceOnBento: true\` 自动排布），其余细节卡留在深度专舱，绝不把桌面堆满。`,
+    `1. **卡片数量与桌面呼吸感**：常规模具板块建议编排 **2–4 张互补标准模具卡**，仅选 **1–2 张核心卡**设 \`homeFeatured: true\` 上桌（\`autoPlaceOnBento: true\` 自动排布），其余细节卡留在深度专舱，绝不把桌面堆满。`,
     `2. **Bento 几何节奏**：优先采用 \`hero-first\` 或 \`balanced\` —— 第 1 张主卡设为 \`2x1\`（如 \`gallery-shelf\` / \`metric-trend\`，\`recipe-steps\` 可用 \`2x2\`）并配 \`tone: "accent"\`，伴随卡设为 \`1x1\` 且配 \`tone: "subtle"\` 或 \`"elevated"\`。同一模块最多 1 张 \`accent\` 卡。`,
     `3. **统一图标体系与风格延续（严禁生硬 Emoji）**：`,
     `   - \`icon\` 必须从 **24 个精选语义 ID** 中择一传入：${curatedIconLine}；跨界无法归类时传通用兜底 \`"module"\`。`,
@@ -475,9 +484,8 @@ export function formatModuleDesignSpecForPrompt(): string {
     `6. **数据质量与文件约束**：`,
     `   - 所有 \`id\` / \`packId\` / \`cardId\` / \`item.id\` 必须是小写字母+数字+中划线（\`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$\`），且不与官方包 ID 冲突（推荐前缀 \`hobby-\` 或 \`custom-\`）。`,
     `   - \`.md\` 后缀仅允许用于 \`markdown-note\`，其余 7 种模具必须用 \`.json\`。`,
-    `   - 优先填入用户真实信息；若用户未给细节，预置 1–3 条自然贴切、可立即使用的中文起步项，严禁出现 \`test\` / \`todo 1\` / \`示例数据\` 等敷衍占位符。`,
-    `   - 板块之间保持独立解耦，无需配置 \`crossPackLinks\`（留空即可），AI Agent 调用 MCP 时会自动读取所有板块内容。`,
-    `   - **跨插件数据互通与本地大素材规范（创建采集/解析/加工类插件必遵）**：终端用户无需感知底层事件分发，但在创建需要上下游接力（如视频采集 → 解析储存）的插件时，必须声明 \`slots.dataBus\`（\`produces\` / \`consumes\` 使用标准化 \`dataType\` 如 \`media.video\` → \`video.analysis\`）与最小权限（\`media:write:self\` / \`media:read\` / \`kb:read\` / \`events:consume\`）；大体积音视频素材只能走本地媒体池（\`my-space/media/\` + \`mediaRef\`，飞书云同步已按目录与文件类型自动排除），消费者通过 \`/api/plugins/:id/bus/events\` 游标拉取或签名 Webhook 接收并在产出派生文档时回传 \`derivedFromDocId\` / \`parentEventId\` 防环。`,
+    `   - 优先填入用户真实信息；若用户未给细节，个人记录留空，可提供操作指引，严禁出现 \`test\` / \`todo 1\` / \`示例数据\` 等敷衍占位符。`,
+    PLUGIN_AUTHORING_GUIDE,
     '7. **8 种标准模具速查**：',
     moldLines
   ].join('\n');

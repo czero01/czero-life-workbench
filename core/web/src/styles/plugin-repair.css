@@ -1,0 +1,47 @@
+.cz-plugin-repair {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: middle;
+}
+.cz-plugin-repair label, .cz-plugin-repair textarea {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--cz-text-secondary);
+}
+.cz-plugin-repair textarea {
+  display: block;
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+}
+.cz-card-error .cz-plugin-repair { margin: 6px 0; }
+.pm-plugin-issue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  background: var(--cz-bg-surface);
+  border: 1px solid var(--cz-border-subtle);
+  border-inline-start: 3px solid var(--cz-pack-amber, #ac7023);
+  border-radius: 12px;
+}
+.pm-plugin-issue strong { display: block; }
+.cz-plugin-mode-guide {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--cz-text-secondary);
+}
+.cz-plugin-mode-guide summary { color: var(--cz-text-primary); cursor: pointer; }
+.cz-plugin-mode-guide p { margin: 6px 0; }

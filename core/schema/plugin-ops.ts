@@ -1,10 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
+import { resolvePreservedSchemaVersion } from './version.js';
 import { safeIdSchema } from './ids.js';
 import { PackManifestSchema } from './pack.js';
 import { atomicWriteJson, resolveSafeChild } from './paths.js';
 import {
-  PLUGIN_SCHEMA_VERSION,
+  type PluginLoadIssue,
   type PluginManifest,
   PluginManifestSchema,
   type PluginNavSlot,
@@ -12,6 +14,7 @@ import {
   PluginRegistryFileSchema,
   type PluginSource,
   type PluginStateOverride,
+  PluginStateOverrideSchema,
   type PluginStatesFile,
   PluginStatesFileSchema,
   type PluginWorkspaceConfig,
@@ -42,114 +45,83 @@ async function pathExists(targetPath: string): Promise<boolean> {
   }
 }
 
-export async function readPluginRegistryFile(
-  spaceDir?: string
-): Promise<{ registry: PluginRegistryFile; warnings: string[] }> {
-  const empty = PluginRegistryFileSchema.parse({});
-  if (!spaceDir) {
-    return { registry: empty, warnings: [] };
-  }
-  const registryPath = resolveSafeChild(spaceDir, 'plugins', 'registry.json');
-  if (!(await pathExists(registryPath))) {
-    return { registry: empty, warnings: [] };
-  }
+const LegacyEnvelope = PluginRegistryFileSchema.extend({
+  registered: z.record(z.unknown()).default({}),
+  states: z.record(z.unknown()).default({})
+}).passthrough();
+
+export async function readPluginRegistryFile(spaceDir?: string) {
+  const registry: PluginRegistryFile = PluginRegistryFileSchema.parse({});
+  const issues: PluginLoadIssue[] = [];
+  const warnings: string[] = [];
+  if (!spaceDir) return { registry, warnings, issues };
+  const file = resolveSafeChild(spaceDir, 'plugins', 'registry.json');
+  const invalid = (key?: string) => {
+    const id = safeIdSchema.safeParse(key);
+    issues.push({ source: 'registered', code: 'INVALID_REGISTRY', ...(id.success ? { id: id.data } : {}) });
+    warnings.push(`Invalid plugin registry plugins/registry.json${id.success ? ' (' + id.data + ')' : ''}`);
+  };
   try {
-    const raw = await fs.readFile(registryPath, 'utf-8');
-    const parsed = PluginRegistryFileSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) {
-      return {
-        registry: empty,
-        warnings: [
-          `Invalid plugin registry ${registryPath}: ${parsed.error.issues
-            .map((i) => `${i.path.join('.')}: ${i.message}`)
-            .join('; ')}`
-        ]
-      };
+    const raw = LegacyEnvelope.parse(JSON.parse(await fs.readFile(file, 'utf-8')));
+    registry.schemaVersion = raw.schemaVersion;
+    registry.updatedAt = raw.updatedAt;
+    for (const [key, value] of Object.entries(raw.registered)) {
+      const manifest = PluginManifestSchema.safeParse(value);
+      if (!manifest.success || !safeIdSchema.safeParse(key).success) invalid(key);
+      else registry.registered[key] = manifest.data;
     }
-    return { registry: parsed.data, warnings: [] };
+    for (const [key, value] of Object.entries(raw.states)) {
+      const state = PluginStateOverrideSchema.safeParse(value);
+      if (!state.success || !safeIdSchema.safeParse(key).success) invalid(key);
+      else registry.states[key] = state.data;
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') invalid();
+  }
+  return { registry, warnings, issues };
+}
+
+// Validate overrides independently so a single incompatible setting cannot reset
+// every other plugin. Preserve unrecognized records verbatim across unrelated writes.
+const StateEnvelope = PluginStatesFileSchema.extend({
+  states: z.record(z.unknown()).default({})
+});
+
+async function readStateEnvelope(file: string) {
+  try {
+    return StateEnvelope.parse(JSON.parse(await fs.readFile(file, 'utf-8')));
   } catch (err) {
-    return {
-      registry: empty,
-      warnings: [
-        `Failed to load plugin registry ${registryPath}: ${
-          err instanceof Error ? err.message : String(err)
-        }`
-      ]
-    };
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return StateEnvelope.parse({});
+    throw new Error('Invalid plugin state file plugins/state.json. Repair it before writing settings.');
   }
 }
 
 export async function readPluginStatesFile(
   spaceDir?: string
-): Promise<{ statesFile: PluginStatesFile; warnings: string[] }> {
-  const empty = PluginStatesFileSchema.parse({});
-  if (!spaceDir) {
-    return { statesFile: empty, warnings: [] };
-  }
-
-  const warnings: string[] = [];
-  const mergedStates: Record<string, PluginStateOverride> = {};
-
-  // Merge legacy registry.json states first if present
-  const { registry, warnings: regWarnings } = await readPluginRegistryFile(spaceDir);
-  warnings.push(...regWarnings);
-  for (const [id, st] of Object.entries(registry.states)) {
-    mergedStates[id] = st;
-  }
-
-  const statePath = resolveSafeChild(spaceDir, 'plugins', 'state.json');
-  if (!(await pathExists(statePath))) {
-    return {
-      statesFile: {
-        schemaVersion: PLUGIN_SCHEMA_VERSION,
-        states: mergedStates,
-        ...(registry.updatedAt ? { updatedAt: registry.updatedAt } : {})
-      },
-      warnings
-    };
-  }
-
+): Promise<{ statesFile: PluginStatesFile; warnings: string[]; issues: PluginLoadIssue[] }> {
+  const { registry, warnings, issues } = await readPluginRegistryFile(spaceDir);
+  const states = { ...registry.states };
+  const fallback = { statesFile: PluginStatesFileSchema.parse({ states, updatedAt: registry.updatedAt }), warnings, issues };
+  if (!spaceDir) return fallback;
   try {
-    const raw = await fs.readFile(statePath, 'utf-8');
-    const parsed = PluginStatesFileSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) {
-      warnings.push(
-        `Invalid plugin state file ${statePath}: ${parsed.error.issues
-          .map((i) => `${i.path.join('.')}: ${i.message}`)
-          .join('; ')}`
-      );
-      return {
-        statesFile: {
-          schemaVersion: PLUGIN_SCHEMA_VERSION,
-          states: mergedStates
-        },
-        warnings
-      };
+    const envelope = await readStateEnvelope(resolveSafeChild(spaceDir, 'plugins', 'state.json'));
+    for (const [id, raw] of Object.entries(envelope.states)) {
+      const parsed = PluginStateOverrideSchema.safeParse(raw);
+      const validId = safeIdSchema.safeParse(id).success;
+      if (!validId || !parsed.success) {
+        issues.push({ source: 'registered', code: 'INVALID_STATE', ...(validId ? { id } : {}) });
+        warnings.push(`Invalid plugin state file plugins/state.json (${validId ? id : 'invalid ID'})`);
+        // Do not automatically enable a service whose override could not be interpreted.
+        if (validId) states[id] = { enabled: false };
+        continue;
+      }
+      states[id] = parsed.data;
     }
-    for (const [id, st] of Object.entries(parsed.data.states)) {
-      mergedStates[id] = st;
-    }
-    return {
-      statesFile: {
-        schemaVersion: parsed.data.schemaVersion,
-        states: mergedStates,
-        ...(parsed.data.updatedAt ? { updatedAt: parsed.data.updatedAt } : {})
-      },
-      warnings
-    };
-  } catch (err) {
-    warnings.push(
-      `Failed to load plugin state file ${statePath}: ${
-        err instanceof Error ? err.message : String(err)
-      }`
-    );
-    return {
-      statesFile: {
-        schemaVersion: PLUGIN_SCHEMA_VERSION,
-        states: mergedStates
-      },
-      warnings
-    };
+    return { statesFile: { ...envelope, states }, warnings, issues };
+  } catch {
+    warnings.push('Invalid plugin state file plugins/state.json');
+    issues.push({ source: 'registered', code: 'INVALID_STATE' });
+    return fallback;
   }
 }
 
@@ -158,12 +130,20 @@ export async function writePluginStatesFile(
   states: Record<string, PluginStateOverride>
 ): Promise<void> {
   const statePath = resolveSafeChild(spaceDir, 'plugins', 'state.json');
+  const previous = await readStateEnvelope(statePath);
   const validated = PluginStatesFileSchema.parse({
-    schemaVersion: PLUGIN_SCHEMA_VERSION,
+    ...previous,
+    schemaVersion: resolvePreservedSchemaVersion(previous.schemaVersion),
     states,
     updatedAt: new Date().toISOString()
   });
-  await atomicWriteJson(statePath, validated);
+  const preserved = Object.entries(previous.states).filter(([id, record]) =>
+    !safeIdSchema.safeParse(id).success || !PluginStateOverrideSchema.safeParse(record).success
+  );
+  await atomicWriteJson(statePath, {
+    ...validated,
+    states: { ...validated.states, ...Object.fromEntries(preserved) }
+  });
 }
 
 /**
@@ -225,7 +205,7 @@ export async function writeUserPluginManifest(
 ): Promise<string> {
   const validated = PluginManifestSchema.parse({
     ...manifest,
-    schemaVersion: PLUGIN_SCHEMA_VERSION
+    schemaVersion: resolvePreservedSchemaVersion(manifest.schemaVersion)
   });
   const pluginDir = resolveSafeChild(spaceDir, 'plugins', validated.id);
   await fs.mkdir(pluginDir, { recursive: true });
@@ -246,24 +226,23 @@ export async function deleteUserPluginFiles(
   const legacyCustomPackPath = resolveSafeChild(spaceDir, 'custom-packs', `${validId}.json`);
   await fs.rm(legacyCustomPackPath, { force: true }).catch(() => undefined);
 
-  const legacyRegistryPath = resolveSafeChild(spaceDir, 'plugins', 'registry.json');
-  if (await pathExists(legacyRegistryPath)) {
-    const { registry } = await readPluginRegistryFile(spaceDir);
-    if (registry.registered[validId] || registry.states[validId]) {
-      delete registry.registered[validId];
-      delete registry.states[validId];
-      if (
-        Object.keys(registry.registered).length === 0 &&
-        Object.keys(registry.states).length === 0
-      ) {
-        await fs.rm(legacyRegistryPath, { force: true }).catch(() => undefined);
-      } else {
-        await atomicWriteJson(legacyRegistryPath, {
-          ...registry,
-          updatedAt: new Date().toISOString()
-        });
-      }
-    }
+  await removeLegacyRegistryEntry(spaceDir, validId);
+}
+
+/** Only remove the migrated entry, preserving even unrecognized sibling records. */
+export async function removeLegacyRegistryEntry(spaceDir: string, pluginId: string) {
+  const id = safeIdSchema.parse(pluginId);
+  const file = resolveSafeChild(spaceDir, 'plugins', 'registry.json');
+  if (!(await pathExists(file))) return;
+  const raw = LegacyEnvelope.parse(JSON.parse(await fs.readFile(file, 'utf-8')));
+  if (!Object.hasOwn(raw.registered, id) && !Object.hasOwn(raw.states, id)) return;
+  delete raw.registered[id];
+  delete raw.states[id];
+  if (!Object.keys(raw.registered).length && !Object.keys(raw.states).length &&
+      Object.keys(raw).every(key => ['registered', 'states', 'updatedAt', 'schemaVersion'].includes(key))) {
+    await fs.rm(file, { force: true });
+  } else {
+    await atomicWriteJson(file, { ...raw, updatedAt: new Date().toISOString() });
   }
 }
 
@@ -333,6 +312,7 @@ async function scanPluginDirectories(
     states: Record<string, PluginStateOverride>;
     layoutEnabledSet: Set<string> | null;
     reservedConflictIds?: ReadonlySet<string>;
+    issues: PluginLoadIssue[];
   }
 ): Promise<{ plugins: PluginLookupResult[]; warnings: string[] }> {
   const plugins: PluginLookupResult[] = [];
@@ -347,12 +327,21 @@ async function scanPluginDirectories(
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     if (options.skipNames?.has(entry.name)) continue;
 
+    const issue = (code: PluginLoadIssue['code'], fields?: string[]) => {
+      options.issues.push({
+        source: options.source, code,
+        ...(safeIdSchema.safeParse(entry.name).success ? { id: entry.name } : {}),
+        ...(fields?.length ? { fields } : {})
+      });
+    };
     if (!safeIdSchema.safeParse(entry.name).success) {
+      issue('INVALID_MANIFEST');
       warnings.push(`Skipped plugin directory "${entry.name}": invalid safeId`);
       continue;
     }
 
     if (RESERVED_PLUGIN_IDS.has(entry.name) || options.reservedConflictIds?.has(entry.name)) {
+      issue('ID_CONFLICT');
       warnings.push(
         `Skipped plugin directory "${entry.name}": ID collides with a built-in workbench cabin or official plugin`
       );
@@ -365,6 +354,7 @@ async function scanPluginDirectories(
       pluginDir = resolveSafeChild(baseDir, entry.name);
       manifestPath = resolveSafeChild(pluginDir, 'plugin.json');
     } catch (err) {
+      issue('UNREADABLE_MANIFEST');
       warnings.push(
         `Skipped plugin directory "${entry.name}": ${
           err instanceof Error ? err.message : String(err)
@@ -374,6 +364,7 @@ async function scanPluginDirectories(
     }
 
     if (!(await pathExists(manifestPath))) {
+      issue('MISSING_MANIFEST');
       continue;
     }
 
@@ -381,14 +372,12 @@ async function scanPluginDirectories(
       const raw = await fs.readFile(manifestPath, 'utf-8');
       const parsed = PluginManifestSchema.safeParse(JSON.parse(raw));
       if (!parsed.success) {
-        warnings.push(
-          `Invalid plugin manifest at ${manifestPath}: ${parsed.error.issues
-            .map((i) => `${i.path.join('.')}: ${i.message}`)
-            .join('; ')}`
-        );
+        issue('INVALID_MANIFEST', parsed.error.issues.slice(0, 5).map(i => i.path.join('.')));
+        warnings.push(`Invalid plugin manifest for ${entry.name}: ${parsed.error.issues.map(i => i.path.join('.')).join(', ')}`);
         continue;
       }
       if (parsed.data.id !== entry.name) {
+        issue('ID_MISMATCH');
         warnings.push(
           `Plugin manifest id "${parsed.data.id}" does not match folder name "${entry.name}"`
         );
@@ -398,6 +387,7 @@ async function scanPluginDirectories(
         RESERVED_PLUGIN_IDS.has(parsed.data.id) ||
         options.reservedConflictIds?.has(parsed.data.id)
       ) {
+        issue('ID_CONFLICT');
         warnings.push(
           `Plugin manifest id "${parsed.data.id}" collides with a reserved workbench ID`
         );
@@ -407,6 +397,7 @@ async function scanPluginDirectories(
         options.source !== 'official' &&
         parsed.data.slots.workspace?.kind === 'builtin'
       ) {
+        issue('BUILTIN_RESTRICTED');
         warnings.push(
           `Skipped plugin "${parsed.data.id}": workspace kind "builtin" is restricted to official built-in plugins`
         );
@@ -433,11 +424,8 @@ async function scanPluginDirectories(
         enabled
       });
     } catch (err) {
-      warnings.push(
-        `Failed to load plugin manifest ${manifestPath}: ${
-          err instanceof Error ? err.message : String(err)
-        }`
-      );
+      issue(err instanceof SyntaxError ? 'INVALID_MANIFEST' : 'UNREADABLE_MANIFEST');
+      warnings.push(`Failed to load plugin manifest for ${entry.name}`);
     }
   }
 
@@ -521,11 +509,11 @@ async function scanLegacyPackDirectoriesAsPlugins(
 export async function listAvailablePluginsWithWarnings(
   repoRoot: string,
   spaceDir?: string
-): Promise<{ plugins: PluginLookupResult[]; warnings: string[] }> {
+): Promise<{ plugins: PluginLookupResult[]; warnings: string[]; issues: PluginLoadIssue[] }> {
   const pluginsById = new Map<string, PluginLookupResult>();
   const warnings: string[] = [];
 
-  const [{ statesFile, warnings: stateWarnings }, layoutEnabledSet] = await Promise.all([
+  const [{ statesFile, warnings: stateWarnings, issues }, layoutEnabledSet] = await Promise.all([
     readPluginStatesFile(spaceDir),
     readLayoutEnabledSetIfPresent(spaceDir)
   ]);
@@ -554,15 +542,32 @@ export async function listAvailablePluginsWithWarnings(
     }
   }
 
+  // Legacy registrations own their IDs even before the first migration.
+  const { registry } = await readPluginRegistryFile(spaceDir);
+  for (const issue of issues) {
+    if (issue.code === 'INVALID_REGISTRY' && issue.id && !isReservedOfficialPluginPrefix(issue.id)) {
+      preExistingUserIds.add(issue.id);
+    }
+  }
+  if (spaceDir) {
+    const customDir = resolveSafeChild(spaceDir, 'custom-packs');
+    const legacyNames = (await pathExists(customDir)) ? await fs.readdir(customDir) : [];
+    for (const id of [...Object.keys(registry.registered), ...legacyNames.filter(n => n.endsWith('.json')).map(n => n.slice(0, -5))]) {
+      if (safeIdSchema.safeParse(id).success && !isReservedOfficialPluginPrefix(id)) preExistingUserIds.add(id);
+    }
+  }
+
   // 1. Official built-in plugins (`plugins/<id>/plugin.json`)
   const officialResult = await scanPluginDirectories(path.join(repoRoot, 'plugins'), {
     skipNames: new Set(['installed']),
+    issues,
     source: 'official',
     states,
     layoutEnabledSet
   });
   for (const item of officialResult.plugins) {
     if (preExistingUserIds.has(item.manifest.id)) {
+      issues.push({ id: item.manifest.id, source: item.source, code: 'ID_CONFLICT' });
       warnings.push(
         `Preserved user plugin "my-space/plugins/${item.manifest.id}" over non-prefixed official plugin "${item.manifest.id}" to protect user data.`
       );
@@ -595,18 +600,21 @@ export async function listAvailablePluginsWithWarnings(
     path.join(repoRoot, 'plugins', 'installed'),
     {
       source: 'installed',
+      issues,
       states,
       layoutEnabledSet
     }
   );
   for (const item of installedResult.plugins) {
     if (pluginsById.has(item.manifest.id)) {
+      issues.push({ id: item.manifest.id, source: item.source, code: 'ID_CONFLICT' });
       warnings.push(
         `Installed plugin "${item.manifest.id}" collides with an official plugin ID and was skipped.`
       );
       continue;
     }
     if (preExistingUserIds.has(item.manifest.id)) {
+      issues.push({ id: item.manifest.id, source: item.source, code: 'ID_CONFLICT' });
       warnings.push(
         `Preserved user plugin "my-space/plugins/${item.manifest.id}" over non-prefixed installed plugin "${item.manifest.id}" to protect user data.`
       );
@@ -638,10 +646,12 @@ export async function listAvailablePluginsWithWarnings(
       source: 'registered',
       states,
       layoutEnabledSet,
+      issues,
       reservedConflictIds: officialIds
     });
     for (const item of userDirPlugins.plugins) {
       if (pluginsById.has(item.manifest.id)) {
+        issues.push({ id: item.manifest.id, source: 'registered', code: 'ID_CONFLICT' });
         warnings.push(
           `User plugin "${item.manifest.id}" collides with an installed/official plugin ID and was skipped.`
         );
@@ -652,16 +662,22 @@ export async function listAvailablePluginsWithWarnings(
     warnings.push(...userDirPlugins.warnings);
 
     // 3b. Legacy `my-space/plugins/registry.json` fallback (auto-upgraded on write/migrate)
-    const { registry } = await readPluginRegistryFile(spaceDir);
     const registryPath = resolveSafeChild(spaceDir, 'plugins', 'registry.json');
     for (const [keyId, manifest] of Object.entries(registry.registered)) {
+      if (manifest.slots.workspace?.kind === 'builtin') {
+        issues.push({ id: keyId, source: 'registered', code: 'BUILTIN_RESTRICTED' });
+        warnings.push(`Skipped registered plugin "${keyId}": builtin requires an official source`);
+        continue;
+      }
       if (keyId !== manifest.id) {
+        issues.push({ id: keyId, source: 'registered', code: 'ID_MISMATCH' });
         warnings.push(
           `Registered plugin entry "${keyId}" mismatches manifest.id "${manifest.id}" and was skipped.`
         );
         continue;
       }
       if (RESERVED_PLUGIN_IDS.has(manifest.id)) {
+        issues.push({ id: manifest.id, source: 'registered', code: 'ID_CONFLICT' });
         warnings.push(
           `Registered plugin "${manifest.id}" collides with a reserved workbench ID and was skipped.`
         );
@@ -691,10 +707,15 @@ export async function listAvailablePluginsWithWarnings(
           continue;
         }
         const manifestPath = resolveSafeChild(customDir, entry.name);
+        const legacyId = safeIdSchema.safeParse(entry.name.slice(0, -5));
+        const issue: PluginLoadIssue = {
+          id: legacyId.success ? legacyId.data : undefined, source: 'registered', code: 'INVALID_LEGACY_PACK'
+        };
         try {
           const raw = await fs.readFile(manifestPath, 'utf-8');
           const parsed = PackManifestSchema.safeParse(JSON.parse(raw));
           if (!parsed.success) {
+            issues.push(issue);
             warnings.push(
               `Invalid custom pack ${manifestPath}: ${parsed.error.issues
                 .map((i) => `${i.path.join('.')}: ${i.message}`)
@@ -723,6 +744,7 @@ export async function listAvailablePluginsWithWarnings(
             isLegacyPack: true
           });
         } catch (err) {
+          issues.push(issue);
           warnings.push(
             `Failed to load custom pack ${manifestPath}: ${
               err instanceof Error ? err.message : String(err)
@@ -744,6 +766,7 @@ export async function listAvailablePluginsWithWarnings(
 
   return {
     plugins: sorted,
+    issues,
     warnings
   };
 }

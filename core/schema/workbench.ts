@@ -7,7 +7,7 @@ import type {
   RecipeStepsPayload
 } from './molds.js';
 import type { PackManifest } from './pack.js';
-import type { ResolvedPlugin } from './plugin.js';
+import type { PluginLoadIssue, ResolvedPlugin } from './plugin.js';
 import type { Profile } from './profile.js';
 import type { ThemeManifest } from './theme.js';
 
@@ -59,6 +59,8 @@ export interface WorkbenchSnapshot {
   themes: ResolvedTheme[];
   packs: ResolvedPack[];
   plugins?: ResolvedPlugin[];
+  pluginIssues?: PluginLoadIssue[];
+  workbenchVersion?: string;
   crossPackSynergyHints: CrossPackSynergyHint[];
   warnings: string[];
   timestamp: string;

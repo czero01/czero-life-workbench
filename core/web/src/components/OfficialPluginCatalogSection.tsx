@@ -14,6 +14,7 @@ import {
   installOfficialCatalogPluginApi,
   triggerUpdaterCheck
 } from '../hooks/useUpdaterApi.js';
+import { PluginRepairButton } from './PluginRepair.js';
 import '../styles/updater.css';
 
 export interface OfficialPluginCatalogSectionProps {
@@ -41,6 +42,7 @@ export const OfficialPluginCatalogSection: React.FC<
   onError
 }) => {
   const [checking, setChecking] = useState(false);
+  const [failedId, setFailedId] = useState<string | null>(null);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [successNote, setSuccessNote] = useState<string | null>(null);
 
@@ -61,6 +63,7 @@ export const OfficialPluginCatalogSection: React.FC<
   const handleInstall = async (item: CatalogOfficialPluginStatus) => {
     if (!canMutate) return;
     setInstallingId(item.id);
+    setFailedId(null);
     setSuccessNote(null);
     onError?.(null);
     try {
@@ -73,6 +76,7 @@ export const OfficialPluginCatalogSection: React.FC<
       );
       await onPluginInstalledOrUpdated?.();
     } catch (err) {
+      setFailedId(item.id);
       onError?.(err instanceof Error ? err.message : '安装官方插件失败');
     } finally {
       setInstallingId(null);
@@ -152,6 +156,10 @@ export const OfficialPluginCatalogSection: React.FC<
                 </div>
 
                 <div className="cz-updater-banner-actions">
+                  {(failedId === item.id || !item.compatibleWithWorkbench) && (
+                    <PluginRepairButton pluginId={item.id} workbenchVersion={status.currentVersion}
+                      catalog={item} failure={item.compatibleWithWorkbench ? 'INSTALL_FAILED' : 'KERNEL_TOO_OLD'} />
+                  )}
                   {item.installState === 'installed' || item.installState === 'builtin' ? (
                     <span className="cz-updater-pill is-ok">
                       <Check size={12} aria-hidden="true" />

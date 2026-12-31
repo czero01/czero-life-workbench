@@ -662,6 +662,15 @@ export const PluginRegistryFileSchema = z.object({
 
 export type PluginRegistryFile = z.infer<typeof PluginRegistryFileSchema>;
 
+export interface PluginLoadIssue {
+  id?: string;
+  source: PluginSource;
+  code: 'INVALID_MANIFEST' | 'UNREADABLE_MANIFEST' | 'ID_MISMATCH' | 'ID_CONFLICT'
+    | 'BUILTIN_RESTRICTED' | 'INVALID_STATE' | 'INVALID_REGISTRY' | 'INVALID_LEGACY_PACK'
+    | 'BUS_CURSOR_UNREADABLE' | 'KERNEL_TOO_OLD' | 'MISSING_MANIFEST';
+  fields?: string[];
+}
+
 export interface PluginHealthResult {
   ok: boolean;
   pluginId: string;
@@ -675,6 +684,13 @@ export interface PluginHealthResult {
 }
 
 export interface ResolvedPlugin {
+  workbenchVersion?: string;
+  busDiagnostics?: {
+    lastSeq: number;
+    lastAckedSeq: number;
+    lastWebhookStatus?: number;
+    webhookFailed: boolean;
+  };
   id: string;
   source: PluginSource;
   category: PluginCategory;

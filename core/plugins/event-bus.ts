@@ -4,7 +4,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import {
+  SpaceOperationError,
   type PluginManifest,
+  type ResolvedPlugin,
   type PluginWorkspaceConfig,
   matchPluginDataBusConsume,
   pluginDataTypeSchema,
@@ -85,11 +87,21 @@ const PluginBusCursorsFileSchema = z
   .object({
     schemaVersion: z.number().int().min(1).default(PLUGIN_EVENT_BUS_SCHEMA_VERSION),
     lastSeq: z.number().int().min(0).default(0),
-    cursors: z.record(safeIdSchema, PluginBusCursorRecordSchema).default({})
+    // Decode each consumer separately. Unknown records must survive unrelated writes.
+    cursors: z.record(z.unknown()).default({})
   })
   .passthrough();
 
 type PluginBusCursorsFile = z.infer<typeof PluginBusCursorsFileSchema>;
+
+function readConsumerCursor(file: PluginBusCursorsFile, id: string): PluginBusCursorRecord | undefined {
+  if (!Object.hasOwn(file.cursors, id)) return undefined;
+  const parsed = PluginBusCursorRecordSchema.safeParse(file.cursors[id]);
+  if (!parsed.success) {
+    throw new SpaceOperationError('BUS_CURSOR_UNREADABLE', `插件 ${id} 的事件游标异常，已保留原记录。`, { statusCode: 503 });
+  }
+  return parsed.data;
+}
 
 export interface PublishPluginBusEventInput {
   kind: PluginBusEventKind;
@@ -113,6 +125,8 @@ export interface PullPluginBusEventsResult {
   lastAckedSeq: number;
   lastAckedCursor: string;
   hasMore: boolean;
+  historyGap: boolean;
+  oldestAvailableSeq: number | null;
 }
 
 export interface WebhookConsumerTarget {
@@ -270,11 +284,15 @@ export class PluginEventBus {
     return resolveSafeChild(this.spaceDir, RUNTIME_DIR_NAME, CURSORS_FILE_NAME);
   }
 
-  private async readEventsUnsafe(): Promise<PluginBusEvent[]> {
+  private async readEventsUnsafe(prepareAppend = false): Promise<PluginBusEvent[]> {
     if (!fsSync.existsSync(this.eventsLogPath)) {
       return [];
     }
     const raw = await fs.readFile(this.eventsLogPath, 'utf-8');
+    if (prepareAppend && raw && !raw.endsWith('\n')) {
+      // Isolate a torn final line so the next valid event remains independently readable.
+      await fs.appendFile(this.eventsLogPath, '\n', 'utf-8');
+    }
     const events: PluginBusEvent[] = [];
     for (const line of raw.split('\n')) {
       const trimmed = line.trim();
@@ -297,11 +315,37 @@ export class PluginEventBus {
     }
     try {
       const raw = await fs.readFile(this.cursorsPath, 'utf-8');
-      const parsed = PluginBusCursorsFileSchema.safeParse(JSON.parse(raw));
-      return parsed.success ? parsed.data : PluginBusCursorsFileSchema.parse({});
+      return PluginBusCursorsFileSchema.parse(JSON.parse(raw));
     } catch {
-      return PluginBusCursorsFileSchema.parse({});
+      // Never overwrite every consumer's position with an empty map after a failed read.
+      throw new SpaceOperationError('BUS_CURSOR_UNREADABLE', '事件游标文件异常，请检查 .runtime/plugin-cursors.json。', { statusCode: 503 });
     }
+  }
+
+  async checkCursorStore(): Promise<void> {
+    await this.readCursorsUnsafe();
+  }
+
+  /** Only expose operational counters, never webhook URLs, raw errors or event bodies. */
+  async diagnostics() {
+    const { lastSeq, cursors } = await this.readCursorsUnsafe();
+    const invalid: string[] = [];
+    const records = new Map<string, NonNullable<ResolvedPlugin['busDiagnostics']>>();
+    for (const [id, raw] of Object.entries(cursors)) {
+      if (!safeIdSchema.safeParse(id).success) continue;
+      const record = PluginBusCursorRecordSchema.safeParse(raw);
+      if (!record.success) {
+        invalid.push(id);
+        continue;
+      }
+      records.set(id, {
+        lastSeq,
+        lastAckedSeq: record.data.lastAckedSeq,
+        lastWebhookStatus: record.data.lastWebhookStatus,
+        webhookFailed: Boolean(record.data.lastWebhookError)
+      });
+    }
+    return { records, invalid };
   }
 
   async publish(input: PublishPluginBusEventInput): Promise<PluginBusEvent> {
@@ -311,8 +355,8 @@ export class PluginEventBus {
 
     return withSpaceLock(this.spaceDir, async () => {
       await fs.mkdir(this.runtimeDir, { recursive: true });
-      const existingEvents = await this.readEventsUnsafe();
       const cursorsFile = await this.readCursorsUnsafe();
+      const existingEvents = await this.readEventsUnsafe(true);
 
       const maxLoggedSeq = existingEvents.reduce((m, e) => (e.seq > m ? e.seq : m), 0);
       const nextSeq = Math.max(cursorsFile.lastSeq, maxLoggedSeq) + 1;
@@ -442,12 +486,13 @@ export class PluginEventBus {
       dataTypes?: string[];
     }
   ): Promise<PullPluginBusEventsResult> {
-    const [allEvents, cursorsFile] = await Promise.all([
+    // A concurrent publish must not advance the returned cursor past an unread event.
+    const [allEvents, cursorsFile] = await withSpaceLock(this.spaceDir, () => Promise.all([
       this.readEventsUnsafe(),
       this.readCursorsUnsafe()
-    ]);
+    ]));
 
-    const lastAckedSeq = cursorsFile.cursors[consumer.id]?.lastAckedSeq ?? 0;
+    const lastAckedSeq = readConsumerCursor(cursorsFile, consumer.id)?.lastAckedSeq ?? 0;
     const decodedCursor =
       options?.cursor !== undefined ? decodePluginBusCursor(options.cursor) : null;
     const since =
@@ -463,8 +508,12 @@ export class PluginEventBus {
         : null;
 
     const matched: PluginBusEvent[] = [];
+    let scannedThrough = since;
+    let historyGap = false;
     for (const evt of allEvents) {
       if (evt.seq <= since) continue;
+      if (evt.seq > scannedThrough + 1) historyGap = true;
+      scannedThrough = evt.seq;
       if (filterTypes && !filterTypes.has(evt.dataType.toLowerCase())) continue;
       const eligibility = this.isEligibleForConsumer(evt, consumer);
       if (!eligibility.eligible) continue;
@@ -484,7 +533,9 @@ export class PluginEventBus {
       cursor: encodePluginBusCursor(nextSeq),
       lastAckedSeq,
       lastAckedCursor: encodePluginBusCursor(lastAckedSeq),
-      hasMore
+      hasMore,
+      historyGap: historyGap || scannedThrough < cursorsFile.lastSeq,
+      oldestAvailableSeq: allEvents[0]?.seq ?? null
     };
   }
 
@@ -493,15 +544,18 @@ export class PluginEventBus {
     seq: number
   ): Promise<PluginBusCursorRecord> {
     const validId = safeIdSchema.parse(consumerPluginId);
-    const safeSeq = Math.max(0, Math.floor(seq));
 
     return withSpaceLock(this.spaceDir, async () => {
       await fs.mkdir(this.runtimeDir, { recursive: true });
       const cursorsFile = await this.readCursorsUnsafe();
-      const prev = cursorsFile.cursors[validId];
+      if (!Number.isSafeInteger(seq) || seq < 0 ||
+          (seq > cursorsFile.lastSeq && seq > ((await this.readEventsUnsafe()).at(-1)?.seq ?? 0))) {
+        throw new SpaceOperationError('VALIDATION_ERROR', '不能确认尚未发布的事件，请重新拉取游标。', { statusCode: 400 });
+      }
+      const prev = readConsumerCursor(cursorsFile, validId);
       const next: PluginBusCursorRecord = {
         ...(prev ?? {}),
-        lastAckedSeq: Math.max(prev?.lastAckedSeq ?? 0, safeSeq),
+        lastAckedSeq: Math.max(prev?.lastAckedSeq ?? 0, seq),
         updatedAt: this.now().toISOString()
       };
       cursorsFile.cursors[validId] = next;
@@ -514,7 +568,7 @@ export class PluginEventBus {
     const validId = safeIdSchema.safeParse(consumerPluginId);
     if (!validId.success) return null;
     const cursorsFile = await this.readCursorsUnsafe();
-    return cursorsFile.cursors[validId.data] ?? null;
+    return readConsumerCursor(cursorsFile, validId.data) ?? null;
   }
 
   async deleteCursor(consumerPluginId: string): Promise<void> {
@@ -535,14 +589,14 @@ export class PluginEventBus {
     await withSpaceLock(this.spaceDir, async () => {
       await fs.mkdir(this.runtimeDir, { recursive: true });
       const cursorsFile = await this.readCursorsUnsafe();
-      const prev = cursorsFile.cursors[consumerPluginId];
+      const prev = readConsumerCursor(cursorsFile, consumerPluginId);
       const nowIso = this.now().toISOString();
       cursorsFile.cursors[consumerPluginId] = {
         ...(prev ?? { lastAckedSeq: 0, updatedAt: nowIso }),
         lastWebhookAt: nowIso,
         ...(telemetry.status !== undefined
           ? { lastWebhookStatus: telemetry.status, lastWebhookError: undefined }
-          : {}),
+          : { lastWebhookStatus: undefined }),
         ...(telemetry.error ? { lastWebhookError: telemetry.error.slice(0, 300) } : {})
       };
       await writeJsonAtomic(this.cursorsPath, cursorsFile);
@@ -624,6 +678,7 @@ export class PluginEventBus {
                   : timeoutSignal;
               const response = await fetchFn(url, {
                 method: 'POST',
+                redirect: 'manual',
                 headers,
                 body: rawBody,
                 signal: combinedSignal

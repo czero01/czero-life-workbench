@@ -393,6 +393,59 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     expect(screen.getByTitle('自媒体运营台 外部工作区')).toBeInTheDocument();
   });
 
+  it('copies an offline diagnosis without secrets, settings, endpoint URLs or server text', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const plugin = makeRemotePlugin({
+      settings: { privateField: 'private-value' }, workbenchVersion: '2.3.0',
+      ingestTokenPreview: 'sensitive-preview',
+      busDiagnostics: { lastSeq: 18, lastAckedSeq: 7, lastWebhookStatus: 503, webhookFailed: true }
+    });
+    plugin.manifest.slots.dataBus = { version: 1, produces: [], consumes: [{
+      dataTypes: ['media.video'], includeMedia: true, delivery: 'both', webhookPath: '/hook?secret=do-not-copy'
+    }] };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      ok: true, online: false, pluginId: plugin.id, kind: 'remote-url', latencyMs: 42,
+      checkedAt: '2026-05-01T00:00:00Z', message: 'ECONNREFUSED do-not-copy /Users/personal',
+      targetUrl: 'https://private-host.example/?token=secret'
+    })));
+    render(<PluginWorkspaceHost plugin={plugin} />);
+    await screen.findByText('外部服务当前未启动或不可达');
+    fireEvent.click(screen.getByRole('button', { name: '复制 AI 修复提示词' }));
+    expect(await screen.findByText('已复制，粘贴给 AI 助手')).toBeVisible();
+    const prompt = writeText.mock.calls[0][0];
+    for (const item of ['creator-studio', 'remote-url', '2.3.0', 'ECONNREFUSED', 'media.video',
+      'lastAckedSeq', '503', 'publish-queue.json']) expect(prompt).toContain(item);
+    expect(prompt).not.toMatch(/sensitive-preview|private-value|private-host|do-not-copy|127\.0\.0\.1|\/Users|本周发布排期/);
+  });
+
+  it('keeps a manual repair handoff for rejected manifests even with no loaded plugins', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+    render(<PackManagerDrawer open layout={SAMPLE_LAYOUT} packs={[]} onClose={vi.fn()}
+      pluginIssues={[{ id: 'old-plugin', source: 'registered', code: 'INVALID_MANIFEST', fields: ['slots.workspace.kind'] }]}
+      onUpdateLayout={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '复制 AI 修复提示词' }));
+    const area = await screen.findByRole('textbox', { name: 'AI 修复提示词' }) as HTMLTextAreaElement;
+    expect(area.value).toContain('my-space/plugins/old-plugin/plugin.json');
+    expect(area.value).toContain('slots.workspace.kind');
+    expect(area.value).toContain('INVALID_MANIFEST');
+    expect(area.readOnly).toBe(true);
+  });
+
+  it('identifies the failed card in plugin settings without copying raw data or exceptions', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    render(<PackManagerDrawer open layout={SAMPLE_LAYOUT} targetId="core-focus"
+      packs={[{ ...SAMPLE_PACK, cards: [{ ...SAMPLE_PACK.cards[0], error: 'Failed to parse JSON in confidential-text' }] }]}
+      onClose={vi.fn()} onUpdateLayout={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '复制 AI 修复提示词' }));
+    await screen.findByText('已复制，粘贴给 AI 助手');
+    const prompt = writeText.mock.calls[0][0];
+    expect(prompt).toContain('INVALID_JSON');
+    expect(prompt).toContain('today-top3.json');
+    expect(prompt).not.toMatch(/confidential-text|今日三件要事/);
+  });
+
   it('opens the AI plugin guide and copies the creation prompt in a single click without writing data', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { writeText } });
@@ -702,6 +755,8 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
   });
 
   it('shows an error alert when revoking a plugin token fails', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
     const plugin = makeRemotePlugin();
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
@@ -727,6 +782,10 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     fireEvent.click(screen.getByRole('button', { name: '确认关闭' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('撤销 Token 失败：权限不足');
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '复制 AI 修复提示词' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    expect(writeText.mock.calls[0][0]).toContain('关闭 Token');
+    expect(writeText.mock.calls[0][0]).not.toContain('权限不足');
   });
 
   it('protects official core plugins from removal, allows removing Agent-created custom plugins, and embeds draft idea in copied prompt', async () => {

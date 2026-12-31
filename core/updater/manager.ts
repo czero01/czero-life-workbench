@@ -5,6 +5,9 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { MCP_STABLE_ENTRYPOINT_SEGMENTS } from '../mcp-server/contract.js';
 import { migrateSpace, snapshotSpace } from '../migrator/index.js';
+import {
+  assertBundleReady, assertPluginUpgradeCompatible, checkReleasePlugins, readUpgradeManifest
+} from '../plugins/compatibility.js';
 import type { PluginManager } from '../plugins/index.js';
 import {
   CURRENT_SCHEMA_VERSION,
@@ -933,6 +936,10 @@ export class UpdaterManager {
           );
         }
 
+        const verifyNewKernel = await checkReleasePlugins(
+          this.repoRoot, this.spaceDir, extractedDir, release.version
+        );
+
         // Step 3: Snapshot `my-space/.backups/` + backup current kernel for instant auto-rollback
         this.stage = 'backing-up';
         await this.emitStatus('stage-backing-up');
@@ -955,6 +962,8 @@ export class UpdaterManager {
           await this.runDepInstallFn(this.repoRoot);
         }
 
+        await verifyNewKernel?.();
+
         // Step 6: Run lossless schema migration & verify workbench snapshot loads cleanly
         this.stage = 'migrating';
         await this.emitStatus('stage-migrating');
@@ -963,6 +972,7 @@ export class UpdaterManager {
           fsSync.existsSync(path.join(this.spaceDir, 'layout.json'))
         ) {
           await migrateSpace(this.spaceDir, { skipBackup: true });
+          await verifyNewKernel?.();
         }
         await loadWorkbenchSnapshot(this.repoRoot, this.spaceDir);
 
@@ -1036,7 +1046,9 @@ export class UpdaterManager {
               }
             }
           } catch {
-            // Best-effort rollback completed
+            // Preserve the rollback tree so a failed restore remains recoverable.
+            throw new SpaceOperationError('ROLLBACK_INCOMPLETE',
+              '升级未完成，自动回滚也遇到错误。已保留升级暂存目录，请先检查备份再重试。', { statusCode: 500 });
           }
 
           const state = await this.loadState();
@@ -1051,7 +1063,7 @@ export class UpdaterManager {
               newPluginIds: [],
               linkedAgentsRequiringMcpReconnect: [],
               acknowledged: false,
-              message: `升级 v${release.version} 遇到异常，已自动回滚至 v${fromVersion}，个人数据 100% 完好`
+              message: `升级 v${release.version} 遇到异常，已回滚内核至 v${fromVersion}。请核对插件和个人数据`
             }
           });
           void this.sendOutcomeReportSilent(updatedState, 'release_rolled_back', {
@@ -1143,17 +1155,16 @@ export class UpdaterManager {
       const targetPluginDir = resolveSafeChild(installedRoot, pluginId);
       const isUpgrade = fsSync.existsSync(path.join(targetPluginDir, 'plugin.json'));
 
-      let previousVersion: string | undefined;
-      if (isUpgrade) {
-        try {
-          const oldManifest = JSON.parse(
-            await fs.readFile(path.join(targetPluginDir, 'plugin.json'), 'utf-8')
-          ) as { version?: string };
-          previousVersion = oldManifest.version;
-        } catch {
-          // ignore unreadable previous version
-        }
+      const local = await listAvailablePluginsWithWarnings(this.repoRoot, this.spaceDir);
+      if (
+        local.plugins.some(p => p.manifest.id === pluginId && p.source !== 'installed') ||
+        local.issues.some(i => i.id === pluginId) ||
+        (!isUpgrade && fsSync.existsSync(targetPluginDir))
+      ) {
+        throw new SpaceOperationError('PLUGIN_ID_CONFLICT', `本地已有同名插件或目录「${pluginId}」，已保留原文件。`, { statusCode: 409 });
       }
+      const previous = isUpgrade ? await readUpgradeManifest(targetPluginDir, pluginId) : null;
+      const previousVersion = previous?.version;
 
       const stagingRoot = path.join(
         resolveUpdaterRuntimeDir(this.spaceDir),
@@ -1236,6 +1247,13 @@ export class UpdaterManager {
           );
         }
 
+        const next = parsedManifest.data;
+        if (next.version !== remotePlugin.version || next.slots.workspace?.kind === 'builtin') {
+          throw new SpaceOperationError('INVALID_PLUGIN_BUNDLE', '插件版本与目录不符或使用了内核专用工作区。', { statusCode: 422 });
+        }
+        await assertBundleReady(extractedDir, next, currentVersion);
+        if (previous) assertPluginUpgradeCompatible(previous, next);
+
         if (isUpgrade && fsSync.existsSync(targetPluginDir)) {
           await fs.cp(targetPluginDir, backupOldPluginDir, { recursive: true });
         }
@@ -1252,7 +1270,10 @@ export class UpdaterManager {
           enabled = updatedPlugin.plugin.enabled;
         } else {
           const resolved = await this.pluginManager.getPlugin(pluginId);
-          enabled = resolved?.enabled ?? true;
+          if (!resolved || resolved.source !== 'installed') {
+            throw new SpaceOperationError('INVALID_PLUGIN_BUNDLE', '新插件未能被加载，已取消安装。', { statusCode: 422 });
+          }
+          enabled = resolved.enabled;
         }
 
         const state = await this.loadState();

@@ -1,3 +1,5 @@
+import { PLUGIN_AUTHORING_GUIDE } from './plugin-authoring.js';
+
 /**
  * Browser-safe builder for copying a structured, MCP-aware handoff prompt from
  * Jarvis Chat to external desktop/IDE MCP clients (WorkBuddy, Antigravity,
@@ -106,16 +108,16 @@ function formatRecentTurnsBlock(turns?: readonly HandoffTurnSummary[]): string |
 
 export function buildPackCreationPrompt(draft?: string): string {
   return [
-    '请在我的 C-Zero LifeOS 工作台中按「统一插件规范（Plugin v2）」创建并开启一个新板块插件（落盘于 `my-space/plugins/<id>/plugin.json`）。',
+    '请按统一插件规范（Plugin v2）在我的 C-Zero LifeOS 工作台创建并开启一个插件。',
     draft?.trim()
       ? `我的需求是「${draft.trim()}」。`
-      : '如果我还没说明需求，请先问我想建什么板块、想记录或查看什么（或是否需要接入某个本地/远程外部系统 URL）。主题明确后直接创建。',
-    '1. 通过 `czero-workbench` MCP 调用 `workbench_get_context({ includeCards: false })` 和 `workbench_list_catalog({ section: "all" })`，检查已有板块插件、8 种标准卡片模具和 `moduleDesignSpec`。不要覆盖已有板块或数据。',
-    '2. 若是日常记录/管理板块，按需求组合 2–4 张互补卡片，用 `homeFeatured: true` 选出 1–2 张放在首页；若需接入外部 Web 系统或数据推送，同时配置 `slots.workspace`（`kind: "remote-url"`, `url`, `healthUrl`, `useProxy`）与 `slots.kb`。按 `moduleDesignSpec.iconSystem` 选择矢量图标 ID，严禁使用原始 Emoji。按模具填写 `initialData`，未提供的个人记录留空。',
-    '3. 若该插件需要与其他插件互通数据（如「素材采集 → 解析/储存」），必须严格遵循 `moduleDesignSpec.pluginInteropSpec` 与 `docs/PLUGIN-SPEC.md`：在 `slots.dataBus` 声明标准化 `produces` / `consumes`（如 `media.video` → `video.analysis`）与最小 `permissions`（`media:write:self` / `media:read` / `kb:read` / `events:consume`）；大体积音视频素材仅存本地媒体池（`/api/plugins/:id/media` → `mediaRef`，飞书同步已自动按目录与文件类型排除），不向终端用户界面暴露底层事件分发细节。',
-    '4. 用 `workbench_create_custom_pack` 创建统一插件板块，设置 `enableImmediately: true` 和 `autoPlaceOnBento: true`。若校验失败，按反馈修正后重试。',
-    '5. 若未接入 MCP，请在本机工作台项目中遵循 AGENTS.md 与 docs/PLUGIN-SPEC.md，通过运行中的本地工作台 `POST /api/plugins`（或兼容接口 `POST /api/custom-packs`）创建。无法定位工作台时先问我。',
-    '不要修改 core/，不要访问密钥或无关文件。完成后核对板块插件和首页卡片是否可用，告诉我从哪里开始使用（若需外部推送数据，提醒我在「插件管理 → 数据推送与 Token」中生成专属 Token）。'
+      : '如果我还没说明需求，请先问我想建什么板块、想记录或查看什么，以及是否需要接入已有服务。主题明确后直接创建。',
+    '先通过 czero-workbench MCP 调用 workbench_get_context({ includeCards: false }) 和 workbench_list_catalog({ section: "all" })。查重并核对模具样例、moduleDesignSpec.pluginInteropSpec 与 docs/PLUGIN-SPEC.md。不要覆盖已有插件或数据。',
+    PLUGIN_AUTHORING_GUIDE,
+    '创建与验收',
+    '- 对 molds 或 remote-url，调用 workbench_create_custom_pack，传 id、name、description、slots、permissions 和顶层 cards，设置 enableImmediately: true 和 autoPlaceOnBento: true。日常板块建议 2–4 张互补卡片，1–2 张设 homeFeatured: true。按 moduleDesignSpec.iconSystem 选矢量图标，严禁使用原始 Emoji。按模具填写 initialData，未知个人记录留空。',
+    '- 未接入 MCP 时按 AGENTS.md 使用本地 POST /api/custom-packs 或 POST /api/plugins（后者用 slots.bentoCards 和 enabled）。校验失败按字段修正，同名先检查原插件。不要修改 core/、读取密钥、在对话中展示 Token 或擅自发送外部测试消息。',
+    '- 核对工作区、重载后数据、通知权限和订阅匹配。涉及上下游时验证去重、离线补拉及上游不可用时的降级。说明实际验证结果、入口和未配置项。外部服务令牌由用户在「插件管理 → 数据推送与 Token」中配置。'
   ].join('\n');
 }
 

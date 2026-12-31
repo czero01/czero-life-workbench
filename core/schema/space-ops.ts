@@ -1618,6 +1618,7 @@ export interface CreateCustomPackInSpaceResult {
   dataFiles: string[];
   enabled: boolean;
   autoPlaced: boolean;
+  reusedExisting?: boolean;
   placedBentoCards: BentoCardPlacement[];
   layout?: Layout;
 }
@@ -1924,6 +1925,31 @@ export async function createCustomPackInSpace(
   }
 
   return await withSpaceLock(spaceDir, async () => {
+    // Recheck inside the lock. Retries must never re-seed existing records,
+    // reset user settings, or replace a manifest that failed to load.
+    const scan = await listAvailablePluginsWithWarnings(repoRoot, spaceDir);
+    const existing = scan.plugins.find(p => p.manifest.id === input.id);
+    const blocked = scan.issues.some(i => i.id === input.id ||
+      (!i.id && (i.code === 'INVALID_STATE' || i.code === 'INVALID_REGISTRY')));
+    if (existing && !blocked && existing.source === 'registered' && existing.pluginDir &&
+        existing.manifest.name === input.name &&
+        (existing.manifest.slots.workspace?.kind ?? 'molds') === 'molds' && !isRemoteWorkspace &&
+        finalCards.every(c => existing.manifest.slots.bentoCards.some(old =>
+          old.id === c.id && old.dataFile === c.dataFile && old.mold === c.mold))) {
+      const layoutFile = resolveSafeChild(spaceDir, 'layout.json');
+      const layout = (await pathExists(layoutFile))
+        ? LayoutSchema.parse(JSON.parse(await fs.readFile(layoutFile, 'utf-8'))) : undefined;
+      return {
+        ok: true, packId: input.id, pluginId: input.id, enabled: existing.enabled,
+        manifest: pluginToPackManifest(existing.manifest, existing.source),
+        pluginManifest: existing.manifest,
+        manifestPath: path.join('plugins', input.id, 'plugin.json'),
+        dataFiles: [], autoPlaced: false, placedBentoCards: [], layout, reusedExisting: true
+      };
+    }
+    if (existing || blocked) {
+      throw new SpaceOperationError('PACK_ID_CONFLICT', '存在同名插件或异常配置，已保留原文件。请先检查插件管理。', { statusCode: 409 });
+    }
     if (options?.beforeInitSpace) {
       await options.beforeInitSpace();
     }
@@ -1933,13 +1959,6 @@ export async function createCustomPackInSpace(
     });
 
     await writeUserPluginManifest(spaceDir, pluginManifest);
-    // Clean up any legacy custom-pack JSON with the same ID so `plugins/<id>/plugin.json` is the sole definition
-    await fs
-      .rm(resolveSafeChild(spaceDir, 'custom-packs', `${pluginManifest.id}.json`), {
-        force: true
-      })
-      .catch(() => undefined);
-
     const shouldEnable = input.enableImmediately !== false;
     const { statesFile } = await readPluginStatesFile(spaceDir);
     await writePluginStatesFile(spaceDir, {
@@ -1959,6 +1978,7 @@ export async function createCustomPackInSpace(
         pluginManifest.id,
         card.dataFile
       );
+      if (await pathExists(dataPath)) continue;
       await writeCardDataFile(dataPath, card, payload);
       writtenDataFiles.push(path.join('data', pluginManifest.id, card.dataFile));
     }

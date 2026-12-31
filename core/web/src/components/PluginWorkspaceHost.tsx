@@ -35,6 +35,7 @@ import {
   isLanLoopbackRemoteMismatch,
   readHostThemeSnapshot
 } from '../utils/pluginHostBridge.js';
+import { PluginRenderBoundary, PluginRepairButton } from './PluginRepair.js';
 import { PackMark } from './PackMark.js';
 import '../styles/plugins.css';
 
@@ -104,7 +105,13 @@ function modeBadgeLabel(plugin: ResolvedPlugin): string {
   return '同步卡片';
 }
 
-export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
+export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = props => (
+  <PluginRenderBoundary key={props.plugin.id} plugin={props.plugin} cards={props.pack?.cards}>
+    <WorkspaceContent {...props} />
+  </PluginRenderBoundary>
+);
+
+const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   plugin,
   pack,
   variant = 'cabin',
@@ -123,6 +130,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   const [checking, setChecking] = useState(false);
   const [iframeKey, setIframeKey] = useState(0);
   const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [bridgeFailed, setBridgeFailed] = useState(false);
   const [forceEmbed, setForceEmbed] = useState(false);
   const [activeTab, setActiveTab] = useState<'workspace' | 'cards'>('workspace');
   const [enablingProxy, setEnablingProxy] = useState(false);
@@ -245,6 +253,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
           request: msg as unknown as PluginBridgeRequestMessage,
           onMutateCard
         }).then((reply) => {
+          if (!reply.ok) setBridgeFailed(true);
           postToFrame(reply);
         });
       }
@@ -301,6 +310,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
   const handleReloadFrame = () => {
     setIframeLoaded(false);
     setIframeKey((k) => k + 1);
+    setBridgeFailed(false);
     void runHealthCheck();
   };
 
@@ -449,6 +459,10 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
             </a>
           )}
 
+          {!isOffline && !lanLoopbackMismatch && (
+            <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health}
+              failure={bridgeFailed ? 'BRIDGE_FAILED' : undefined} />
+          )}
           {onOpenPluginManager && (
             <button
               type="button"
@@ -546,6 +560,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
                 <p className="cz-plugin-offline-hint">{proxyEnableError}</p>
               )}
               <div className="cz-plugin-offline-actions">
+                <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health} failure="LAN_PROXY" />
                 <button
                   type="button"
                   className="cz-btn is-primary"
@@ -575,7 +590,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
               <div className="cz-plugin-offline-icon" aria-hidden="true">
                 <AlertTriangle size={26} />
               </div>
-              <h3>外部服务当前未启动或不可达</h3>
+              <h3>{isLocalBundleWorkspace ? '本地插件入口不可用' : '外部服务当前未启动或不可达'}</h3>
               <p className="cz-plugin-offline-msg">
                 {health?.message || '无法连接到外部服务'}
               </p>
@@ -603,6 +618,7 @@ export const PluginWorkspaceHost: React.FC<PluginWorkspaceHostProps> = ({
                 <code className="cz-plugin-offline-url">{plugin.externalUrl}</code>
               )}
               <div className="cz-plugin-offline-actions">
+                <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health} />
                 <button
                   type="button"
                   className="cz-btn is-primary"

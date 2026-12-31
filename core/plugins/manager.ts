@@ -62,6 +62,7 @@ import {
   pluginDataTypeSchema,
   pluginToPackManifest,
   readPluginStatesFile,
+  removeLegacyRegistryEntry,
   resolvePluginCategory,
   resolvePluginHealthTargetUrl,
   resolvePluginLookup,
@@ -463,8 +464,11 @@ export class PluginManager {
     this.eventBus.dispose();
   }
 
-  private async readStates(): Promise<Record<string, PluginStateOverride>> {
-    const { statesFile } = await readPluginStatesFile(this.spaceDir);
+  private async readStates(pluginId: string): Promise<Record<string, PluginStateOverride>> {
+    const { statesFile, issues } = await readPluginStatesFile(this.spaceDir);
+    if (issues.some(i => (i.code === 'INVALID_STATE' || i.code === 'INVALID_REGISTRY') && (!i.id || i.id === pluginId))) {
+      throw new SpaceOperationError('INVALID_PLUGIN_STATE', '插件配置无法读取，请在插件管理中查看故障详情。', { statusCode: 409 });
+    }
     return statesFile.states;
   }
 
@@ -508,12 +512,12 @@ export class PluginManager {
         manifest.id,
         card.dataFile
       );
+      if (fsSync.existsSync(targetPath)) continue;
       const explicitPayload = initialPayloads?.get(card.id);
       if (explicitPayload !== undefined) {
         await writeCardDataFile(targetPath, card, explicitPayload);
         continue;
       }
-      if (fsSync.existsSync(targetPath)) continue;
       const initialPayload = buildEmptyMoldPayload(card, manifest.id);
       await writeCardDataFile(targetPath, card, initialPayload);
     }
@@ -683,7 +687,11 @@ export class PluginManager {
     }
 
     return withSpaceLock(this.spaceDir, async () => {
-      const existingPlugin = await this.getPluginLookup(input.id);
+      const scan = await listAvailablePluginsWithWarnings(this.repoRoot, this.spaceDir);
+      const existingPlugin = scan.plugins.find(p => p.manifest.id === input.id);
+      if (scan.issues.some(i => i.id === input.id || (!i.id && ['INVALID_STATE', 'INVALID_REGISTRY'].includes(i.code)))) {
+        throw new SpaceOperationError('PLUGIN_ID_CONFLICT', '请先修复已有插件清单或状态文件，原数据已保留。', { statusCode: 409 });
+      }
       if (existingPlugin) {
         throw new SpaceOperationError(
           'PLUGIN_ID_CONFLICT',
@@ -741,10 +749,10 @@ export class PluginManager {
         permissions: input.permissions
       });
 
+      const states = await this.readStates(manifest.id);
       // Write canonical individual manifest `my-space/plugins/<id>/plugin.json`
       await writeUserPluginManifest(this.spaceDir, manifest);
 
-      const states = await this.readStates();
       const now = new Date().toISOString();
       states[manifest.id] = {
         ...(states[manifest.id] ?? {}),
@@ -811,7 +819,7 @@ export class PluginManager {
         validateSettingsPatch(lookup.manifest, patch.settings);
       }
 
-      const states = await this.readStates();
+      const states = await this.readStates(pluginId);
       const now = new Date().toISOString();
       const prevState: PluginStateOverride = states[pluginId] ?? {
         enabled: lookup.enabled
@@ -891,7 +899,6 @@ export class PluginManager {
 
         updatedManifest = PluginManifestSchema.parse({
           ...lookup.manifest,
-          schemaVersion: PLUGIN_SCHEMA_VERSION,
           category: nextCategory,
           ...(patch.name !== undefined ? { name: patch.name } : {}),
           ...(patch.description !== undefined ? { description: patch.description } : {}),
@@ -944,6 +951,9 @@ export class PluginManager {
 
       states[pluginId] = nextState;
       await this.writeStates(states);
+      if (lookup.source === 'registered' && !lookup.pluginDir && !lookup.isLegacyPack) {
+        await removeLegacyRegistryEntry(this.spaceDir, pluginId);
+      }
 
       const plugin = await this.getPlugin(pluginId);
       if (!plugin) {
@@ -982,6 +992,8 @@ export class PluginManager {
         );
       }
 
+      const states = await this.readStates(pluginId);
+      await this.eventBus.checkCursorStore();
       // Discovery skips dot directories. Keep the full extension recoverable and
       // free up its original directory for a future installation.
       let archivedDir: string | undefined;
@@ -1001,7 +1013,6 @@ export class PluginManager {
           await deleteUserPluginFiles(this.spaceDir, pluginId);
         }
 
-        const states = await this.readStates();
         delete states[pluginId];
         await this.writeStates(states);
         await deletePluginTokenRecord(this.spaceDir, pluginId);
@@ -2098,6 +2109,9 @@ export class PluginManager {
     const defaultSourceType = kbCfg?.defaultSourceType ?? 'plugin-note';
     const defaultTags = kbCfg?.defaultTags ?? [];
 
+    await this.readStates(pluginId);
+    if (body.documents.length) await this.eventBus.checkCursorStore();
+
     // Pre-validate every attached mediaRef before mutating any cards or KB files
     const validatedDocMediaRefs: string[][] = [];
     for (const doc of body.documents) {
@@ -2274,7 +2288,7 @@ export class PluginManager {
     };
 
     await withSpaceLock(this.spaceDir, async () => {
-      const states = await this.readStates();
+      const states = await this.readStates(pluginId);
       const prevState = states[pluginId] ?? { enabled: lookup.enabled };
       states[pluginId] = {
         ...prevState,

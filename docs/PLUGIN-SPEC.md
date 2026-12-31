@@ -10,7 +10,7 @@
 
 1. **定义与数据 100% 物理分离（升级零丢数据）**
    - 插件清单与静态代码（`plugin.json`、`defaults/`、`web/`）与用户的真实业务数据（`my-space/data/<id>/`）、运行态开关与配置（`my-space/plugins/state.json`）、鉴权凭证（`my-space/.secrets/`）完全物理隔离。
-   - **升级任何插件或工作台内核时，直接替换插件目录即可，绝不会覆盖或污染用户的个人记录。**
+   - 升级前先检查 ID、卡片文件和接口兼容性。优先走工作台更新器，手工覆盖目录会绕过兼容检查。
 2. **渐进式能力槽位（简单功能零样板代码，复杂功能无缝扩展）**
    - 纯本地记录板块只需声明 `slots.bentoCards`（8 种标准模具），零前端代码即可上桌；
    - 后续需要增加自定义前端页面（`local-bundle`）、接入独立后端服务（`remote-url`）或让外部脚本定时推送数据（`ingest`），只需在同一份 `plugin.json` 中开启对应槽位，`my-space/data/<id>/` 下的历史卡片数据原位继承。
@@ -45,7 +45,7 @@ my-space/
 ├── plugins/
 │   ├── state.json                  # 所有插件的启用状态、导航槽位覆盖、代理开关、非敏感 settings 与最近推送统计
 │   └── <user-plugin-id>/
-│       └── plugin.json             # Agent 或用户创建的独立板块插件清单（每插件一目录，多端同步零冲突）
+│       └── plugin.json             # Agent 或用户创建的独立板块插件清单（每插件一目录）
 ├── data/
 │   └── <plugin-id>/
 │       ├── <card-id>.json          # 7 种结构化模具的真实用户数据
@@ -145,13 +145,19 @@ my-space/
 
 ---
 
-## 4. 三种工作区形态（`slots.workspace.kind`）
+## 4. 四种工作区形态（`slots.workspace.kind`）
 
 | 形态 | 适用场景 | 核心配置 |
 |---|---|---|
-| **`molds`（默认）** | 日常管理、核心舱、90% 的 AI Agent 自建板块 | 无需编写任何前端代码，由工作台原生渲染 8 种高审美模具卡片（`checklist-card`、`heatmap-streak`、`progress-ring`、`recipe-steps`、`metric-trend`、`gallery-shelf`、`countdown-alert`、`markdown-note`）。 |
+| **`molds`（默认）** | 日常管理、清单、跟踪和到期提醒 | 无需编写任何前端代码，由工作台原生渲染 8 种高审美模具卡片（`checklist-card`、`heatmap-streak`、`progress-ring`、`recipe-steps`、`metric-trend`、`gallery-shelf`、`countdown-alert`、`markdown-note`）。 |
 | **`local-bundle`** | 需要自定义交互界面的独立小工具 / 可视化插件 | 放置在 `plugins/<id>/web/` 或 `plugins/installed/<id>/web/`，声明 `"bundleEntry": "web/index.html"`，由工作台以严格 CSP + 沙箱 `iframe` 静态托管。 |
 | **`remote-url`** | 对接已有的本地端口服务（如自媒体后台、n8n 面板）或远程 Web 系统 | 声明 `"url": "http://127.0.0.1:5200"`、可选 `"healthUrl": "/health"`、`"useProxy": true/false` 与 `"offlineHint"`；离线时自动优雅降级为状态提示与摘要卡片视图。 |
+| **`builtin`** | 依赖内核实现的专用工具，如番茄钟 | 仅供随内核发布的官方插件使用，需有宿主支持的 `builtinKey`。 |
+
+用户可自建前三种。工作区决定如何显示和运行，来源决定在哪里安装、谁负责维护，导航只决定入口。需要持续处理事件或定时采集时，应准备独立服务或脚本。卡片和静态页面本身没有常驻后台。
+
+- `workbench_create_custom_pack` 接受 `molds` 和 `remote-url`，传顶层 `cards`，落盘后为 `slots.bentoCards`。纯卡片需 1–12 张，外部工作区可为 0–12 张。
+- 自建 `local-bundle` 直接安装到 `plugins/installed/<id>/`。使用 `czero-plugin-bridge-v1`，就绪后按请求 ID 调用 `theme.get`、`self.cards.list`、`self.card.mutate`、`kb.query`、`kb.getDoc`、`bus.pull`、`bus.ack`。桥接未开放直接发通知和上传文件，禁止向静态页面注入插件 Token。
 
 ### 三种导航挂载槽位（`slots.nav`）
 
@@ -180,6 +186,23 @@ my-space/
 - **权限隔离**：每个插件的 Token 仅能写入**自身声明的卡片**（`cards:write:self`）及**自身名下的知识库分区**（`kb:write:self`，即 `my-space/kb/sources/<plugin-id>/`），绝无跨板块越权写权限。
 
 ---
+
+### 5.3 通知与延时提醒
+
+倒计时卡片可由通知中心扫描到期事件。主动通知由服务端声明 `notifications:send`，先用本插件凭据请求 `GET /api/plugins/:id/capabilities`，核对 `features.notificationsSend` 和实际权限。向 `POST /api/plugins/:id/notify` 提交以下格式的请求。
+
+```json
+{
+  "title": "本期报告已生成",
+  "body": "打开阅读板块查看本周摘要。",
+  "level": "info",
+  "dedupeKey": "weekly-reading-42",
+  "cooldownMs": 60000
+}
+```
+
+- `level` 可选 `info`、`success`、`warning` 或 `urgent`。可用 `channels` 选取用户已配置的 browser、desktop、bark、ntfy、feishu、wecom、dingtalk。检查实际投递结果，尊重用户开关和免打扰设置。
+- 增加 `delayMs`（1000–86400000）与稳定的 `scheduleId` 可设置延时通知。以 `GET /api/plugins/:id/notify` 列出本插件计划，以 `DELETE /api/plugins/:id/notify/:scheduleId` 取消。计时器在内存中，重启后需要根据持久化任务重新核对并安排。
 
 ## 6. 跨插件数据互通、事件总线与本地大素材契约（`slots.dataBus` & Local Media Store）
 
@@ -297,9 +320,15 @@ my-space/
 | 生产者上传本地素材 | `POST /api/plugins/<producer>/media` | 流式上传二进制素材（Header：`Content-Type`、`X-CZero-Filename`、可选 `X-CZero-Data-Type` / `X-CZero-Ttl-Hours`），返回 `asset.mediaRef`（`localOnly: true`）。 |
 | 生产者推送并触发分发 | `POST /api/plugins/<producer>/ingest` | `documents[]` 可附带 `mediaRefs: ["media://..."]` 及可选 `derivedFromDocId` / `parentEventId`；仅对新增或变更的文档发出内核事件并返回 `ingestedDocIds` / `emittedEventIds`。 |
 | 消费者拉取增量事件 | `GET /api/plugins/<consumer>/bus/events?cursor=<cursor>&limit=50` | 支持不透明游标 `cursor`（如 `v1:12`）与兼容数字 `since`；按自身 `slots.dataBus.consumes` 权限拉取匹配事件（未授权 `media:read` 时自动剥离 `mediaRefs`）。 |
-| 消费者确认游标 | `POST /api/plugins/<consumer>/bus/ack` | Body `{ "cursor": "v1:12" }`（兼容 `{ "seq": 12 }`），持久化断点游标，离线恢复不漏数据。 |
+| 消费者确认游标 | `POST /api/plugins/<consumer>/bus/ack` | Body `{ "cursor": "v1:12" }`（兼容 `{ "seq": 12 }`），处理完成后持久化断点，在保留窗口内补拉。 |
 | 消费者读取受控原文 | `GET /api/plugins/<consumer>/kb/docs/<docId>` / `GET /api/plugins/<consumer>/kb/query` | 零信任范围校验：仅允许读取自己或已订阅范围内的文档，越权返回 `403`。 |
 | 消费者流式读取媒体 | `GET / HEAD /api/plugins/<consumer>/media/<ownerPluginId>/<assetId>` | 支持 HTTP `Range` 分片拖动读取本地视频/音频；强制 `X-Content-Type-Options: nosniff` 与附件下载头。 |
+
+**如何处理重复、离线与缺口**
+
+1. `crossPackLinks` 是给 Agent 的提示。`slots.dataBus.produces` 说明输出类型，实际事件来自 `/ingest` 新增或变更的知识库文档，类型取文档的 `sourceType` 或插件默认值。单独更新卡片、上传文件或声明订阅都不会触发这条事件链。
+2. 拉取时用 `eventId` 去重，业务写入成功后再确认返回的 `cursor`。Webhook 可能重复投递，收到推送后仍需对照拉取进度。每个消费者插件共享一个确认位置，按类型分开拉取时不可跳过其他类型的未处理记录。超出已发布序号的确认会被拒绝。
+3. 事件日志默认在超过 6250 条时压缩至最新 5000 条。拉取响应增加 `oldestAvailableSeq` 和 `historyGap`。遇到缺口先按授权范围从知识库核对最新文档，按业务 ID 去重，再继续处理和确认。历史版本、已删除的文档及已过期的本地素材可能无法还原。
 
 ### 6.4 多端飞书同步下的本地媒体 `404` 降级契约（消费者必遵）
 
@@ -307,24 +336,33 @@ my-space/
 
 - **消费端必须把 `mediaRef` 视为「本机可选资产」**：遇到 `404 MEDIA_NOT_FOUND` 时应优雅降级为纯文本解析或跳过二进制处理，并**正常提交 `/bus/ack` 推进游标**，严禁将其当作临时网络故障而无限重试或崩溃阻塞队列。
 
-### 6.5 `Plugin HTTP Contract v1` 冻结守则与内核升级零破坏保障
+### 6.5 `Plugin HTTP Contract v1` 冻结守则与兼容性检查
 
-为保证未来内核升级重构时**绝不破坏存量用户自建插件**，内核强制执行以下四条红线（对应契约文件 `core/plugins/contract.ts` 与回归锁 `tests/plugin-contract-resilience.test.ts`）：
+为减少内核升级对存量用户插件的影响，维护时遵守以下规则（对应契约文件 `core/plugins/contract.ts` 与回归锁 `tests/plugin-contract-resilience.test.ts`）：
 
 1. **外部 HTTP 路径与字段只增不破**：冻结 `/api/plugins/:id/{capabilities,health,ingest,media,bus/events,bus/ack,kb/query,kb/docs/:docId}` 路由、请求/响应既有字段名与 `X-CZero-Bus-Signature` HMAC 签名算法；未来若需破坏性改版必须新开 `/api/v2/plugins/...` 并永久保留 `/api/plugins/...` 兼容转发。
 2. **清单 Schema 宽容前向兼容**：`PluginManifestSchema` 不仅在所有对象节点保留 `.passthrough()`，对 `permissions` 和 `slots.dataBus.consumes[].delivery` 也实行宽容读取——遇到未来版本新增的未知权限或投递模式时原样保留而不拒载整份插件（同时运行时对未识别权限保持默认拒绝，安全不降级）。
 3. **底层存储升级单调游标不归零**：未来内核若将事件总线从 `.runtime/plugin-events.jsonl` 升级迁移至 SQLite 等新存储引擎，必须继承 `plugin-cursors.json` 中的 `lastSeq` 与消费者 `lastAckedSeq` 继续单调递增，并保持 `cursor`（`v1:<seq>`）与 `since` 双兼容。
-4. **物理目录零覆盖**：工作台自动更新包（`core/updater/packager.ts`）与升级快照永久排除 `my-space/`、`my-space/media/` 与 `plugins/installed/`，用户插件清单、数据、素材与 Token 在内核升级中 100% 原位保全。
+4. **目录隔离**。自动更新包排除 `my-space/` 和各类 `installed/`。升级快照另行保存可备份的个人配置和卡片数据，排除密钥、本机媒体与运行时文件。
 
 ---
 
 ## 7. 版本演进与无损升级指南
 
 1. **升级官方插件或工作台内核**：
-   - 执行 `git pull` -> `npm run migrate` -> `npm run build`。
+   - 优先使用工作台更新器。更新前检查同名来源、最低内核版本、静态入口和已有卡片、订阅、权限、设置项。新旧内核均带兼容检查入口时，更新器会另起进程用新内核读取旧插件。详见[升级检查与剩余风险](PLUGIN-ARCHITECTURE-AND-EVOLUTION.md#5-升级检查与剩余风险)。
+   - 从源码手动更新时先备份，并在副本上完成构建、迁移和新旧数据回归。直接拉取源码不会执行更新器的检查。
    - `npm run migrate` 会先在 `my-space/.backups/<timestamp>/` 创建快照（自动排除 `.secrets/`、`.vault/`、`media/`、大体积媒体文件与 SQLite WAL），再完成 Schema 校验与历史结构无损迁移。
 2. **为已有插件新增卡片或新增外部系统能力**：
    - 在 `plugin.json` 的 `slots.bentoCards` 中新增卡片定义或补充 `slots.workspace` / `slots.dataBus`；
-   - 原有卡片只要保持 `card.id` 与 `card.dataFile` 不变，历史数据 100% 原位保留；新增卡片在首次加载时自动按模具初始化空骨架。
+   - 保留 `card.id`、`card.dataFile` 与 `card.mold`。新增文件按模具初始化，已有文件禁止用示例数据覆盖。
 3. **字段废弃原则（向后兼容契约）**：
    - 未来升级 `Plugin Spec` 与 `slots.dataBus`（`version: 1 -> 2...`）时遵循「**只做可选字段增量扩展，所有结构保留 `.passthrough()`，不破坏既有模具数据结构与 `my-space/data/<id>/`、`my-space/media/<id>/` 路径契约**」；若有字段重命名，必须在 Schema 预处理层（Zod `preprocess`）与 `core/migrator` 中同时提供自动别名归一。
+
+## 8. 插件故障与 AI 修复
+
+在「插件管理」展开对应插件，点击「复制 AI 修复提示词」，粘贴给能访问本机工作台的 Agent。无法载入清单的插件会单列到异常列表。卡片数据异常、工作区渲染失败和外部服务离线时，也可从故障处复制。浏览器禁止自动复制时可手动选择文本。
+
+提示按可用信息列出插件 ID、相对文件位置、版本、错误类别、字段路径、卡片结构、健康状态、订阅和事件进度。不会复制原始错误正文、Token、设置值、卡片正文或服务地址。请补充复现步骤和预期结果。按钮只生成文本，不上传数据，也不会自动改动文件。
+
+修复时先备份受影响的非敏感文件，保持原 ID、文件名、模具和未知字段。不要通过删除插件、清空状态或推进游标绕开异常。修复后重新加载，复测出错操作并检查其他插件和原有记录。

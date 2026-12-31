@@ -70,7 +70,7 @@ export function encodePluginBusCursor(seq: number): string {
 export function decodePluginBusCursor(raw: string | number | undefined | null): number | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw === 'number') {
-    return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : null;
+    return Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
   }
   const trimmed = raw.trim();
   if (!trimmed) return null;

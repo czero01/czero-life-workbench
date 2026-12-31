@@ -775,6 +775,7 @@ describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantee
         arguments: {
           id: 'hobby-coffee',
           name: '手冲咖啡风味志',
+          permissions: ['cards:write:self', 'notifications:send'],
           icon: '☕',
           accentToken: 'amber',
           description: '记录豆单与手冲笔记',
@@ -815,6 +816,7 @@ describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantee
       expect(customRes.isError).toBeFalsy();
       const customPayload = parseToolJson(customRes);
       expect(customPayload.enabled).toBe(true);
+      expect(customPayload.pluginManifest.permissions).toContain('notifications:send');
 
       // 7. Context query reflects custom pack + cross-pack synergy warning (calories 1200 > 1800 * 0.55)
       const ctxRes = await conn.client.callTool({

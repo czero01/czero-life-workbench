@@ -18,6 +18,7 @@ import {
   buildDefaultMoldPayload,
   buildEmptyMoldPayload,
   buildResolvedPlugin,
+  compareSemver,
   createMinimalProfile,
   ensureMinimalSpace,
   isCleanStartProfile,
@@ -27,6 +28,8 @@ import {
   readCardDataFile,
   resolveSafeChild
 } from '../schema/index.js';
+import { readDiskKernelVersion } from '../mcp-server/contract.js';
+import { createPluginEventBus } from '../plugins/event-bus.js';
 import { getPluginTokenMeta } from '../plugins/tokens.js';
 
 export function hasInitializedSpace(spaceDir: string): boolean {
@@ -262,11 +265,28 @@ export async function loadWorkbenchSnapshot(
     effectiveSpaceDir ?? undefined
   );
   const resolvedPlugins: ResolvedPlugin[] = [];
+  const workbenchVersion = readDiskKernelVersion(repoRoot);
+  const pluginIssues = pluginScan.issues;
+  const bus = effectiveSpaceDir ? createPluginEventBus({ spaceDir: effectiveSpaceDir }) : null;
+  const diagnostics = await bus?.diagnostics().catch(() => {
+    pluginIssues.push({ source: 'registered', code: 'BUS_CURSOR_UNREADABLE' });
+    return null;
+  });
+  for (const id of diagnostics?.invalid ?? []) {
+    pluginIssues.push({ id, source: 'registered', code: 'BUS_CURSOR_UNREADABLE' });
+  }
   for (const pluginLookup of pluginScan.plugins) {
     const tokenMeta = effectiveSpaceDir
       ? await getPluginTokenMeta(effectiveSpaceDir, pluginLookup.manifest.id)
       : { hasToken: false };
-    resolvedPlugins.push(buildResolvedPlugin(pluginLookup, tokenMeta));
+    const plugin = buildResolvedPlugin(pluginLookup, tokenMeta);
+    plugin.workbenchVersion = workbenchVersion;
+    plugin.busDiagnostics = diagnostics?.records.get(plugin.id);
+    const minimum = plugin.manifest.minWorkbenchVersion;
+    if (minimum && compareSemver(workbenchVersion, minimum) < 0) {
+      pluginIssues.push({ id: plugin.id, source: plugin.source, code: 'KERNEL_TOO_OLD' });
+    }
+    resolvedPlugins.push(plugin);
   }
 
   const enabledPacks = resolvedPacks.filter((p) => enabledSet.has(p.manifest.id));
@@ -285,6 +305,8 @@ export async function loadWorkbenchSnapshot(
     themes,
     packs: resolvedPacks,
     plugins: resolvedPlugins,
+    workbenchVersion,
+    pluginIssues,
     crossPackSynergyHints,
     warnings,
     timestamp: new Date().toISOString()

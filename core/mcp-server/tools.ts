@@ -6,7 +6,7 @@ import {
   ConnectorValidationError
 } from '../connectors/index.js';
 import { KbValidationError } from '../kb/index.js';
-import { SecurityError, SpaceOperationError } from '../schema/index.js';
+import { PluginPermissionSchema, SecurityError, SpaceOperationError } from '../schema/index.js';
 import { type McpVersionDriftInfo, toMcpRuntimeNotice } from './contract.js';
 import {
   type McpStoreContext,
@@ -518,20 +518,10 @@ export function registerWorkbenchTools(
               'Optional Plugin v2 capability slots: { nav?: "pack"|"primary"|"hidden", navLabel?: string, navOrder?: number, workspace?: { kind: "molds"|"remote-url", url?: string, healthUrl?: string, useProxy?: boolean, offlineHint?: string }, kb?: { enabled?: boolean, defaultSourceType?: string, defaultTags?: string[] }, dataBus?: { version?: 1, produces?: Array<{ dataType, description?, includesMedia? }>, consumes?: Array<{ dataTypes, fromPlugins?, delivery?: "pull"|"webhook"|"both", webhookPath?, includeMedia? }> }, settingsSchema?: Array<{ key, label, type: "text"|"number"|"boolean"|"select"|"url", description?, defaultValue?, options? }> }.'
             ),
           permissions: z
-            .array(
-              z.enum([
-                'cards:write:self',
-                'kb:write:self',
-                'kb:read',
-                'workbench:read',
-                'media:write:self',
-                'media:read',
-                'events:consume'
-              ])
-            )
+            .array(PluginPermissionSchema)
             .optional()
             .describe(
-              'Optional minimal plugin permissions (defaults to ["cards:write:self", "kb:write:self"]). Add "media:write:self" for local-only media producers, or "kb:read", "media:read", "events:consume" for downstream DataBus consumers.'
+              'Optional minimal plugin permissions (defaults to ["cards:write:self", "kb:write:self"]). Add "media:write:self" for local-only media producers, or "kb:read", "media:read", "events:consume" for downstream DataBus consumers. Add "notifications:send" for /notify.'
             ),
           cards: z
             .array(

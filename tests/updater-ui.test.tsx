@@ -10,6 +10,7 @@ import { UpdaterSettingsPanel } from '../core/web/src/components/UpdaterSettings
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function buildSampleStatus(
@@ -104,6 +105,22 @@ function buildSampleStatus(
 }
 
 describe('Updater & Cloud Official Plugin UI', () => {
+  it('offers a diagnosis when a plugin update needs a newer kernel', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const status = buildSampleStatus();
+    Object.assign(status.catalogPlugins[0], {
+      compatibleWithWorkbench: false, minWorkbenchVersion: '2.4.0',
+      incompatibilityReason: '需要更新工作台', installedVersion: '0.9.1'
+    });
+    render(<OfficialPluginCatalogSection status={status} canMutate />);
+    fireEvent.click(screen.getByRole('button', { name: '复制 AI 修复提示词' }));
+    await screen.findByText('已复制，粘贴给 AI 助手');
+    const prompt = writeText.mock.calls[0][0];
+    for (const key of ['official-finance', '0.9.1', '1.0.0', '2.4.0', 'KERNEL_TOO_OLD']) expect(prompt).toContain(key);
+    expect(prompt).not.toContain('telemetry');
+  });
+
   it('renders release update banner, expands changelog, and allows dismissing without locking old version', async () => {
     const status = buildSampleStatus();
     const onStatusUpdated = vi.fn();

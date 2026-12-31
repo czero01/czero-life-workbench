@@ -124,6 +124,7 @@ export const PackCardDefSchema = z
     homeFeatured: z.boolean().default(false),
     description: z.string().max(200).optional()
   })
+  .passthrough()
   .superRefine((card, ctx) => {
     if (card.dataFile.endsWith('.md') && card.mold !== 'markdown-note') {
       ctx.addIssue({

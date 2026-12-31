@@ -1,4 +1,5 @@
 import React from 'react';
+import { PluginRenderBoundary, PluginRepairButton } from '../web/src/components/PluginRepair.js';
 import type { CardSize } from '../schema/layout.js';
 import type {
   ChecklistPayload,
@@ -42,7 +43,13 @@ export interface MoldRendererProps {
   actionContext?: MoldActionContext;
 }
 
-export const MoldRenderer: React.FC<MoldRendererProps> = ({
+export const MoldRenderer: React.FC<MoldRendererProps> = props => (
+  <PluginRenderBoundary key={`${props.packId}:${props.card.id}`} pluginId={props.packId} cards={[props.card]}>
+    <MoldContent {...props} />
+  </PluginRenderBoundary>
+);
+
+const MoldContent: React.FC<MoldRendererProps> = ({
   packId,
   packCategory,
   aestheticStyle,
@@ -75,6 +82,7 @@ export const MoldRenderer: React.FC<MoldRendererProps> = ({
       <div className="cz-card-error" role="alert" {...surfaceAttrs}>
         <strong>数据校验异常：</strong>
         <span>{card.error}</span>
+        {effectivePackId && <PluginRepairButton pluginId={effectivePackId} cards={[card]} />}
       </div>
     );
   }

@@ -1275,6 +1275,8 @@ export const App: React.FC = () => {
           layout={snapshot.layout}
           packs={snapshot.packs}
           plugins={plugins}
+          pluginIssues={snapshot.pluginIssues}
+          workbenchVersion={snapshot.workbenchVersion}
           isCleanStart={isCleanStart}
           profileConstraints={snapshot.profile.crossPackConstraints}
           onClose={closePackManager}

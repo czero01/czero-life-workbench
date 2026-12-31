@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   CURRENT_SCHEMA_VERSION,
@@ -172,10 +173,22 @@ async function inspectAndValidateSpacePlugins(
       );
     }
     legacyRegistryPath = candidateRegistryPath;
-    for (const manifest of Object.values(parsedReg.data.registered)) {
+    for (const [key, manifest] of Object.entries(parsedReg.data.registered)) {
+      if (key !== manifest.id || manifest.slots.workspace?.kind === 'builtin') {
+        throw new Error(`旧版注册表插件 ${key} 的 ID 或工作区无效，已保留原文件。`);
+      }
       legacyRegistryPlugins.push(manifest);
     }
     legacyRegistryStates = parsedReg.data.states;
+  }
+
+  const planned = new Map<string, PluginManifest>();
+  for (const manifest of [...legacyCustomPacks.map(p => p.plugin), ...legacyRegistryPlugins]) {
+    const previous = planned.get(manifest.id);
+    if (previous && !isDeepStrictEqual(previous, manifest)) {
+      throw new Error(`旧版插件 ${manifest.id} 有多个不同定义，请先处理同名冲突。`);
+    }
+    planned.set(manifest.id, manifest);
   }
 
   let existingUserPluginsValidated = 0;
@@ -195,6 +208,12 @@ async function inspectAndValidateSpacePlugins(
             .map((i) => `${i.path.join('.')}: ${i.message}`)
             .join('; ')}`
         );
+      }
+      const legacy = planned.get(entry.name);
+      if (legacy && !isDeepStrictEqual(
+        { ...legacy, schemaVersion: resolvePreservedSchemaVersion(legacy.schemaVersion) }, parsed.data
+      )) {
+        throw new Error(`旧版插件 ${entry.name} 与现有清单冲突，已保留两个版本。`);
       }
       existingUserPluginsValidated += 1;
     }
@@ -252,6 +271,10 @@ export async function migrateSpace(
   }
 
   const pluginPlan = await inspectAndValidateSpacePlugins(resolvedSpaceDir);
+  const { statesFile, issues } = await readPluginStatesFile(resolvedSpaceDir);
+  if (issues.some(issue => issue.code === 'INVALID_STATE' && !issue.id)) {
+    throw new Error('插件状态文件无法读取，请先修复 plugins/state.json。');
+  }
   const hasPendingPluginMigration =
     pluginPlan.legacyCustomPacks.length > 0 || pluginPlan.legacyRegistryPath !== null;
 
@@ -412,7 +435,6 @@ export async function migrateSpace(
   await atomicWriteJson(layoutPath, migratedLayout);
   await ensureV2SpaceDirectories(resolvedSpaceDir, false);
 
-  const { statesFile } = await readPluginStatesFile(resolvedSpaceDir);
   const mergedStates: Record<string, PluginStateOverride> = {
     ...pluginPlan.legacyRegistryStates,
     ...statesFile.states
