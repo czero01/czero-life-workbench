@@ -314,6 +314,7 @@ afterEach(() => {
   cleanup();
   restoreNet?.();
   restoreNet = null;
+  window.history.replaceState(null, '', '/');
 });
 
 describe('External Agent connection guide', () => {

@@ -62,6 +62,7 @@ export interface VaultCabinProps {
   onSessionTokenChange: (token: string | null) => void;
   initialSection?: VaultCabinSection | null;
   onConsumeInitialSection?: () => void;
+  onSectionChange?: (section: VaultCabinSection) => void;
   onBillsPolicySync?: (summary: { billsCount: number; allowAiRead: boolean }) => void;
 }
 
@@ -142,6 +143,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   onSessionTokenChange,
   initialSection,
   onConsumeInitialSection,
+  onSectionChange,
   onBillsPolicySync
 }) => {
   const mobile = useMobileLayout();
@@ -1411,7 +1413,10 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               role="tab"
               aria-selected={activeSection === 'entries'}
               className={`cz-vault-section-tab${activeSection === 'entries' ? ' is-active' : ''}`}
-              onClick={() => setActiveSection('entries')}
+              onClick={() => {
+                setActiveSection('entries');
+                onSectionChange?.('entries');
+              }}
             >
               <KeyRound size={15} aria-hidden="true" />
               <span>密钥条目</span>
@@ -1424,7 +1429,10 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               role="tab"
               aria-selected={activeSection === 'bills'}
               className={`cz-vault-section-tab${activeSection === 'bills' ? ' is-active' : ''}`}
-              onClick={() => setActiveSection('bills')}
+              onClick={() => {
+                setActiveSection('bills');
+                onSectionChange?.('bills');
+              }}
             >
               <FileSpreadsheet size={15} aria-hidden="true" />
               <span>加密账单</span>

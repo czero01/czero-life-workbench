@@ -35,6 +35,13 @@ import {
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
 import '../styles/notifications.css';
 
+export function revealNotifications() {
+  const panel = document.getElementById('notifications');
+  const group = panel?.closest('details');
+  if (group) group.open = true;
+  panel?.scrollIntoView?.({ block: 'start' });
+}
+
 export interface NotificationsSettingsPanelProps {
   notificationTick?: number;
   syncTick?: number;
@@ -630,8 +637,18 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     }
   };
 
+  useEffect(() => {
+    if (!loading && window.location.hash === '#notifications') {
+      revealNotifications();
+    }
+  }, [loading]);
+
   if (loading && !status) {
-    return <div className="cz-muted-text">正在加载多端通知配置…</div>;
+    return (
+      <div id="notifications" className="cz-muted-text">
+        正在加载多端通知配置…
+      </div>
+    );
   }
 
   const feishuReuse = status?.feishuSyncReuse;

@@ -744,6 +744,19 @@ export const ObsidianMarkdownRenderer: React.FC<ObsidianMarkdownRendererProps> =
       return;
     }
 
+    const fnLink = targetEl.closest<HTMLAnchorElement>('[data-obs-fn]');
+    if (fnLink) {
+      e.preventDefault();
+      const fnId = fnLink.dataset.obsFn;
+      if (fnId) {
+        const target = containerRef.current?.querySelector<HTMLElement>(
+          `#${CSS.escape(`obs-fn-${fnId}`)}`
+        );
+        target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      }
+      return;
+    }
+
     const imgEl = targetEl.closest<HTMLImageElement>('img[data-obs-zoomable="true"]');
     if (imgEl && onPreviewImage) {
       onPreviewImage(imgEl.src, imgEl.alt || '图片预览');

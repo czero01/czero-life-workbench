@@ -548,6 +548,7 @@ afterEach(() => {
   cleanup();
   restoreNet?.();
   restoreNet = null;
+  window.history.replaceState(null, '', '/');
 });
 
 describe('Wave 2 Pack Cabin Action Strips & Cross-Pack Synergies', () => {

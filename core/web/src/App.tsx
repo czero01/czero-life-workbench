@@ -3,7 +3,7 @@ import type { ColorMode } from '../../schema/layout.js';
 import type { ChecklistPayload } from '../../schema/molds.js';
 import { hasDedicatedPluginWorkspace } from '../../schema/plugin.js';
 import { generateSafeId, type MoldActionContext } from '../../molds/types.js';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ThemeProvider } from '../../theme-runtime/index.js';
 import { AutopilotMcpHub } from './components/AutopilotMcpHub.js';
 import { BentoGrid } from './components/BentoGrid.js';
@@ -24,6 +24,7 @@ import {
   TopBar
 } from './components/TopBar.js';
 import { revealFeishuSync, type FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
+import { revealNotifications } from './components/NotificationsSettingsPanel.js';
 import { NotificationToastHost } from './components/NotificationToastHost.js';
 import { UpdateNoticeBanner } from './components/UpdateNoticeBanner.js';
 import { VaultCabin, type VaultCabinSection } from './components/VaultCabin.js';
@@ -51,6 +52,15 @@ import {
   type CabinId,
   type CliAdapterId
 } from './types/v2.js';
+import {
+  isKnownHashRoute,
+  parseHashRoute,
+  readCurrentHashRoute,
+  serializeHashRoute,
+  writeWindowHash,
+  type HashSettingsAnchor,
+  type HashVaultSection
+} from './utils/hashRoute.js';
 
 export const App: React.FC = () => {
   const {
@@ -68,22 +78,17 @@ export const App: React.FC = () => {
     fetchLanInfo
   } = useWorkbench();
 
+  const initialRoute = useMemo(() => readCurrentHashRoute(), []);
+  const hashSyncModeRef = useRef<'push' | 'replace'>('replace');
+
   // Cabin Navigation (including strictly local-only AI-isolated Vault cabin & dynamic plugin cabins)
-  const [activeCabin, setActiveCabin] = useState<CabinId>(() => {
-    if (window.location.hash === '#vault') return 'vault';
-    if (
-      window.location.hash === '#autopilot' ||
-      window.location.hash === '#feishu-sync' ||
-      window.location.hash === '#notifications'
-    ) {
-      return 'autopilot';
-    }
-    if (window.location.hash.startsWith('#plugin/')) {
-      const pid = window.location.hash.slice('#plugin/'.length).trim();
-      if (pid) return `plugin:${pid}`;
-    }
-    return 'desk';
-  });
+  const [activeCabin, setActiveCabin] = useState<CabinId>(() => initialRoute.cabin);
+  const [settingsAnchor, setSettingsAnchor] = useState<HashSettingsAnchor | null>(
+    () => initialRoute.settingsAnchor ?? null
+  );
+  const [vaultSection, setVaultSection] = useState<HashVaultSection>(
+    () => initialRoute.vaultSection ?? 'entries'
+  );
   const [feishuSyncSummary, setFeishuSyncSummary] = useState<FeishuSyncBadgeSummary | null>(null);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const lastCountedAlertIdRef = useRef<string | null>(null);
@@ -146,7 +151,9 @@ export const App: React.FC = () => {
   }, [v2Events.updater]);
   // In-memory only vault session token (NEVER persisted to storage; vault secrets remain 100% AI-isolated)
   const [vaultSessionToken, setVaultSessionToken] = useState<string | null>(null);
-  const [vaultInitialSection, setVaultInitialSection] = useState<VaultCabinSection | null>(null);
+  const [vaultInitialSection, setVaultInitialSection] = useState<VaultCabinSection | null>(
+    () => (initialRoute.vaultSection === 'bills' ? 'bills' : null)
+  );
   const [billsAiSummary, setBillsAiSummary] = useState<{
     billsCount: number;
     allowAiRead: boolean;
@@ -160,36 +167,45 @@ export const App: React.FC = () => {
   const mobile = useMobileLayout();
 
   const navigate = useCallback(
-    (target: CabinId | 'feishu-sync' | 'notifications', source?: HTMLElement) => {
-      const cabin = target === 'feishu-sync' || target === 'notifications' ? 'autopilot' : target;
+    (
+      target: CabinId | 'feishu-sync' | 'notifications',
+      source?: HTMLElement,
+      opts?: { vaultSection?: VaultCabinSection }
+    ) => {
+      const cabin: CabinId =
+        target === 'feishu-sync' || target === 'notifications' ? 'autopilot' : target;
+      const nextAnchor: HashSettingsAnchor | null =
+        target === 'feishu-sync'
+          ? 'feishu-sync'
+          : target === 'notifications'
+            ? 'notifications'
+            : null;
       const origin = !mobile && source && cabin !== activeCabin ? cabinOrigin(source) : undefined;
       transitionCabin(origin, 'navigate', () => {
-        if (target === 'feishu-sync') {
-          // The panel follows this anchor after loading. Repeat clicks can scroll immediately.
-          window.history.replaceState(window.history.state, '', '#feishu-sync');
-          revealFeishuSync();
-        } else if (target === 'notifications') {
+        hashSyncModeRef.current = 'push';
+        setSettingsAnchor(nextAnchor);
+        if (target === 'notifications') {
           setUnreadNotificationsCount(0);
-          window.history.replaceState(window.history.state, '', '#notifications');
-          window.setTimeout(() => {
-            const el = document.getElementById('notifications');
-            if (el) {
-              const details = el.closest('details');
-              if (details) details.open = true;
-              el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-          }, 80);
-        } else {
-          if (
-            window.location.hash === '#feishu-sync' ||
-            window.location.hash === '#notifications'
-          ) {
-            window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-          }
-          if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
         }
+        if (cabin === 'vault') {
+          const nextSection = opts?.vaultSection ?? 'entries';
+          setVaultSection(nextSection);
+          setVaultInitialSection(nextSection);
+        }
+        setPackManager(null);
         setSelectedCabin(null);
         setActiveCabin(cabin);
+        if (target === 'feishu-sync') {
+          // The panel follows this anchor after loading. Repeat clicks can scroll immediately.
+          revealFeishuSync();
+        } else if (target === 'notifications') {
+          revealNotifications();
+          window.setTimeout(() => {
+            revealNotifications();
+          }, 80);
+        } else if (window.scrollY) {
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        }
       });
     },
     [activeCabin, mobile]
@@ -200,7 +216,14 @@ export const App: React.FC = () => {
     packId: string;
     cardId?: string;
     origin?: CabinOrigin;
-  } | null>(null);
+  } | null>(() =>
+    initialRoute.packDrawer
+      ? {
+          packId: initialRoute.packDrawer.packId,
+          ...(initialRoute.packDrawer.cardId ? { cardId: initialRoute.packDrawer.cardId } : {})
+        }
+      : null
+  );
 
   function openCabin(packId: string, cardId?: string, source?: HTMLElement) {
     // If clicking a primary-nav external plugin from Bento, jump straight to its full workspace cabin
@@ -223,28 +246,53 @@ export const App: React.FC = () => {
       const origin = rawOrigin && selectedCabin.origin
         ? { ...rawOrigin, gutter: selectedCabin.origin.gutter }
         : rawOrigin ?? selectedCabin.origin;
+      hashSyncModeRef.current = 'push';
+      setPackManager(null);
       setSelectedCabin({ packId, cardId, origin });
       return;
     }
-    transitionCabin(rawOrigin, 'open', () => setSelectedCabin({ packId, cardId, origin: rawOrigin }));
+    transitionCabin(rawOrigin, 'open', () => {
+      hashSyncModeRef.current = 'push';
+      setPackManager(null);
+      setSelectedCabin({ packId, cardId, origin: rawOrigin });
+    });
   }
 
   const [lanModalOpen, setLanModalOpen] = useState(false);
-  const [packManager, setPackManager] = useState<{ targetId?: string } | null>(null);
+  const [packManager, setPackManager] = useState<{ targetId?: string } | null>(
+    () => initialRoute.packManager ?? null
+  );
+  const openPackManager = useCallback((targetId?: string) => {
+    hashSyncModeRef.current = 'push';
+    setSelectedCabin(null);
+    setPackManager(targetId ? { targetId } : {});
+  }, []);
+  const closePackManager = useCallback(() => {
+    hashSyncModeRef.current = 'push';
+    setPackManager(null);
+  }, []);
+  const closeSelectedCabin = useCallback(() => {
+    hashSyncModeRef.current = 'push';
+    setSelectedCabin(null);
+  }, []);
+  const handleVaultSectionChange = useCallback((nextSection: VaultCabinSection) => {
+    hashSyncModeRef.current = 'replace';
+    setVaultSection(nextSection);
+  }, []);
   const [nicknameModalOpen, setNicknameModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
 
   // v2 Onboarding Tour, Zero-Barrier AI Onboarding Studio, Chat Drawer, Doc Reader & Cross-Cabin handoffs
-  const [tourOpen, setTourOpen] = useState(() => window.location.hash === '#tour');
+  const [tourOpen, setTourOpen] = useState(() => initialRoute.overlay === 'tour');
   const [onboardingOpen, setOnboardingOpen] = useState(
     () =>
-      window.location.hash === '#onboarding' ||
+      initialRoute.overlay === 'onboarding' ||
       new URLSearchParams(window.location.search).get('onboarding') === '1'
   );
   const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3>(1);
   const zeroBarrierAutoLaunchedRef = useRef(false);
-  const [chatOpen, setChatOpen] = useState(() => window.location.hash === '#jarvis');
+  const [chatOpen, setChatOpen] = useState(() => initialRoute.overlay === 'jarvis');
   const [pendingChatPrompt, setPendingChatPrompt] = useState<{
     id: number;
     prompt: string;
@@ -371,50 +419,114 @@ export const App: React.FC = () => {
     [snapshot?.profile.onboarding, updateLayout]
   );
 
-  // The tour, onboarding studio, vault link, and chat are opt-in, including when opened by a direct link.
+  // Synchronize React route state with browser hash navigation (Back/Forward & direct links).
   useEffect(() => {
-    const openFromLink = () => {
-      setChatOpen(window.location.hash === '#jarvis');
-      setTourOpen(window.location.hash === '#tour');
-      if (window.location.hash === '#vault') {
-        setSelectedCabin(null);
-        setActiveCabin('vault');
-      } else if (
-        window.location.hash === '#autopilot' ||
-        window.location.hash === '#feishu-sync' ||
-        window.location.hash === '#notifications'
-      ) {
-        setSelectedCabin(null);
-        setActiveCabin('autopilot');
-        if (window.location.hash === '#feishu-sync') revealFeishuSync();
-      } else if (window.location.hash.startsWith('#plugin/')) {
-        const pid = window.location.hash.slice('#plugin/'.length).trim();
-        if (pid) {
-          setSelectedCabin(null);
-          setActiveCabin(`plugin:${pid}`);
-        }
-      }
-      if (window.location.hash === '#onboarding') {
+    const syncFromLocation = () => {
+      const parsed = parseHashRoute(window.location.hash);
+      if (!parsed.recognized) return;
+
+      hashSyncModeRef.current = 'replace';
+      setChatOpen(parsed.overlay === 'jarvis');
+      setTourOpen(parsed.overlay === 'tour');
+      if (parsed.overlay === 'onboarding') {
         setOnboardingStep(1);
         setOnboardingOpen(true);
       } else {
         setOnboardingOpen(false);
       }
+
+      setPackManager(parsed.packManager ?? null);
+      setSelectedCabin(
+        parsed.packDrawer
+          ? {
+              packId: parsed.packDrawer.packId,
+              ...(parsed.packDrawer.cardId ? { cardId: parsed.packDrawer.cardId } : {})
+            }
+          : null
+      );
+
+      if (parsed.hasExplicitCabin) {
+        setActiveCabin(parsed.cabin);
+        setSettingsAnchor(
+          parsed.cabin === 'autopilot' ? (parsed.settingsAnchor ?? null) : null
+        );
+        if (parsed.cabin === 'vault') {
+          const nextSection = parsed.vaultSection ?? 'entries';
+          setVaultSection(nextSection);
+          setVaultInitialSection(nextSection);
+        }
+        if (parsed.settingsAnchor === 'feishu-sync') {
+          revealFeishuSync();
+        } else if (parsed.settingsAnchor === 'notifications') {
+          setUnreadNotificationsCount(0);
+          revealNotifications();
+        }
+      }
     };
-    window.addEventListener('hashchange', openFromLink);
-    return () => window.removeEventListener('hashchange', openFromLink);
+    window.addEventListener('hashchange', syncFromLocation);
+    window.addEventListener('popstate', syncFromLocation);
+    return () => {
+      window.removeEventListener('hashchange', syncFromLocation);
+      window.removeEventListener('popstate', syncFromLocation);
+    };
   }, []);
 
-  useEffect(() => {
-    const hash = window.location.hash;
+  // Reflect the active page/cabin/drawer into window.location.hash so refreshes stay on the current view.
+  useLayoutEffect(() => {
+    const currentHash = window.location.hash;
+
+    // Preserve active opt-in direct-link overlay hashes (#jarvis, #tour, #onboarding)
     if (
-      (!chatOpen && hash === '#jarvis') ||
-      (!tourOpen && hash === '#tour') ||
-      (!onboardingOpen && hash === '#onboarding')
+      (chatOpen && currentHash === '#jarvis') ||
+      (tourOpen && currentHash === '#tour') ||
+      (onboardingOpen && currentHash === '#onboarding')
     ) {
-      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      hashSyncModeRef.current = 'replace';
+      return;
     }
-  }, [chatOpen, tourOpen, onboardingOpen]);
+
+    const dismissedOverlayHash =
+      (!chatOpen && currentHash === '#jarvis') ||
+      (!tourOpen && currentHash === '#tour') ||
+      (!onboardingOpen && currentHash === '#onboarding');
+
+    const targetHash = serializeHashRoute({
+      activeCabin,
+      settingsAnchor,
+      vaultSection,
+      packDrawer: selectedCabin
+        ? { packId: selectedCabin.packId, cardId: selectedCabin.cardId }
+        : null,
+      packManager
+    });
+
+    const mode: 'push' | 'replace' = dismissedOverlayHash
+      ? 'replace'
+      : hashSyncModeRef.current;
+    hashSyncModeRef.current = 'replace';
+
+    // Avoid clobbering unknown in-page anchors during passive/initial sync
+    if (
+      mode === 'replace' &&
+      currentHash &&
+      !dismissedOverlayHash &&
+      !isKnownHashRoute(currentHash)
+    ) {
+      return;
+    }
+
+    if (currentHash === targetHash) return;
+    writeWindowHash(targetHash, mode);
+  }, [
+    activeCabin,
+    settingsAnchor,
+    vaultSection,
+    selectedCabin,
+    packManager,
+    chatOpen,
+    tourOpen,
+    onboardingOpen
+  ]);
 
   // Global Cmd/Ctrl + K shortcut to toggle Jarvis Chat Drawer from any cabin
   useEffect(() => {
@@ -514,7 +626,9 @@ export const App: React.FC = () => {
       }
       try {
         const result = await resetSpace(opts);
+        hashSyncModeRef.current = 'replace';
         setSelectedCabin(null);
+        setPackManager(null);
         setAttachedSnippets([]);
         setActiveKbDocId(null);
         setKnowledgeConnectorFilter(null);
@@ -758,6 +872,7 @@ export const App: React.FC = () => {
       label: string;
       prompt: string;
     }) => {
+      hashSyncModeRef.current = 'push';
       setSelectedCabin(null);
       setPendingChatPrompt({
         id: ++quickPromptSeqRef.current,
@@ -775,7 +890,10 @@ export const App: React.FC = () => {
   }, [snapshot]);
   const selectedPack = enabledPacks.find((p) => p.manifest.id === selectedCabin?.packId) ?? null;
   useEffect(() => {
-    if (snapshot && selectedCabin && !selectedPack) setSelectedCabin(null);
+    if (snapshot && selectedCabin && !selectedPack) {
+      hashSyncModeRef.current = 'replace';
+      setSelectedCabin(null);
+    }
   }, [snapshot, selectedCabin, selectedPack]);
 
   const plugins = snapshot?.plugins ?? [];
@@ -884,7 +1002,7 @@ export const App: React.FC = () => {
           onOpenFirstRunTour={() => setTourOpen(true)}
           onOpenJarvisChat={() => setChatOpen(true)}
           onOpenLanQr={() => setLanModalOpen(true)}
-          onOpenPackManager={() => setPackManager({})}
+          onOpenPackManager={() => openPackManager()}
           onOpenEditNickname={() => setNicknameModalOpen(true)}
           onOpenProfileAppearance={() => setProfileModalOpen(true)}
           onOpenCleanStart={() => setResetModalOpen(true)}
@@ -906,7 +1024,7 @@ export const App: React.FC = () => {
               )
             }
             onRefreshWorkbench={refresh}
-            onOpenPluginManager={() => setPackManager({})}
+            onOpenPluginManager={() => openPackManager()}
           />
 
           {/* Cabin 1: Bento Desk */}
@@ -924,7 +1042,7 @@ export const App: React.FC = () => {
               onMutateCard={upsertCardData}
               actionContext={moldActionContext}
               onUpdateLayout={updateLayout}
-              onOpenPackManager={() => setPackManager({})}
+              onOpenPackManager={() => openPackManager()}
             />
           )}
 
@@ -949,8 +1067,7 @@ export const App: React.FC = () => {
               onVaultSessionTokenChange={setVaultSessionToken}
               onBillsPolicySync={setBillsAiSummary}
               onOpenVaultBills={() => {
-                setVaultInitialSection('bills');
-                navigate('vault');
+                navigate('vault', undefined, { vaultSection: 'bills' });
               }}
             />
           )}
@@ -979,6 +1096,7 @@ export const App: React.FC = () => {
               onSessionTokenChange={setVaultSessionToken}
               initialSection={vaultInitialSection}
               onConsumeInitialSection={() => setVaultInitialSection(null)}
+              onSectionChange={handleVaultSectionChange}
               onBillsPolicySync={setBillsAiSummary}
             />
           )}
@@ -1026,7 +1144,7 @@ export const App: React.FC = () => {
                 variant="cabin"
                 toolsPopoverId={pluginToolsId}
                 obsidianTick={v2Events.obsidian ?? 0}
-                onOpenPluginManager={() => setPackManager({ targetId: activePlugin.id })}
+                onOpenPluginManager={() => openPackManager(activePlugin.id)}
                 onAskInChat={handleAttachSnippetAndOpenChat}
                 onOpenConnectors={handleOpenConnectors}
                 onDataMutated={handleV2DataMutated}
@@ -1053,7 +1171,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     className="cz-btn"
-                    onClick={() => setPackManager({ targetId: activePluginId })}
+                    onClick={() => openPackManager(activePluginId)}
                   >
                     插件管理
                   </button>
@@ -1080,7 +1198,7 @@ export const App: React.FC = () => {
           connectorsConfiguredCount={connectorsConfiguredCount ?? 0}
           onClose={handleCloseZeroBarrierOnboarding}
           onWorkbenchMutated={handleV2DataMutated}
-          onOpenPackManager={() => setPackManager({})}
+          onOpenPackManager={() => openPackManager()}
           onOpenConnectors={() => handleOpenConnectors()}
         />
 
@@ -1123,8 +1241,7 @@ export const App: React.FC = () => {
           billsAiSummary={billsAiSummary}
           onOpenVaultBills={() => {
             setChatOpen(false);
-            setVaultInitialSection('bills');
-            navigate('vault');
+            navigate('vault', undefined, { vaultSection: 'bills' });
           }}
           pendingPrompt={pendingChatPrompt}
           onConsumePendingPrompt={() => setPendingChatPrompt(null)}
@@ -1144,13 +1261,13 @@ export const App: React.FC = () => {
           allPacks={enabledPacks}
           initialCardId={selectedCabin?.cardId}
           origin={selectedCabin?.origin}
-          onClose={() => setSelectedCabin(null)}
-          onSwitchPack={packId => setSelectedCabin({ packId, origin: selectedCabin?.origin })}
-          onOpenPluginCabin={(pluginId) => navigate(`plugin:${pluginId}`)}
-          onOpenPluginManager={() => {
-            setSelectedCabin(null);
-            setPackManager({ targetId: selectedPackPlugin?.id });
+          onClose={closeSelectedCabin}
+          onSwitchPack={packId => {
+            hashSyncModeRef.current = 'push';
+            setSelectedCabin({ packId, origin: selectedCabin?.origin });
           }}
+          onOpenPluginCabin={(pluginId) => navigate(`plugin:${pluginId}`)}
+          onOpenPluginManager={() => openPackManager(selectedPackPlugin?.id)}
           onToggleItem={(packId, cardId, itemId, nextChecked) =>
             toggleChecklistItem(packId, cardId, itemId, nextChecked)
           }
@@ -1175,7 +1292,7 @@ export const App: React.FC = () => {
           plugins={plugins}
           isCleanStart={isCleanStart}
           profileConstraints={snapshot.profile.crossPackConstraints}
-          onClose={() => setPackManager(null)}
+          onClose={closePackManager}
           onUpdateLayout={updateLayout}
           onRefreshWorkbench={refresh}
           onOpenPluginWorkspace={(pluginId) => navigate(`plugin:${pluginId}`)}

@@ -43,6 +43,9 @@ afterEach(async () => {
   document.documentElement.removeAttribute('data-theme');
   document.documentElement.removeAttribute('data-color-mode');
   document.documentElement.removeAttribute('data-checkbox-style');
+  if (typeof window !== 'undefined') {
+    window.history.replaceState(null, '', '/');
+  }
   document.documentElement.removeAttribute('data-badge-style');
   document.documentElement.removeAttribute('data-divider-style');
   document.documentElement.removeAttribute('data-check-animation');

@@ -821,6 +821,7 @@ function installOnboardingMockNetwork(
 let restoreNet: (() => void) | null = null;
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/');
   resetV2ApiCache();
 });
 
@@ -828,6 +829,7 @@ afterEach(() => {
   cleanup();
   restoreNet?.();
   restoreNet = null;
+  window.history.replaceState(null, '', '/');
   resetV2ApiCache();
 });
 

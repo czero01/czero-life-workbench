@@ -959,6 +959,7 @@ let restoreNetwork: (() => void) | null = null;
 beforeEach(() => {
   MockEventSource.instances = [];
   window.localStorage.clear();
+  window.history.replaceState(null, '', '/');
   resetV2ApiCache();
 });
 
@@ -966,6 +967,7 @@ afterEach(() => {
   cleanup();
   restoreNetwork?.();
   restoreNetwork = null;
+  window.history.replaceState(null, '', '/');
   resetV2ApiCache();
   document.documentElement.removeAttribute('data-theme');
   document.documentElement.removeAttribute('data-color-mode');
