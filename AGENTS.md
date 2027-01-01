@@ -29,11 +29,11 @@ Every time an AI session modifies repository code, scripts, tests, or tracked do
 3. **Commit Message (Chinese, Clear & Specific)**: Write the commit message in **Chinese**, clearly describing what was modified and why (e.g., `修复顶栏折叠状态下主题切换按钮错位问题` or `补充 AI 会话代码改动后自动提交中文 commit 规范`).
 4. **No Empty Commits / No Auto-Push**: Skip committing if the session made no changes to tracked project files. **NEVER** run `git push` unless explicitly instructed by the user.
 
-### Post-Change Open-Source Boundary & Data Sync Report (Mandatory After Every Code Change)
+### Post-Change Open-Source Boundary Report (Only When Open-Source Repo Is Affected)
 
-After **every** code, plugin, or module change in this workspace (whether modifying the open-source workbench OR adding/updating a private personal plugin), you **MUST** follow [`.agents/skills/post-change-boundary-report/SKILL.md`](.agents/skills/post-change-boundary-report/SKILL.md) (mirrored at [`.codex/skills/post-change-boundary-report/SKILL.md`](.codex/skills/post-change-boundary-report/SKILL.md)) before concluding the turn:
-- Verify via `git status` / `git check-ignore` and clearly state **whether open-source tracked files were touched**, listing open-source changes vs private plugin changes separately.
-- Explicitly report **where every new module stores its data/attachments**, **whether each path is synced to Feishu Cloud** (verified against `core/sync/packager.ts` & `core/sync/exclusions.ts`), and **whether it could ever be pulled into the open-source repo or release bundle**.
+After code, plugin, or module changes in this workspace, silently verify via `git status` / `git check-ignore` whether **open-source repository content** (tracked files or non-ignored files that could enter the open-source repo/release bundle) was affected:
+- **If open-source repo content WAS affected**: You **MUST** follow [`.agents/skills/post-change-boundary-report/SKILL.md`](.agents/skills/post-change-boundary-report/SKILL.md) (mirrored at [`.codex/skills/post-change-boundary-report/SKILL.md`](.codex/skills/post-change-boundary-report/SKILL.md)) and output a brief plain-Chinese boundary reminder (also noting any simultaneous private plugin changes, data storage paths, and Feishu Cloud sync status when applicable).
+- **If ONLY local private plugins or user space were changed** (`plugins/installed/*`, `my-space/*`, or external directories outside this repo) with zero impact on the open-source repository: **stay silent and skip the boundary report** (do not remind the user unless asked).
 
 ### Official Release & Knowledge-Base Distribution Sync (Mandatory When Publishing)
 
@@ -128,7 +128,7 @@ Always inspect `crossPackConstraints`, enabled packs, and KB freshness (via `wor
 - **Install external theme or pack**: `.codex/skills/install-theme-or-pack/SKILL.md`
 - **Upgrade workbench safely**: `.codex/skills/upgrade-workbench/SKILL.md`
 - **Publish open-source release & sync KB backend distribution (Maintainer)**: `.codex/skills/publish-workbench-release/SKILL.md` (mirrored at `.agents/skills/publish-workbench-release/SKILL.md`)
-- **Post-change open-source boundary & Feishu sync audit report**: `.codex/skills/post-change-boundary-report/SKILL.md` (mirrored at `.agents/skills/post-change-boundary-report/SKILL.md`)
+- **Post-change open-source boundary report (only when open-source repo files are affected)**: `.codex/skills/post-change-boundary-report/SKILL.md` (mirrored at `.agents/skills/post-change-boundary-report/SKILL.md`)
 - **Connect & sync data sources**: `.codex/skills/connect-data-source/SKILL.md`
 - **Cross-source KB deep research**: `.codex/skills/kb-research/SKILL.md`
 
