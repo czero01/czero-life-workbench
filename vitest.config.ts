@@ -75,6 +75,7 @@ export default defineConfig({
             'tests/ledger-card-ui.test.tsx',
             'tests/plugins-ui.test.tsx',
             'tests/plugin-ai-prompts-ui.test.tsx',
+            'tests/plugin-context-menu-ui.test.tsx',
             'tests/memo-plugin.test.tsx',
             'tests/charts-system.test.tsx',
             'tests/energy-workout-ui.test.tsx',

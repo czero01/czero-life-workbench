@@ -28,6 +28,7 @@ import {
   type GalleryItemKind,
   type GalleryShelfPayload
 } from '../schema/molds.js';
+import { subscribePluginQuickAction } from '../web/src/utils/pluginQuickAction.js';
 import type { GalleryShelfDomainProfile } from './domain-profiles.js';
 import {
   buildMoldSurfaceAttributes,
@@ -348,6 +349,21 @@ export const BookmarkCollectionView: React.FC<BookmarkCollectionViewProps> = ({
       imageUrlInput: ''
     });
   };
+
+  const quickActionRef = useRef<(actionId: string) => void>(() => undefined);
+  quickActionRef.current = (actionId: string) => {
+    if (!canEdit) return;
+    if (actionId === 'bookmark:new-link') openCreateForm('link');
+    else if (actionId === 'bookmark:new-note') openCreateForm('note');
+    else if (actionId === 'bookmark:new-image') openCreateForm('image');
+  };
+
+  useEffect(() => {
+    if (compact || !packId) return;
+    return subscribePluginQuickAction(packId, (event) => {
+      quickActionRef.current(event.actionId);
+    });
+  }, [compact, packId]);
 
   const openEditForm = (item: GalleryItem) => {
     setErrorMsg(null);

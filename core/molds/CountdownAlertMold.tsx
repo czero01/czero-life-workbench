@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   Trash2
 } from 'lucide-react';
 import type { CountdownAlertPayload } from '../schema/molds.js';
+import { subscribePluginQuickAction } from '../web/src/utils/pluginQuickAction.js';
 import {
   getCountdownAlertProfile,
   getMoldSemanticMeta,
@@ -154,6 +155,21 @@ export const CountdownAlertMold: React.FC<CountdownAlertMoldProps> = ({
       note: ''
     });
   };
+
+  const quickActionRef = useRef<(actionId: string) => void>(() => undefined);
+  quickActionRef.current = (actionId: string) => {
+    if (!canEdit) return;
+    if (actionId === 'countdown:new') {
+      openCreateForm();
+    }
+  };
+
+  useEffect(() => {
+    if (compact || !packId) return;
+    return subscribePluginQuickAction(packId, (event) => {
+      quickActionRef.current(event.actionId);
+    });
+  }, [compact, packId]);
 
   const openEditForm = (evt: CountdownEvent) => {
     setErrorMsg(null);

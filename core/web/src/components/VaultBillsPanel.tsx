@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -33,6 +33,10 @@ import {
 } from '../hooks/useLedgerApi.js';
 import { triggerJarvis } from '../utils/jarvisTrigger.js';
 import '../styles/plugin-ai-bar.css';
+
+export interface VaultBillsPanelHandle {
+  triggerImport: () => void;
+}
 
 export interface VaultBillsPanelProps {
   sessionToken: string;
@@ -84,14 +88,14 @@ function formatMoney(amount: number): string {
   })}`;
 }
 
-export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
+export const VaultBillsPanel = React.forwardRef<VaultBillsPanelHandle, VaultBillsPanelProps>(({
   sessionToken,
   vaultTick = 0,
   onSessionExpiresUpdate,
   onStatusSummarySync,
   onToast,
   onError
-}) => {
+}, ref) => {
   const [overview, setOverview] = useState<LedgerOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
@@ -114,6 +118,16 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const promptActionRef = useRef<HTMLDivElement | null>(null);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      triggerImport: () => {
+        fileInputRef.current?.click();
+      }
+    }),
+    []
+  );
   const copyTimerRef = useRef<number | null>(null);
   const loadSeqRef = useRef(0);
   const onSessionExpiresUpdateRef = useRef(onSessionExpiresUpdate);
@@ -975,4 +989,5 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
       )}
     </div>
   );
-};
+});
+VaultBillsPanel.displayName = 'VaultBillsPanel';

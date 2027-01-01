@@ -42,6 +42,7 @@ import {
   formatCountdown,
   useMasterPasswordSession
 } from './encrypted-auth/index.js';
+import { subscribePluginQuickAction } from '../utils/pluginQuickAction.js';
 
 export interface VaultCabinProps {
   /** Shared in-memory-only master-password session token owned by App React state. */
@@ -819,6 +820,45 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       : categoryFilter === 'recovery-note'
         ? '添加自定义条目'
         : `添加${activeCategoryShortLabel}`;
+
+  const pendingVaultActionRef = useRef<string | null>(null);
+  const vaultQuickActionRef = useRef<(actionId: string) => void>(() => undefined);
+  vaultQuickActionRef.current = (actionId: string) => {
+    if (actionId === 'vault:restore-backup') {
+      setRestoreOpen(true);
+      return;
+    }
+    if (session.loading) {
+      pendingVaultActionRef.current = actionId;
+      return;
+    }
+    if (!session.isUnlocked || !sessionToken) {
+      session.showToast('请先输入主密码解锁密钥库');
+      return;
+    }
+    if (actionId === 'vault:new-entry') {
+      openCreateModal();
+    } else if (actionId === 'vault:toggle-hide') {
+      handleToggleAllSecretsHidden();
+    } else if (actionId === 'vault:export-backup') {
+      void handleExportBackup();
+    } else if (actionId === 'vault:change-password') {
+      setChangePwdOpen(true);
+    }
+  };
+
+  useEffect(() => {
+    return subscribePluginQuickAction('core-vault', (event) => {
+      vaultQuickActionRef.current(event.actionId);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (session.loading || !pendingVaultActionRef.current) return;
+    const queued = pendingVaultActionRef.current;
+    pendingVaultActionRef.current = null;
+    vaultQuickActionRef.current(queued);
+  }, [session.loading, session.isUnlocked, sessionToken]);
 
   return (
     <main

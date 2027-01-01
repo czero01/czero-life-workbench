@@ -45,6 +45,7 @@ import {
   type NormalizedJarvisTriggerPayload,
   triggerJarvis
 } from '../utils/jarvisTrigger.js';
+import { subscribePluginQuickAction } from '../utils/pluginQuickAction.js';
 import { PluginAiActionBar } from './PluginAiActionBar.js';
 import { PluginRenderBoundary, PluginRepairButton } from './PluginRepair.js';
 import { PackMark } from './PackMark.js';
@@ -388,12 +389,12 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     }
   };
 
-  const handleReloadFrame = () => {
+  const handleReloadFrame = useCallback(() => {
     setIframeLoaded(false);
     setIframeKey((k) => k + 1);
     setBridgeFailed(false);
     void runHealthCheck();
-  };
+  }, [runHealthCheck]);
 
   useEffect(() => {
     return () => {
@@ -404,7 +405,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     };
   }, []);
 
-  const handleRestartService = async () => {
+  const handleRestartService = useCallback(async () => {
     if (restarting || !canRestartService) return;
     setRestarting(true);
     setRestartFeedback(null);
@@ -437,7 +438,35 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     } finally {
       setRestarting(false);
     }
-  };
+  }, [restarting, canRestartService, plugin.id, plugin.manifest.name, runHealthCheck]);
+
+  useEffect(() => {
+    if (variant !== 'cabin') return;
+    return subscribePluginQuickAction(
+      plugin.id,
+      (event) => {
+        if (event.actionId === 'workspace:reload') {
+          setActiveTab('workspace');
+          handleReloadFrame();
+        } else if (event.actionId === 'workspace:restart') {
+          setActiveTab('workspace');
+          void handleRestartService();
+        } else if (event.actionId === 'workspace:toggle-cards' && hasDedicatedWorkspace && hasCards) {
+          setActiveTab((prev) => (prev === 'cards' ? 'workspace' : 'cards'));
+        } else if (event.actionId === 'workspace:show-workspace') {
+          setActiveTab('workspace');
+        }
+      },
+      { match: (actionId) => actionId.startsWith('workspace:') }
+    );
+  }, [
+    variant,
+    plugin.id,
+    hasDedicatedWorkspace,
+    hasCards,
+    handleReloadFrame,
+    handleRestartService
+  ]);
 
   const isOffline =
     hasExternalWorkspace &&
@@ -459,10 +488,17 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   const closeTools = toolsPopoverId
     ? { popoverTarget: toolsPopoverId, popoverTargetAction: 'hide' as const }
     : undefined;
+  const isFullHeightWorkspace = Boolean(
+    variant === 'cabin' &&
+      toolsPopoverId &&
+      activeTab === 'workspace' &&
+      (hasExternalWorkspace ||
+        (isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'obsidian-notes'))
+  );
 
   return (
     <section
-      className={`cz-plugin-host is-${variant}${toolsPopoverId && variant === 'cabin' ? ' is-embedded' : ''}`}
+      className={`cz-plugin-host is-${variant}${toolsPopoverId && variant === 'cabin' ? ' is-embedded' : ''}${isFullHeightWorkspace ? ' is-full-height' : ''}`}
       style={accentStyle}
       aria-label={`${plugin.manifest.name}板块工作区`}
     >
@@ -637,10 +673,9 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             </button>
           )}
 
-          {!toolsPopoverId &&
-            variant !== 'drawer' &&
+          {variant !== 'drawer' &&
             !isEncryptedLocalPlugin(plugin) &&
-            (hasExternalWorkspace || activeTab === 'cards') && (
+            (hasExternalWorkspace || activeTab === 'cards' || !hasDedicatedWorkspace) && (
             <PluginAiActionBar
               plugin={plugin}
               pack={pack}
@@ -651,53 +686,28 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         </div>
       </div>
 
+      {variant === 'cabin' && toolsPopoverId && restartFeedback && (
+        <div
+          className={`cz-plugin-restart-feedback cz-plugin-restart-toast is-${restartFeedback.kind}`}
+          role={restartFeedback.kind === 'error' ? 'alert' : 'status'}
+        >
+          {restartFeedback.text}
+        </div>
+      )}
+
       {variant === 'cabin' &&
         toolsPopoverId &&
-        !isEncryptedLocalPlugin(plugin) &&
-        (hasExternalWorkspace || activeTab === 'cards' || !hasDedicatedWorkspace) && (
+        activeTab === 'cards' &&
+        hasDedicatedWorkspace && (
           <div className="cz-plugin-cabin-topbar">
-            {activeTab === 'cards' && hasDedicatedWorkspace && (
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact cz-plugin-back"
-                onClick={() => setActiveTab('workspace')}
-              >
-                <ArrowLeft size={14} aria-hidden="true" />
-                返回{plugin.effectiveNavLabel}
-              </button>
-            )}
-            {restartFeedback && (
-              <span
-                className={`cz-plugin-restart-feedback is-${restartFeedback.kind}`}
-                role={restartFeedback.kind === 'error' ? 'alert' : 'status'}
-              >
-                {restartFeedback.text}
-              </span>
-            )}
-            {canRestartService && activeTab === 'workspace' && (
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact"
-                onClick={() => void handleRestartService()}
-                disabled={restarting}
-                title={`重新启动「${plugin.manifest.name}」本地服务并刷新页面`}
-              >
-                {restarting ? (
-                  <Loader2 size={13} className="cz-spin" aria-hidden="true" />
-                ) : (
-                  <RotateCw size={13} aria-hidden="true" />
-                )}
-                <span>
-                  {restarting ? '正在重启…' : health?.online === false ? '启动服务' : '重新启动'}
-                </span>
-              </button>
-            )}
-            <PluginAiActionBar
-              plugin={plugin}
-              pack={pack}
-              variant="toolbar"
-              onTriggerQuickPrompt={onTriggerQuickPrompt}
-            />
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact cz-plugin-back"
+              onClick={() => setActiveTab('workspace')}
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              返回{plugin.effectiveNavLabel}
+            </button>
           </div>
         )}
       {activeTab === 'cards' && pack ? (

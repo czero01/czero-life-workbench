@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Loader2,
   Pencil,
@@ -7,6 +7,7 @@ import {
   Trash2
 } from 'lucide-react';
 import type { MarkdownNotePayload } from '../schema/molds.js';
+import { subscribePluginQuickAction } from '../web/src/utils/pluginQuickAction.js';
 import { getMarkdownNoteProfile, getMoldSemanticMeta } from './domain-profiles.js';
 import {
   buildMoldSurfaceAttributes,
@@ -263,6 +264,28 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const quickInputRef = useRef<HTMLInputElement | null>(null);
   const isMobile = useIsMobileViewport();
+
+  const quickActionRef = useRef<(actionId: string) => void>(() => undefined);
+  quickActionRef.current = (actionId: string) => {
+    if (!canEdit || actionId !== 'markdown:quick-add') return;
+    if (quickInputRef.current) {
+      quickInputRef.current.focus();
+    } else {
+      setDraftContent(data.content);
+      setDraftTags((data.tags ?? []).join(' '));
+      setDraftMood(data.mood ?? '');
+      setDraftQuote(data.pinnedQuote ?? '');
+      setErrorMsg(null);
+      setIsEditing(true);
+    }
+  };
+
+  useEffect(() => {
+    if (compact || !packId) return;
+    return subscribePluginQuickAction(packId, (event) => {
+      quickActionRef.current(event.actionId);
+    });
+  }, [compact, packId]);
 
   const reviewBusy = reviewLocalBusy || Boolean(actionContext?.reviewBusy);
   const suppressReviewBar = Boolean(actionContext?.suppressReviewBar);

@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import {
   MasterPasswordChangeModal,
@@ -7,7 +7,8 @@ import {
   formatCountdown,
   useMasterPasswordSession
 } from '../encrypted-auth/index.js';
-import { VaultBillsPanel } from '../VaultBillsPanel.js';
+import { subscribePluginQuickAction } from '../../utils/pluginQuickAction.js';
+import { VaultBillsPanel, type VaultBillsPanelHandle } from '../VaultBillsPanel.js';
 
 export interface LedgerCabinProps {
   /** Shared in-memory-only master-password session token owned by App React state. */
@@ -26,6 +27,8 @@ export const LedgerCabin: React.FC<LedgerCabinProps> = ({
   onBillsPolicySync
 }) => {
   const [changePwdOpen, setChangePwdOpen] = useState(false);
+  const billsPanelRef = useRef<VaultBillsPanelHandle | null>(null);
+  const pendingImportRef = useRef(false);
   const [billsSummary, setBillsSummary] = useState<{
     billsCount: number;
     allowAiRead: boolean;
@@ -98,6 +101,48 @@ export const LedgerCabin: React.FC<LedgerCabinProps> = ({
     },
     [session]
   );
+
+  const pendingLedgerActionRef = useRef<string | null>(null);
+  const ledgerQuickActionRef = useRef<(actionId: string) => void>(() => undefined);
+  ledgerQuickActionRef.current = (actionId: string) => {
+    if (session.loading) {
+      pendingLedgerActionRef.current = actionId;
+      return;
+    }
+    if (!session.isUnlocked || !sessionToken) {
+      session.showToast('请先输入主密码解锁记账本');
+      return;
+    }
+    if (actionId === 'ledger:change-password') {
+      setChangePwdOpen(true);
+    } else if (actionId === 'ledger:import-bills') {
+      if (billsPanelRef.current) {
+        billsPanelRef.current.triggerImport();
+      } else {
+        pendingImportRef.current = true;
+      }
+    }
+  };
+
+  useEffect(() => {
+    return subscribePluginQuickAction('core-ledger', (event) => {
+      ledgerQuickActionRef.current(event.actionId);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (session.loading || !pendingLedgerActionRef.current) return;
+    const queued = pendingLedgerActionRef.current;
+    pendingLedgerActionRef.current = null;
+    ledgerQuickActionRef.current(queued);
+  }, [session.loading, session.isUnlocked, sessionToken]);
+
+  useEffect(() => {
+    if (session.isUnlocked && sessionToken && pendingImportRef.current && billsPanelRef.current) {
+      pendingImportRef.current = false;
+      billsPanelRef.current.triggerImport();
+    }
+  }, [session.isUnlocked, sessionToken]);
 
   return (
     <main
@@ -200,6 +245,7 @@ export const LedgerCabin: React.FC<LedgerCabinProps> = ({
       ) : (
         sessionToken && (
           <VaultBillsPanel
+            ref={billsPanelRef}
             sessionToken={sessionToken}
             vaultTick={vaultTick}
             onSessionExpiresUpdate={session.updateExpiresAtIso}

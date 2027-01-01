@@ -1,9 +1,19 @@
 import { STUDIO_THEME_ID } from '../../schema/appearance.js';
 import type { ColorMode } from '../../schema/layout.js';
 import type { ChecklistPayload } from '../../schema/molds.js';
-import { hasDedicatedPluginWorkspace } from '../../schema/plugin.js';
+import {
+  hasDedicatedPluginWorkspace,
+  type PluginNavSlot,
+  type ResolvedPlugin
+} from '../../schema/plugin.js';
+import type { ResolvedPack } from '../../schema/workbench.js';
+import {
+  resolvePrimaryPluginAiWritePrompt,
+  resolvePrimaryPluginQuickPrompt
+} from '../../prompts/plugin-ai-prompts.js';
 import { generateSafeId, type MoldActionContext } from '../../molds/types.js';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ThemeProvider } from '../../theme-runtime/index.js';
 import { AutopilotMcpHub } from './components/AutopilotMcpHub.js';
 import { BentoGrid } from './components/BentoGrid.js';
@@ -17,6 +27,10 @@ import { KbDocReaderDrawer } from './components/KbDocReaderDrawer.js';
 import { KnowledgeExplorer } from './components/KnowledgeExplorer.js';
 import { LanQrModal } from './components/LanQrModal.js';
 import { PackManagerDrawer } from './components/PackManagerDrawer.js';
+import {
+  PluginContextMenu,
+  type PluginContextMenuTarget
+} from './components/PluginContextMenu.js';
 import { PluginWorkspaceHost } from './components/PluginWorkspaceHost.js';
 import {
   CleanStartModal,
@@ -28,7 +42,10 @@ import type { FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
 import { NotificationToastHost } from './components/NotificationToastHost.js';
 import { UpdateNoticeBanner } from './components/UpdateNoticeBanner.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
-import { updatePluginApi } from './hooks/usePluginApi.js';
+import {
+  restartPluginServiceApi,
+  updatePluginApi
+} from './hooks/usePluginApi.js';
 import {
   fetchFeishuSyncStatus,
   type FeishuSyncStatusSnapshot
@@ -38,9 +55,11 @@ import {
   type UpdaterStatusResponse
 } from './hooks/useUpdaterApi.js';
 import {
+  copyTextToClipboard,
   fetchConnectors,
   fetchKbStats
 } from './hooks/useV2Api.js';
+import { lockVault } from './hooks/useVaultApi.js';
 import { useMobileLayout } from './hooks/useMobileLayout.js';
 import {
   useWorkbench,
@@ -69,6 +88,7 @@ import {
   normalizeJarvisTriggerPayload,
   subscribeJarvisTrigger
 } from './utils/jarvisTrigger.js';
+import { dispatchPluginQuickAction } from './utils/pluginQuickAction.js';
 
 export const App: React.FC = () => {
   const {
@@ -1006,13 +1026,154 @@ export const App: React.FC = () => {
     if (!activePluginId || !snapshot) return null;
     return snapshot.packs.find((p) => p.manifest.id === activePluginId) ?? null;
   }, [snapshot, activePluginId]);
-  // Full-page remote and builtin workspaces use the same edge-to-edge layout regardless of nav slot.
+  // Full-page remote, local-bundle, and builtin workspaces use the same edge-to-edge layout regardless of nav slot.
   const pluginToolsId = activePlugin?.enabled && (
-    (activePlugin.workspaceSrc && activePlugin.effectiveWorkspace?.kind === 'remote-url') ||
+    (activePlugin.workspaceSrc && (
+      activePlugin.effectiveWorkspace?.kind === 'remote-url' ||
+      activePlugin.effectiveWorkspace?.kind === 'local-bundle'
+    )) ||
     (activePlugin.effectiveWorkspace?.kind === 'builtin' && Boolean(activePlugin.effectiveWorkspace.builtinKey))
   )
     ? `plugin-tools-${activePlugin.id}`
     : undefined;
+
+  const [pluginContextMenu, setPluginContextMenu] = useState<PluginContextMenuTarget | null>(null);
+  const [restartingPluginId, setRestartingPluginId] = useState<string | null>(null);
+
+  const handleOpenPluginContextMenu = useCallback(
+    (pluginId: string, event: React.MouseEvent<HTMLElement>) => {
+      const matchedPlugin = plugins.find((p) => p.id === pluginId);
+      if (!matchedPlugin) return;
+      const matchedPack = snapshot?.packs.find((p) => p.manifest.id === pluginId) ?? null;
+      setPluginContextMenu({
+        plugin: matchedPlugin,
+        pack: matchedPack,
+        x: event.clientX,
+        y: event.clientY
+      });
+    },
+    [plugins, snapshot?.packs]
+  );
+
+  const handleDispatchPluginQuickAction = useCallback(
+    (
+      plugin: ResolvedPlugin,
+      actionId: string,
+      opts?: {
+        openMode?: 'none' | 'auto' | 'fullscreen' | 'drawer';
+        payload?: Record<string, unknown>;
+      }
+    ) => {
+      const mode = opts?.openMode ?? 'auto';
+      const targetCabin: CabinId = `plugin:${plugin.id}`;
+      const isAlreadyFullScreen = activeCabin === targetCabin && !selectedCabin;
+      const hasPack = Boolean(snapshot?.packs.some((p) => p.manifest.id === plugin.id));
+
+      if (mode === 'fullscreen') {
+        if (!isAlreadyFullScreen) {
+          navigate(targetCabin);
+        }
+      } else if (mode === 'drawer') {
+        if (hasPack) {
+          if (selectedCabin?.packId !== plugin.id) {
+            setPackManager(null);
+            hashSyncModeRef.current = 'push';
+            setSelectedCabin({ packId: plugin.id });
+          }
+        } else if (!isAlreadyFullScreen) {
+          navigate(targetCabin);
+        }
+      } else if (mode === 'auto') {
+        if (!isAlreadyFullScreen) {
+          if (plugin.effectiveNav === 'primary' || !hasPack) {
+            navigate(targetCabin);
+          } else if (selectedCabin?.packId !== plugin.id) {
+            setPackManager(null);
+            hashSyncModeRef.current = 'push';
+            setSelectedCabin({ packId: plugin.id });
+          }
+        }
+      }
+
+      dispatchPluginQuickAction(plugin.id, actionId, opts?.payload);
+    },
+    [activeCabin, selectedCabin, snapshot?.packs, navigate]
+  );
+
+  const handleContextRestartService = useCallback(
+    async (plugin: ResolvedPlugin) => {
+      if (restartingPluginId) return;
+      setRestartingPluginId(plugin.id);
+      showShellToast(`正在重启「${plugin.manifest.name}」服务…`);
+      try {
+        const res = await restartPluginServiceApi(plugin.id);
+        showShellToast(res.message || `「${plugin.manifest.name}」服务已重启`);
+        dispatchPluginQuickAction(plugin.id, 'workspace:reload');
+      } catch (err) {
+        showShellToast(err instanceof Error ? err.message : '重启插件本地服务失败');
+      } finally {
+        setRestartingPluginId(null);
+      }
+    },
+    [restartingPluginId, showShellToast]
+  );
+
+  const handleContextLockEncryptedSession = useCallback(async () => {
+    try {
+      await lockVault(vaultSessionToken);
+    } catch {
+      // Always clear client session state even if server already timed out
+    } finally {
+      setVaultSessionToken(null);
+      showShellToast('已立即锁定密钥库与记账本');
+    }
+  }, [vaultSessionToken, showShellToast]);
+
+  const handleContextCopyAiPrompt = useCallback(
+    async (plugin: ResolvedPlugin, pack?: ResolvedPack | null) => {
+      const prompt = resolvePrimaryPluginAiWritePrompt({ plugin, pack });
+      if (!prompt) return;
+      const name = pack?.customTitle || plugin.effectiveNavLabel || plugin.manifest.name;
+      const ok = await copyTextToClipboard(prompt.prompt);
+      showShellToast(
+        ok ? `已复制「${name}」AI 提示词` : '自动复制受限，请进入板块手动复制'
+      );
+    },
+    [showShellToast]
+  );
+
+  const handleContextAskJarvis = useCallback(
+    (plugin: ResolvedPlugin, pack?: ResolvedPack | null) => {
+      const quickPrompt = resolvePrimaryPluginQuickPrompt({ plugin, pack });
+      if (!quickPrompt) return;
+      const name = pack?.customTitle || plugin.effectiveNavLabel || plugin.manifest.name;
+      handleTriggerQuickPrompt({
+        packId: plugin.id,
+        packName: name,
+        promptId: quickPrompt.id,
+        label: quickPrompt.label,
+        prompt: quickPrompt.prompt
+      });
+    },
+    [handleTriggerQuickPrompt]
+  );
+
+  const handleContextChangeNavSlot = useCallback(
+    async (plugin: ResolvedPlugin, nextNav: PluginNavSlot) => {
+      try {
+        await updatePluginApi(plugin.id, { nav: nextNav });
+        await refresh();
+        showShellToast(
+          nextNav === 'primary'
+            ? `已将「${plugin.effectiveNavLabel}」固定到左侧主导航`
+            : `已将「${plugin.effectiveNavLabel}」移入「我的板块」`
+        );
+      } catch (err) {
+        showShellToast(err instanceof Error ? err.message : '调整导航位置失败');
+      }
+    },
+    [refresh, showShellToast]
+  );
 
   if (loading && !snapshot) {
     return (
@@ -1093,6 +1254,7 @@ export const App: React.FC = () => {
           onChangeCabin={navigate}
           onSelectPack={openCabin}
           onSelectPlugin={(pluginId, source) => navigate(`plugin:${pluginId}`, source)}
+          onPluginContextMenu={handleOpenPluginContextMenu}
           onOpenZeroBarrierOnboarding={openZeroBarrierOnboarding}
           onOpenFirstRunTour={() => setTourOpen(true)}
           onOpenJarvisChat={() => setChatOpen(true)}
@@ -1286,7 +1448,7 @@ export const App: React.FC = () => {
             )
           )}
 
-          {pluginToolsId && (
+          {mobile && pluginToolsId && (
             <footer className="studio-footer">
               <button type="button" popoverTarget={pluginToolsId} className="cz-plugin-tools-trigger">
                 插件操作
@@ -1448,6 +1610,29 @@ export const App: React.FC = () => {
           onClose={() => setResetModalOpen(false)}
           onResetSpace={handleResetSpace}
         />
+
+        {pluginContextMenu &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <PluginContextMenu
+              target={pluginContextMenu}
+              activeCabin={activeCabin}
+              vaultUnlocked={Boolean(vaultSessionToken)}
+              restartingPluginId={restartingPluginId}
+              onClose={() => setPluginContextMenu(null)}
+              onOpenPluginFullScreen={(pluginId) => navigate(`plugin:${pluginId}`)}
+              onOpenPackDrawer={(packId) => openCabin(packId)}
+              onDispatchQuickAction={handleDispatchPluginQuickAction}
+              onRestartService={(plugin) => void handleContextRestartService(plugin)}
+              onLockEncryptedSession={() => void handleContextLockEncryptedSession()}
+              onCopyAiPrompt={(plugin, pack) => void handleContextCopyAiPrompt(plugin, pack)}
+              onAskJarvis={handleContextAskJarvis}
+              onChangeNavSlot={(plugin, nextNav) => void handleContextChangeNavSlot(plugin, nextNav)}
+              onOpenPluginManager={(pluginId) => openPackManager(pluginId)}
+              onOpenNotifications={() => navigate('notifications')}
+            />,
+            document.body
+          )}
 
         {shellToast && (
           <div className="cz-shell-toast" role="status" aria-live="polite">

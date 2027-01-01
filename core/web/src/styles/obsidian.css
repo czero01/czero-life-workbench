@@ -21,7 +21,7 @@
 
   display: flex;
   width: 100%;
-  height: calc(100dvh - 82px);
+  height: calc(100dvh - 40px);
   min-height: 540px;
   border-radius: 18px;
   overflow: hidden;
@@ -30,6 +30,12 @@
   color: var(--cz-text-primary, #1a1917);
   box-shadow: var(--cz-shadow-card);
   position: relative;
+}
+
+.cz-plugin-host.is-embedded.is-full-height .obs-shell {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
 }
 
 [data-color-mode="dark"] .obs-shell {

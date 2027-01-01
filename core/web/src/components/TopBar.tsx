@@ -51,6 +51,7 @@ export interface TopBarProps {
   onChangeCabin?: (cabin: CabinId, source?: HTMLElement) => void;
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
   onSelectPlugin?: (pluginId: string, source?: HTMLElement) => void;
+  onPluginContextMenu?: (pluginId: string, event: React.MouseEvent<HTMLElement>) => void;
   onOpenZeroBarrierOnboarding?: (step?: 1 | 2 | 3) => void;
   onOpenFirstRunTour?: () => void;
   onOpenJarvisChat?: () => void;
@@ -73,7 +74,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   weatherTick = 0, deskPreferencesTick = 0,
   feishuSyncSummary, onOpenFeishuSync,
   unreadNotificationsCount = 0, onOpenNotifications,
-  onChangeCabin, onSelectPack, onSelectPlugin, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
+  onChangeCabin, onSelectPack, onSelectPlugin, onPluginContextMenu, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
   onOpenEditNickname, onOpenProfileAppearance, onOpenCleanStart
 }) => {
@@ -246,7 +247,15 @@ export const TopBar: React.FC<TopBarProps> = ({
         return (
           <button key={id} data-tour={plugin ? (isVaultPlugin ? 'vault' : undefined) : id} data-plugin-nav={plugin?.id} type="button" role="tab" aria-selected={activeCabin === id}
             tabIndex={activeCabin === id || (tabIndex < 0 && id === 'desk') ? 0 : -1} aria-label={ariaLabel} title={title} aria-description={detail}
-            data-hint={label} data-detail={detail} onClick={event => onChangeCabin?.(id, event.currentTarget)}>
+            data-hint={label} data-detail={detail} onClick={event => onChangeCabin?.(id, event.currentTarget)}
+            onContextMenu={
+              plugin && onPluginContextMenu
+                ? (event) => {
+                    event.preventDefault();
+                    onPluginContextMenu(plugin.id, event);
+                  }
+                : undefined
+            }>
             <Icon size={18} strokeWidth={1.8} />
             <span>{mobile && plugin?.id === 'core-obsidian' && label === 'Obsidian 笔记' ? '笔记' : label}</span>
             {!mobile && count !== undefined && <small key={count}>{count}</small>}
@@ -371,6 +380,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         extraPackPlugins={extraPackPlugins}
         onSelectPack={onSelectPack}
         onSelectPlugin={onSelectPlugin}
+        onPluginContextMenu={onPluginContextMenu}
         onOpenPackManager={onOpenPackManager}>
         {navigation}
       </WorkbenchSidebar>

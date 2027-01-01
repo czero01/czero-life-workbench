@@ -40,6 +40,7 @@ import {
   updateWorkoutPreferencesApi,
   upsertDailyEnergyApi
 } from '../../hooks/useEnergyApi.js';
+import { subscribePluginQuickAction } from '../../utils/pluginQuickAction.js';
 import { PluginAiActionBar } from '../PluginAiActionBar.js';
 import type { PluginQuickPromptPayload } from '../PluginWorkspaceHost.js';
 import { DailyCalendarTimeline } from './DailyCalendarTimeline.js';
@@ -389,6 +390,41 @@ export const EnergyLabWorkspace: React.FC<EnergyLabWorkspaceProps> = ({
     setTodayEnergyNote(existing?.note ?? '');
     setTodayEnergyOpen((prev) => !prev);
   };
+
+  const pendingEnergyActionRef = useRef<string | null>(null);
+  const energyQuickActionRef = useRef<(actionId: string) => void>(() => undefined);
+  energyQuickActionRef.current = (actionId: string) => {
+    if (loading && !store) {
+      pendingEnergyActionRef.current = actionId;
+      return;
+    }
+    if (actionId === 'energy:checkin-today') {
+      const existing = effectiveStore.dailyEnergy[todayIso];
+      setTodayEnergyScore(existing ? String(existing.score) : '8');
+      setTodaySleepHours(
+        typeof existing?.sleepHours === 'number' ? String(existing.sleepHours) : ''
+      );
+      setTodayEnergyNote(existing?.note ?? '');
+      setTodayEnergyOpen(true);
+    } else if (actionId === 'energy:manage-exercises') {
+      setManagerOpen(true);
+    } else if (actionId === 'energy:refresh') {
+      void loadStore(false);
+    }
+  };
+
+  useEffect(() => {
+    return subscribePluginQuickAction(plugin.id, (event) => {
+      energyQuickActionRef.current(event.actionId);
+    });
+  }, [plugin.id]);
+
+  useEffect(() => {
+    if ((loading && !store) || !pendingEnergyActionRef.current) return;
+    const queued = pendingEnergyActionRef.current;
+    pendingEnergyActionRef.current = null;
+    energyQuickActionRef.current(queued);
+  }, [loading, store]);
 
   const handleSaveTodayEnergy = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -22,6 +22,7 @@ import {
   cancelPluginNotificationApi,
   sendPluginNotificationApi
 } from '../../hooks/usePluginApi.js';
+import { subscribePluginQuickAction } from '../../utils/pluginQuickAction.js';
 import { PluginAiActionBar } from '../PluginAiActionBar.js';
 import type { PluginQuickPromptPayload } from '../PluginWorkspaceHost.js';
 import '../../styles/pomodoro.css';
@@ -428,6 +429,64 @@ export const PomodoroWorkspace: React.FC<PomodoroWorkspaceProps> = ({
     setFeedback(null);
     void cancelServerTimer();
   };
+
+  const startPhaseImmediately = async (nextPhase: PomodoroPhase) => {
+    const sec =
+      nextPhase === 'focus'
+        ? focusMinutes * 60
+        : nextPhase === 'short-break'
+          ? shortBreakMinutes * 60
+          : longBreakMinutes * 60;
+    const delayMs = Math.max(1000, sec * 1000);
+    await cancelServerTimer();
+    setPhase(nextPhase);
+    setDurationSec(sec);
+    setRemainingSec(sec);
+    targetEndMsRef.current = Date.now() + delayMs;
+    setRunning(true);
+    setFeedback(null);
+
+    const shouldNotify = nextPhase === 'focus' || notifyOnBreakEnd;
+    if (shouldNotify) {
+      const msg = buildCompletionMessage(nextPhase, sec, taskTitle);
+      try {
+        const scheduled = await sendPluginNotificationApi(plugin.id, {
+          ...msg,
+          delayMs,
+          scheduleId: SCHEDULE_ID,
+          force: true
+        });
+        if (scheduled.scheduled) {
+          serverScheduledRef.current = true;
+          setServerScheduledAt(scheduled.schedule?.deliverAt ?? null);
+          setFeedback({
+            type: 'info',
+            text: `已向工作台内核预约到点通知（即使关闭浏览器标签页也会准时推送桌面/手机）。`
+          });
+        }
+      } catch {
+        serverScheduledRef.current = false;
+        setServerScheduledAt(null);
+      }
+    }
+  };
+
+  const pomodoroQuickActionRef = useRef<(actionId: string) => void>(() => undefined);
+  pomodoroQuickActionRef.current = (actionId: string) => {
+    if (actionId === 'pomodoro:start-focus') {
+      void startPhaseImmediately('focus');
+    } else if (actionId === 'pomodoro:start-short-break') {
+      void startPhaseImmediately('short-break');
+    } else if (actionId === 'pomodoro:reset') {
+      void handleReset();
+    }
+  };
+
+  useEffect(() => {
+    return subscribePluginQuickAction(plugin.id, (event) => {
+      pomodoroQuickActionRef.current(event.actionId);
+    });
+  }, [plugin.id]);
 
   const handleSendImmediateTestNotify = async () => {
     setSendingTest(true);

@@ -79,6 +79,7 @@ import {
   uploadObsidianAsset
 } from '../../hooks/useObsidianApi.js';
 import type { AttachedKbSnippet } from '../../types/v2.js';
+import { subscribePluginQuickAction } from '../../utils/pluginQuickAction.js';
 import { PluginAiActionBar } from '../PluginAiActionBar.js';
 import type { PluginQuickPromptPayload } from '../PluginWorkspaceHost.js';
 import {
@@ -876,6 +877,52 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     setMobilePanel(null);
     setActiveTabId('__graph__');
   }, []);
+
+  const pendingObsidianActionRef = useRef<string | null>(null);
+  const obsidianQuickActionRef = useRef<(actionId: string) => void>(() => undefined);
+  obsidianQuickActionRef.current = (actionId: string) => {
+    if (actionId === 'obsidian:open-graph') {
+      openGlobalGraphTab();
+      return;
+    }
+    if (actionId === 'obsidian:quick-switcher') {
+      setSwitcherQuery('');
+      setSwitcherIndex(0);
+      setSwitcherOpen(true);
+      return;
+    }
+    if (vaultLoading) {
+      pendingObsidianActionRef.current = actionId;
+      return;
+    }
+    if (actionId === 'obsidian:new-note') {
+      if (activeVault?.id) {
+        setDialog({ kind: 'new-note', folder: '', value: '' });
+      } else {
+        setDialog({ kind: 'connect-vault', value: '' });
+      }
+    } else if (actionId === 'obsidian:refresh') {
+      if (activeVault?.id) {
+        void loadVaultTree(activeVault.id, true);
+        showToast('正在刷新 Obsidian 笔记库…');
+      } else {
+        void loadVaults();
+      }
+    }
+  };
+
+  useEffect(() => {
+    return subscribePluginQuickAction(plugin.id, (event) => {
+      obsidianQuickActionRef.current(event.actionId);
+    });
+  }, [plugin.id]);
+
+  useEffect(() => {
+    if (vaultLoading || !pendingObsidianActionRef.current) return;
+    const queued = pendingObsidianActionRef.current;
+    pendingObsidianActionRef.current = null;
+    obsidianQuickActionRef.current(queued);
+  }, [vaultLoading, activeVault?.id]);
 
   const closeTab = useCallback(
     (tabId: string) => {

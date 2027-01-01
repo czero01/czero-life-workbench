@@ -19,6 +19,7 @@ interface SidebarProps {
   deskPreferencesTick?: number;
   onSelectPack?: (packId: string, cardId?: string, source?: HTMLElement) => void;
   onSelectPlugin?: (pluginId: string, source?: HTMLElement) => void;
+  onPluginContextMenu?: (pluginId: string, event: React.MouseEvent<HTMLElement>) => void;
   onOpenPackManager: () => void;
 }
 
@@ -135,6 +136,7 @@ export function WorkbenchSidebar({
   deskPreferencesTick = 0,
   onSelectPack,
   onSelectPlugin,
+  onPluginContextMenu,
   onOpenPackManager
 }: SidebarProps) {
   const narrow = useNarrowDesktop();
@@ -311,7 +313,16 @@ export function WorkbenchSidebar({
                 data-hint={list.title} data-detail={`${list.done}/${list.total} 已完成`}
                 title={collapsed ? undefined : list.next}
                 aria-label={`${list.title}，已完成 ${list.done} 项，共 ${list.total} 项`}
-                onClick={event => onSelectPack?.(list.packId, list.cardId, event.currentTarget)}>
+                onClick={event => onSelectPack?.(list.packId, list.cardId, event.currentTarget)}
+                onContextMenu={
+                  onPluginContextMenu
+                    ? (event) => {
+                        event.preventDefault();
+                        setHint(null);
+                        onPluginContextMenu(list.packId, event);
+                      }
+                    : undefined
+                }>
                 <CompletionRing
                   packId={list.packId}
                   packIcon={list.packIcon}
@@ -356,7 +367,16 @@ export function WorkbenchSidebar({
               {packs.map(pack => (
                 <button type="button" key={pack.manifest.id} className="rail-pack"
                   aria-label={`${pack.customTitle || pack.manifest.name}，${pack.cards.length} 张卡片`}
-                  onClick={event => onSelectPack?.(pack.manifest.id, undefined, event.currentTarget)}>
+                  onClick={event => onSelectPack?.(pack.manifest.id, undefined, event.currentTarget)}
+                  onContextMenu={
+                    onPluginContextMenu
+                      ? (event) => {
+                          event.preventDefault();
+                          setHint(null);
+                          onPluginContextMenu(pack.manifest.id, event);
+                        }
+                      : undefined
+                  }>
                   <i style={{ background: `var(--cz-pack-${pack.accentOverride ?? pack.manifest.accentToken})` }} />
                   <span>{pack.customTitle || pack.manifest.name}</span>
                   <small>{pack.cards.length}</small>
@@ -367,7 +387,16 @@ export function WorkbenchSidebar({
                 return (
                   <button type="button" key={`plugin:${plugin.id}`} className="rail-pack"
                     aria-label={`${plugin.effectiveNavLabel}，${isBuiltin ? '核心板块' : '外部板块'}`}
-                    onClick={event => onSelectPlugin?.(plugin.id, event.currentTarget)}>
+                    onClick={event => onSelectPlugin?.(plugin.id, event.currentTarget)}
+                    onContextMenu={
+                      onPluginContextMenu
+                        ? (event) => {
+                            event.preventDefault();
+                            setHint(null);
+                            onPluginContextMenu(plugin.id, event);
+                          }
+                        : undefined
+                    }>
                     <i style={{ background: `var(--cz-pack-${plugin.manifest.accentToken})` }} />
                     <span>{plugin.effectiveNavLabel}</span>
                     <small>{isBuiltin ? '核心' : '外部'}</small>

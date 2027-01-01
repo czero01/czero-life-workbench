@@ -22,6 +22,7 @@ import {
   type ChecklistGroup,
   type ChecklistPayload
 } from '../schema/molds.js';
+import { subscribePluginQuickAction } from '../web/src/utils/pluginQuickAction.js';
 import { getChecklistCardProfile, getMoldSemanticMeta } from './domain-profiles.js';
 import {
   buildMoldSurfaceAttributes,
@@ -207,6 +208,24 @@ export const ChecklistCardMold: React.FC<ChecklistCardMoldProps> = ({
   const effectiveGroupId = groups.some((g) => g.id === targetGroupId)
     ? targetGroupId
     : (preferredDefaultGroup?.id ?? '');
+
+  const quickActionRef = useRef<(actionId: string) => void>(() => undefined);
+  quickActionRef.current = (actionId: string) => {
+    if (!canEdit || actionId !== 'checklist:quick-add') return;
+    if (isKanbanView && effectiveGroupId) {
+      setColumnAddingId(effectiveGroupId);
+      setColumnNewText('');
+    } else {
+      quickInputRef.current?.focus();
+    }
+  };
+
+  useEffect(() => {
+    if (compact || !packId) return;
+    return subscribePluginQuickAction(packId, (event) => {
+      quickActionRef.current(event.actionId);
+    });
+  }, [compact, packId]);
 
   const commit = async (nextData: ChecklistPayload): Promise<boolean> => {
     if (!onMutateCard) return false;

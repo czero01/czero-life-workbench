@@ -464,7 +464,8 @@ describe('All 8 core plugins UI — AI write prompt copy & unified Jarvis trigge
       );
       const bars = screen.getAllByRole('region', { name: '外部演示系统 AI 快捷指令' });
       expect(bars).toHaveLength(1);
-      expect(bars[0].closest('.cz-plugin-cabin-topbar')).toBeTruthy();
+      expect(bars[0].closest('.cz-plugin-tools')).toBeTruthy();
+      expect(document.querySelector('.cz-plugin-cabin-topbar')).toBeNull();
       expect(within(bars[0]).getAllByRole('button')).toHaveLength(2);
       fireEvent.click(within(bars[0]).getByRole('button', { name: '贾维斯' }));
       expect(onTriggerQuickPrompt).toHaveBeenCalledWith(

@@ -47,6 +47,7 @@ import type { GalleryShelfPayload } from '../../../../schema/molds.js';
 import type { ResolvedPlugin } from '../../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../../schema/workbench.js';
 import { copyTextToClipboard } from '../../hooks/useV2Api.js';
+import { subscribePluginQuickAction } from '../../utils/pluginQuickAction.js';
 import { resolvePrimaryPluginAiWritePrompt } from '../../../../prompts/plugin-ai-prompts.js';
 import { PluginAiActionBar } from '../PluginAiActionBar.js';
 import type { PluginQuickPromptPayload } from '../PluginWorkspaceHost.js';
@@ -925,6 +926,27 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     URL.revokeObjectURL(url);
     flashNotice('ok', `已导出 ${exportList.length} 条备忘为 Markdown`);
   };
+
+  const memoQuickActionRef = useRef<(actionId: string) => void>(() => undefined);
+  memoQuickActionRef.current = (actionId: string) => {
+    if (actionId === 'memo:new') {
+      if (canEdit) openCreateModal();
+    } else if (actionId === 'memo:filter-reminders') {
+      setCategoryFilter('__reminders__');
+      setTagFilter(null);
+    } else if (actionId === 'memo:filter-pinned') {
+      setCategoryFilter('__pinned__');
+      setTagFilter(null);
+    } else if (actionId === 'memo:export-markdown') {
+      handleExportMarkdown();
+    }
+  };
+
+  useEffect(() => {
+    return subscribePluginQuickAction(plugin.id, (event) => {
+      memoQuickActionRef.current(event.actionId);
+    });
+  }, [plugin.id]);
 
   const primaryWritePrompt = useMemo(
     () => resolvePrimaryPluginAiWritePrompt({ plugin, pack }),
