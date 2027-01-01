@@ -182,11 +182,18 @@ describe('Encrypted Local-Only Vault Cryptography & Storage', () => {
     expect(envAfterCreate.kdf.salt).not.toBe(envBefore.kdf.salt);
     expect(envAfterCreate.cipher.iv).not.toBe(envBefore.cipher.iv);
 
-    // List returns masked previews ONLY
+    // List returns masked previews ONLY by default; opt-in includeSecrets returns plaintext + notes
     const listed = await manager.listEntries(initRes.sessionToken);
     expect(listed.entries).toHaveLength(1);
     expect(listed.entries[0].maskedPreview).toBe('••••••cdef');
     expect((listed.entries[0] as unknown as Record<string, unknown>).secretValue).toBeUndefined();
+
+    const listedWithSecrets = await manager.listEntries(initRes.sessionToken, {
+      includeSecrets: true
+    });
+    expect(listedWithSecrets.entries).toHaveLength(1);
+    expect(listedWithSecrets.entries[0].secretValue).toBe('ghp_1234567890abcdef1234567890abcdef');
+    expect(listedWithSecrets.entries[0].notes).toBe('CI deploy token');
 
     // Reveal returns plaintext explicitly
     const revealed = await manager.revealEntry(initRes.sessionToken, created.entry.id);
@@ -373,6 +380,29 @@ describe('Vault HTTP Routes, Loopback Enforcement & Anti-CSRF', () => {
       expect(createRes.status).toBe(201);
       const created = (await createRes.json()) as { entry: { id: string; maskedPreview: string } };
       expect(created.entry.maskedPreview).toBe('••••••7766');
+
+      const listDefaultRes = await fetch(`${baseUrl}/api/vault/entries`, {
+        headers: {
+          [VAULT_SESSION_HEADER]: sessionToken
+        }
+      });
+      expect(listDefaultRes.status).toBe(200);
+      const listDefaultJson = (await listDefaultRes.json()) as {
+        entries: Array<{ secretValue?: string; maskedPreview: string }>;
+      };
+      expect(listDefaultJson.entries[0]?.secretValue).toBeUndefined();
+
+      const listSecretsRes = await fetch(`${baseUrl}/api/vault/entries?includeSecrets=true`, {
+        headers: {
+          [VAULT_SESSION_HEADER]: sessionToken
+        }
+      });
+      expect(listSecretsRes.status).toBe(200);
+      expect(listSecretsRes.headers.get('cache-control')).toContain('no-store');
+      const listSecretsJson = (await listSecretsRes.json()) as {
+        entries: Array<{ secretValue?: string; maskedPreview: string }>;
+      };
+      expect(listSecretsJson.entries[0]?.secretValue).toBe('cf_secret_token_99887766');
 
       const revealRes = await fetch(`${baseUrl}/api/vault/entries/${created.entry.id}/reveal`, {
         method: 'POST',

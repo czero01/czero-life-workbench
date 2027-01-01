@@ -82,7 +82,7 @@ async function writeEncryptedEnvelopeAtomic(
   );
 }
 
-function toEntrySummary(entry: VaultEntry): VaultEntrySummary {
+function toEntrySummary(entry: VaultEntry, includeSecrets = false): VaultEntrySummary {
   return {
     id: entry.id,
     title: entry.title,
@@ -93,6 +93,12 @@ function toEntrySummary(entry: VaultEntry): VaultEntrySummary {
     favorite: Boolean(entry.favorite),
     hasNotes: Boolean(entry.notes && entry.notes.trim().length > 0),
     maskedPreview: maskVaultSecret(entry.secretValue),
+    ...(includeSecrets
+      ? {
+          secretValue: entry.secretValue,
+          ...(entry.notes ? { notes: entry.notes } : {})
+        }
+      : {}),
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt
   };
@@ -522,6 +528,7 @@ export class VaultSecretsStore implements MasterPasswordAnchorStore {
       category?: VaultCategory;
       query?: string;
       favoriteOnly?: boolean;
+      includeSecrets?: boolean;
     }
   ): Promise<{ entries: VaultEntrySummary[]; expiresAt: string }> {
     return this.session.runSerialized(async () => {
@@ -561,7 +568,7 @@ export class VaultSecretsStore implements MasterPasswordAnchorStore {
       });
 
       return {
-        entries: sorted.map(toEntrySummary),
+        entries: sorted.map((entry) => toEntrySummary(entry, Boolean(filter?.includeSecrets))),
         expiresAt: auth.expiresAt
       };
     });

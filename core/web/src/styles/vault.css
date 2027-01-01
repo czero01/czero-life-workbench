@@ -496,11 +496,6 @@
   background: var(--cz-bg-surface-muted);
 }
 
-.cz-vault-secret-box.is-revealed {
-  border-color: color-mix(in srgb, var(--cz-accent-primary) 42%, var(--cz-border-subtle));
-  background: color-mix(in srgb, var(--cz-accent-primary) 5%, var(--cz-bg-surface));
-}
-
 .cz-vault-secret-masked {
   font-size: 0.9rem;
   letter-spacing: 0.08em;
@@ -515,12 +510,6 @@
   word-break: break-all;
   max-height: 180px;
   overflow: auto;
-}
-
-.cz-vault-reveal-hint {
-  margin-top: 6px;
-  font-size: 0.74rem;
-  color: var(--cz-accent-primary);
 }
 
 .cz-vault-revealed-notes {

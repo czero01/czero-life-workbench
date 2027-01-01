@@ -50,8 +50,6 @@ export interface VaultCabinProps {
   onSessionTokenChange: (token: string | null) => void;
 }
 
-const REVEAL_AUTO_HIDE_SECONDS = 25;
-
 const CATEGORY_META: Record<
   VaultCategory,
   { label: string; shortLabel: string; icon: React.ComponentType<{ size?: number }>; multiline?: boolean }
@@ -77,12 +75,6 @@ const PLAINTEXT_EXPORT_FORMATS: ReadonlyArray<{
   { id: 'json', label: '完整结构', ext: '.json', desc: '完整保留多行证书、标签与原始字段' }
 ];
 
-interface RevealedEntryState {
-  secretValue: string;
-  notes?: string;
-  hideAtMs: number;
-}
-
 function formatDateCompact(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
@@ -101,8 +93,8 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<VaultCategory | 'all'>('all');
   const [favoriteOnly, setFavoriteOnly] = useState(false);
 
-  // Ephemeral single-item reveal state (strictly RAM-only, cleared on lock / unmount / 25s timer)
-  const [revealedMap, setRevealedMap] = useState<Record<string, RevealedEntryState>>({});
+  // Global display toggle: unlocked entries show full content by default until hidden via header switch
+  const [allSecretsHidden, setAllSecretsHidden] = useState(false);
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -112,7 +104,6 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const [formTitle, setFormTitle] = useState('');
   const [formCategory, setFormCategory] = useState<VaultCategory>('password');
   const [formSecret, setFormSecret] = useState('');
-  const [formSecretVisible, setFormSecretVisible] = useState(true);
   const [formUsername, setFormUsername] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [loadingEditEntry, setLoadingEditEntry] = useState(false);
@@ -145,7 +136,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const clearEphemeralSecrets = useCallback(() => {
     editRevealSeqRef.current += 1;
     setEntries([]);
-    setRevealedMap({});
+    setAllSecretsHidden(false);
     setEditingEntry(null);
     setFormSecret('');
     setFormNotes('');
@@ -161,48 +152,33 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     setChangePwdOpen(false);
   }, []);
 
-  // Immediately wipe any revealed plaintext secrets when user switches away from Vault cabin
+  // Immediately wipe any loaded plaintext secrets when user switches away from Vault cabin
   useEffect(() => {
     return () => {
-      setRevealedMap({});
+      setEntries([]);
     };
-  }, []);
-
-  const handleTick = useCallback((now: number) => {
-    setRevealedMap((prev) => {
-      let changed = false;
-      const next: Record<string, RevealedEntryState> = {};
-      for (const [id, item] of Object.entries(prev)) {
-        if (item.hideAtMs > now) {
-          next[id] = item;
-        } else {
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
   }, []);
 
   const sessionRefExpiresUpdate = useCallback(async (_status: unknown, activeToken: string | null) => {
     if (!activeToken) return;
-    const list = await listVaultEntries(activeToken);
+    const list = await listVaultEntries(activeToken, { includeSecrets: true });
     setEntries(list.entries);
   }, []);
 
   const session = useMasterPasswordSession({
     sessionToken,
     vaultTick,
-    hasExtraTimers: Object.keys(revealedMap).length > 0,
+    hasExtraTimers: false,
     onSessionTokenChange,
     onStatusLoaded: sessionRefExpiresUpdate,
-    onLockedCleanup: clearEphemeralSecrets,
-    onTick: handleTick
+    onLockedCleanup: clearEphemeralSecrets
   });
 
   const handleInitialized = useCallback(
     (res: VaultUnlockResponse) => {
       session.applyUnlockSuccess(res, { entryCount: 0 });
       setEntries([]);
+      setAllSecretsHidden(false);
       session.showToast('本地加密密钥库已创建并解锁（与记账本共用主密码）');
     },
     [session]
@@ -210,8 +186,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
 
   const handleUnlocked = useCallback(
     async (res: VaultUnlockResponse) => {
-      const list = await listVaultEntries(res.sessionToken);
+      const list = await listVaultEntries(res.sessionToken, { includeSecrets: true });
       setEntries(list.entries);
+      setAllSecretsHidden(false);
       session.applyUnlockSuccess(res, { entryCount: list.entries.length });
       if (list.expiresAt) {
         session.updateExpiresAtIso(list.expiresAt);
@@ -251,7 +228,6 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
         : 'password'
     );
     setFormSecret('');
-    setFormSecretVisible(true);
     setFormUsername('');
     setFormNotes('');
     setLoadingEditEntry(false);
@@ -264,19 +240,18 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     editSecretDirtyRef.current = false;
     editNotesDirtyRef.current = false;
 
-    const cached = revealedMap[entry.id];
+    const hasInlineSecret = entry.secretValue !== undefined;
     setEditingEntry(entry);
     setFormTitle(entry.title);
     setFormCategory(entry.category);
-    setFormSecret(cached?.secretValue ?? '');
-    setFormSecretVisible(true);
+    setFormSecret(entry.secretValue ?? '');
     setFormUsername(entry.username ?? '');
-    setFormNotes(cached?.notes ?? '');
+    setFormNotes(entry.notes ?? '');
     setEditRevealFailed(false);
-    setLoadingEditEntry(!cached && Boolean(sessionToken));
+    setLoadingEditEntry(!hasInlineSecret && Boolean(sessionToken));
     setEntryModalOpen(true);
 
-    if (!cached && sessionToken) {
+    if (!hasInlineSecret && sessionToken) {
       try {
         const revealed = await revealVaultEntry(sessionToken, entry.id);
         if (editRevealSeqRef.current !== reqSeq) return;
@@ -321,38 +296,51 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     setSavingEntry(true);
     try {
       if (editingEntry) {
+        const shouldPatchNotes = !editRevealFailed || editNotesDirtyRef.current;
+        const nextNotes = shouldPatchNotes
+          ? formNotes.trim()
+            ? formNotes
+            : undefined
+          : editingEntry.notes;
         const res = await updateVaultEntry(sessionToken, editingEntry.id, {
           title: trimmedTitle,
           category: formCategory,
           ...(formSecret ? { secretValue: formSecret } : {}),
           ...(formCategory === 'password' ? { username: formUsername.trim() } : {}),
-          ...(!editRevealFailed || editNotesDirtyRef.current
-            ? { notes: formNotes.trim() ? formNotes : null }
-            : {})
+          ...(shouldPatchNotes ? { notes: nextNotes ?? null } : {})
         });
+        const nextSecretValue = formSecret || editingEntry.secretValue;
         setEntries((prev) =>
-          prev.map((item) => (item.id === editingEntry.id ? res.entry : item))
+          prev.map((item) =>
+            item.id === editingEntry.id
+              ? {
+                  ...res.entry,
+                  ...(nextSecretValue !== undefined ? { secretValue: nextSecretValue } : {}),
+                  ...(nextNotes !== undefined ? { notes: nextNotes } : {})
+                }
+              : item
+          )
         );
         session.updateExpiresAtIso(res.expiresAt);
-        setRevealedMap((prev) => {
-          if (!prev[editingEntry.id]) return prev;
-          const next = { ...prev };
-          delete next[editingEntry.id];
-          return next;
-        });
         session.showToast('密钥已重新加密保存（新盐值 + 新 IV）');
       } else {
+        const createdNotes =
+          formCategory !== 'recovery-note' && formNotes.trim() ? formNotes : undefined;
         const res = await createVaultEntry(sessionToken, {
           title: trimmedTitle,
           category: formCategory,
           secretValue: formSecret,
           username: formCategory === 'password' ? formUsername.trim() : undefined,
-          notes:
-            formCategory !== 'recovery-note' && formNotes.trim()
-              ? formNotes
-              : undefined
+          notes: createdNotes
         });
-        setEntries((prev) => [res.entry, ...prev]);
+        setEntries((prev) => [
+          {
+            ...res.entry,
+            secretValue: formSecret,
+            ...(createdNotes !== undefined ? { notes: createdNotes } : {})
+          },
+          ...prev
+        ]);
         session.updateExpiresAtIso(res.expiresAt);
         session.showToast('已加密存入本地密钥库');
       }
@@ -377,38 +365,18 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       const res = await updateVaultEntry(sessionToken, entry.id, {
         favorite: !entry.favorite
       });
-      setEntries((prev) => prev.map((it) => (it.id === entry.id ? res.entry : it)));
+      setEntries((prev) =>
+        prev.map((it) =>
+          it.id === entry.id
+            ? {
+                ...res.entry,
+                ...(it.secretValue !== undefined ? { secretValue: it.secretValue } : {}),
+                ...(it.notes !== undefined ? { notes: it.notes } : {})
+              }
+            : it
+        )
+      );
       session.updateExpiresAtIso(res.expiresAt);
-    } catch (err) {
-      session.handleApiError(err);
-    } finally {
-      setBusyEntryId(null);
-    }
-  };
-
-  const handleToggleReveal = async (entryId: string) => {
-    if (!sessionToken) return;
-    if (revealedMap[entryId]) {
-      setRevealedMap((prev) => {
-        const next = { ...prev };
-        delete next[entryId];
-        return next;
-      });
-      return;
-    }
-    setBusyEntryId(entryId);
-    session.setErrorMsg(null);
-    try {
-      const res = await revealVaultEntry(sessionToken, entryId);
-      session.updateExpiresAtIso(res.expiresAt);
-      setRevealedMap((prev) => ({
-        ...prev,
-        [entryId]: {
-          secretValue: res.secretValue,
-          notes: res.notes,
-          hideAtMs: Date.now() + REVEAL_AUTO_HIDE_SECONDS * 1000
-        }
-      }));
     } catch (err) {
       session.handleApiError(err);
     } finally {
@@ -421,8 +389,8 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     setBusyEntryId(entry.id);
     session.setErrorMsg(null);
     try {
-      let secretText = revealedMap[entry.id]?.secretValue;
-      if (!secretText) {
+      let secretText = entry.secretValue;
+      if (secretText === undefined) {
         const res = await revealVaultEntry(sessionToken, entry.id);
         secretText = res.secretValue;
         session.updateExpiresAtIso(res.expiresAt);
@@ -431,7 +399,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       session.showToast(
         ok
           ? `已复制「${entry.title}」密钥（建议粘贴后及时清空剪贴板）`
-          : '剪贴板复制失败，请点「显示」手动复制'
+          : '剪贴板复制失败，请手动选中复制'
       );
     } catch (err) {
       session.handleApiError(err);
@@ -449,12 +417,6 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       setEntries((prev) => prev.filter((item) => item.id !== entryId));
       session.updateExpiresAtIso(res.expiresAt);
       setConfirmDeleteId(null);
-      setRevealedMap((prev) => {
-        if (!prev[entryId]) return prev;
-        const next = { ...prev };
-        delete next[entryId];
-        return next;
-      });
       session.showToast('密钥已永久删除并重新加密归档');
     } catch (err) {
       session.handleApiError(err);
@@ -596,8 +558,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       setRestoreFileName('');
       setRestorePassword('');
       setRestoreOverwrite(false);
-      const list = await listVaultEntries(res.sessionToken);
+      const list = await listVaultEntries(res.sessionToken, { includeSecrets: true });
       setEntries(list.entries);
+      setAllSecretsHidden(false);
       session.applyUnlockSuccess(res, { entryCount: list.entries.length });
       if (list.expiresAt) {
         session.updateExpiresAtIso(list.expiresAt);
@@ -616,7 +579,13 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
       if (favoriteOnly && !item.favorite) return false;
       if (q) {
-        const hay = [item.title, item.username ?? '', item.serviceUrl ?? '', ...item.tags]
+        const hay = [
+          item.title,
+          item.username ?? '',
+          item.serviceUrl ?? '',
+          item.notes ?? '',
+          ...item.tags
+        ]
           .join(' ')
           .toLowerCase();
         if (!hay.includes(q)) return false;
@@ -698,6 +667,21 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           onChangeAutoLock={(minutes) => void session.handleChangeAutoLock(minutes)}
           onToggleLanAccess={() => void session.handleToggleLanAccess()}
           onOpenChangePassword={() => setChangePwdOpen(true)}
+          extraUnlockedActions={
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact"
+              aria-pressed={allSecretsHidden}
+              onClick={() => setAllSecretsHidden((prev) => !prev)}
+            >
+              {allSecretsHidden ? (
+                <Eye size={14} aria-hidden="true" />
+              ) : (
+                <EyeOff size={14} aria-hidden="true" />
+              )}
+              {allSecretsHidden ? '全部展示' : '全部隐藏'}
+            </button>
+          }
           renderExtraUnlockedMenuItems={(closeMenu) => (
             <>
               <div className="cz-kb-popover-actions">
@@ -898,10 +882,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 {filteredEntries.map((entry) => {
                   const meta = CATEGORY_META[entry.category];
                   const Icon = meta.icon;
-                  const revealed = revealedMap[entry.id];
-                  const revealRemaining = revealed
-                    ? Math.max(0, Math.ceil((revealed.hideAtMs - session.nowTickMs) / 1000))
-                    : 0;
+                  const showPlaintext = !allSecretsHidden && entry.secretValue !== undefined;
                   const isBusy = busyEntryId === entry.id;
                   const isConfirmingDelete = confirmDeleteId === entry.id;
 
@@ -956,19 +937,16 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                         </div>
                       )}
 
-                      <div className={`cz-vault-secret-box${revealed ? ' is-revealed' : ''}`}>
-                        {revealed ? (
+                      <div className="cz-vault-secret-box">
+                        {showPlaintext ? (
                           <>
                             <pre className="cz-vault-secret-plain cz-mono-num">
-                              {revealed.secretValue}
+                              {entry.secretValue}
                             </pre>
-                            <div className="cz-vault-reveal-hint cz-mono-num">
-                              {revealRemaining}s 后自动隐藏
-                            </div>
-                            {revealed.notes && (
+                            {entry.notes && (
                               <div className="cz-vault-revealed-notes">
                                 <strong>备注：</strong>
-                                <span>{revealed.notes}</span>
+                                <span>{entry.notes}</span>
                               </div>
                             )}
                           </>
@@ -994,15 +972,6 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                           更新于 {formatDateCompact(entry.updatedAt)}
                         </span>
                         <div className="cz-vault-entry-actions">
-                          <button
-                            type="button"
-                            className="cz-btn cz-btn-compact"
-                            disabled={isBusy}
-                            onClick={() => void handleToggleReveal(entry.id)}
-                          >
-                            {revealed ? <EyeOff size={13} /> : <Eye size={13} />}
-                            {revealed ? '隐藏' : '显示'}
-                          </button>
                           <button
                             type="button"
                             className="cz-btn cz-btn-compact is-primary"
@@ -1163,23 +1132,10 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               )}
 
               <div className="cz-vault-field">
-                <div className="cz-vault-field-head">
-                  <label htmlFor="vault-entry-secret">
-                    {formCategory === 'password' ? '密码' : '内容'}{' '}
-                    {editingEntry && editRevealFailed ? '（留空则保留原内容）' : '*'}
-                  </label>
-                  {!CATEGORY_META[formCategory].multiline && (
-                    <div className="cz-vault-inline-tools">
-                      <button
-                        type="button"
-                        className="cz-btn cz-btn-compact"
-                        onClick={() => setFormSecretVisible((v) => !v)}
-                      >
-                        {formSecretVisible ? '隐藏' : '显示'}
-                      </button>
-                    </div>
-                  )}
-                </div>
+                <label htmlFor="vault-entry-secret">
+                  {formCategory === 'password' ? '密码' : '内容'}{' '}
+                  {editingEntry && editRevealFailed ? '（留空则保留原内容）' : '*'}
+                </label>
                 {CATEGORY_META[formCategory].multiline ? (
                   <textarea
                     id="vault-entry-secret"
@@ -1206,7 +1162,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 ) : (
                   <input
                     id="vault-entry-secret"
-                    type={formSecretVisible ? 'text' : 'password'}
+                    type="text"
                     className="cz-input cz-mono-num"
                     autoComplete="new-password"
                     spellCheck={false}

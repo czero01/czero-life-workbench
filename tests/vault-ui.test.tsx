@@ -245,13 +245,14 @@ describe('VaultCabin Plaintext Export UI', () => {
     expect(customRadio.getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByRole('radio', { name: /Token/ })).toBeNull();
 
-    // 账号密码 mode: 3 required fields (标题, 账号, 密码 visible by default), 备注 shown directly without collapse, no 生成强密码 button
+    // 账号密码 mode: 3 required fields (标题, 账号, 密码 visible in plaintext), 备注 shown directly without collapse, no 生成强密码 or per-field hide button
     expect(screen.getByLabelText('标题 *')).toBeTruthy();
     expect(screen.getByLabelText('账号 *')).toBeTruthy();
     const passwordInput = screen.getByLabelText(/密码 \*/) as HTMLInputElement;
     expect(passwordInput.type).toBe('text');
     expect(screen.queryByRole('button', { name: /生成强密码/ })).toBeNull();
-    expect(screen.getByRole('button', { name: '隐藏' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '隐藏' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '显示' })).toBeNull();
     expect(screen.getByLabelText('备注（可选）')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /备注（可选）/ })).toBeNull();
     expect(screen.queryByLabelText('网址')).toBeNull();
@@ -359,9 +360,10 @@ describe('VaultCabin Plaintext Export UI', () => {
     expect(await screen.findByText('虚拟卡示例')).toBeTruthy();
   });
 
-  it('loads and displays plaintext password and notes directly in edit modal without strong password generator', async () => {
+  it('shows all unlocked entries and notes directly without per-card hide buttons and toggles all via top-right switch', async () => {
     const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
     const patchBodies: Array<Record<string, unknown>> = [];
+    const listUrls: string[] = [];
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -375,16 +377,7 @@ describe('VaultCabin Plaintext Export UI', () => {
           remainingSeconds: 600,
           loopbackOnly: true,
           aiIsolated: true,
-          entryCount: 1
-        });
-      }
-      if (url === '/api/vault/entries/sec-pwd-1/reveal' && init?.method === 'POST') {
-        return jsonResponse({
-          ok: true,
-          id: 'sec-pwd-1',
-          secretValue: 'MyRealGooglePass!2027',
-          notes: '美区 Pro 账号，备用邮箱 backup@example.com',
-          expiresAt
+          entryCount: 2
         });
       }
       if (url === '/api/vault/entries/sec-pwd-1' && init?.method === 'PATCH') {
@@ -408,6 +401,7 @@ describe('VaultCabin Plaintext Export UI', () => {
         });
       }
       if (url.startsWith('/api/vault/entries')) {
+        listUrls.push(url);
         return jsonResponse({
           ok: true,
           entries: [
@@ -420,11 +414,25 @@ describe('VaultCabin Plaintext Export UI', () => {
               favorite: false,
               hasNotes: true,
               maskedPreview: '••••••2027',
+              secretValue: 'MyRealGooglePass!2027',
+              notes: '美区 Pro 账号，备用邮箱 backup@example.com',
               createdAt: '2027-01-01T10:00:00.000Z',
               updatedAt: '2027-01-01T10:00:00.000Z'
+            },
+            {
+              id: 'sec-api-2',
+              title: 'DeepSeek Key',
+              category: 'api-key',
+              tags: [],
+              favorite: false,
+              hasNotes: false,
+              maskedPreview: '••••••8899',
+              secretValue: 'sk-deepseek-live-8899',
+              createdAt: '2027-01-01T10:05:00.000Z',
+              updatedAt: '2027-01-01T10:05:00.000Z'
             }
           ],
-          total: 1,
+          total: 2,
           expiresAt
         });
       }
@@ -435,33 +443,52 @@ describe('VaultCabin Plaintext Export UI', () => {
       <VaultCabin sessionToken="valid-session-token" onSessionTokenChange={() => {}} />
     );
 
-    await screen.findByText('Google 账号');
-    fireEvent.click(screen.getByRole('button', { name: '编辑 Google 账号' }));
+    // Requests unlocked list with includeSecrets=true and renders all secrets + notes immediately
+    await screen.findByText('MyRealGooglePass!2027');
+    expect(listUrls).toContain('/api/vault/entries?includeSecrets=true');
+    expect(screen.getByText('美区 Pro 账号，备用邮箱 backup@example.com')).toBeTruthy();
+    expect(screen.getByText('sk-deepseek-live-8899')).toBeTruthy();
+    expect(screen.queryByText(/后自动隐藏/)).toBeNull();
 
+    // No per-card 显示 / 隐藏 buttons; only the single top-right 全部隐藏 / 全部展示 toggle
+    expect(screen.queryByRole('button', { name: '显示' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '隐藏' })).toBeNull();
+
+    const toggleAllBtn = screen.getByRole('button', { name: '全部隐藏' });
+    expect(toggleAllBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // Clicking 全部隐藏 masks all cards and hides notes
+    fireEvent.click(toggleAllBtn);
+    expect(screen.getByRole('button', { name: '全部展示' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('MyRealGooglePass!2027')).toBeNull();
+    expect(screen.queryByText('sk-deepseek-live-8899')).toBeNull();
+    expect(screen.queryByText('美区 Pro 账号，备用邮箱 backup@example.com')).toBeNull();
+    expect(screen.getByText('••••••2027')).toBeTruthy();
+    expect(screen.getByText('••••••8899')).toBeTruthy();
+
+    // Clicking 全部展示 immediately restores all plaintext secrets and notes
+    fireEvent.click(screen.getByRole('button', { name: '全部展示' }));
+    expect(screen.getByRole('button', { name: '全部隐藏' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByText('MyRealGooglePass!2027')).toBeTruthy();
+    expect(screen.getByText('sk-deepseek-live-8899')).toBeTruthy();
+    expect(screen.getByText('美区 Pro 账号，备用邮箱 backup@example.com')).toBeTruthy();
+
+    // Opening Edit modal hydrates plaintext password & notes immediately without extra reveal call
+    fireEvent.click(screen.getByRole('button', { name: '编辑 Google 账号' }));
     const dialog = await screen.findByRole('dialog', { name: '编辑加密密钥' });
     const modal = within(dialog);
 
     const passwordInput = modal.getByLabelText(/密码 \*/) as HTMLInputElement;
     const notesTextarea = modal.getByLabelText('备注（可选）') as HTMLTextAreaElement;
 
-    // Wait for reveal to hydrate both password and notes in plaintext
-    await waitFor(() => {
-      expect(passwordInput.value).toBe('MyRealGooglePass!2027');
-      expect(notesTextarea.value).toBe('美区 Pro 账号，备用邮箱 backup@example.com');
-    });
-
-    // Password is shown in plaintext by default, no strong password generator, notes directly shown
+    expect(passwordInput.value).toBe('MyRealGooglePass!2027');
     expect(passwordInput.type).toBe('text');
+    expect(notesTextarea.value).toBe('美区 Pro 账号，备用邮箱 backup@example.com');
     expect(modal.queryByRole('button', { name: /生成强密码/ })).toBeNull();
     expect(modal.queryByRole('button', { name: /备注（可选）/ })).toBeNull();
-    expect(modal.getByRole('button', { name: '隐藏' })).toBeTruthy();
+    expect(modal.queryByRole('button', { name: '隐藏' })).toBeNull();
 
-    // Toggling 隐藏 masks the password input on demand
-    fireEvent.click(modal.getByRole('button', { name: '隐藏' }));
-    expect(passwordInput.type).toBe('password');
-    expect(modal.getByRole('button', { name: '显示' })).toBeTruthy();
-
-    // Updating notes and saving preserves the visible password and sends updated notes
+    // Updating notes and saving updates card plaintext & notes immediately
     fireEvent.change(notesTextarea, { target: { value: '已更新备注信息' } });
     fireEvent.click(modal.getByRole('button', { name: '保存更改' }));
 
@@ -475,5 +502,6 @@ describe('VaultCabin Plaintext Export UI', () => {
       username: 'user@gmail.com',
       notes: '已更新备注信息'
     });
+    expect(await screen.findByText('已更新备注信息')).toBeTruthy();
   });
 });

@@ -202,6 +202,10 @@ export interface VaultEntrySummary {
   favorite: boolean;
   hasNotes: boolean;
   maskedPreview: string;
+  /** Included only when explicitly requested with `includeSecrets: true` on an unlocked session. */
+  secretValue?: string;
+  /** Included only when explicitly requested with `includeSecrets: true` on an unlocked session. */
+  notes?: string;
   createdAt: string;
   updatedAt: string;
 }

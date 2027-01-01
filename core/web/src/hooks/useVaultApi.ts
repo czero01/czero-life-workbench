@@ -15,6 +15,8 @@ export interface VaultEntrySummary {
   favorite: boolean;
   hasNotes: boolean;
   maskedPreview: string;
+  secretValue?: string;
+  notes?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -307,7 +309,12 @@ export function lockVault(token?: string | null): Promise<{ ok: true; unlocked: 
 
 export function listVaultEntries(
   token: string,
-  params?: { category?: VaultCategory | 'all'; query?: string; favoriteOnly?: boolean }
+  params?: {
+    category?: VaultCategory | 'all';
+    query?: string;
+    favoriteOnly?: boolean;
+    includeSecrets?: boolean;
+  }
 ): Promise<VaultEntriesResponse> {
   const qs = new URLSearchParams();
   if (params?.category && params.category !== 'all') {
@@ -318,6 +325,9 @@ export function listVaultEntries(
   }
   if (params?.favoriteOnly) {
     qs.set('favorite', 'true');
+  }
+  if (params?.includeSecrets) {
+    qs.set('includeSecrets', 'true');
   }
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return vaultFetchJson<VaultEntriesResponse>(`/api/vault/entries${suffix}`, { token });

@@ -180,6 +180,7 @@ export class VaultSessionManager {
       category?: VaultCategory;
       query?: string;
       favoriteOnly?: boolean;
+      includeSecrets?: boolean;
     }
   ): Promise<{ entries: VaultEntrySummary[]; expiresAt: string }> {
     return this.secrets.listEntries(token, filter);

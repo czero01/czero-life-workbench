@@ -22,6 +22,8 @@ export interface MasterPasswordHeaderActionsProps {
   onChangeAutoLock: (minutes: number) => void;
   onToggleLanAccess: () => void;
   onOpenChangePassword: () => void;
+  /** Optional module-specific toolbar actions rendered beside "锁定" when unlocked. */
+  extraUnlockedActions?: React.ReactNode;
   /** Optional module-specific menu items rendered below "修改主密码" when unlocked. */
   renderExtraUnlockedMenuItems?: (closeMenu: () => void) => React.ReactNode;
 }
@@ -39,6 +41,7 @@ export const MasterPasswordHeaderActions: React.FC<MasterPasswordHeaderActionsPr
   onChangeAutoLock,
   onToggleLanAccess,
   onOpenChangePassword,
+  extraUnlockedActions,
   renderExtraUnlockedMenuItems
 }) => {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -73,6 +76,7 @@ export const MasterPasswordHeaderActions: React.FC<MasterPasswordHeaderActionsPr
 
   return (
     <div className="cz-cabin-head-actions cz-vault-head-actions">
+      {isUnlocked && extraUnlockedActions}
       {isUnlocked && (
         <button
           type="button"

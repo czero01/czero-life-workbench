@@ -433,11 +433,13 @@ export async function handleVaultApiRequest(
       }
       const query = searchParams.get('q') ?? searchParams.get('query') ?? undefined;
       const favoriteOnly = searchParams.get('favorite') === 'true';
+      const includeSecrets = searchParams.get('includeSecrets') === 'true';
 
       const result = await vaultManager.listEntries(token, {
         category,
         query,
-        favoriteOnly
+        favoriteOnly,
+        includeSecrets
       });
       sendVaultJson(res, 200, {
         ok: true,
