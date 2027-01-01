@@ -133,7 +133,7 @@ const PLAINTEXT_CATEGORY_LABELS: Record<VaultCategory, string> = {
   password: '账号密码',
   token: 'Token / 令牌',
   'ssh-cert': 'SSH / 证书',
-  'recovery-note': '恢复备忘'
+  'recovery-note': '自定义'
 };
 
 function escapeCsvCell(value: string): string {

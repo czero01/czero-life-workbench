@@ -224,7 +224,7 @@ describe('VaultCabin Plaintext Export UI', () => {
     // Switching to an empty category ("账号密码") renders a prominent category-specific CTA inside empty card
     expect(screen.queryByRole('tab', { name: /Token/ })).toBeNull();
     expect(screen.queryByRole('tab', { name: /SSH/ })).toBeNull();
-    expect(screen.queryByRole('tab', { name: /恢复备忘/ })).toBeNull();
+    expect(screen.getByRole('tab', { name: /自定义/ })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: /账号密码/ }));
     expect(await screen.findByText('还没有账号密码')).toBeTruthy();
@@ -236,11 +236,13 @@ describe('VaultCabin Plaintext Export UI', () => {
     const dialog = await screen.findByRole('dialog', { name: '新增加密密钥' });
     expect(dialog).toBeTruthy();
 
-    // Only 2 categories in the modal switcher: 账号密码 & API Key
+    // 3 primary categories in the modal switcher: 账号密码, API Key & 自定义
     const passwordRadio = screen.getByRole('radio', { name: '账号密码' });
     const apiKeyRadio = screen.getByRole('radio', { name: 'API Key' });
+    const customRadio = screen.getByRole('radio', { name: '自定义' });
     expect(passwordRadio.getAttribute('aria-checked')).toBe('true');
     expect(apiKeyRadio.getAttribute('aria-checked')).toBe('false');
+    expect(customRadio.getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByRole('radio', { name: /Token/ })).toBeNull();
 
     // 账号密码 mode: 3 required fields (标题, 账号, 密码); 备注 collapsed by default; URL/tags/favorite removed
@@ -265,5 +267,94 @@ describe('VaultCabin Plaintext Export UI', () => {
     expect(screen.getByLabelText('备注')).toBeTruthy();
     expect(screen.queryByLabelText('网址')).toBeNull();
     expect(screen.queryByLabelText('标签')).toBeNull();
+
+    // Switching to 自定义 mode: only 标题 + multiline 内容 textarea (no 账号, no optional 备注 block)
+    fireEvent.click(customRadio);
+    expect(customRadio.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByLabelText('标题 *')).toBeTruthy();
+    const customContent = screen.getByLabelText(/内容 \*/);
+    expect(customContent.tagName).toBe('TEXTAREA');
+    expect(screen.queryByLabelText('账号 *')).toBeNull();
+    expect(screen.queryByRole('button', { name: /备注（可选）/ })).toBeNull();
+  });
+
+  it('submits custom entries with title and multiline string content only', async () => {
+    const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    const createdBodies: Array<Record<string, unknown>> = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/vault/status') {
+        return jsonResponse({
+          ok: true,
+          initialized: true,
+          unlocked: true,
+          autoLockMinutes: 10,
+          expiresAt,
+          remainingSeconds: 600,
+          loopbackOnly: true,
+          aiIsolated: true,
+          entryCount: 0
+        });
+      }
+      if (url === '/api/vault/entries' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        createdBodies.push(body);
+        return jsonResponse(
+          {
+            ok: true,
+            entry: {
+              id: 'sec-custom-1',
+              title: String(body.title),
+              category: 'recovery-note',
+              tags: [],
+              favorite: false,
+              hasNotes: false,
+              maskedPreview: '••••••（多行密钥 · 2 行）',
+              createdAt: '2027-01-01T10:00:00.000Z',
+              updatedAt: '2027-01-01T10:00:00.000Z'
+            },
+            expiresAt
+          },
+          201
+        );
+      }
+      if (url.startsWith('/api/vault/entries')) {
+        return jsonResponse({
+          ok: true,
+          entries: [],
+          total: 0,
+          expiresAt
+        });
+      }
+      return jsonResponse({ ok: false, error: { code: 'NOT_FOUND', message: url } }, 404);
+    }) as typeof fetch;
+
+    render(
+      <VaultCabin sessionToken="valid-session-token" onSessionTokenChange={() => {}} />
+    );
+
+    const customTab = await screen.findByRole('tab', { name: /自定义/ });
+    fireEvent.click(customTab);
+    fireEvent.click(screen.getByRole('button', { name: '添加自定义条目' }));
+
+    await screen.findByRole('dialog', { name: '新增加密密钥' });
+    expect(screen.getByRole('radio', { name: '自定义' }).getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.change(screen.getByLabelText('标题 *'), { target: { value: '虚拟卡示例' } });
+    fireEvent.change(screen.getByLabelText(/内容 \*/), {
+      target: { value: '卡号：4000-0000\n有效期：10/31' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: '加密保存' }));
+
+    await waitFor(() => {
+      expect(createdBodies).toHaveLength(1);
+    });
+    expect(createdBodies[0]).toEqual({
+      title: '虚拟卡示例',
+      category: 'recovery-note',
+      secretValue: '卡号：4000-0000\n有效期：10/31'
+    });
+    expect(await screen.findByText('虚拟卡示例')).toBeTruthy();
   });
 });

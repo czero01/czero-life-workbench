@@ -63,11 +63,11 @@ const CATEGORY_META: Record<
   password: { label: '账号密码', shortLabel: '账号密码', icon: LockKeyhole },
   token: { label: 'Token / 令牌', shortLabel: 'Token', icon: ShieldCheck },
   'ssh-cert': { label: 'SSH / 证书', shortLabel: 'SSH / 证书', icon: FileKey2, multiline: true },
-  'recovery-note': { label: '恢复备忘', shortLabel: '恢复备忘', icon: StickyNote, multiline: true }
+  'recovery-note': { label: '自定义', shortLabel: '自定义', icon: StickyNote, multiline: true }
 };
 
-const PRIMARY_CATEGORIES: readonly VaultCategory[] = ['password', 'api-key'];
-const LEGACY_CATEGORIES: readonly VaultCategory[] = ['token', 'ssh-cert', 'recovery-note'];
+const PRIMARY_CATEGORIES: readonly VaultCategory[] = ['password', 'api-key', 'recovery-note'];
+const LEGACY_CATEGORIES: readonly VaultCategory[] = ['token', 'ssh-cert'];
 
 const PLAINTEXT_EXPORT_FORMATS: ReadonlyArray<{
   id: VaultPlaintextExportFormat;
@@ -225,7 +225,11 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const openCreateModal = () => {
     setEditingEntry(null);
     setFormTitle('');
-    setFormCategory(categoryFilter === 'api-key' ? 'api-key' : 'password');
+    setFormCategory(
+      categoryFilter === 'api-key' || categoryFilter === 'recovery-note'
+        ? categoryFilter
+        : 'password'
+    );
     setFormSecret('');
     setFormSecretVisible(false);
     setFormUsername('');
@@ -302,7 +306,10 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           category: formCategory,
           secretValue: formSecret,
           username: formCategory === 'password' ? formUsername.trim() : undefined,
-          notes: formNotes.trim() ? formNotes : undefined
+          notes:
+            formCategory !== 'recovery-note' && formNotes.trim()
+              ? formNotes
+              : undefined
         });
         setEntries((prev) => [res.entry, ...prev]);
         session.updateExpiresAtIso(res.expiresAt);
@@ -598,7 +605,11 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const activeCategoryShortLabel =
     categoryFilter === 'all' ? '密钥' : CATEGORY_META[categoryFilter].shortLabel;
   const addEntryCtaLabel =
-    categoryFilter === 'all' ? '添加账号密码 / 密钥' : `添加${activeCategoryShortLabel}`;
+    categoryFilter === 'all'
+      ? '添加账号密码 / 密钥'
+      : categoryFilter === 'recovery-note'
+        ? '添加自定义条目'
+        : `添加${activeCategoryShortLabel}`;
 
   return (
     <main
@@ -1020,8 +1031,20 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               <div>
                 <h2 className="cz-cabin-title">
                   {editingEntry
-                    ? `编辑${formCategory === 'api-key' ? ' API Key' : CATEGORY_META[formCategory].shortLabel}`
-                    : `新增${formCategory === 'api-key' ? ' API Key' : CATEGORY_META[formCategory].shortLabel}`}
+                    ? `编辑${
+                        formCategory === 'api-key'
+                          ? ' API Key'
+                          : formCategory === 'recovery-note'
+                            ? '自定义条目'
+                            : CATEGORY_META[formCategory].shortLabel
+                      }`
+                    : `新增${
+                        formCategory === 'api-key'
+                          ? ' API Key'
+                          : formCategory === 'recovery-note'
+                            ? '自定义条目'
+                            : CATEGORY_META[formCategory].shortLabel
+                      }`}
                 </h2>
               </div>
               <button
@@ -1067,7 +1090,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                   placeholder={
                     formCategory === 'password'
                       ? '如：GitHub / 阿里云 / 邮箱'
-                      : '如：OpenAI API Key / DeepSeek'
+                      : formCategory === 'recovery-note'
+                        ? '如：虚拟卡 / 助记词 / 恢复码 / 税务信息'
+                        : '如：OpenAI API Key / DeepSeek'
                   }
                   value={formTitle}
                   onChange={(e) => setFormTitle(e.target.value)}
@@ -1128,7 +1153,13 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                     className="cz-textarea cz-mono-num"
                     rows={5}
                     spellCheck={false}
-                    placeholder={editingEntry ? '留空保留原内容' : '粘贴密钥内容…'}
+                    placeholder={
+                      editingEntry
+                        ? '留空保留原内容'
+                        : formCategory === 'recovery-note'
+                          ? '直接粘贴或输入任意文本内容（如虚拟卡号/有效期/CVV、助记词、恢复码、SSH 私钥等）…'
+                          : '粘贴密钥内容…'
+                    }
                     value={formSecret}
                     onChange={(e) => setFormSecret(e.target.value)}
                     required={!editingEntry}
@@ -1154,39 +1185,41 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 )}
               </div>
 
-              <div className="cz-vault-optional-block">
-                <button
-                  type="button"
-                  className={`cz-vault-optional-toggle${formNotesOpen ? ' is-open' : ''}`}
-                  aria-expanded={formNotesOpen}
-                  onClick={() => setFormNotesOpen((v) => !v)}
-                >
-                  <ChevronRight size={15} className="cz-vault-optional-chevron" aria-hidden="true" />
-                  <span>备注（可选）</span>
-                  {hasNoteContent ? (
-                    <span className="cz-vault-optional-count">已填写</span>
-                  ) : (
-                    <span className="cz-vault-optional-hint">可填网址或说明</span>
-                  )}
-                </button>
+              {(formCategory !== 'recovery-note' || hasNoteContent) && (
+                <div className="cz-vault-optional-block">
+                  <button
+                    type="button"
+                    className={`cz-vault-optional-toggle${formNotesOpen ? ' is-open' : ''}`}
+                    aria-expanded={formNotesOpen}
+                    onClick={() => setFormNotesOpen((v) => !v)}
+                  >
+                    <ChevronRight size={15} className="cz-vault-optional-chevron" aria-hidden="true" />
+                    <span>备注（可选）</span>
+                    {hasNoteContent ? (
+                      <span className="cz-vault-optional-count">已填写</span>
+                    ) : (
+                      <span className="cz-vault-optional-hint">可填网址或说明</span>
+                    )}
+                  </button>
 
-                {formNotesOpen && (
-                  <div className="cz-vault-optional-body">
-                    <div className="cz-vault-field">
-                      <textarea
-                        id="vault-entry-notes"
-                        aria-label="备注"
-                        className="cz-textarea"
-                        rows={3}
-                        maxLength={4000}
-                        placeholder="可填写登录网址、用途说明或备忘"
-                        value={formNotes}
-                        onChange={(e) => setFormNotes(e.target.value)}
-                      />
+                  {formNotesOpen && (
+                    <div className="cz-vault-optional-body">
+                      <div className="cz-vault-field">
+                        <textarea
+                          id="vault-entry-notes"
+                          aria-label="备注"
+                          className="cz-textarea"
+                          rows={3}
+                          maxLength={4000}
+                          placeholder="可填写登录网址、用途说明或备忘"
+                          value={formNotes}
+                          onChange={(e) => setFormNotes(e.target.value)}
+                        />
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
 
               <div className="cz-shell-modal-actions">
                 <button
