@@ -1473,4 +1473,124 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     const packBtn = screen.getByRole('button', { name: '密钥库，核心板块' });
     expect(packBtn).toHaveTextContent('核心');
   });
+
+  it('renders one-click start/restart buttons for restart-capable remote-url plugins and reloads the iframe', async () => {
+    let online = false;
+    let shouldFailNextRestart = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/restart') && init?.method === 'POST') {
+        if (shouldFailNextRestart) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: { code: 'RESTART_FAILED', message: '端口 5210 被其他进程占用' }
+            }),
+            { status: 500, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        online = true;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            pluginId: 'local-studio',
+            restartedAt: new Date().toISOString(),
+            durationMs: 420,
+            message: '「本地内容台」服务已重启并在线（端口 5210）',
+            health: {
+              ok: true,
+              pluginId: 'local-studio',
+              online: true,
+              kind: 'remote-url',
+              targetUrl: 'http://127.0.0.1:5210/api/system',
+              statusCode: 200,
+              latencyMs: 12,
+              checkedAt: new Date().toISOString(),
+              message: '外部服务在线（HTTP 200，12ms）'
+            }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/health')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            pluginId: 'local-studio',
+            online,
+            kind: 'remote-url',
+            latencyMs: 8,
+            checkedAt: new Date().toISOString(),
+            message: online ? '外部服务在线' : '外部服务离线或不可达'
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const restartablePlugin = makeRemotePlugin({
+      id: 'local-studio',
+      source: 'installed',
+      canRestartService: true,
+      workspaceSrc: 'http://127.0.0.1:5210',
+      externalUrl: 'http://127.0.0.1:5210',
+      manifest: {
+        ...makeRemotePlugin().manifest,
+        id: 'local-studio',
+        name: '本地内容台'
+      },
+      effectiveWorkspace: {
+        kind: 'remote-url',
+        url: 'http://127.0.0.1:5210',
+        healthUrl: '/api/system',
+        useProxy: false,
+        restartScript: 'restart.mjs',
+        defaultPort: 5210,
+        allowPopups: true,
+        allowForms: true,
+        allowDownloads: true
+      }
+    });
+
+    render(
+      <PluginWorkspaceHost
+        plugin={restartablePlugin}
+        variant="cabin"
+        toolsPopoverId="plugin-tools-local-studio"
+      />
+    );
+
+    // Offline initially: offline card shows primary one-click start button
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '一键启动服务' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '一键启动服务' }));
+
+    // After restart succeeds: iframe mounts and topbar switches to 重新启动 with success feedback
+    await waitFor(() => {
+      expect(screen.getByTitle('本地内容台 外部工作区')).toHaveAttribute(
+        'src',
+        'http://127.0.0.1:5210'
+      );
+    });
+    expect(
+      screen.getByText('「本地内容台」服务已重启并在线（端口 5210）')
+    ).toBeInTheDocument();
+
+    const restartButtons = screen.getAllByRole('button', { name: '重新启动' });
+    expect(restartButtons.length).toBeGreaterThanOrEqual(1);
+
+    // Failed restart surfaces clear alert error message
+    shouldFailNextRestart = true;
+    fireEvent.click(restartButtons[restartButtons.length - 1]!);
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('端口 5210 被其他进程占用');
+    });
+  });
 });

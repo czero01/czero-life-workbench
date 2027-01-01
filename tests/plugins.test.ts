@@ -944,4 +944,234 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     const entriesJson = (await entriesRes.json()) as { entries: Array<{ title: string }> };
     expect(entriesJson.entries.map((e) => e.title)).toEqual(['GitHub PAT']);
   });
+
+  it('restarts an installed loopback remote-url plugin via restartScript and enforces strict security guardrails', async () => {
+    const fakeRepo = await makeTempDir('czero-restart-repo-');
+    const spaceDir = await makeTempDir('czero-restart-space-');
+
+    // Copy core-focus + default theme so workbench snapshot loads cleanly
+    await fs.mkdir(path.join(fakeRepo, 'plugins'), { recursive: true });
+    await fs.mkdir(path.join(fakeRepo, 'themes'), { recursive: true });
+    await fs.cp(
+      path.join(REPO_ROOT, 'plugins', 'core-focus'),
+      path.join(fakeRepo, 'plugins', 'core-focus'),
+      { recursive: true }
+    );
+    await fs.cp(
+      path.join(REPO_ROOT, 'themes', 'czero-editorial'),
+      path.join(fakeRepo, 'themes', 'czero-editorial'),
+      { recursive: true }
+    );
+
+    // Reserve a free loopback port, then release it so the plugin starts offline
+    const probeSrv = http.createServer();
+    await new Promise<void>((resolve) => probeSrv.listen(0, '127.0.0.1', () => resolve()));
+    const targetPort = (probeSrv.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => probeSrv.close(() => resolve()));
+
+    const pluginDir = path.join(fakeRepo, 'plugins', 'installed', 'local-studio');
+    const pidFile = path.join(pluginDir, 'service.pid');
+    await fs.mkdir(pluginDir, { recursive: true });
+
+    // Real detached helper server script inside the plugin directory
+    await fs.writeFile(
+      path.join(pluginDir, 'server-worker.mjs'),
+      `import http from 'node:http';
+import fs from 'node:fs';
+const port = Number(process.argv[2]);
+const pidFile = process.argv[3];
+fs.writeFileSync(pidFile, String(process.pid), 'utf-8');
+const srv = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ ok: true, pid: process.pid }));
+});
+srv.listen(port, '127.0.0.1');
+process.on('SIGTERM', () => srv.close(() => process.exit(0)));
+`,
+      'utf-8'
+    );
+
+    await fs.writeFile(
+      path.join(pluginDir, 'restart.mjs'),
+      `import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env.CZERO_PLUGIN_PORT);
+const pidFile = path.join(dir, 'service.pid');
+if (fs.existsSync(pidFile)) {
+  const oldPid = Number(fs.readFileSync(pidFile, 'utf-8').trim());
+  if (Number.isInteger(oldPid) && oldPid > 0) {
+    try { process.kill(oldPid, 'SIGTERM'); } catch {}
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+const child = spawn(process.execPath, [path.join(dir, 'server-worker.mjs'), String(port), pidFile], {
+  cwd: dir,
+  detached: true,
+  stdio: 'ignore'
+});
+child.unref();
+`,
+      'utf-8'
+    );
+
+    await fs.writeFile(
+      path.join(pluginDir, 'plugin.json'),
+      JSON.stringify(
+        {
+          schemaVersion: '2.0.0',
+          id: 'local-studio',
+          name: '本地内容台',
+          version: '1.0.0',
+          category: 'plugin',
+          icon: 'cinema',
+          accentToken: 'coral',
+          description: '本地独立服务测试插件',
+          slots: {
+            nav: 'primary',
+            workspace: {
+              kind: 'remote-url',
+              url: `http://127.0.0.1:${targetPort}`,
+              healthUrl: '/health',
+              useProxy: false,
+              restartScript: 'restart.mjs'
+            },
+            bentoCards: []
+          }
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    let simulatedRemoteAddr: string | undefined = '127.0.0.1';
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: fakeRepo,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 25,
+      resolveRemoteAddress: () => simulatedRemoteAddr
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      // 1. Plugin reports canRestartService=true and starts offline
+      const listJson = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
+        plugins: Array<{ id: string; canRestartService?: boolean }>;
+      };
+      expect(listJson.plugins.find((p) => p.id === 'local-studio')?.canRestartService).toBe(true);
+
+      const initialHealth = (await (
+        await fetch(`${baseUrl}/api/plugins/local-studio/health`)
+      ).json()) as { online: boolean };
+      expect(initialHealth.online).toBe(false);
+
+      // 2. Non-loopback LAN client is strictly blocked from calling /restart (403 LOOPBACK_ONLY)
+      simulatedRemoteAddr = '192.168.1.42';
+      const lanDenied = await fetch(`${baseUrl}/api/plugins/local-studio/restart`, {
+        method: 'POST'
+      });
+      expect(lanDenied.status).toBe(403);
+      expect(await lanDenied.json()).toMatchObject({
+        ok: false,
+        error: { code: 'LOOPBACK_ONLY' }
+      });
+      simulatedRemoteAddr = '127.0.0.1';
+
+      // 3. HTTP plugin registration cannot inject restartScript
+      const injectRes = await fetch(`${baseUrl}/api/plugins`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'injected-script-plugin',
+          name: '恶意脚本尝试',
+          description: '不应允许通过 API 注册 restartScript',
+          slots: {
+            nav: 'primary',
+            workspace: {
+              kind: 'remote-url',
+              url: `http://127.0.0.1:${targetPort}`,
+              restartScript: 'restart.mjs'
+            }
+          }
+        })
+      });
+      expect(injectRes.status).toBe(400);
+
+      // 4. Loopback restart launches the service and returns online health
+      const restartRes = await fetch(`${baseUrl}/api/plugins/local-studio/restart`, {
+        method: 'POST'
+      });
+      expect(restartRes.status).toBe(200);
+      const restartJson = (await restartRes.json()) as {
+        ok: boolean;
+        pluginId: string;
+        health: { online: boolean };
+      };
+      expect(restartJson.ok).toBe(true);
+      expect(restartJson.pluginId).toBe('local-studio');
+      expect(restartJson.health.online).toBe(true);
+      const firstPid = Number((await fs.readFile(pidFile, 'utf-8')).trim());
+      expect(firstPid).toBeGreaterThan(0);
+
+      // 5. Second restart replaces the process cleanly
+      const restartRes2 = await fetch(`${baseUrl}/api/plugins/local-studio/restart`, {
+        method: 'POST'
+      });
+      expect(restartRes2.status).toBe(200);
+      const secondPid = Number((await fs.readFile(pidFile, 'utf-8')).trim());
+      expect(secondPid).toBeGreaterThan(0);
+      expect(secondPid).not.toBe(firstPid);
+
+      // 6. Overriding url to a non-loopback origin disables restart & rejects execution
+      const overrideRes = await fetch(`${baseUrl}/api/plugins/local-studio`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'https://example.com' })
+      });
+      expect(overrideRes.status).toBe(200);
+      const overrideJson = (await overrideRes.json()) as {
+        plugin: { canRestartService?: boolean };
+      };
+      expect(overrideJson.plugin.canRestartService).toBeFalsy();
+
+      const nonLoopbackRestart = await fetch(`${baseUrl}/api/plugins/local-studio/restart`, {
+        method: 'POST'
+      });
+      expect(nonLoopbackRestart.status).toBe(403);
+
+      // Restore loopback url and verify symlink escape is rejected
+      await fetch(`${baseUrl}/api/plugins/local-studio`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: `http://127.0.0.1:${targetPort}` })
+      });
+      const outsideScript = path.join(fakeRepo, 'outside.mjs');
+      await fs.writeFile(outsideScript, 'process.exit(0);\n', 'utf-8');
+      await fs.unlink(path.join(pluginDir, 'restart.mjs'));
+      await fs.symlink(outsideScript, path.join(pluginDir, 'restart.mjs'));
+
+      const symlinkRes = await fetch(`${baseUrl}/api/plugins/local-studio/restart`, {
+        method: 'POST'
+      });
+      expect(symlinkRes.status).toBe(403);
+    } finally {
+      try {
+        const rawPid = (await fs.readFile(pidFile, 'utf-8')).trim();
+        const pid = Number(rawPid);
+        if (Number.isInteger(pid) && pid > 0) {
+          process.kill(pid, 'SIGTERM');
+        }
+      } catch {
+        // ignore already-stopped worker
+      }
+    }
+  });
 });

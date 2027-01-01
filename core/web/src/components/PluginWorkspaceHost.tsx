@@ -10,6 +10,7 @@ import {
   Loader2,
   Plug,
   RefreshCw,
+  RotateCw,
   Settings2,
   WifiOff
 } from 'lucide-react';
@@ -25,7 +26,11 @@ import {
   type ResolvedPlugin
 } from '../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
-import { checkPluginHealthApi, updatePluginApi } from '../hooks/usePluginApi.js';
+import {
+  checkPluginHealthApi,
+  restartPluginServiceApi,
+  updatePluginApi
+} from '../hooks/usePluginApi.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
 import type { AttachedKbSnippet } from '../types/v2.js';
 import {
@@ -172,7 +177,13 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   const [proxyEnableError, setProxyEnableError] = useState<string | null>(null);
   const [localProxyActive, setLocalProxyActive] = useState(false);
   const [copiedStartCmd, setCopiedStartCmd] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [restartFeedback, setRestartFeedback] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const restartTimerRef = useRef<number | null>(null);
 
   const isBuiltinWorkspace = Boolean(
     plugin.effectiveWorkspace?.kind === 'builtin' &&
@@ -180,6 +191,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   );
   const isLocalBundleWorkspace = plugin.effectiveWorkspace?.kind === 'local-bundle';
   const isRemoteUrlWorkspace = plugin.effectiveWorkspace?.kind === 'remote-url';
+  const canRestartService = Boolean(plugin.canRestartService && isRemoteUrlWorkspace);
   const effectiveUseProxy = Boolean(plugin.effectiveWorkspace?.useProxy || localProxyActive);
   const resolvedWorkspaceSrc =
     localProxyActive && plugin.effectiveWorkspace?.kind === 'remote-url'
@@ -237,6 +249,12 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     setLocalProxyActive(false);
     setProxyEnableError(null);
     setCopiedStartCmd(false);
+    setRestarting(false);
+    setRestartFeedback(null);
+    if (restartTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
     setActiveTab(hasDedicatedWorkspace ? 'workspace' : 'cards');
     if (isBuiltinWorkspace) {
       setHealth({
@@ -382,6 +400,50 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     void runHealthCheck();
   };
 
+  useEffect(() => {
+    return () => {
+      if (restartTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleRestartService = async () => {
+    if (restarting || !canRestartService) return;
+    setRestarting(true);
+    setRestartFeedback(null);
+    try {
+      const res = await restartPluginServiceApi(plugin.id);
+      setHealth(res.health);
+      setForceEmbed(false);
+      setBridgeFailed(false);
+      setIframeLoaded(false);
+      setIframeKey((k) => k + 1);
+      setRestartFeedback({
+        kind: 'success',
+        text: res.message || `「${plugin.manifest.name}」服务已重启`
+      });
+      if (typeof window !== 'undefined') {
+        if (restartTimerRef.current !== null) {
+          window.clearTimeout(restartTimerRef.current);
+        }
+        restartTimerRef.current = window.setTimeout(() => {
+          setRestartFeedback((prev) => (prev?.kind === 'success' ? null : prev));
+          restartTimerRef.current = null;
+        }, 4500);
+      }
+    } catch (err) {
+      setRestartFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : '重启插件本地服务失败'
+      });
+      void runHealthCheck();
+    } finally {
+      setRestarting(false);
+    }
+  };
+
   const isOffline =
     hasExternalWorkspace &&
     health !== null &&
@@ -483,6 +545,14 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         </div>
 
         <div className="cz-plugin-host-actions">
+          {!toolsPopoverId && restartFeedback && (
+            <span
+              className={`cz-plugin-restart-feedback is-${restartFeedback.kind}`}
+              role={restartFeedback.kind === 'error' ? 'alert' : 'status'}
+            >
+              {restartFeedback.text}
+            </span>
+          )}
           {variant === 'cabin' && hasDedicatedWorkspace && hasCards && (
             <div className="cz-plugin-view-switch" role="tablist" aria-label="板块视图切换">
               <button
@@ -515,11 +585,31 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
               className="cz-btn cz-btn-compact"
               onClick={handleReloadFrame}
               {...closeTools}
-              disabled={checking}
+              disabled={checking || restarting}
               title="重新探测外部服务并刷新页面"
             >
               <RefreshCw size={13} className={checking ? 'cz-spin' : undefined} aria-hidden="true" />
               <span>刷新</span>
+            </button>
+          )}
+
+          {canRestartService && (
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact"
+              onClick={() => void handleRestartService()}
+              {...closeTools}
+              disabled={restarting}
+              title={`重新启动「${plugin.manifest.name}」本地服务并刷新页面`}
+            >
+              {restarting ? (
+                <Loader2 size={13} className="cz-spin" aria-hidden="true" />
+              ) : (
+                <RotateCw size={13} aria-hidden="true" />
+              )}
+              <span>
+                {restarting ? '正在重启…' : health?.online === false ? '启动服务' : '重新启动'}
+              </span>
             </button>
           )}
 
@@ -579,6 +669,32 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
               >
                 <ArrowLeft size={14} aria-hidden="true" />
                 返回{plugin.effectiveNavLabel}
+              </button>
+            )}
+            {restartFeedback && (
+              <span
+                className={`cz-plugin-restart-feedback is-${restartFeedback.kind}`}
+                role={restartFeedback.kind === 'error' ? 'alert' : 'status'}
+              >
+                {restartFeedback.text}
+              </span>
+            )}
+            {canRestartService && activeTab === 'workspace' && (
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact"
+                onClick={() => void handleRestartService()}
+                disabled={restarting}
+                title={`重新启动「${plugin.manifest.name}」本地服务并刷新页面`}
+              >
+                {restarting ? (
+                  <Loader2 size={13} className="cz-spin" aria-hidden="true" />
+                ) : (
+                  <RotateCw size={13} aria-hidden="true" />
+                )}
+                <span>
+                  {restarting ? '正在重启…' : health?.online === false ? '启动服务' : '重新启动'}
+                </span>
               </button>
             )}
             <PluginAiActionBar
@@ -773,13 +889,33 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
               {plugin.externalUrl && !plugin.effectiveWorkspace?.startCommandHint && (
                 <code className="cz-plugin-offline-url">{plugin.externalUrl}</code>
               )}
+              {restartFeedback?.kind === 'error' && (
+                <p className="cz-plugin-offline-hint is-error" role="alert">
+                  {restartFeedback.text}
+                </p>
+              )}
               <div className="cz-plugin-offline-actions">
+                {canRestartService && (
+                  <button
+                    type="button"
+                    className="cz-btn is-primary"
+                    onClick={() => void handleRestartService()}
+                    disabled={restarting}
+                  >
+                    {restarting ? (
+                      <Loader2 size={14} className="cz-spin" aria-hidden="true" />
+                    ) : (
+                      <RotateCw size={14} aria-hidden="true" />
+                    )}
+                    <span>{restarting ? '正在启动服务…' : '一键启动服务'}</span>
+                  </button>
+                )}
                 <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health} />
                 <button
                   type="button"
-                  className="cz-btn is-primary"
+                  className={canRestartService ? 'cz-btn' : 'cz-btn is-primary'}
                   onClick={() => void runHealthCheck()}
-                  disabled={checking}
+                  disabled={checking || restarting}
                 >
                   {checking ? (
                     <Loader2 size={14} className="cz-spin" aria-hidden="true" />

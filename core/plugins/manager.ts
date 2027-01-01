@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { IngestDocumentsFn, IngestedDocument } from '../connectors/types.js';
 import { deriveDocId, type KbDocumentDetail, type KnowledgeBase, type StoredDocument } from '../kb/index.js';
@@ -39,6 +41,7 @@ import {
   PluginNavSlotSchema,
   PluginPermissionSchema,
   PluginQuickPromptSchema,
+  type PluginRestartResult,
   PluginSettingFieldSchema,
   PluginSettingValueSchema,
   type PluginStateOverride,
@@ -56,8 +59,10 @@ import {
   isCleanStartSpace,
   isHttpOrHttpsUrl,
   isLocalVaultPlugin,
+  isLoopbackWorkspaceUrl,
   isReservedOfficialPluginPrefix,
   isSafeHealthUrl,
+  isSafeRestartScriptRelativePath,
   isValidPluginMediaRef,
   supportsPluginIngest,
   listAvailablePacks,
@@ -317,6 +322,25 @@ export interface PluginNotifyAuthContext {
   trustedFirstPartyLocal?: boolean;
 }
 
+export interface PluginRestartExecutionContext {
+  pluginId: string;
+  pluginDir: string;
+  scriptPath: string;
+  targetUrl: string;
+  port: string;
+  spaceDir: string;
+  env: NodeJS.ProcessEnv;
+}
+
+export type PluginRestartExecutor = (
+  ctx: PluginRestartExecutionContext
+) => Promise<{ stdout?: string; stderr?: string } | void>;
+
+const execFileAsync = promisify(execFile);
+const DEFAULT_RESTART_SCRIPT_TIMEOUT_MS = 30_000;
+const DEFAULT_RESTART_HEALTH_TIMEOUT_MS = 20_000;
+const DEFAULT_RESTART_HEALTH_POLL_INTERVAL_MS = 350;
+
 export interface PluginManagerOptions {
   repoRoot: string;
   spaceDir: string;
@@ -324,6 +348,9 @@ export interface PluginManagerOptions {
   kb?: KnowledgeBase;
   notificationHub?: NotificationHub;
   fetchFn?: typeof fetch;
+  restartServiceExecutor?: PluginRestartExecutor;
+  restartHealthTimeoutMs?: number;
+  restartHealthPollIntervalMs?: number;
   maxMediaBytes?: number;
   maxTotalMediaBytes?: number;
   webhookTimeoutMs?: number;
@@ -448,6 +475,10 @@ export class PluginManager {
   private readonly kb?: KnowledgeBase;
   private readonly notificationHub?: NotificationHub;
   private readonly fetchFn: typeof fetch;
+  private readonly restartServiceExecutor?: PluginRestartExecutor;
+  private readonly restartHealthTimeoutMs: number;
+  private readonly restartHealthPollIntervalMs: number;
+  private readonly activeRestarts = new Map<string, Promise<PluginRestartResult>>();
   readonly mediaStore: PluginMediaStore;
   readonly eventBus: PluginEventBus;
 
@@ -458,6 +489,11 @@ export class PluginManager {
     this.kb = options.kb;
     this.notificationHub = options.notificationHub;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+    this.restartServiceExecutor = options.restartServiceExecutor;
+    this.restartHealthTimeoutMs =
+      options.restartHealthTimeoutMs ?? DEFAULT_RESTART_HEALTH_TIMEOUT_MS;
+    this.restartHealthPollIntervalMs =
+      options.restartHealthPollIntervalMs ?? DEFAULT_RESTART_HEALTH_POLL_INTERVAL_MS;
     this.mediaStore = createPluginMediaStore({
       spaceDir: this.spaceDir,
       maxBytes: options.maxMediaBytes,
@@ -664,6 +700,13 @@ export class PluginManager {
       throw new SpaceOperationError(
         'VALIDATION_ERROR',
         'Built-in native workspaces ("builtin") are reserved for official core plugins.',
+        { statusCode: 400 }
+      );
+    }
+    if (input.slots.workspace?.restartScript) {
+      throw new SpaceOperationError(
+        'VALIDATION_ERROR',
+        'Workspace "restartScript" is only allowed for disk-installed plugins under plugins/installed/<id>/.',
         { statusCode: 400 }
       );
     }
@@ -1310,6 +1353,240 @@ export class PluginManager {
       filePath: realTarget,
       contentType: ASSET_MIME_TYPES[ext] ?? 'application/octet-stream'
     };
+  }
+
+  private async resolveRestartScriptPath(
+    pluginId: string,
+    pluginDir: string,
+    restartScript: string
+  ): Promise<{ realPluginDir: string; realScriptPath: string }> {
+    const cleaned = restartScript.trim();
+    if (!isSafeRestartScriptRelativePath(cleaned)) {
+      throw new SecurityError(
+        `Unsafe plugin restartScript "${restartScript}" for plugin "${pluginId}".`
+      );
+    }
+
+    const segments = cleaned.split('/');
+    const candidate = resolveSafeChild(pluginDir, ...segments);
+    let realPluginDir: string;
+    let realScriptPath: string;
+    try {
+      [realPluginDir, realScriptPath] = await Promise.all([
+        fs.realpath(pluginDir),
+        fs.realpath(candidate)
+      ]);
+    } catch {
+      throw new SpaceOperationError(
+        'RESTART_SCRIPT_NOT_FOUND',
+        `未找到插件「${pluginId}」声明的重启脚本：${cleaned}`,
+        { statusCode: 404 }
+      );
+    }
+
+    const basePrefix = realPluginDir.endsWith(path.sep)
+      ? realPluginDir
+      : realPluginDir + path.sep;
+    if (!realScriptPath.startsWith(basePrefix)) {
+      throw new SecurityError(
+        `Plugin restartScript symlink escapes directory of "${pluginId}".`
+      );
+    }
+
+    const stat = await fs.stat(realScriptPath);
+    if (!stat.isFile()) {
+      throw new SpaceOperationError(
+        'RESTART_SCRIPT_NOT_FOUND',
+        `插件「${pluginId}」的重启脚本路径不是普通文件：${cleaned}`,
+        { statusCode: 404 }
+      );
+    }
+
+    return { realPluginDir, realScriptPath };
+  }
+
+  private async executeRestartScript(
+    ctx: PluginRestartExecutionContext
+  ): Promise<void> {
+    if (this.restartServiceExecutor) {
+      await this.restartServiceExecutor(ctx);
+      return;
+    }
+
+    const ext = path.extname(ctx.scriptPath).toLowerCase();
+    let command: string;
+    let args: string[];
+    if (ext === '.mjs' || ext === '.js') {
+      command = process.execPath;
+      args = [ctx.scriptPath];
+    } else if (ext === '.sh' || ext === '.command') {
+      if (process.platform === 'win32') {
+        throw new SpaceOperationError(
+          'RESTART_UNSUPPORTED_PLATFORM',
+          `当前系统（Windows）不支持直接执行 ${ext} 重启脚本，请改为提供 .mjs 脚本。`,
+          { statusCode: 400 }
+        );
+      }
+      command = '/bin/bash';
+      args = [ctx.scriptPath];
+    } else {
+      throw new SecurityError(`Unsupported restartScript extension "${ext}".`);
+    }
+
+    await execFileAsync(command, args, {
+      cwd: ctx.pluginDir,
+      env: ctx.env,
+      timeout: DEFAULT_RESTART_SCRIPT_TIMEOUT_MS,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true
+    });
+  }
+
+  private async waitForPluginOnline(pluginId: string): Promise<PluginHealthResult> {
+    const deadline = Date.now() + Math.max(0, this.restartHealthTimeoutMs);
+    let lastHealth = await this.checkHealth(pluginId);
+    while (!lastHealth.online && Date.now() < deadline) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.max(25, this.restartHealthPollIntervalMs))
+      );
+      lastHealth = await this.checkHealth(pluginId);
+    }
+    return lastHealth;
+  }
+
+  async restartService(pluginId: string): Promise<PluginRestartResult> {
+    const idCheck = safeIdSchema.safeParse(pluginId);
+    if (!idCheck.success) {
+      throw new SpaceOperationError('VALIDATION_ERROR', `Invalid plugin ID "${pluginId}".`, {
+        statusCode: 400
+      });
+    }
+
+    const inFlight = this.activeRestarts.get(pluginId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const task = (async (): Promise<PluginRestartResult> => {
+      const startedAt = Date.now();
+      const lookup = await this.getPluginLookup(pluginId);
+      if (!lookup) {
+        throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+          statusCode: 404
+        });
+      }
+      if (!lookup.enabled) {
+        throw new SpaceOperationError(
+          'PLUGIN_DISABLED',
+          `插件「${lookup.manifest.name}」当前未启用，无法重启其本地服务。`,
+          { statusCode: 400 }
+        );
+      }
+
+      const tokenMeta = await getPluginTokenMeta(this.spaceDir, pluginId);
+      const resolved = buildResolvedPlugin(lookup, tokenMeta);
+      const ws = resolved.effectiveWorkspace;
+
+      if (
+        !lookup.pluginDir ||
+        (lookup.source !== 'installed' && lookup.source !== 'official') ||
+        !ws ||
+        ws.kind !== 'remote-url' ||
+        !ws.url ||
+        !ws.restartScript
+      ) {
+        throw new SpaceOperationError(
+          'RESTART_NOT_SUPPORTED',
+          `插件「${lookup.manifest.name}」未配置本机重启脚本。`,
+          { statusCode: 400 }
+        );
+      }
+
+      if (!isLoopbackWorkspaceUrl(ws.url)) {
+        throw new SecurityError(
+          `Only loopback remote-url plugins may execute a local restartScript (plugin "${pluginId}").`
+        );
+      }
+
+      const { realPluginDir, realScriptPath } = await this.resolveRestartScriptPath(
+        pluginId,
+        lookup.pluginDir,
+        ws.restartScript
+      );
+
+      const parsedUrl = new URL(ws.url);
+      const port = parsedUrl.port || (parsedUrl.protocol === 'https:' ? '443' : '80');
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        CZERO_PLUGIN_ID: pluginId,
+        CZERO_PLUGIN_DIR: realPluginDir,
+        CZERO_PLUGIN_URL: ws.url,
+        CZERO_PLUGIN_PORT: port,
+        CZERO_WORKBENCH_SPACE_DIR: this.spaceDir
+      };
+
+      try {
+        await this.executeRestartScript({
+          pluginId,
+          pluginDir: realPluginDir,
+          scriptPath: realScriptPath,
+          targetUrl: ws.url,
+          port,
+          spaceDir: this.spaceDir,
+          env
+        });
+      } catch (err) {
+        if (err instanceof SpaceOperationError || err instanceof SecurityError) {
+          throw err;
+        }
+        const execErr = err as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
+        const rawDetail =
+          (typeof execErr.stderr === 'string'
+            ? execErr.stderr
+            : Buffer.isBuffer(execErr.stderr)
+              ? execErr.stderr.toString('utf-8')
+              : '') ||
+          (typeof execErr.stdout === 'string'
+            ? execErr.stdout
+            : Buffer.isBuffer(execErr.stdout)
+              ? execErr.stdout.toString('utf-8')
+              : '') ||
+          execErr.message ||
+          String(err);
+        const detail = rawDetail.trim().slice(-300);
+        throw new SpaceOperationError(
+          'RESTART_FAILED',
+          `重启「${lookup.manifest.name}」本地服务失败${detail ? `：${detail}` : ''}`,
+          { statusCode: 500 }
+        );
+      }
+
+      const health = await this.waitForPluginOnline(pluginId);
+      const durationMs = Date.now() - startedAt;
+      if (!health.online) {
+        throw new SpaceOperationError(
+          'RESTART_HEALTH_TIMEOUT',
+          `重启脚本已执行，但「${lookup.manifest.name}」（端口 ${port}）仍未就绪：${health.message}`,
+          { statusCode: 503 }
+        );
+      }
+
+      return {
+        ok: true,
+        pluginId,
+        restartedAt: new Date().toISOString(),
+        durationMs,
+        message: `「${lookup.manifest.name}」服务已重启并在线（端口 ${port}）`,
+        health
+      };
+    })();
+
+    this.activeRestarts.set(pluginId, task);
+    try {
+      return await task;
+    } finally {
+      this.activeRestarts.delete(pluginId);
+    }
   }
 
   private async authenticatePlugin(

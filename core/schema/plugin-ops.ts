@@ -20,7 +20,9 @@ import {
   type PluginWorkspaceConfig,
   RESERVED_PLUGIN_IDS,
   type ResolvedPlugin,
+  isLoopbackWorkspaceUrl,
   isReservedOfficialPluginPrefix,
+  isSafeRestartScriptRelativePath,
   packManifestToPluginManifest,
   resolvePluginCategory,
   resolvePluginWorkspaceSrc
@@ -820,6 +822,14 @@ export function buildResolvedPlugin(
     effectiveWorkspace?.kind === 'remote-url' && effectiveWorkspace.url
       ? effectiveWorkspace.url
       : null;
+  const canRestartService = Boolean(
+    lookup.pluginDir &&
+      (source === 'installed' || source === 'official') &&
+      effectiveWorkspace?.kind === 'remote-url' &&
+      effectiveWorkspace.restartScript &&
+      isSafeRestartScriptRelativePath(effectiveWorkspace.restartScript) &&
+      isLoopbackWorkspaceUrl(effectiveWorkspace.url)
+  );
 
   return {
     id: manifest.id,
@@ -832,6 +842,7 @@ export function buildResolvedPlugin(
     effectiveWorkspace,
     workspaceSrc,
     externalUrl,
+    ...(canRestartService ? { canRestartService: true } : {}),
     ingestEndpoint: `/api/plugins/${encodeURIComponent(manifest.id)}/ingest`,
     healthEndpoint: `/api/plugins/${encodeURIComponent(manifest.id)}/health`,
     hasIngestToken: Boolean(tokenMeta?.hasToken),

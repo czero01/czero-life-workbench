@@ -4,6 +4,7 @@ import type { MoldId } from '../../../schema/molds.js';
 import type {
   PluginHealthResult,
   PluginNavSlot,
+  PluginRestartResult,
   PluginWorkspaceKind,
   ResolvedPlugin
 } from '../../../schema/plugin.js';
@@ -212,6 +213,19 @@ export async function checkPluginHealthApi(
     throw new Error(await parseApiError(res, '探测板块状态失败'));
   }
   return (await res.json()) as PluginHealthResult;
+}
+
+export async function restartPluginServiceApi(
+  pluginId: string
+): Promise<PluginRestartResult> {
+  const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/restart`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' }
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '重启插件本地服务失败'));
+  }
+  return (await res.json()) as PluginRestartResult;
 }
 
 export function buildPluginIngestCurlExample(

@@ -379,6 +379,27 @@ export function isSafeBundleRelativePath(raw: string): boolean {
   return true;
 }
 
+export const PLUGIN_RESTART_SCRIPT_EXTENSIONS = ['.mjs', '.js', '.sh', '.command'] as const;
+
+export function isSafeRestartScriptRelativePath(raw: string): boolean {
+  if (!isSafeBundleRelativePath(raw)) return false;
+  const lower = raw.trim().toLowerCase();
+  return PLUGIN_RESTART_SCRIPT_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+export function isLoopbackWorkspaceUrl(raw?: string | null): boolean {
+  if (typeof raw !== 'string' || !raw.trim()) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    return isLoopbackHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function isSafeHealthUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 512) return false;
@@ -402,6 +423,7 @@ export const PluginWorkspaceConfigSchema = z
     useProxy: z.boolean().default(false),
     offlineHint: z.string().trim().max(300).optional(),
     startCommandHint: z.string().trim().max(240).optional(),
+    restartScript: z.string().trim().max(240).optional(),
     defaultPort: z.number().int().min(1).max(65535).optional(),
     openExternalLabel: z.string().trim().max(60).optional(),
     allowPopups: z.boolean().default(true),
@@ -410,6 +432,22 @@ export const PluginWorkspaceConfigSchema = z
   })
   .passthrough()
   .superRefine((ws, ctx) => {
+    if (ws.restartScript) {
+      if (ws.kind !== 'remote-url') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['restartScript'],
+          message: 'restartScript is only supported for "remote-url" workspaces.'
+        });
+      } else if (!isSafeRestartScriptRelativePath(ws.restartScript)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['restartScript'],
+          message:
+            'restartScript must be a safe relative path inside the plugin directory ending with .mjs, .js, .sh, or .command.'
+        });
+      }
+    }
     if (ws.kind === 'remote-url') {
       if (!ws.url || !isHttpOrHttpsUrl(ws.url)) {
         ctx.addIssue({
@@ -703,6 +741,15 @@ export interface PluginHealthResult {
   message: string;
 }
 
+export interface PluginRestartResult {
+  ok: boolean;
+  pluginId: string;
+  restartedAt: string;
+  durationMs: number;
+  message: string;
+  health: PluginHealthResult;
+}
+
 export interface ResolvedPlugin {
   workbenchVersion?: string;
   busDiagnostics?: {
@@ -723,6 +770,8 @@ export interface ResolvedPlugin {
   workspaceSrc: string | null;
   /** Direct external URL for "open in new tab" when kind === 'remote-url' */
   externalUrl: string | null;
+  /** True when a disk-installed loopback remote-url plugin declares a safe local restartScript */
+  canRestartService?: boolean;
   /** Relative ingest API path */
   ingestEndpoint: string;
   /** Relative health check API path */

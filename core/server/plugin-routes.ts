@@ -10,6 +10,7 @@ import { SpaceOperationError, safeIdSchema } from '../schema/index.js';
 import {
   MAX_IMPORT_BODY_BYTES,
   assertLocalOrLanRequest,
+  assertLoopbackRequest,
   isLoopbackHostname,
   readJsonBody,
   sendError,
@@ -470,6 +471,23 @@ export async function handlePluginApiRequest(
     setPluginApiVersionHeader(res);
     const health = await pluginManager.checkHealth(pluginId);
     sendJson(res, 200, health);
+    return true;
+  }
+
+  // POST /api/plugins/:id/restart (strictly loopback-only + anti-CSRF; disk-installed plugins only)
+  if (method === 'POST' && tail === 'restart') {
+    const access = assertLoopbackRequest(req, { resolveRemoteAddress });
+    if (!access.ok) {
+      sendError(res, access.status, access.code, access.message);
+      return true;
+    }
+    const outcome = await pluginManager.restartService(pluginId);
+    broadcastEvent('plugin-updated', {
+      reason: 'restarted',
+      pluginId,
+      timestamp: outcome.restartedAt
+    });
+    sendJson(res, 200, outcome);
     return true;
   }
 
