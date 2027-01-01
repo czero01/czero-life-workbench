@@ -43,6 +43,7 @@ import {
   createTieredScheduler
 } from '../scheduler/index.js';
 import {
+  CORE_LEDGER_PLUGIN_ID,
   CORE_VAULT_PLUGIN_ID,
   type ChecklistPayload,
   ChecklistPayloadSchema,
@@ -97,6 +98,10 @@ import {
   sendJson
 } from './http-utils.js';
 import { detectLanInfo } from './lan.js';
+import {
+  handleLedgerApiRequest,
+  isLedgerMutationPath
+} from './ledger-routes.js';
 import { handleNotificationApiRequest } from './notification-routes.js';
 import { handleObsidianApiRequest } from './obsidian-routes.js';
 import { handleEnergyApiRequest } from './energy-routes.js';
@@ -502,6 +507,43 @@ export function createWorkbenchServer(
     resolveRemoteAddress: options.resolveRemoteAddress
   });
 
+  const isEncryptedPluginEnabled = async (pluginId: string): Promise<boolean> => {
+    const plugin = await pluginManager.getPlugin(pluginId).catch(() => null);
+    return plugin ? plugin.enabled : true;
+  };
+  const isVaultPluginEnabled = () => isEncryptedPluginEnabled(CORE_VAULT_PLUGIN_ID);
+  const isLedgerPluginEnabled = () => isEncryptedPluginEnabled(CORE_LEDGER_PLUGIN_ID);
+
+  const reconcileEncryptedPluginsSession = async (changedPluginId?: string): Promise<void> => {
+    const [vaultOn, ledgerOn] = await Promise.all([
+      isVaultPluginEnabled(),
+      isLedgerPluginEnabled()
+    ]);
+    if (!vaultOn) {
+      vaultManager.clearInMemorySecrets();
+    }
+    if (!ledgerOn) {
+      vaultManager.clearInMemoryLedger();
+    }
+    if (!vaultOn && !ledgerOn) {
+      vaultManager.lockAndZero('plugin-disabled');
+      broadcastEvent('vault-updated', {
+        action: 'locked',
+        timestamp: new Date().toISOString()
+      });
+      return;
+    }
+    if (
+      changedPluginId === CORE_VAULT_PLUGIN_ID ||
+      changedPluginId === CORE_LEDGER_PLUGIN_ID
+    ) {
+      broadcastEvent('vault-updated', {
+        action: 'changed',
+        timestamp: new Date().toISOString()
+      });
+    }
+  };
+
   const v2RouteContext: V2RouteContext = {
     repoRoot,
     spaceDir,
@@ -510,6 +552,7 @@ export function createWorkbenchServer(
     connectorManager,
     scheduler,
     vaultManager,
+    isLedgerPluginEnabled,
     ingestDocuments,
     broadcastEvent,
     broadcastWorkbenchUpdate: (reason, relPath = null) => {
@@ -1116,6 +1159,7 @@ export function createWorkbenchServer(
         }
 
         const result = await applyLayoutUpdate(repoRoot, spaceDir, parsed.data);
+        await reconcileEncryptedPluginsSession();
         watcher?.scheduleBroadcast('layout-update', 'layout.json');
 
         return {
@@ -1205,6 +1249,32 @@ export function createWorkbenchServer(
     }
 
     if (pathname.startsWith('/api/')) {
+      const handledLedger = await handleLedgerApiRequest({
+        req,
+        res,
+        pathname,
+        method,
+        searchParams,
+        vaultManager,
+        resolveRemoteAddress: options.resolveRemoteAddress,
+        isLedgerPluginEnabled,
+        onLedgerChanged: (action) => {
+          broadcastEvent('vault-updated', {
+            action,
+            timestamp: new Date().toISOString()
+          });
+        }
+      });
+      if (handledLedger) {
+        if (
+          res.statusCode >= 200 &&
+          res.statusCode < 300 &&
+          isLedgerMutationPath(method, pathname)
+        ) {
+          feishuSyncManager.markDirty('vault-update');
+        }
+        return;
+      }
       const handledVault = await handleVaultApiRequest({
         req,
         res,
@@ -1213,6 +1283,8 @@ export function createWorkbenchServer(
         searchParams,
         vaultManager,
         resolveRemoteAddress: options.resolveRemoteAddress,
+        isVaultPluginEnabled,
+        isLedgerPluginEnabled,
         onVaultChanged: (action) => {
           // Strictly metadata-only signal: zero secrets, zero titles, zero filenames
           broadcastEvent('vault-updated', {
@@ -1225,21 +1297,17 @@ export function createWorkbenchServer(
         if (
           res.statusCode >= 200 &&
           res.statusCode < 300 &&
-          ((method === 'POST' &&
-            (pathname === '/api/vault/init' ||
-              pathname === '/api/vault/entries' ||
-              pathname === '/api/vault/change-password' ||
-              pathname === '/api/vault/restore' ||
-              pathname === '/api/vault/bills/import-local' ||
-              pathname === '/api/vault/bills/import')) ||
+          (isLedgerMutationPath(method, pathname) ||
+            (method === 'POST' &&
+              (pathname === '/api/vault/init' ||
+                pathname === '/api/vault/entries' ||
+                pathname === '/api/vault/change-password' ||
+                pathname === '/api/vault/restore')) ||
             (method === 'PATCH' &&
               (pathname === '/api/vault/settings' ||
-                pathname === '/api/vault/bills/ai-policy' ||
                 /^\/api\/vault\/entries\/[^/]+$/.test(pathname))) ||
             (method === 'DELETE' &&
-              (pathname === '/api/vault/bills' ||
-                /^\/api\/vault\/entries\/[^/]+$/.test(pathname) ||
-                /^\/api\/vault\/bills\/imports\/[^/]+$/.test(pathname))))
+              /^\/api\/vault\/entries\/[^/]+$/.test(pathname)))
         ) {
           feishuSyncManager.markDirty('vault-update');
         }
@@ -1376,13 +1444,12 @@ export function createWorkbenchServer(
           watcher?.scheduleBroadcast(reason, relPath ?? null);
         },
         broadcastEvent,
-        onPluginUpdated: (updatedPluginId, enabled) => {
-          if (updatedPluginId === CORE_VAULT_PLUGIN_ID && !enabled) {
-            vaultManager.lockAndZero('plugin-disabled');
-            broadcastEvent('vault-updated', {
-              action: 'locked',
-              timestamp: new Date().toISOString()
-            });
+        onPluginUpdated: async (updatedPluginId) => {
+          if (
+            updatedPluginId === CORE_VAULT_PLUGIN_ID ||
+            updatedPluginId === CORE_LEDGER_PLUGIN_ID
+          ) {
+            await reconcileEncryptedPluginsSession(updatedPluginId);
           }
         },
         resolveRemoteAddress: options.resolveRemoteAddress,

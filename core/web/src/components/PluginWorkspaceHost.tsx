@@ -21,7 +21,7 @@ import {
   type MoldToggleHandler
 } from '../../../molds/index.js';
 import {
-  isLocalVaultPlugin,
+  isEncryptedLocalPlugin,
   type PluginHealthResult,
   type ResolvedPlugin
 } from '../../../schema/plugin.js';
@@ -48,13 +48,14 @@ import {
 import { PluginAiActionBar } from './PluginAiActionBar.js';
 import { PluginRenderBoundary, PluginRepairButton } from './PluginRepair.js';
 import { PackMark } from './PackMark.js';
-import { VaultCabin, type VaultCabinSection } from './VaultCabin.js';
+import { VaultCabin } from './VaultCabin.js';
 import '../styles/plugins.css';
 
 const LazyObsidianWorkspace = React.lazy(() => import('./obsidian/ObsidianWorkspace.js'));
 const LazyPomodoroWorkspace = React.lazy(() => import('./pomodoro/PomodoroWorkspace.js'));
 const LazyEnergyLabWorkspace = React.lazy(() => import('./energy/EnergyLabWorkspace.js'));
 const LazyMemoWorkspace = React.lazy(() => import('./memo/MemoWorkspace.js'));
+const LazyLedgerCabin = React.lazy(() => import('./ledger/LedgerCabin.js'));
 
 export interface PluginQuickPromptPayload {
   packId: string;
@@ -73,10 +74,7 @@ export interface PluginWorkspaceHostProps {
   energyTick?: number;
   vaultSessionToken?: string | null;
   vaultTick?: number;
-  vaultInitialSection?: VaultCabinSection | null;
   onVaultSessionTokenChange?: (token: string | null) => void;
-  onConsumeVaultInitialSection?: () => void;
-  onVaultSectionChange?: (section: VaultCabinSection) => void;
   onBillsPolicySync?: (summary: { billsCount: number; allowAiRead: boolean }) => void;
   onOpenPluginManager?: () => void;
   onOpenNotifications?: () => void;
@@ -151,10 +149,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   energyTick = 0,
   vaultSessionToken = null,
   vaultTick = 0,
-  vaultInitialSection = null,
   onVaultSessionTokenChange,
-  onConsumeVaultInitialSection,
-  onVaultSectionChange,
   onBillsPolicySync,
   onOpenPluginManager,
   onOpenNotifications,
@@ -644,7 +639,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
 
           {!toolsPopoverId &&
             variant !== 'drawer' &&
-            !isLocalVaultPlugin(plugin) &&
+            !isEncryptedLocalPlugin(plugin) &&
             (hasExternalWorkspace || activeTab === 'cards') && (
             <PluginAiActionBar
               plugin={plugin}
@@ -658,7 +653,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
 
       {variant === 'cabin' &&
         toolsPopoverId &&
-        !isLocalVaultPlugin(plugin) &&
+        !isEncryptedLocalPlugin(plugin) &&
         (hasExternalWorkspace || activeTab === 'cards' || !hasDedicatedWorkspace) && (
           <div className="cz-plugin-cabin-topbar">
             {activeTab === 'cards' && hasDedicatedWorkspace && (
@@ -811,12 +806,28 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         <VaultCabin
           sessionToken={vaultSessionToken}
           vaultTick={vaultTick}
+          variant={variant}
           onSessionTokenChange={onVaultSessionTokenChange ?? (() => undefined)}
-          initialSection={vaultInitialSection}
-          onConsumeInitialSection={onConsumeVaultInitialSection}
-          onSectionChange={onVaultSectionChange}
-          onBillsPolicySync={onBillsPolicySync}
         />
+      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'local-ledger' ? (
+        <Suspense
+          fallback={
+            <div className="cz-plugin-stage">
+              <div className="cz-plugin-frame-loading" aria-live="polite">
+                <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                <span>正在加载加密记账本工作区…</span>
+              </div>
+            </div>
+          }
+        >
+          <LazyLedgerCabin
+            sessionToken={vaultSessionToken}
+            vaultTick={vaultTick}
+            variant={variant}
+            onSessionTokenChange={onVaultSessionTokenChange ?? (() => undefined)}
+            onBillsPolicySync={onBillsPolicySync}
+          />
+        </Suspense>
       ) : hasExternalWorkspace && resolvedWorkspaceSrc ? (
         <div className="cz-plugin-stage">
           {lanLoopbackMismatch && !forceEmbed ? (

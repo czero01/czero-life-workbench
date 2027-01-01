@@ -15,6 +15,7 @@
     "core/plugins/**/*.ts",
     "core/energy/**/*.ts",
     "core/vault/**/*.ts",
+    "core/ledger/**/*.ts",
     "core/sync/**/*.ts",
     "core/notifications/**/*.ts",
     "core/prompts/**/*.ts",

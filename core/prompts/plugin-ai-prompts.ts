@@ -5,7 +5,9 @@ import type {
   PackQuickPrompt
 } from '../schema/pack.js';
 import {
-  isLocalVaultPlugin,
+  CORE_LEDGER_PLUGIN_ID,
+  CORE_VAULT_PLUGIN_ID,
+  isEncryptedLocalPlugin,
   type ResolvedPlugin
 } from '../schema/plugin.js';
 import type { ResolvedPack } from '../schema/workbench.js';
@@ -37,10 +39,10 @@ interface ResolvedPromptSubject {
 function resolvePromptSubject(input: PluginPromptSourceInput): ResolvedPromptSubject | null {
   const { plugin, pack } = input;
   if (!plugin && !pack) return null;
-  if (isLocalVaultPlugin(plugin)) return null;
+  if (isEncryptedLocalPlugin(plugin)) return null;
 
   const id = pack?.manifest.id ?? plugin?.id ?? '';
-  if (!id || id === 'core-vault') return null;
+  if (!id || id === CORE_VAULT_PLUGIN_ID || id === CORE_LEDGER_PLUGIN_ID) return null;
 
   const name =
     pack?.customTitle?.trim() ||

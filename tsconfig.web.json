@@ -18,6 +18,7 @@
     "core/theme-runtime/**/*.tsx",
     "core/energy/types.ts",
     "core/energy/analytics.ts",
+    "core/ledger/types.ts",
     "core/schema/**/*.ts"
   ]
 }

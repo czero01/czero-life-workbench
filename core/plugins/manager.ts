@@ -58,7 +58,7 @@ import {
   deleteUserPluginFiles,
   isCleanStartSpace,
   isHttpOrHttpsUrl,
-  isLocalVaultPlugin,
+  isEncryptedLocalPlugin,
   isLoopbackWorkspaceUrl,
   isReservedOfficialPluginPrefix,
   isSafeHealthUrl,
@@ -1093,7 +1093,7 @@ export class PluginManager {
         statusCode: 404
       });
     }
-    if (!supportsPluginIngest(lookup.manifest) || isLocalVaultPlugin(lookup.manifest)) {
+    if (!supportsPluginIngest(lookup.manifest) || isEncryptedLocalPlugin(lookup.manifest)) {
       throw new SpaceOperationError(
         'INGEST_NOT_SUPPORTED',
         `插件「${lookup.manifest.name}」为本地物理隔离工作区，不支持外部数据推送与 Token。`,

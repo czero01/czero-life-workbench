@@ -30,6 +30,8 @@ import {
 } from '../kb/index.js';
 import { createPluginEventBus } from '../plugins/event-bus.js';
 import {
+  CORE_LEDGER_PLUGIN_ID,
+  CORE_VAULT_PLUGIN_ID,
   type AnyMoldPayload,
   ChecklistGroupSchema,
   ChecklistItemSchema,
@@ -792,6 +794,18 @@ export async function upsertCardData(
   }
 
   const { packId, cardId, operation, payload } = parsedInput.data;
+
+  if (packId === CORE_VAULT_PLUGIN_ID || packId === CORE_LEDGER_PLUGIN_ID) {
+    throw new SpaceOperationError(
+      'VAULT_ISOLATED',
+      `Plugin "${packId}" uses local AES-256-GCM encryption and cannot be mutated via MCP or card upsert.`,
+      {
+        statusCode: 403,
+        correctionHint:
+          'Encrypted secrets and personal bills live exclusively in my-space/.vault/ and can only be managed inside the local workbench UI after master-password unlock.'
+      }
+    );
+  }
 
   return await withSpaceLock(ctx.spaceDir, async () => {
     const initialized = isSpaceInitialized(ctx.spaceDir);

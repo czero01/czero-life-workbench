@@ -87,6 +87,7 @@ export interface V2RouteContext {
   connectorManager: ConnectorManager;
   scheduler: TieredScheduler;
   vaultManager?: VaultSessionManager;
+  isLedgerPluginEnabled?: () => Promise<boolean> | boolean;
   ingestDocuments: IngestDocumentsFn;
   broadcastEvent: (eventName: string, payload: unknown) => void;
   broadcastWorkbenchUpdate: (reason: string, relPath?: string | null) => void;
@@ -1545,10 +1546,12 @@ export async function handleV2ApiRequest(
     const vaultToken = Array.isArray(rawVaultTokenHeader)
       ? rawVaultTokenHeader[0]?.trim()
       : rawVaultTokenHeader?.trim();
-    const authorizedBillsContext = ctx.vaultManager?.getAuthorizedAiBillsContext(
-      vaultToken,
-      message
-    );
+    const ledgerEnabled = ctx.isLedgerPluginEnabled
+      ? Boolean(await ctx.isLedgerPluginEnabled())
+      : true;
+    const authorizedBillsContext = ledgerEnabled
+      ? ctx.vaultManager?.getAuthorizedAiBillsContext(vaultToken, message)
+      : null;
     const mergedSystemPromptHint = [
       parsed.data.systemPromptHint?.trim(),
       authorizedBillsContext

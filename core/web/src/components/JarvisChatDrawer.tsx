@@ -1260,8 +1260,8 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
                       className="cz-context-chip"
                       title={
                         billsAiSummary?.allowAiRead
-                          ? '已开启授权：本次对话可临时只读内存中的加密账单，点击前往管理授权'
-                          : '当前未授权 AI 读取加密账单，点击前往密钥库开启或关闭'
+                          ? '已开启授权：本次对话可临时只读内存中的加密账单，点击前往记账本管理授权'
+                          : '当前未授权 AI 读取加密账单，点击前往记账本开启或关闭'
                       }
                       onClick={() => onOpenVaultBills?.()}
                     >

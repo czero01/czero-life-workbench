@@ -19,6 +19,7 @@ import type { CardSize, Layout } from '../../../schema/layout.js';
 import { PACK_ICON_MAX_BYTES } from '../../../schema/pack-icons.js';
 import {
   hasDedicatedPluginWorkspace,
+  isLocalLedgerPlugin,
   isLocalVaultPlugin,
   type PluginHealthResult,
   type PluginLoadIssue,
@@ -705,6 +706,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
               const wsKind = plugin.effectiveWorkspace?.kind ?? 'molds';
               const isRemote = wsKind === 'remote-url';
               const isVaultPlugin = isLocalVaultPlugin(plugin);
+              const isLedgerPlugin = isLocalLedgerPlugin(plugin);
               const canIngest = supportsPluginIngest(plugin);
               const hasExternalWorkspace =
                 wsKind === 'remote-url' || wsKind === 'local-bundle' || wsKind === 'builtin';
@@ -866,7 +868,13 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
 
                     {isVaultPlugin && (
                       <p className="pm-hint" role="note">
-                        本地 AES-256-GCM 加密物理隔离，不支持外部数据推送或 AI 读取；关闭后会自动锁定当前会话，本机加密密钥与账单数据完整保留。
+                        本地 AES-256-GCM 加密物理隔离，与记账本共用统一主密码，不支持外部数据推送或 AI 读取；关闭后密钥条目不可访问，本机密文完整保留。
+                      </p>
+                    )}
+
+                    {isLedgerPlugin && (
+                      <p className="pm-hint" role="note">
+                        本地 AES-256-GCM 加密保存个人账单，与密钥库共用统一主密码；默认对 AI 不可读，仅解锁后可按需临时授权 AI 解读。关闭后自动收回 AI 授权并完整保留本机密文。
                       </p>
                     )}
 

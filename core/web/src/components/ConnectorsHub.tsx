@@ -13,9 +13,11 @@ import {
   testConnector
 } from '../hooks/useV2Api.js';
 import {
+  importLedgerBills,
+  importScannedLedgerBills
+} from '../hooks/useLedgerApi.js';
+import {
   fetchVaultStatus,
-  importVaultBills,
-  importScannedBills,
   initVault,
   unlockVault
 } from '../hooks/useVaultApi.js';
@@ -391,7 +393,9 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     billPayloads: Array<{ name: string; contentBase64: string }>,
     scanId?: string
   ) => {
-    const billRes = scanId ? await importScannedBills(token, scanId) : await importVaultBills(token, billPayloads);
+    const billRes = scanId
+      ? await importScannedLedgerBills(token, scanId)
+      : await importLedgerBills(token, billPayloads);
     onBillsPolicySync?.({
       billsCount: billRes.totalTransactions,
       allowAiRead: billRes.allowAiRead
@@ -400,7 +404,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
       'ok',
       billRes.summary,
       onOpenVaultBills
-        ? { label: '前往加密账单查看 / 设置 AI 授权 →', onClick: onOpenVaultBills }
+        ? { label: '前往记账本查看 / 设置 AI 授权 →', onClick: onOpenVaultBills }
         : undefined
     );
     resetBillVaultGate();
@@ -1009,12 +1013,12 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
                     <strong>
                       <LockKeyhole size={14} aria-hidden="true" />{' '}
                       {billVaultMode === 'init'
-                        ? '首次加密导入账单：设置统一主密码（与本地加密密钥库共用）'
-                        : '请输入密钥库主密码以解锁并加密导入账单'}
+                        ? '首次加密导入账单：设置统一主密码（与密钥库、记账本共用）'
+                        : '请输入统一主密码以解锁并加密导入账单'}
                     </strong>
                     <p className="cz-muted-text" style={{ margin: '4px 0 0', fontSize: '0.8rem' }}>
                       {pendingScan ? `已检测到 ${pendingScan.count} 份账单。` : `已选择 ${pendingBillPayloads.map((f) => f.name).join('、')}。`}
-                      账单仅在本机加密保存。你可以在密钥库中设置是否允许 AI 读取。
+                      账单仅在本机加密保存。你可以在「记账本」中查看分析并设置是否允许 AI 读取。
                     </p>
                   </div>
 

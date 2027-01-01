@@ -17,6 +17,7 @@ import { ChecklistCardMold, type MoldToggleHandler } from './ChecklistCardMold.j
 import { CountdownAlertMold } from './CountdownAlertMold.js';
 import { GalleryShelfMold } from './GalleryShelfMold.js';
 import { HeatmapStreakMold } from './HeatmapStreakMold.js';
+import { LedgerCardMold } from './LedgerCardMold.js';
 import { MarkdownNoteMold } from './MarkdownNoteMold.js';
 import { MemoCardMold } from './MemoCardMold.js';
 import { MetricTrendMold } from './MetricTrendMold.js';
@@ -152,6 +153,18 @@ const MoldContent: React.FC<MoldRendererProps> = ({
         />
       );
     case 'metric-trend':
+      if (effectivePackId === 'core-ledger' || card.id === 'ledger-overview') {
+        return (
+          <LedgerCardMold
+            packId={effectivePackId}
+            cardId={card.id}
+            compact={compact}
+            cardSize={cardSize}
+            aestheticContext={effectiveAesthetic}
+            actionContext={actionContext}
+          />
+        );
+      }
       return (
         <MetricTrendMold
           packId={effectivePackId}

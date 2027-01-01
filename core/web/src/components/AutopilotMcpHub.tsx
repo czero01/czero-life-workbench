@@ -579,7 +579,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                       ) : (
                         <WifiOff size={18} aria-hidden="true" />
                       )}
-                      <span>局域网多端同步与密钥库权限</span>
+                      <span>局域网多端同步与加密空间权限</span>
                     </h3>
                     <p className="cz-muted-text">
                       同一私有 Wi-Fi 下的手机浏览器与本机共用同一份工作台数据，修改后自动实时同步（仅私有内网网段可访问，已拦截公网与跨站请求）。
@@ -604,22 +604,22 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                           {togglingVaultLan
                             ? '切换中...'
                             : vaultLanPolicy.allowLanAccess
-                              ? '局域网访问密钥库：已开启'
-                              : '局域网访问密钥库：已关闭'}
+                              ? '局域网访问密钥库/记账本：已开启'
+                              : '局域网访问密钥库/记账本：已关闭'}
                         </span>
                       </button>
                     ) : (
                       <span className="cz-badge">
                         {vaultLanPolicy.allowLanAccess
-                          ? '局域网密钥库：已开启（需在电脑端切换）'
-                          : '局域网密钥库：已关闭（需在电脑端开启）'}
+                          ? '局域网加密访问：已开启（需在电脑端切换）'
+                          : '局域网加密访问：已关闭（需在电脑端开启）'}
                       </span>
                     )}
                   </div>
                 </div>
                 {vaultLanPolicy.allowLanAccess && (
                   <p className="cz-muted-text" style={{ marginTop: 8 }}>
-                    提示：局域网通过明文 HTTP 通信，仅建议在家庭等可信私密 Wi-Fi 下开启密钥库局域网访问；外出连接公共 Wi-Fi 时建议在电脑端关闭此开关。
+                    提示：局域网通过明文 HTTP 通信，仅建议在家庭等可信私密 Wi-Fi 下开启密钥库与记账本的局域网访问；外出连接公共 Wi-Fi 时建议在电脑端关闭此开关。
                   </p>
                 )}
                 {vaultLanFeedback && (

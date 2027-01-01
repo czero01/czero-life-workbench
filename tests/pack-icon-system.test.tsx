@@ -469,8 +469,8 @@ describe('Track 3: 3-Tier PackMark Fallback & Unified Component Rendering', () =
     expect(tier3?.querySelector('svg')).toBeTruthy();
     expect(tier3?.textContent).toBe('');
 
-    // Official core plugins render signature 3D CSS mini-buddies (including Obsidian, Vault & Pomodoro)
-    for (const buddyId of ['core-focus', 'core-obsidian', 'core-vault', 'core-pomodoro'] as const) {
+    // Official core plugins render signature 3D CSS mini-buddies (including Obsidian, Vault, Ledger & Pomodoro)
+    for (const buddyId of ['core-focus', 'core-obsidian', 'core-vault', 'core-ledger', 'core-pomodoro'] as const) {
       expect(BUDDY_PACK_IDS.has(buddyId)).toBe(true);
       rerender(<PackMark id={buddyId} />);
       const buddy = container.querySelector(`.buddy.${buddyId}`);

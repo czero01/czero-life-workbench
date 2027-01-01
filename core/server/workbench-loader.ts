@@ -289,7 +289,57 @@ export async function loadWorkbenchSnapshot(
     resolvedPlugins.push(plugin);
   }
 
-  const enabledPacks = resolvedPacks.filter((p) => enabledSet.has(p.manifest.id));
+  // Ensure default-enabled official core builtin card plugins (such as core-ledger
+  // or core-obsidian when upgrading an existing space whose layout.json pre-dated them)
+  // are reflected in resolved enabledPacks AND home bentoCards unless explicitly disabled
+  // in plugins/state.json or already explicitly configured/hidden in layout.bentoCards.
+  const resolvedEnabledPacks = [...layout.enabledPacks];
+  const resolvedEnabledSet = new Set(resolvedEnabledPacks);
+  const resolvedBentoCards = [...layout.bentoCards];
+  const existingCardKeys = new Set(
+    resolvedBentoCards.map((entry) => `${entry.packId}/${entry.cardId}`)
+  );
+  let nextCardOrder =
+    resolvedBentoCards.reduce((max, entry) => Math.max(max, entry.order ?? 0), -1) + 1;
+  let bentoCardsChanged = false;
+
+  for (const plugin of resolvedPlugins) {
+    if (
+      plugin.source === 'official' &&
+      plugin.category === 'core' &&
+      plugin.effectiveWorkspace?.kind === 'builtin' &&
+      plugin.cardCount > 0 &&
+      plugin.enabled &&
+      !resolvedEnabledSet.has(plugin.id)
+    ) {
+      resolvedEnabledPacks.push(plugin.id);
+      resolvedEnabledSet.add(plugin.id);
+      for (const card of plugin.manifest.slots.bentoCards) {
+        if (!card.homeFeatured) continue;
+        const key = `${plugin.id}/${card.id}`;
+        if (!existingCardKeys.has(key)) {
+          resolvedBentoCards.push({
+            packId: plugin.id,
+            cardId: card.id,
+            size: card.defaultSize,
+            order: nextCardOrder++,
+            hidden: false
+          });
+          existingCardKeys.add(key);
+          bentoCardsChanged = true;
+        }
+      }
+    }
+  }
+  if (resolvedEnabledPacks.length !== layout.enabledPacks.length || bentoCardsChanged) {
+    layout = {
+      ...layout,
+      enabledPacks: resolvedEnabledPacks,
+      bentoCards: resolvedBentoCards
+    };
+  }
+
+  const enabledPacks = resolvedPacks.filter((p) => resolvedEnabledSet.has(p.manifest.id));
   const crossPackSynergyHints = buildCrossPackSynergyHints(
     profile,
     layout.enabledPacks,

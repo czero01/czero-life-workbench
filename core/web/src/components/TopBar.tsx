@@ -7,7 +7,12 @@ import {
 import { useTheme } from '../../../theme-runtime/index.js';
 import type { ColorMode } from '../../../schema/layout.js';
 import type { ChecklistPayload } from '../../../schema/molds.js';
-import { isLocalVaultPlugin, type ResolvedPlugin } from '../../../schema/plugin.js';
+import {
+  isEncryptedLocalPlugin,
+  isLocalLedgerPlugin,
+  isLocalVaultPlugin,
+  type ResolvedPlugin
+} from '../../../schema/plugin.js';
 import type { Profile } from '../../../schema/profile.js';
 import type {
   CatCursorPreferences,
@@ -165,7 +170,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       ariaLabel: plugin.effectiveNavLabel,
       title: isLocalVaultPlugin(plugin)
         ? '本地加密密钥库 · AI 物理隔离不可读'
-        : `${plugin.manifest.name} · 板块工作区`,
+        : isLocalLedgerPlugin(plugin)
+          ? '本地加密记账本 · 与密钥库共用主密码'
+          : `${plugin.manifest.name} · 板块工作区`,
       icon: resolvePackIconComponent({
         id: plugin.id,
         icon: plugin.manifest.icon,
@@ -217,19 +224,25 @@ export const TopBar: React.FC<TopBarProps> = ({
       {navTabs.map(({ id, label, ariaLabel, title, icon: Icon, plugin }) => {
         const count = id === 'knowledge' ? kbDocCount : id === 'connectors' ? connectorsConfiguredCount : undefined;
         const isVaultPlugin = Boolean(plugin && isLocalVaultPlugin(plugin));
+        const isLedgerPlugin = Boolean(plugin && isLocalLedgerPlugin(plugin));
+        const isEncryptedPlugin = Boolean(plugin && isEncryptedLocalPlugin(plugin));
         const detail =
           plugin
             ? isVaultPlugin
               ? vaultUnlocked
                 ? '已解锁 · 本机隔离'
                 : 'AI 隔离 · 本地加密'
-              : plugin.effectiveWorkspace?.kind === 'builtin'
-                ? '核心工作区'
-                : plugin.effectiveWorkspace?.kind === 'local-bundle'
-                  ? '本地扩展包'
-                  : plugin.effectiveWorkspace?.kind === 'remote-url'
-                    ? '外部服务'
-                    : '独立板块舱'
+              : isLedgerPlugin
+                ? vaultUnlocked
+                  ? '已解锁 · 本地加密账单'
+                  : '本地加密 · 共用主密码'
+                : plugin.effectiveWorkspace?.kind === 'builtin'
+                  ? '核心工作区'
+                  : plugin.effectiveWorkspace?.kind === 'local-bundle'
+                    ? '本地扩展包'
+                    : plugin.effectiveWorkspace?.kind === 'remote-url'
+                      ? '外部服务'
+                      : '独立板块舱'
             : count === undefined
               ? undefined
               : id === 'knowledge'
@@ -244,7 +257,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             {!mobile && count !== undefined && <small key={count}>{count}</small>}
             {!mobile && plugin && (
               <small>
-                {isVaultPlugin && vaultUnlocked
+                {isEncryptedPlugin && vaultUnlocked
                   ? '已解锁'
                   : plugin.effectiveWorkspace?.kind === 'builtin'
                     ? '核心'

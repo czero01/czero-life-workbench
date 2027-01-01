@@ -6,7 +6,7 @@
   "category": "core",
   "icon": "vault",
   "accentToken": "amber",
-  "description": "本地 AES-256-GCM 加密保存账号密码、API Key 与个人加密账单，物理隔离对 AI 不可读。",
+  "description": "本地 AES-256-GCM 加密保存账号密码与 API Key，与记账本共用统一主密码，物理隔离对 AI 不可读。",
   "author": "C-Zero LifeOS",
   "crossPackLinks": [],
   "connectorRefs": [],

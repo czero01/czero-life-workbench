@@ -28,7 +28,8 @@ import { PackManagerDrawer } from '../core/web/src/components/PackManagerDrawer.
 const EXPECTED_PACK_IDS = [
   'core-focus',
   'core-inbox',
-  'core-obsidian'
+  'core-obsidian',
+  'core-ledger'
 ] as const;
 
 const EXPECTED_THEME_IDS = ['czero-editorial'] as const;
@@ -94,7 +95,7 @@ describe('Layer 2 official plugins, themes, and my-space.example validation', ()
     }
   });
 
-  it('validates my-space.example covers the 3 core packs cleanly on Bento home', async () => {
+  it('validates my-space.example covers the 4 core packs cleanly on Bento home', async () => {
     const repoRoot = resolveRepoRoot();
     const exampleDir = path.join(repoRoot, 'my-space.example');
 

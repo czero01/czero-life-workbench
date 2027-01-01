@@ -881,6 +881,8 @@ export function hasDedicatedPluginWorkspace(plugin: ResolvedPlugin | null | unde
 
 export const CORE_VAULT_PLUGIN_ID = 'core-vault' as const;
 export const LOCAL_VAULT_BUILTIN_KEY = 'local-vault' as const;
+export const CORE_LEDGER_PLUGIN_ID = 'core-ledger' as const;
+export const LOCAL_LEDGER_BUILTIN_KEY = 'local-ledger' as const;
 
 export function isLocalVaultPlugin(
   input: Pick<PluginManifest, 'id' | 'slots'> | ResolvedPlugin | null | undefined
@@ -891,10 +893,25 @@ export function isLocalVaultPlugin(
   return ws?.kind === 'builtin' && ws?.builtinKey === LOCAL_VAULT_BUILTIN_KEY;
 }
 
+export function isLocalLedgerPlugin(
+  input: Pick<PluginManifest, 'id' | 'slots'> | ResolvedPlugin | null | undefined
+): boolean {
+  if (!input) return false;
+  if (input.id === CORE_LEDGER_PLUGIN_ID) return true;
+  const ws = 'effectiveWorkspace' in input ? input.effectiveWorkspace : input.slots?.workspace;
+  return ws?.kind === 'builtin' && ws?.builtinKey === LOCAL_LEDGER_BUILTIN_KEY;
+}
+
+export function isEncryptedLocalPlugin(
+  input: Pick<PluginManifest, 'id' | 'slots'> | ResolvedPlugin | null | undefined
+): boolean {
+  return isLocalVaultPlugin(input) || isLocalLedgerPlugin(input);
+}
+
 export function supportsPluginIngest(
   input: Pick<PluginManifest, 'id' | 'slots' | 'permissions'> | ResolvedPlugin | null | undefined
 ): boolean {
-  if (!input || isLocalVaultPlugin(input)) return false;
+  if (!input || isEncryptedLocalPlugin(input)) return false;
   const manifest = 'manifest' in input ? input.manifest : input;
   const perms = manifest.permissions ?? [];
   const hasCardsOrKb =

@@ -6,6 +6,7 @@ import {
   buildVaultBillsLocalAgentPrompt
 } from '../core/prompts/vault-bills-prompts.js';
 import { ConnectorsHub } from '../core/web/src/components/ConnectorsHub.js';
+import { LedgerCabin } from '../core/web/src/components/ledger/LedgerCabin.js';
 import { VaultCabin } from '../core/web/src/components/VaultCabin.js';
 import {
   subscribeJarvisTrigger,
@@ -19,7 +20,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
+describe('Encrypted Ledger & Vault Decoupled UI (LedgerCabin, VaultCabin & ConnectorsHub)', () => {
   const originalFetch = globalThis.fetch;
 
   afterEach(() => {
@@ -28,7 +29,7 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
     vi.restoreAllMocks();
   });
 
-  it('switches to 加密账单 tab in VaultCabin and toggles AI read authorization ON/OFF', async () => {
+  it('renders standalone LedgerCabin, toggles AI read authorization ON/OFF, and keeps VaultCabin free of bills tab', async () => {
     const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
     let allowAiRead = false;
     const policyCalls: Array<boolean> = [];
@@ -53,13 +54,13 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
       if (url.startsWith('/api/vault/entries')) {
         return jsonResponse({ ok: true, entries: [], total: 0, expiresAt });
       }
-      if (url.startsWith('/api/vault/bills/ai-policy')) {
+      if (url.startsWith('/api/ledger/ai-policy')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as { allowAiRead: boolean };
         allowAiRead = Boolean(body.allowAiRead);
         policyCalls.push(allowAiRead);
         return jsonResponse({ ok: true, allowAiRead, expiresAt });
       }
-      if (url.startsWith('/api/vault/bills')) {
+      if (url.startsWith('/api/ledger/overview')) {
         return jsonResponse({
           ok: true,
           allowAiRead,
@@ -107,13 +108,20 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
       return jsonResponse({ ok: false, error: { code: 'NOT_FOUND', message: url } }, 404);
     }) as typeof fetch;
 
-    render(
+    // 1. VaultCabin is pure secrets management and no longer contains an 加密账单 tab
+    const vaultRender = render(
       <VaultCabin sessionToken="valid-token" onSessionTokenChange={() => {}} />
     );
+    await screen.findByRole('heading', { name: '密钥库' });
+    expect(screen.queryByRole('tab', { name: /加密账单/ })).toBeNull();
+    vaultRender.unmount();
 
-    const billsTab = await screen.findByRole('tab', { name: /加密账单/ });
-    fireEvent.click(billsTab);
+    // 2. LedgerCabin renders standalone 记账本 with shared session & AI read toggle
+    render(
+      <LedgerCabin sessionToken="valid-token" onSessionTokenChange={() => {}} />
+    );
 
+    await screen.findByRole('heading', { name: '记账本' });
     await screen.findByText('Manner咖啡');
     const aiSwitch = screen.getByRole('switch', {
       name: '允许 AI 读取已解锁账单'
@@ -152,13 +160,13 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
     expect(copiedPrompt).toContain('my-space/.vault/');
     expect(copiedPrompt).not.toContain('valid-token');
 
-    // Verify clicking 问问贾维斯 fires the canonical Jarvis trigger with a bills prompt
+    // Verify clicking 问问贾维斯 fires the canonical Jarvis trigger with core-ledger context
     const triggered: NormalizedJarvisTriggerPayload[] = [];
     const unsubscribe = subscribeJarvisTrigger((payload) => triggered.push(payload));
     fireEvent.click(jarvisBtn);
     unsubscribe();
     expect(triggered).toHaveLength(1);
-    expect(triggered[0].packId).toBe('vault-bills');
+    expect(triggered[0].packId).toBe('core-ledger');
     expect(triggered[0].mode).toBe('prefill');
     expect(triggered[0].prompt).toContain('支出与收益');
 
@@ -308,7 +316,7 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
           entryCount: 1
         });
       }
-      if (url === '/api/vault/bills/import') {
+      if (url === '/api/ledger/import') {
         const body = JSON.parse(String(init?.body ?? '{}')) as {
           files: Array<{ name: string; contentBase64?: string }>;
         };
@@ -364,7 +372,7 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
     await screen.findByText(/已使用密钥库主密码加密导入微信支付账单/);
   });
 
-  it('fetches /api/vault/bills only once even when expiresAt advances and supports clicking category rank items', async () => {
+  it('fetches /api/ledger/overview only once even when expiresAt advances and supports clicking category rank items', async () => {
     let billsFetchCount = 0;
     const requestedCategories: string[] = [];
 
@@ -389,10 +397,7 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
           billsAllowAiRead: false
         });
       }
-      if (url.startsWith('/api/vault/entries')) {
-        return jsonResponse({ ok: true, entries: [], total: 0, expiresAt: dynamicExpiresAt });
-      }
-      if (url.startsWith('/api/vault/bills')) {
+      if (url.startsWith('/api/ledger/overview')) {
         billsFetchCount += 1;
         const parsedUrl = new URL(url, 'http://localhost');
         requestedCategories.push(parsedUrl.searchParams.get('category') ?? 'all');
@@ -423,9 +428,8 @@ describe('Encrypted Bills UI (VaultCabin & ConnectorsHub)', () => {
     }) as typeof fetch;
 
     render(
-      <VaultCabin
+      <LedgerCabin
         sessionToken="valid-token"
-        initialSection="bills"
         onSessionTokenChange={() => {}}
       />
     );

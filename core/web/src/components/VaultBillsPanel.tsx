@@ -22,15 +22,15 @@ import {
 } from '../../../prompts/vault-bills-prompts.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
 import {
-  clearAllVaultBills,
-  deleteVaultBillImportBatch,
-  fetchVaultBills,
-  importVaultBills,
-  updateVaultBillsAiPolicy,
-  type VaultBillDirection,
-  type VaultBillProvider,
-  type VaultBillsOverviewResponse
-} from '../hooks/useVaultApi.js';
+  clearAllLedgerBills,
+  deleteLedgerImportBatch,
+  fetchLedgerOverview,
+  importLedgerBills,
+  updateLedgerAiPolicy,
+  type LedgerBillDirection,
+  type LedgerBillProvider,
+  type LedgerOverviewResponse
+} from '../hooks/useLedgerApi.js';
 import { triggerJarvis } from '../utils/jarvisTrigger.js';
 import '../styles/plugin-ai-bar.css';
 
@@ -56,13 +56,13 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-function providerBadgeLabel(provider: VaultBillProvider): string {
+function providerBadgeLabel(provider: LedgerBillProvider): string {
   if (provider === 'wechat-pay') return '微信支付';
   if (provider === 'alipay') return '支付宝';
   return '个人账单';
 }
 
-function directionLabel(direction: VaultBillDirection): string {
+function directionLabel(direction: LedgerBillDirection): string {
   if (direction === 'expense') return '支出';
   if (direction === 'income') return '收入';
   return '中性';
@@ -92,7 +92,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   onToast,
   onError
 }) => {
-  const [overview, setOverview] = useState<VaultBillsOverviewResponse | null>(null);
+  const [overview, setOverview] = useState<LedgerOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -104,8 +104,8 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
 
   // Filters
   const [monthFilter, setMonthFilter] = useState<string>('all');
-  const [providerFilter, setProviderFilter] = useState<VaultBillProvider | 'all'>('all');
-  const [directionFilter, setDirectionFilter] = useState<VaultBillDirection | 'all'>('all');
+  const [providerFilter, setProviderFilter] = useState<LedgerBillProvider | 'all'>('all');
+  const [directionFilter, setDirectionFilter] = useState<LedgerBillDirection | 'all'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [categoryChartMode, setCategoryChartMode] = useState<'donut' | 'bar'>('donut');
@@ -127,7 +127,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
     const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
-      const data = await fetchVaultBills(sessionToken, {
+      const data = await fetchLedgerOverview(sessionToken, {
         month: monthFilter,
         provider: providerFilter,
         direction: directionFilter,
@@ -174,7 +174,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
         const contentBase64 = await readFileAsBase64(file);
         payloads.push({ name: file.name, contentBase64 });
       }
-      const res = await importVaultBills(sessionToken, payloads);
+      const res = await importLedgerBills(sessionToken, payloads);
       onSessionExpiresUpdate(res.expiresAt);
       onStatusSummarySync?.({
         billsCount: res.totalTransactions,
@@ -194,7 +194,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
     const nextValue = !overview.allowAiRead;
     setTogglingAi(true);
     try {
-      const res = await updateVaultBillsAiPolicy(sessionToken, nextValue);
+      const res = await updateLedgerAiPolicy(sessionToken, nextValue);
       onSessionExpiresUpdate(res.expiresAt);
       setOverview((prev) => (prev ? { ...prev, allowAiRead: res.allowAiRead } : prev));
       onStatusSummarySync?.({
@@ -217,7 +217,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   const handleDeleteBatch = async (importId: string, filename: string) => {
     setBusyBatchId(importId);
     try {
-      const res = await deleteVaultBillImportBatch(sessionToken, importId);
+      const res = await deleteLedgerImportBatch(sessionToken, importId);
       onSessionExpiresUpdate(res.expiresAt);
       onToast(`已删除批次「${filename}」（移除 ${res.removedTransactions} 笔流水）`);
       await loadBills();
@@ -231,7 +231,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
   const handleClearAll = async () => {
     setBusyBatchId('__all__');
     try {
-      const res = await clearAllVaultBills(sessionToken);
+      const res = await clearAllLedgerBills(sessionToken);
       onSessionExpiresUpdate(res.expiresAt);
       setConfirmClearAll(false);
       onToast(`已清空全部 ${res.clearedTransactions} 笔加密账单`);
@@ -326,10 +326,10 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
     setCopyFallbackOpen(false);
     triggerJarvis({
       prompt: jarvisPrompt,
-      label: '加密账单 · 收支分析',
-      packId: 'vault-bills',
-      packName: '加密账单',
-      promptId: 'vault-bills-analysis',
+      label: '记账本 · 收支分析',
+      packId: 'core-ledger',
+      packName: '记账本',
+      promptId: 'ledger-bills-analysis',
       mode: 'prefill',
       source: 'builtin-workspace'
     });
@@ -816,7 +816,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
                 className="cz-input cz-vault-bill-select"
                 aria-label="按渠道筛选"
                 value={providerFilter}
-                onChange={(e) => setProviderFilter(e.target.value as VaultBillProvider | 'all')}
+                onChange={(e) => setProviderFilter(e.target.value as LedgerBillProvider | 'all')}
               >
                 <option value="all">全部渠道</option>
                 <option value="wechat-pay">微信支付</option>
@@ -828,7 +828,7 @@ export const VaultBillsPanel: React.FC<VaultBillsPanelProps> = ({
                 className="cz-input cz-vault-bill-select"
                 aria-label="按收支筛选"
                 value={directionFilter}
-                onChange={(e) => setDirectionFilter(e.target.value as VaultBillDirection | 'all')}
+                onChange={(e) => setDirectionFilter(e.target.value as LedgerBillDirection | 'all')}
               >
                 <option value="all">全部收支</option>
                 <option value="expense">仅看支出</option>

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": "2.0.0",
+  "id": "core-ledger",
+  "name": "记账本",
+  "version": "1.0.0",
+  "category": "core",
+  "icon": "finance",
+  "accentToken": "teal",
+  "description": "本地 AES-256-GCM 加密记账本，支持微信/支付宝账单导入、分类图表分析与按需 AI 收支解读，与密钥库共用统一主密码。",
+  "author": "C-Zero LifeOS",
+  "crossPackLinks": [
+    {
+      "targetPackId": "core-subscriptions",
+      "relation": "结合加密账单核对周期扣款与会员续费"
+    }
+  ],
+  "connectorRefs": ["calendar-bills"],
+  "slots": {
+    "nav": "primary",
+    "navLabel": "记账本",
+    "navOrder": 5,
+    "workspace": {
+      "kind": "builtin",
+      "builtinKey": "local-ledger"
+    },
+    "bentoCards": [
+      {
+        "id": "ledger-overview",
+        "title": "记账本",
+        "subtitle": "本地加密账单 · 点击查看收支明细",
+        "mold": "metric-trend",
+        "dataFile": "ledger-overview.json",
+        "defaultSize": "1x1",
+        "homeFeatured": true,
+        "description": "在工作台首页展示本地加密记账本状态与近期收支概览，解锁后实时查看分类支出与结余，点击进入完整记账本工作区。"
+      }
+    ],
+    "kb": {
+      "enabled": false,
+      "defaultSourceType": "ledger",
+      "defaultTags": []
+    },
+    "settingsSchema": [],
+    "quickPrompts": []
+  },
+  "permissions": []
+}

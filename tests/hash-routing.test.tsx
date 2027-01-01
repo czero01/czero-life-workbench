@@ -103,7 +103,7 @@ async function buildHashTestSnapshot(): Promise<WorkbenchSnapshot> {
     name: '密钥库',
     icon: 'vault',
     accentToken: 'amber',
-    description: '本地 AES-256-GCM 加密保存账号密码与账单，物理隔离对 AI 不可读。',
+    description: '本地 AES-256-GCM 加密保存账号密码与 API 密钥，与记账本共用主密码，物理隔离对 AI 不可读。',
     category: 'core',
     slots: {
       nav: 'primary',
@@ -140,6 +140,61 @@ async function buildHashTestSnapshot(): Promise<WorkbenchSnapshot> {
     healthEndpoint: '/api/plugins/core-vault/health',
     hasIngestToken: false,
     cardCount: 0,
+    editable: false
+  };
+
+  const ledgerPluginManifest = PluginManifestSchema.parse({
+    schemaVersion: '2.0.0',
+    id: 'core-ledger',
+    name: '记账本',
+    icon: 'finance',
+    accentToken: 'teal',
+    description: '本地 AES-256-GCM 加密保存个人收支账单与消费分析，与密钥库共用主密码。',
+    category: 'core',
+    slots: {
+      nav: 'primary',
+      navLabel: '记账本',
+      navOrder: 5,
+      workspace: {
+        kind: 'builtin',
+        builtinKey: 'local-ledger'
+      },
+      bentoCards: [
+        {
+          id: 'ledger-overview',
+          title: '记账本概览',
+          mold: 'metric-trend',
+          dataFile: 'ledger-overview.json',
+          defaultSize: '1x1',
+          homeFeatured: true
+        }
+      ],
+      kb: {
+        enabled: false,
+        defaultSourceType: 'ledger',
+        defaultTags: []
+      },
+      settingsSchema: [],
+      quickPrompts: []
+    },
+    permissions: []
+  });
+
+  const ledgerPlugin: ResolvedPlugin = {
+    id: 'core-ledger',
+    source: 'official',
+    category: 'core',
+    enabled: true,
+    manifest: ledgerPluginManifest,
+    effectiveNav: 'primary',
+    effectiveNavLabel: '记账本',
+    effectiveWorkspace: ledgerPluginManifest.slots.workspace ?? null,
+    workspaceSrc: null,
+    externalUrl: null,
+    ingestEndpoint: '/api/plugins/core-ledger/ingest',
+    healthEndpoint: '/api/plugins/core-ledger/health',
+    hasIngestToken: false,
+    cardCount: 1,
     editable: false
   };
 
@@ -258,7 +313,7 @@ async function buildHashTestSnapshot(): Promise<WorkbenchSnapshot> {
         ]
       }
     ],
-    plugins: [vaultPlugin, customPlugin],
+    plugins: [vaultPlugin, ledgerPlugin, customPlugin],
     crossPackSynergyHints: [],
     warnings: []
   };
@@ -486,26 +541,32 @@ describe('hashRoute pure parser and serializer', () => {
     expect(parseHashRoute('#vault')).toMatchObject({
       recognized: true,
       hasExplicitCabin: true,
-      cabin: 'plugin:core-vault',
-      vaultSection: 'entries'
+      cabin: 'plugin:core-vault'
     });
     expect(parseHashRoute('#plugin/core-vault')).toMatchObject({
       recognized: true,
       hasExplicitCabin: true,
-      cabin: 'plugin:core-vault',
-      vaultSection: 'entries'
+      cabin: 'plugin:core-vault'
+    });
+    expect(parseHashRoute('#ledger')).toMatchObject({
+      recognized: true,
+      hasExplicitCabin: true,
+      cabin: 'plugin:core-ledger'
+    });
+    expect(parseHashRoute('#plugin/core-ledger')).toMatchObject({
+      recognized: true,
+      hasExplicitCabin: true,
+      cabin: 'plugin:core-ledger'
     });
     expect(parseHashRoute('#vault/bills')).toMatchObject({
       recognized: true,
       hasExplicitCabin: true,
-      cabin: 'plugin:core-vault',
-      vaultSection: 'bills'
+      cabin: 'plugin:core-ledger'
     });
     expect(parseHashRoute('#plugin/core-vault/bills')).toMatchObject({
       recognized: true,
       hasExplicitCabin: true,
-      cabin: 'plugin:core-vault',
-      vaultSection: 'bills'
+      cabin: 'plugin:core-ledger'
     });
 
     expect(parseHashRoute('#autopilot')).toMatchObject({ recognized: true, hasExplicitCabin: true, cabin: 'autopilot' });
@@ -567,8 +628,8 @@ describe('hashRoute pure parser and serializer', () => {
     expect(serializeHashRoute({ activeCabin: 'desk' })).toBe('');
     expect(serializeHashRoute({ activeCabin: 'knowledge' })).toBe('#knowledge');
     expect(serializeHashRoute({ activeCabin: 'connectors' })).toBe('#connectors');
-    expect(serializeHashRoute({ activeCabin: 'plugin:core-vault', vaultSection: 'entries' })).toBe('#plugin/core-vault');
-    expect(serializeHashRoute({ activeCabin: 'plugin:core-vault', vaultSection: 'bills' })).toBe('#vault/bills');
+    expect(serializeHashRoute({ activeCabin: 'plugin:core-vault' })).toBe('#plugin/core-vault');
+    expect(serializeHashRoute({ activeCabin: 'plugin:core-ledger' })).toBe('#plugin/core-ledger');
     expect(serializeHashRoute({ activeCabin: 'autopilot' })).toBe('#autopilot');
     expect(serializeHashRoute({ activeCabin: 'autopilot', settingsAnchor: 'feishu-sync' })).toBe('#feishu-sync');
     expect(serializeHashRoute({ activeCabin: 'autopilot', settingsAnchor: 'notifications' })).toBe('#notifications');
@@ -763,13 +824,20 @@ describe('App hash routing persistence across browser refresh and history naviga
     expect(await screen.findByRole('tabpanel', { name: '浏览器通知配置' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: '飞书云空间同步' })).toBeNull();
 
-    // #vault/bills stays in Vault with #vault/bills hash intact
+    // Legacy #vault/bills and #ledger aliases navigate to 记账本 and normalize cleanly to #plugin/core-ledger
     view.unmount();
     window.history.replaceState(null, '', '/#vault/bills');
     view = render(<App />);
     nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
-    expect(within(nav).getByRole('tab', { name: '密钥库', selected: true })).toBeTruthy();
-    expect(window.location.hash).toBe('#vault/bills');
+    expect(within(nav).getByRole('tab', { name: '记账本', selected: true })).toBeTruthy();
+    expect(window.location.hash).toBe('#plugin/core-ledger');
+
+    view.unmount();
+    window.history.replaceState(null, '', '/#ledger');
+    view = render(<App />);
+    nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    expect(within(nav).getByRole('tab', { name: '记账本', selected: true })).toBeTruthy();
+    expect(window.location.hash).toBe('#plugin/core-ledger');
 
     // Alias #vault normalizes cleanly to #plugin/core-vault
     view.unmount();
@@ -802,7 +870,27 @@ describe('App hash routing persistence across browser refresh and history naviga
     render(<App />);
     const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
     expect(within(nav).queryByRole('tab', { name: '密钥库' })).toBeNull();
+    expect(within(nav).getByRole('tab', { name: '记账本' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: /板块「密钥库」未开启/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: '立即开启「密钥库」' })).toBeTruthy();
+  });
+
+  it('hides 记账本 from navigation when core-ledger plugin is disabled while keeping 密钥库 visible and offering recovery on #ledger', async () => {
+    const snap = await buildHashTestSnapshot();
+    const disabledSnap: WorkbenchSnapshot = {
+      ...snap,
+      plugins: (snap.plugins ?? []).map((p) =>
+        p.id === 'core-ledger' ? { ...p, enabled: false } : p
+      )
+    };
+    restoreNet = installMockNetwork(disabledSnap).restore;
+
+    window.history.replaceState(null, '', '/#ledger');
+    render(<App />);
+    const nav = await screen.findByRole('tablist', { name: '四大工作舱导航' });
+    expect(within(nav).queryByRole('tab', { name: '记账本' })).toBeNull();
+    expect(within(nav).getByRole('tab', { name: '密钥库' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /板块「记账本」未开启/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '立即开启「记账本」' })).toBeTruthy();
   });
 });

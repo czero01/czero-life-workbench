@@ -1,10 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { readScannedBills } from '../../connectors/calendar-bills/index.js';
 import {
   VaultAutoLockMinutesSchema,
-  VaultBillDirectionSchema,
-  VaultBillProviderSchema,
   VaultCategorySchema,
   VaultError,
   VaultPlaintextExportFormatSchema,
@@ -15,10 +12,10 @@ import {
   assertLoopbackRequest,
   readJsonBody
 } from './http-utils.js';
+import { handleLedgerApiRequest } from './ledger-routes.js';
 
 export const VAULT_SESSION_HEADER = 'x-czero-vault-token';
 const MAX_VAULT_BACKUP_BODY_BYTES = 4 * 1024 * 1024;
-const MAX_VAULT_BILLS_IMPORT_BODY_BYTES = 20 * 1024 * 1024;
 
 export type VaultChangeKind = 'changed' | 'locked' | 'policy-changed';
 
@@ -30,6 +27,8 @@ export interface HandleVaultApiRequestParams {
   searchParams?: URLSearchParams;
   vaultManager: VaultSessionManager;
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
+  isVaultPluginEnabled?: () => Promise<boolean> | boolean;
+  isLedgerPluginEnabled?: () => Promise<boolean> | boolean;
   onVaultChanged?: (kind: VaultChangeKind) => void;
 }
 
@@ -61,28 +60,6 @@ const ExportPlaintextBodySchema = z.object({
   masterPassword: z.string(),
   acknowledgePlaintextRisk: z.boolean(),
   format: VaultPlaintextExportFormatSchema.optional()
-});
-
-const BillsImportItemSchema = z
-  .object({
-    name: z.string().min(1).max(260).optional(),
-    filename: z.string().min(1).max(260).optional(),
-    contentBase64: z.string().optional(),
-    contentText: z.string().optional()
-  })
-  .refine((v) => Boolean((v.name ?? v.filename)?.trim()), {
-    message: '每个账单文件必须提供文件名（name / filename）。'
-  })
-  .refine((v) => v.contentBase64 !== undefined || v.contentText !== undefined, {
-    message: '每个账单文件必须提供 contentBase64 或 contentText 内容。'
-  });
-
-const ImportBillsBodySchema = z.object({
-  files: z.array(BillsImportItemSchema).min(1).max(20)
-});
-
-const UpdateBillsAiPolicyBodySchema = z.object({
-  allowAiRead: z.boolean()
 });
 
 const UpdateLanPolicyBodySchema = z.object({
@@ -153,6 +130,21 @@ export async function handleVaultApiRequest(
     return false;
   }
 
+  // Backward-compatible delegation of `/api/vault/bills*` to the decoupled `core-ledger` route handler
+  if (pathname === '/api/vault/bills' || pathname.startsWith('/api/vault/bills/')) {
+    return handleLedgerApiRequest({
+      req,
+      res,
+      pathname,
+      method: params.method,
+      searchParams: params.searchParams,
+      vaultManager,
+      resolveRemoteAddress: params.resolveRemoteAddress,
+      isLedgerPluginEnabled: params.isLedgerPluginEnabled,
+      onLedgerChanged: params.onVaultChanged
+    });
+  }
+
   const method = (params.method ?? req.method ?? 'GET').toUpperCase();
   let searchParams = params.searchParams;
   if (!searchParams) {
@@ -180,12 +172,12 @@ export async function handleVaultApiRequest(
       res,
       415,
       'UNSUPPORTED_MEDIA_TYPE',
-      '密钥库写入接口仅接受 application/json 请求。'
+      '加密接口仅接受 application/json 请求。'
     );
     return true;
   }
 
-  // GET / PATCH /api/vault/lan-policy (desktop-controlled toggle for LAN Vault access)
+  // GET / PATCH /api/vault/lan-policy (desktop-controlled toggle for shared LAN encrypted access)
   if (pathname === '/api/vault/lan-policy') {
     if (method === 'GET') {
       const policy = await vaultManager.getLanAccessPolicy();
@@ -207,7 +199,7 @@ export async function handleVaultApiRequest(
           res,
           403,
           'LOOPBACK_ONLY',
-          '为确保安全，局域网密钥库访问开关仅允许在电脑本机浏览器（127.0.0.1 / localhost）修改。'
+          '为确保安全，局域网加密访问开关仅允许在电脑本机浏览器（127.0.0.1 / localhost）修改。'
         );
         return true;
       }
@@ -218,7 +210,7 @@ export async function handleVaultApiRequest(
           res,
           400,
           'VALIDATION_ERROR',
-          '请提供有效的局域网密钥库开关布尔值（allowLanAccess）。',
+          '请提供有效的局域网开关布尔值（allowLanAccess）。',
           { issues: parsed.error.issues }
         );
         return true;
@@ -242,20 +234,65 @@ export async function handleVaultApiRequest(
       res,
       403,
       'VAULT_LAN_DISABLED',
-      '电脑端已关闭局域网密钥库访问。如需在手机查看或同步密钥库，请在电脑浏览器打开工作台（「密钥库」或「设置」页面）开启「允许局域网访问密钥库」。'
+      '电脑端已关闭局域网加密访问。如需在手机查看密钥库或记账本，请在电脑浏览器打开工作台（「密钥库」「记账本」或「设置」页面）开启「允许局域网访问」。'
     );
     return true;
   }
+
+  const checkVaultEnabled = async (): Promise<boolean> =>
+    params.isVaultPluginEnabled ? Boolean(await params.isVaultPluginEnabled()) : true;
+  const checkLedgerEnabled = async (): Promise<boolean> =>
+    params.isLedgerPluginEnabled ? Boolean(await params.isLedgerPluginEnabled()) : true;
+
+  const ensureAnyEncryptedPluginEnabled = async (): Promise<boolean> => {
+    const [vaultOn, ledgerOn] = await Promise.all([
+      checkVaultEnabled(),
+      checkLedgerEnabled()
+    ]);
+    if (!vaultOn && !ledgerOn) {
+      sendVaultError(
+        res,
+        403,
+        'PLUGIN_DISABLED',
+        '「密钥库」与「记账本」插件均已关闭，请在插件管理中开启任一插件后再解锁。'
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const ensureVaultPluginEnabled = async (): Promise<boolean> => {
+    if (!(await checkVaultEnabled())) {
+      sendVaultError(
+        res,
+        403,
+        'PLUGIN_DISABLED',
+        '「密钥库」插件当前已关闭，请在插件管理中重新开启后再访问密钥条目。'
+      );
+      return false;
+    }
+    return true;
+  };
 
   const sessionScope = access.isLan ? 'lan' : 'loopback';
   const token = extractVaultToken(req);
 
   try {
+    // =========================================================================
+    // Shared Master-Password Session Endpoints (used by core-vault & core-ledger)
+    // =========================================================================
+
     // GET /api/vault/status
     if (method === 'GET' && pathname === '/api/vault/status') {
+      const [vaultOn, ledgerOn] = await Promise.all([
+        checkVaultEnabled(),
+        checkLedgerEnabled()
+      ]);
       const status = await vaultManager.getStatus(token, {
         accessMode: sessionScope,
-        allowLanAccess: lanPolicy.allowLanAccess
+        allowLanAccess: lanPolicy.allowLanAccess,
+        includeVaultStats: vaultOn,
+        includeLedgerStats: ledgerOn
       });
       sendVaultJson(res, 200, {
         ok: true,
@@ -266,6 +303,7 @@ export async function handleVaultApiRequest(
 
     // POST /api/vault/init
     if (method === 'POST' && pathname === '/api/vault/init') {
+      if (!(await ensureAnyEncryptedPluginEnabled())) return true;
       const body = await readJsonBody(req);
       const parsed = InitVaultBodySchema.safeParse(body);
       if (!parsed.success) {
@@ -289,6 +327,7 @@ export async function handleVaultApiRequest(
 
     // POST /api/vault/unlock
     if (method === 'POST' && pathname === '/api/vault/unlock') {
+      if (!(await ensureAnyEncryptedPluginEnabled())) return true;
       const body = await readJsonBody(req);
       const parsed = UnlockVaultBodySchema.safeParse(body);
       if (!parsed.success) {
@@ -300,6 +339,13 @@ export async function handleVaultApiRequest(
       const result = await vaultManager.unlock(parsed.data.masterPassword, {
         scope: sessionScope
       });
+      // Immediately clear whichever plugin's RAM payload is currently disabled
+      const [vaultOn, ledgerOn] = await Promise.all([
+        checkVaultEnabled(),
+        checkLedgerEnabled()
+      ]);
+      if (!vaultOn) vaultManager.clearInMemorySecrets();
+      if (!ledgerOn) vaultManager.clearInMemoryLedger();
       sendVaultJson(res, 200, {
         ok: true,
         ...result
@@ -318,8 +364,63 @@ export async function handleVaultApiRequest(
       return true;
     }
 
+    // PATCH /api/vault/settings
+    if (method === 'PATCH' && pathname === '/api/vault/settings') {
+      if (!(await ensureAnyEncryptedPluginEnabled())) return true;
+      const body = await readJsonBody(req);
+      const parsed = UpdateSettingsBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendVaultError(
+          res,
+          400,
+          'VALIDATION_ERROR',
+          parsed.error.issues[0]?.message ?? '设置参数无效。',
+          { issues: parsed.error.issues }
+        );
+        return true;
+      }
+      const result = await vaultManager.updateSettings(token, parsed.data);
+      params.onVaultChanged?.('changed');
+      sendVaultJson(res, 200, {
+        ok: true,
+        ...result
+      });
+      return true;
+    }
+
+    // POST /api/vault/change-password
+    if (method === 'POST' && pathname === '/api/vault/change-password') {
+      if (!(await ensureAnyEncryptedPluginEnabled())) return true;
+      const body = await readJsonBody(req);
+      const parsed = ChangePasswordBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendVaultError(
+          res,
+          400,
+          'VALIDATION_ERROR',
+          parsed.error.issues[0]?.message ?? '请提供当前主密码和新主密码。',
+          { issues: parsed.error.issues }
+        );
+        return true;
+      }
+      const result = await vaultManager.changeMasterPassword(token, parsed.data, {
+        scope: sessionScope
+      });
+      params.onVaultChanged?.('changed');
+      sendVaultJson(res, 200, {
+        ok: true,
+        ...result
+      });
+      return true;
+    }
+
+    // =========================================================================
+    // Vault Secrets Endpoints (exclusive to `core-vault` plugin)
+    // =========================================================================
+
     // GET /api/vault/entries
     if (method === 'GET' && pathname === '/api/vault/entries') {
+      if (!(await ensureVaultPluginEnabled())) return true;
       const rawCategory = searchParams.get('category')?.trim();
       let category;
       if (rawCategory && rawCategory !== 'all') {
@@ -349,6 +450,7 @@ export async function handleVaultApiRequest(
 
     // POST /api/vault/entries
     if (method === 'POST' && pathname === '/api/vault/entries') {
+      if (!(await ensureVaultPluginEnabled())) return true;
       const body = await readJsonBody(req);
       const result = await vaultManager.createEntry(token, body);
       params.onVaultChanged?.('changed');
@@ -363,6 +465,7 @@ export async function handleVaultApiRequest(
     // POST /api/vault/entries/:id/reveal
     const revealMatch = /^\/api\/vault\/entries\/([^/]+)\/reveal$/.exec(pathname);
     if (method === 'POST' && revealMatch) {
+      if (!(await ensureVaultPluginEnabled())) return true;
       const entryId = revealMatch[1];
       const revealed = await vaultManager.revealEntry(token, entryId);
       sendVaultJson(res, 200, {
@@ -375,6 +478,7 @@ export async function handleVaultApiRequest(
     // PATCH / DELETE /api/vault/entries/:id
     const entryMatch = /^\/api\/vault\/entries\/([^/]+)$/.exec(pathname);
     if (entryMatch) {
+      if (!(await ensureVaultPluginEnabled())) return true;
       const entryId = entryMatch[1];
       if (method === 'PATCH') {
         const body = await readJsonBody(req);
@@ -399,56 +503,9 @@ export async function handleVaultApiRequest(
       }
     }
 
-    // PATCH /api/vault/settings
-    if (method === 'PATCH' && pathname === '/api/vault/settings') {
-      const body = await readJsonBody(req);
-      const parsed = UpdateSettingsBodySchema.safeParse(body);
-      if (!parsed.success) {
-        sendVaultError(
-          res,
-          400,
-          'VALIDATION_ERROR',
-          parsed.error.issues[0]?.message ?? '设置参数无效。',
-          { issues: parsed.error.issues }
-        );
-        return true;
-      }
-      const result = await vaultManager.updateSettings(token, parsed.data);
-      params.onVaultChanged?.('changed');
-      sendVaultJson(res, 200, {
-        ok: true,
-        ...result
-      });
-      return true;
-    }
-
-    // POST /api/vault/change-password
-    if (method === 'POST' && pathname === '/api/vault/change-password') {
-      const body = await readJsonBody(req);
-      const parsed = ChangePasswordBodySchema.safeParse(body);
-      if (!parsed.success) {
-        sendVaultError(
-          res,
-          400,
-          'VALIDATION_ERROR',
-          parsed.error.issues[0]?.message ?? '请提供当前主密码和新主密码。',
-          { issues: parsed.error.issues }
-        );
-        return true;
-      }
-      const result = await vaultManager.changeMasterPassword(token, parsed.data, {
-        scope: sessionScope
-      });
-      params.onVaultChanged?.('changed');
-      sendVaultJson(res, 200, {
-        ok: true,
-        ...result
-      });
-      return true;
-    }
-
     // GET /api/vault/backup
     if (method === 'GET' && pathname === '/api/vault/backup') {
+      if (!(await ensureVaultPluginEnabled())) return true;
       const backup = await vaultManager.exportEncryptedBackup(token);
       sendVaultJson(res, 200, {
         ok: true,
@@ -459,6 +516,7 @@ export async function handleVaultApiRequest(
 
     // POST /api/vault/export-plaintext (requires master password re-verification + explicit risk ack)
     if (method === 'POST' && pathname === '/api/vault/export-plaintext') {
+      if (!(await ensureVaultPluginEnabled())) return true;
       const body = await readJsonBody(req);
       const parsed = ExportPlaintextBodySchema.safeParse(body);
       if (!parsed.success) {
@@ -481,6 +539,7 @@ export async function handleVaultApiRequest(
 
     // POST /api/vault/restore
     if (method === 'POST' && pathname === '/api/vault/restore') {
+      if (!(await ensureVaultPluginEnabled())) return true;
       const body = await readJsonBody(req, MAX_VAULT_BACKUP_BODY_BYTES);
       const parsed = RestoreBackupBodySchema.safeParse(body);
       if (!parsed.success) {
@@ -505,149 +564,6 @@ export async function handleVaultApiRequest(
         },
         { scope: sessionScope }
       );
-      params.onVaultChanged?.('changed');
-      sendVaultJson(res, 200, {
-        ok: true,
-        ...result
-      });
-      return true;
-    }
-
-    // =========================================================================
-    // Shared-Master-Password Encrypted Bills Endpoints (/api/vault/bills*)
-    // =========================================================================
-
-    // GET /api/vault/bills
-    if (method === 'GET' && pathname === '/api/vault/bills') {
-      const month = searchParams.get('month')?.trim() || undefined;
-      const rawProvider = searchParams.get('provider')?.trim();
-      let provider;
-      if (rawProvider && rawProvider !== 'all') {
-        const provCheck = VaultBillProviderSchema.safeParse(rawProvider);
-        if (!provCheck.success) {
-          sendVaultError(res, 400, 'VALIDATION_ERROR', `无效的账单渠道筛选 "${rawProvider}"。`);
-          return true;
-        }
-        provider = provCheck.data;
-      }
-      const rawDirection = searchParams.get('direction')?.trim();
-      let direction;
-      if (rawDirection && rawDirection !== 'all') {
-        const dirCheck = VaultBillDirectionSchema.safeParse(rawDirection);
-        if (!dirCheck.success) {
-          sendVaultError(res, 400, 'VALIDATION_ERROR', `无效的收支方向筛选 "${rawDirection}"。`);
-          return true;
-        }
-        direction = dirCheck.data;
-      }
-      const category = searchParams.get('category')?.trim() || undefined;
-      const query = searchParams.get('q') ?? searchParams.get('query') ?? undefined;
-      const rawLimit = searchParams.get('limit');
-      const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
-
-      const overview = await vaultManager.getBillsOverview(token, {
-        month,
-        provider,
-        direction,
-        category,
-        query,
-        limit: Number.isFinite(limit) ? limit : undefined
-      });
-      sendVaultJson(res, 200, {
-        ok: true,
-        ...overview
-      });
-      return true;
-    }
-
-    if (method === 'POST' && pathname === '/api/vault/bills/import-local') {
-      if (!(await vaultManager.getStatus(token)).unlocked) {
-        sendVaultError(res, 401, 'VAULT_LOCKED', '请先解锁密钥库。');
-        return true;
-      }
-      const parsed = z.object({ scanId: z.string().uuid() }).safeParse(await readJsonBody(req));
-      const files = parsed.success ? await readScannedBills(vaultManager.spaceDir, parsed.data.scanId)
-        .catch(() => null) : null;
-      if (!files) {
-        sendVaultError(res, 409, 'INVALID_SCAN', '账单有变动或检测已过期，请重新检测。超过 20 个文件或 20 MB 时请分批选择文件。');
-        return true;
-      }
-      const result = await vaultManager.importBillFiles(token, files);
-      params.onVaultChanged?.('changed');
-      sendVaultJson(res, 200, { ok: true, ...result });
-      return true;
-    }
-
-    // POST /api/vault/bills/import
-    if (method === 'POST' && pathname === '/api/vault/bills/import') {
-      const body = await readJsonBody(req, MAX_VAULT_BILLS_IMPORT_BODY_BYTES);
-      const parsed = ImportBillsBodySchema.safeParse(body);
-      if (!parsed.success) {
-        sendVaultError(
-          res,
-          400,
-          'VALIDATION_ERROR',
-          parsed.error.issues[0]?.message ?? '账单导入参数无效。',
-          { issues: parsed.error.issues }
-        );
-        return true;
-      }
-
-      const files = parsed.data.files.map((item) => ({
-        filename: (item.name ?? item.filename)!,
-        content:
-          item.contentBase64 !== undefined
-            ? Buffer.from(item.contentBase64, 'base64')
-            : Buffer.from(item.contentText!, 'utf-8')
-      }));
-
-      const result = await vaultManager.importBillFiles(token, files);
-      params.onVaultChanged?.('changed');
-      sendVaultJson(res, 200, {
-        ok: true,
-        ...result
-      });
-      return true;
-    }
-
-    // PATCH /api/vault/bills/ai-policy
-    if (method === 'PATCH' && pathname === '/api/vault/bills/ai-policy') {
-      const body = await readJsonBody(req);
-      const parsed = UpdateBillsAiPolicyBodySchema.safeParse(body);
-      if (!parsed.success) {
-        sendVaultError(
-          res,
-          400,
-          'VALIDATION_ERROR',
-          '请提供有效的 AI 读取授权布尔值（allowAiRead）。',
-          { issues: parsed.error.issues }
-        );
-        return true;
-      }
-      const result = await vaultManager.updateBillsAiPolicy(token, parsed.data.allowAiRead);
-      params.onVaultChanged?.('changed');
-      sendVaultJson(res, 200, {
-        ok: true,
-        ...result
-      });
-      return true;
-    }
-
-    // DELETE /api/vault/bills/imports/:id
-    const billBatchMatch = /^\/api\/vault\/bills\/imports\/([^/]+)$/.exec(pathname);
-    if (method === 'DELETE' && billBatchMatch) {
-      const result = await vaultManager.deleteBillImportBatch(token, billBatchMatch[1]);
-      params.onVaultChanged?.('changed');
-      sendVaultJson(res, 200, {
-        ok: true,
-        ...result
-      });
-      return true;
-    }
-
-    // DELETE /api/vault/bills
-    if (method === 'DELETE' && pathname === '/api/vault/bills') {
-      const result = await vaultManager.clearAllBills(token);
       params.onVaultChanged?.('changed');
       sendVaultJson(res, 200, {
         ok: true,

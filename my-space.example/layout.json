@@ -5,7 +5,8 @@
   "enabledPacks": [
     "core-focus",
     "core-inbox",
-    "core-obsidian"
+    "core-obsidian",
+    "core-ledger"
   ],
   "bentoCards": [
     {
@@ -27,6 +28,13 @@
       "cardId": "recent-notes",
       "size": "2x1",
       "order": 2,
+      "hidden": false
+    },
+    {
+      "packId": "core-ledger",
+      "cardId": "ledger-overview",
+      "size": "1x1",
+      "order": 3,
       "hidden": false
     }
   ],

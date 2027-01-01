@@ -83,6 +83,12 @@ export interface MoldActionContext {
     petNames?: string[];
   };
   enabledPackIds?: string[];
+  // Shared master-password encrypted session hooks (in-memory only, zero disk persistence):
+  vaultSessionToken?: string | null;
+  vaultTick?: number;
+  onVaultSessionTokenChange?: (token: string | null) => void;
+  onBillsPolicySync?: (summary: { billsCount: number; allowAiRead: boolean }) => void;
+  onOpenLedgerCabin?: () => void;
 }
 
 /**

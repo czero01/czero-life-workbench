@@ -1,5 +1,7 @@
 import {
+  CORE_LEDGER_PLUGIN_ID,
   CORE_VAULT_PLUGIN_ID,
+  LEDGER_PLUGIN_CABIN_ID,
   VAULT_PLUGIN_CABIN_ID,
   extractPluginIdFromCabin,
   type CabinId
@@ -11,7 +13,6 @@ import {
 
 export type HashSettingsAnchor = 'feishu-sync' | 'notifications' | 'settings/agents' | 'settings/system';
 export type HashOverlay = 'jarvis' | 'tour' | 'onboarding';
-export type HashVaultSection = 'entries' | 'bills';
 
 export interface HashPackDrawerTarget {
   packId: string;
@@ -32,7 +33,6 @@ export interface ParsedHashRoute {
   /** Target cabin when hasExplicitCabin is true; defaults to 'desk' otherwise. */
   cabin: CabinId;
   settingsAnchor?: HashSettingsAnchor;
-  vaultSection?: HashVaultSection;
   packDrawer?: HashPackDrawerTarget;
   packManager?: HashPackManagerTarget;
   overlay?: HashOverlay;
@@ -43,7 +43,6 @@ export interface ParsedHashRoute {
 export interface SerializableHashRouteState {
   activeCabin: CabinId;
   settingsAnchor?: HashSettingsAnchor | null;
-  vaultSection?: HashVaultSection;
   packDrawer?: HashPackDrawerTarget | null;
   packManager?: HashPackManagerTarget | null;
 }
@@ -105,18 +104,21 @@ export function parseHashRoute(hash: string): ParsedHashRoute {
       raw,
       recognized: true,
       hasExplicitCabin: true,
-      cabin: VAULT_PLUGIN_CABIN_ID,
-      vaultSection: 'entries'
+      cabin: VAULT_PLUGIN_CABIN_ID
     };
   }
 
-  if (raw === 'vault/bills' || raw === `plugin/${CORE_VAULT_PLUGIN_ID}/bills`) {
+  if (
+    raw === 'ledger' ||
+    raw === 'vault/bills' ||
+    raw === `plugin/${CORE_LEDGER_PLUGIN_ID}` ||
+    raw === `plugin/${CORE_VAULT_PLUGIN_ID}/bills`
+  ) {
     return {
       raw,
       recognized: true,
       hasExplicitCabin: true,
-      cabin: VAULT_PLUGIN_CABIN_ID,
-      vaultSection: 'bills'
+      cabin: LEDGER_PLUGIN_CABIN_ID
     };
   }
 
@@ -230,9 +232,6 @@ export function serializeHashRoute(state: SerializableHashRouteState): string {
 
   const pluginId = extractPluginIdFromCabin(state.activeCabin);
   if (pluginId) {
-    if (pluginId === CORE_VAULT_PLUGIN_ID && state.vaultSection === 'bills') {
-      return '#vault/bills';
-    }
     return `#plugin/${encodeURIComponent(pluginId)}`;
   }
 

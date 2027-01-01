@@ -29,7 +29,6 @@ import {
 import type { FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
 import { NotificationToastHost } from './components/NotificationToastHost.js';
 import { UpdateNoticeBanner } from './components/UpdateNoticeBanner.js';
-import type { VaultCabinSection } from './components/VaultCabin.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
 import { updatePluginApi } from './hooks/usePluginApi.js';
 import {
@@ -51,8 +50,9 @@ import {
   type SpaceResetOptions
 } from './hooks/useWorkbench.js';
 import {
+  CORE_LEDGER_PLUGIN_ID,
   CORE_VAULT_PLUGIN_ID,
-  VAULT_PLUGIN_CABIN_ID,
+  LEDGER_PLUGIN_CABIN_ID,
   extractPluginIdFromCabin,
   type AttachedKbSnippet,
   type CabinId,
@@ -64,8 +64,7 @@ import {
   readCurrentHashRoute,
   serializeHashRoute,
   writeWindowHash,
-  type HashSettingsAnchor,
-  type HashVaultSection
+  type HashSettingsAnchor
 } from './utils/hashRoute.js';
 import {
   type NormalizedJarvisTriggerPayload,
@@ -109,13 +108,10 @@ export const App: React.FC = () => {
   const initialRoute = useMemo(() => readCurrentHashRoute(), []);
   const hashSyncModeRef = useRef<'push' | 'replace'>('replace');
 
-  // Cabin Navigation (including strictly local-only AI-isolated Vault cabin & dynamic plugin cabins)
+  // Cabin Navigation (including decoupled local-only Vault & Ledger plugins and dynamic plugin cabins)
   const [activeCabin, setActiveCabin] = useState<CabinId>(() => initialRoute.cabin);
   const [settingsAnchor, setSettingsAnchor] = useState<HashSettingsAnchor | null>(
     () => initialRoute.settingsAnchor ?? null
-  );
-  const [vaultSection, setVaultSection] = useState<HashVaultSection>(
-    () => initialRoute.vaultSection ?? 'entries'
   );
   const [feishuSyncSummary, setFeishuSyncSummary] = useState<FeishuSyncBadgeSummary | null>(null);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
@@ -177,11 +173,8 @@ export const App: React.FC = () => {
       cancelled = true;
     };
   }, [v2Events.updater]);
-  // In-memory only vault session token (NEVER persisted to storage; vault secrets remain 100% AI-isolated)
+  // Shared in-memory-only master-password session token for core-vault & core-ledger (NEVER persisted)
   const [vaultSessionToken, setVaultSessionToken] = useState<string | null>(null);
-  const [vaultInitialSection, setVaultInitialSection] = useState<VaultCabinSection | null>(
-    () => (initialRoute.vaultSection === 'bills' ? 'bills' : null)
-  );
   const [billsAiSummary, setBillsAiSummary] = useState<{
     billsCount: number;
     allowAiRead: boolean;
@@ -197,8 +190,7 @@ export const App: React.FC = () => {
   const navigate = useCallback(
     (
       target: CabinId | HashSettingsAnchor,
-      source?: HTMLElement,
-      opts?: { vaultSection?: VaultCabinSection }
+      source?: HTMLElement
     ) => {
       const isSettings = target === 'feishu-sync' || target === 'notifications' ||
         target === 'settings/agents' || target === 'settings/system';
@@ -210,11 +202,6 @@ export const App: React.FC = () => {
         setSettingsAnchor(nextAnchor);
         if (target === 'notifications') {
           setUnreadNotificationsCount(0);
-        }
-        if (cabin === VAULT_PLUGIN_CABIN_ID) {
-          const nextSection = opts?.vaultSection ?? 'entries';
-          setVaultSection(nextSection);
-          setVaultInitialSection(nextSection);
         }
         setPackManager(null);
         setSelectedCabin(null);
@@ -290,13 +277,6 @@ export const App: React.FC = () => {
   const closeSelectedCabin = useCallback(() => {
     hashSyncModeRef.current = 'push';
     setSelectedCabin(null);
-  }, []);
-  const handleVaultSectionChange = useCallback((nextSection: VaultCabinSection) => {
-    hashSyncModeRef.current = 'replace';
-    setVaultSection(nextSection);
-  }, []);
-  const handleConsumeVaultInitialSection = useCallback(() => {
-    setVaultInitialSection(null);
   }, []);
   const [nicknameModalOpen, setNicknameModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -539,11 +519,6 @@ export const App: React.FC = () => {
         setSettingsAnchor(
           parsed.cabin === 'autopilot' ? (parsed.settingsAnchor ?? null) : null
         );
-        if (parsed.cabin === VAULT_PLUGIN_CABIN_ID) {
-          const nextSection = parsed.vaultSection ?? 'entries';
-          setVaultSection(nextSection);
-          setVaultInitialSection(nextSection);
-        }
         if (parsed.settingsAnchor === 'notifications') setUnreadNotificationsCount(0);
       }
     };
@@ -594,7 +569,6 @@ export const App: React.FC = () => {
     const targetHash = serializeHashRoute({
       activeCabin,
       settingsAnchor,
-      vaultSection,
       packDrawer: selectedCabin
         ? { packId: selectedCabin.packId, cardId: selectedCabin.cardId }
         : null,
@@ -621,7 +595,6 @@ export const App: React.FC = () => {
   }, [
     activeCabin,
     settingsAnchor,
-    vaultSection,
     selectedCabin,
     packManager,
     chatOpen,
@@ -931,7 +904,12 @@ export const App: React.FC = () => {
       onSplitToFocus: handleSplitToFocus,
       onAddMissingIngredientsToGrocery: handleAddMissingIngredientsToGrocery,
       profileConstraints: snapshot?.profile.crossPackConstraints,
-      enabledPackIds: snapshot?.layout.enabledPacks
+      enabledPackIds: snapshot?.layout.enabledPacks,
+      vaultSessionToken,
+      vaultTick: v2Events.vault ?? 0,
+      onVaultSessionTokenChange: setVaultSessionToken,
+      onBillsPolicySync: setBillsAiSummary,
+      onOpenLedgerCabin: () => navigate(LEDGER_PLUGIN_CABIN_ID)
     }),
     [
       navigateToTab,
@@ -942,7 +920,10 @@ export const App: React.FC = () => {
       handleSplitToFocus,
       handleAddMissingIngredientsToGrocery,
       snapshot?.profile.crossPackConstraints,
-      snapshot?.layout.enabledPacks
+      snapshot?.layout.enabledPacks,
+      vaultSessionToken,
+      v2Events.vault,
+      navigate
     ]
   );
 
@@ -1010,13 +991,25 @@ export const App: React.FC = () => {
     () => plugins.find((p) => p.id === CORE_VAULT_PLUGIN_ID) ?? null,
     [plugins]
   );
+  const ledgerPlugin = useMemo(
+    () => plugins.find((p) => p.id === CORE_LEDGER_PLUGIN_ID) ?? null,
+    [plugins]
+  );
   const isVaultPluginEnabled = vaultPlugin ? vaultPlugin.enabled : true;
+  const isLedgerPluginEnabled = ledgerPlugin ? ledgerPlugin.enabled : true;
+  const hasAnyEncryptedPluginEnabled = isVaultPluginEnabled || isLedgerPluginEnabled;
 
   useEffect(() => {
-    if (vaultPlugin && !vaultPlugin.enabled && vaultSessionToken) {
+    if (!isVaultPluginEnabled && !isLedgerPluginEnabled && vaultSessionToken) {
       setVaultSessionToken(null);
     }
-  }, [vaultPlugin, vaultSessionToken]);
+  }, [isVaultPluginEnabled, isLedgerPluginEnabled, vaultSessionToken]);
+
+  useEffect(() => {
+    if (!isLedgerPluginEnabled) {
+      setBillsAiSummary({ billsCount: 0, allowAiRead: false });
+    }
+  }, [isLedgerPluginEnabled]);
 
   const selectedPackPlugin = useMemo(() => {
     if (!selectedPack) return null;
@@ -1190,7 +1183,7 @@ export const App: React.FC = () => {
               onVaultSessionTokenChange={setVaultSessionToken}
               onBillsPolicySync={setBillsAiSummary}
               onOpenVaultBills={() => {
-                navigate(VAULT_PLUGIN_CABIN_ID, undefined, { vaultSection: 'bills' });
+                navigate(LEDGER_PLUGIN_CABIN_ID);
               }}
             />
           )}
@@ -1224,7 +1217,7 @@ export const App: React.FC = () => {
               updaterTick={v2Events.updater ?? 0}
               notificationTick={v2Events.notifications ?? 0}
               vaultUnlocked={Boolean(vaultSessionToken)}
-              vaultPluginEnabled={isVaultPluginEnabled}
+              vaultPluginEnabled={hasAnyEncryptedPluginEnabled}
               onFeishuSyncStatusChange={handleFeishuSyncSnapshot}
               onOpenChatWithAdapter={(adapterId) => {
                 setPreferredChatAdapter(adapterId);
@@ -1251,7 +1244,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {/* Dynamic Plugin Workspace Cabin (including core-vault, core-obsidian, etc.) */}
+          {/* Dynamic Plugin Workspace Cabin (including core-vault, core-ledger, core-obsidian, etc.) */}
           {activePluginId && (
             activePlugin && activePlugin.enabled ? (
               <PluginWorkspaceHost
@@ -1263,10 +1256,7 @@ export const App: React.FC = () => {
                 energyTick={v2Events.energy ?? 0}
                 vaultSessionToken={vaultSessionToken}
                 vaultTick={v2Events.vault ?? 0}
-                vaultInitialSection={vaultInitialSection}
                 onVaultSessionTokenChange={setVaultSessionToken}
-                onConsumeVaultInitialSection={handleConsumeVaultInitialSection}
-                onVaultSectionChange={handleVaultSectionChange}
                 onBillsPolicySync={setBillsAiSummary}
                 onOpenPluginManager={() => openPackManager(activePlugin.id)}
                 onOpenNotifications={() => navigate('notifications')}
@@ -1382,7 +1372,7 @@ export const App: React.FC = () => {
           billsAiSummary={billsAiSummary}
           onOpenVaultBills={() => {
             setChatOpen(false);
-            navigate(VAULT_PLUGIN_CABIN_ID, undefined, { vaultSection: 'bills' });
+            navigate(LEDGER_PLUGIN_CABIN_ID);
           }}
           pendingPrompt={pendingChatPrompt}
           onConsumePendingPrompt={() => setPendingChatPrompt(null)}
@@ -1403,6 +1393,10 @@ export const App: React.FC = () => {
           initialCardId={selectedCabin?.cardId}
           origin={selectedCabin?.origin}
           energyTick={v2Events.energy ?? 0}
+          vaultSessionToken={vaultSessionToken}
+          vaultTick={v2Events.vault ?? 0}
+          onVaultSessionTokenChange={setVaultSessionToken}
+          onBillsPolicySync={setBillsAiSummary}
           onClose={closeSelectedCabin}
           onSwitchPack={packId => {
             hashSyncModeRef.current = 'push';

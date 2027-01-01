@@ -5,6 +5,10 @@
   padding-top: 20px;
 }
 
+.cz-vault-cabin.is-drawer-variant {
+  padding: 14px 18px 28px;
+}
+
 @media (max-width: 720px) {
   .cz-plugin-host.is-embedded > .cz-vault-cabin {
     padding-top: 8px;

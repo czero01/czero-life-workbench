@@ -1,0 +1,381 @@
+/* =========================================================
+   Core Ledger Plugin — Workbench Bento Tile (Privacy-First)
+   ========================================================= */
+
+.cz-ledger-card {
+  --ledger-accent: var(--cz-card-accent, var(--cz-pack-teal, #0f766e));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+}
+
+.cz-ledger-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cz-ledger-card-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cz-ledger-card-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 620;
+  line-height: 1.45;
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--ledger-accent) 88%, var(--cz-text-primary));
+  background: color-mix(in srgb, var(--ledger-accent) 11%, var(--cz-bg-surface));
+}
+
+.cz-ledger-card-pill.is-unlocked {
+  color: color-mix(in srgb, #15803d 92%, var(--cz-text-primary));
+  background: color-mix(in srgb, #16a34a 11%, var(--cz-bg-surface));
+}
+
+.cz-ledger-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #16a34a;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #16a34a 22%, transparent);
+}
+
+.cz-ledger-card-ai-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: #15803d;
+  background: color-mix(in srgb, #16a34a 12%, var(--cz-bg-surface));
+  border: 1px solid color-mix(in srgb, #16a34a 24%, transparent);
+}
+
+.cz-ledger-card-sub {
+  font-size: 0.73rem;
+  color: var(--cz-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-ledger-card-lock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--cz-border-subtle);
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-secondary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 550;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.cz-ledger-card-lock-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--ledger-accent) 40%, var(--cz-border-subtle));
+  color: var(--cz-text-primary);
+  background: color-mix(in srgb, var(--ledger-accent) 7%, var(--cz-bg-surface));
+}
+
+.cz-ledger-card-kpis,
+.cz-ledger-card-masked-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cz-ledger-card-kpis.is-three-col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.cz-ledger-card-kpi {
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 82%, transparent);
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 48%, var(--cz-bg-surface));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cz-ledger-card-kpi span {
+  font-size: 0.71rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-ledger-card-kpi strong {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--cz-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-ledger-card-kpi strong.is-expense {
+  color: #dc2626;
+}
+
+.cz-ledger-card-kpi strong.is-income {
+  color: #15803d;
+}
+
+.cz-ledger-card-locked-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  justify-content: center;
+}
+
+.cz-ledger-card-masked-kpis .cz-ledger-card-kpi strong {
+  letter-spacing: 0.08em;
+  color: var(--cz-text-muted);
+}
+
+.cz-ledger-card-locked-actions {
+  display: flex;
+  align-items: center;
+}
+
+.cz-ledger-card-unlock-trigger {
+  width: 100%;
+  justify-content: center;
+}
+
+.cz-ledger-card-unlock-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  justify-content: center;
+}
+
+.cz-ledger-card-pwd-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.cz-ledger-card-pwd-input {
+  width: 100%;
+  padding-right: 34px;
+  font-size: 0.84rem;
+  min-height: 36px;
+}
+
+.cz-ledger-card-eye {
+  position: absolute;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cz-text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.cz-ledger-card-eye:hover {
+  color: var(--cz-text-primary);
+  background: var(--cz-bg-surface-muted);
+}
+
+.cz-ledger-card-error {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: #dc2626;
+}
+
+.cz-ledger-card-unlock-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cz-ledger-card-unlock-actions .is-primary {
+  flex: 1;
+  justify-content: center;
+}
+
+.cz-ledger-card-cats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1;
+  min-height: 0;
+}
+
+.cz-ledger-card-cat-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cz-ledger-card-cat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.77rem;
+  color: var(--cz-text-primary);
+}
+
+.cz-ledger-card-cat-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cz-ledger-card-cat-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.cz-ledger-card-cat-val {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  color: var(--cz-text-secondary);
+}
+
+.cz-ledger-card-cat-val small {
+  font-size: 0.71rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-ledger-card-cat-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cz-text-secondary) 13%, transparent);
+  overflow: hidden;
+}
+
+.cz-ledger-card-cat-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cz-ledger-card-empty {
+  flex: 1;
+  border: 1px dashed color-mix(in srgb, var(--ledger-accent) 26%, var(--cz-border-subtle));
+  border-radius: 13px;
+  padding: 14px 15px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--ledger-accent) 5.5%, var(--cz-bg-surface-muted)) 0%,
+    color-mix(in srgb, var(--cz-bg-surface-muted) 42%, var(--cz-bg-surface)) 100%
+  );
+}
+
+.cz-ledger-card-empty.is-blocked {
+  border-color: color-mix(in srgb, #dc2626 32%, var(--cz-border-subtle));
+  background: color-mix(in srgb, #dc2626 4%, var(--cz-bg-surface));
+}
+
+.cz-ledger-card-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  margin-bottom: 2px;
+  background: color-mix(in srgb, var(--ledger-accent) 13%, var(--cz-bg-surface));
+  color: var(--ledger-accent);
+}
+
+.cz-ledger-card-icon.is-danger {
+  background: color-mix(in srgb, #dc2626 12%, var(--cz-bg-surface));
+  color: #dc2626;
+}
+
+.cz-ledger-card-empty-title {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 660;
+  color: var(--cz-text-primary);
+}
+
+.cz-ledger-card-empty-hint {
+  margin: 0;
+  font-size: 0.77rem;
+  line-height: 1.5;
+  color: var(--cz-text-secondary);
+}
+
+.cz-ledger-card-footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  font-size: 0.73rem;
+  color: var(--cz-text-muted);
+}
+
+.cz-ledger-card-cta-hint {
+  color: color-mix(in srgb, var(--ledger-accent) 85%, var(--cz-text-secondary));
+  font-weight: 560;
+}
+
+@container (max-width: 360px) {
+  .cz-ledger-card-kpis.is-three-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cz-ledger-card-kpis.is-three-col .cz-ledger-card-kpi:last-child {
+    grid-column: span 2;
+  }
+}
+
+:root[data-color-mode="dark"] .cz-ledger-card-kpi {
+  background: color-mix(in srgb, var(--cz-bg-surface-muted) 56%, var(--cz-bg-surface));
+}
+
+:root[data-color-mode="dark"] .cz-ledger-card-kpi strong.is-income,
+:root[data-color-mode="dark"] .cz-ledger-card-pill.is-unlocked,
+:root[data-color-mode="dark"] .cz-ledger-card-ai-pill {
+  color: #6ee7b7;
+}
+
+:root[data-color-mode="dark"] .cz-ledger-card-kpi strong.is-expense {
+  color: #f87171;
+}

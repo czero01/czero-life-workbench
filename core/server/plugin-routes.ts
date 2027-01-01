@@ -27,7 +27,7 @@ export interface PluginRouteContext {
   ensureInitializedSpace: () => Promise<void>;
   broadcastWorkbenchUpdate: (reason: string, relPath?: string | null) => void;
   broadcastEvent: (eventName: string, payload: unknown) => void;
-  onPluginUpdated?: (pluginId: string, enabled: boolean) => void;
+  onPluginUpdated?: (pluginId: string, enabled: boolean) => void | Promise<void>;
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
   proxyFetch?: typeof fetch;
 }
@@ -390,7 +390,7 @@ export async function handlePluginApiRequest(
     await ensureInitializedSpace();
     const outcome = await pluginManager.updatePlugin(pluginId, body);
     const nowIso = new Date().toISOString();
-    ctx.onPluginUpdated?.(pluginId, outcome.plugin.enabled);
+    await ctx.onPluginUpdated?.(pluginId, outcome.plugin.enabled);
     broadcastWorkbenchUpdate('plugin-updated', `plugins/${pluginId}`);
     broadcastEvent('plugin-updated', {
       reason: 'updated',

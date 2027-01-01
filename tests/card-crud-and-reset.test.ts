@@ -651,7 +651,7 @@ describe('POST /api/space/reset safe backup, secret preservation & anti-resurrec
     };
     expect(resetJson.ok).toBe(true);
     expect(resetJson.mode).toBe('clean-start');
-    expect(resetJson.enabledPacks).toEqual(['core-focus', 'core-inbox', 'core-obsidian']);
+    expect(resetJson.enabledPacks).toEqual(['core-focus', 'core-inbox', 'core-obsidian', 'core-ledger']);
     expect(resetJson.clearedKb).toBe(true);
     expect(resetJson.clearedChatSessions).toBe(true);
     expect(resetJson.clearedConnectors).toBe(false);

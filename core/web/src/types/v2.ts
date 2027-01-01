@@ -1,12 +1,16 @@
 import type { KbRetrieval } from '../../../schema/kb-retrieval.js';
-import { CORE_VAULT_PLUGIN_ID } from '../../../schema/plugin.js';
+import {
+  CORE_LEDGER_PLUGIN_ID,
+  CORE_VAULT_PLUGIN_ID
+} from '../../../schema/plugin.js';
 export type { KbRetrieval };
-export { CORE_VAULT_PLUGIN_ID };
+export { CORE_LEDGER_PLUGIN_ID, CORE_VAULT_PLUGIN_ID };
 
 export type CoreCabinId = 'desk' | 'connectors' | 'knowledge' | 'autopilot';
 export type PluginCabinId = `plugin:${string}`;
 export type CabinId = CoreCabinId | PluginCabinId;
 export const VAULT_PLUGIN_CABIN_ID: PluginCabinId = `plugin:${CORE_VAULT_PLUGIN_ID}`;
+export const LEDGER_PLUGIN_CABIN_ID: PluginCabinId = `plugin:${CORE_LEDGER_PLUGIN_ID}`;
 
 export function isPluginCabinId(cabin: CabinId): cabin is PluginCabinId {
   return cabin.startsWith('plugin:');

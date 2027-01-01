@@ -26,7 +26,8 @@ import {
 export const DEFAULT_CLEAN_START_PACKS = [
   'core-focus',
   'core-inbox',
-  'core-obsidian'
+  'core-obsidian',
+  'core-ledger'
 ] as const;
 
 export const SpaceResetRequestSchema = z.object({

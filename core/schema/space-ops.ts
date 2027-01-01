@@ -819,7 +819,7 @@ export async function seedPackDefaultsIfMissing(
   return seededFiles;
 }
 
-const DEFAULT_CORE_PACKS = ['core-focus', 'core-inbox', 'core-obsidian'] as const;
+const DEFAULT_CORE_PACKS = ['core-focus', 'core-inbox', 'core-obsidian', 'core-ledger'] as const;
 
 export function createMinimalProfile(overrides?: Partial<Profile>): Profile {
   const nickname = overrides?.nickname?.trim() || '工作台主人';
@@ -1203,6 +1203,18 @@ export async function applyLayoutUpdate(
           });
         }
       }
+      if (update.enabledPacks === undefined) {
+        const disabledSet = new Set(update.disablePacks ?? []);
+        for (const card of nextBentoCards) {
+          if (disabledSet.has(card.packId) || nextEnabledPacks.includes(card.packId)) {
+            continue;
+          }
+          const pack = packMap.get(card.packId);
+          if (pack?.manifest.category === 'core' && pack.source === 'core') {
+            nextEnabledPacks.push(card.packId);
+          }
+        }
+      }
     } else {
       const enabledSet = new Set(nextEnabledPacks);
       nextBentoCards = existingLayout.bentoCards
@@ -1269,6 +1281,14 @@ export async function applyLayoutUpdate(
           order: order ?? maxOrder + 1,
           hidden: hidden ?? false
         });
+        if (
+          pack?.manifest.category === 'core' &&
+          pack.source === 'core' &&
+          !nextEnabledPacks.includes(packId) &&
+          !(update.disablePacks ?? []).includes(packId)
+        ) {
+          nextEnabledPacks.push(packId);
+        }
       }
     }
 
@@ -1452,6 +1472,7 @@ export async function applyLayoutUpdate(
 
     const allKnownPacks = await listAvailablePacks(repoRoot, spaceDir);
     const allPluginsScan = await listAvailablePluginsWithWarnings(repoRoot, spaceDir);
+    const replacedFullEnabledPacks = update.enabledPacks !== undefined;
     const explicitlyMentioned = new Set([
       ...(update.enablePacks ?? []),
       ...(update.disablePacks ?? []),
@@ -1463,6 +1484,7 @@ export async function applyLayoutUpdate(
           (p) =>
             p.source === 'official' &&
             p.manifest.slots.workspace?.kind === 'builtin' &&
+            !replacedFullEnabledPacks &&
             !explicitlyMentioned.has(p.manifest.id)
         )
         .map((p) => p.manifest.id)
@@ -1473,7 +1495,7 @@ export async function applyLayoutUpdate(
           (p) =>
             p.source === 'official' &&
             p.manifest.slots.workspace?.kind === 'builtin' &&
-            explicitlyMentioned.has(p.manifest.id)
+            (replacedFullEnabledPacks || explicitlyMentioned.has(p.manifest.id))
         )
         .map((p) => p.manifest.id)
     );

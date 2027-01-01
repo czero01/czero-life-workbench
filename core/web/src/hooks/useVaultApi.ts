@@ -30,6 +30,7 @@ export interface VaultStatusResponse {
   allowLanAccess?: boolean;
   accessMode?: 'loopback' | 'lan';
   aiIsolated: true;
+  hasBillsFile?: boolean;
   entryCount?: number;
   billsCount?: number;
   billsAllowAiRead?: boolean;

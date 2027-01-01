@@ -48,6 +48,10 @@ export interface DeepCabinDrawerProps {
   initialCardId?: string;
   origin?: CabinOrigin;
   energyTick?: number;
+  vaultSessionToken?: string | null;
+  vaultTick?: number;
+  onVaultSessionTokenChange?: (token: string | null) => void;
+  onBillsPolicySync?: (summary: { billsCount: number; allowAiRead: boolean }) => void;
   onClose: () => void;
   onSwitchPack: (packId: string) => void;
   onOpenPluginCabin?: (pluginId: string) => void;
@@ -114,6 +118,10 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   initialCardId,
   origin,
   energyTick = 0,
+  vaultSessionToken = null,
+  vaultTick = 0,
+  onVaultSessionTokenChange,
+  onBillsPolicySync,
   onClose: dismiss,
   onSwitchPack,
   onOpenPluginCabin,
@@ -497,6 +505,10 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                 variant="drawer"
                 toolsPopoverId={pluginToolsId}
                 energyTick={energyTick}
+                vaultSessionToken={vaultSessionToken}
+                vaultTick={vaultTick}
+                onVaultSessionTokenChange={onVaultSessionTokenChange}
+                onBillsPolicySync={onBillsPolicySync}
                 onOpenPluginManager={onOpenPluginManager}
                 onOpenNotifications={onOpenNotifications}
                 onDataMutated={onDataMutated}
@@ -510,7 +522,8 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
           {workspace &&
             !query &&
             pack.cards.length > 0 &&
-            workspace.effectiveWorkspace?.builtinKey !== 'memo-board' && (
+            workspace.effectiveWorkspace?.builtinKey !== 'memo-board' &&
+            workspace.effectiveWorkspace?.builtinKey !== 'local-ledger' && (
               <button
                 type="button"
                 className="cabin-summary-link"
@@ -529,7 +542,8 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
           )}
           {(!workspace ||
             Boolean(query) ||
-            workspace.effectiveWorkspace?.builtinKey !== 'memo-board') && (
+            (workspace.effectiveWorkspace?.builtinKey !== 'memo-board' &&
+              workspace.effectiveWorkspace?.builtinKey !== 'local-ledger')) && (
           <div className="cabin-cards">
             {filteredCards.map(card => {
               const Icon = getCardIcon(card);

@@ -478,7 +478,8 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
       'core-focus',
       'core-inbox',
       'core-obsidian',
-      'core-vault'
+      'core-vault',
+      'core-ledger'
     ]);
     expect(officialAfterDel.length).toBeGreaterThanOrEqual(7);
     expect(afterDel.plugins.some((p) => p.id === 'creator-studio')).toBe(false);
@@ -514,7 +515,8 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
       'core-focus',
       'core-inbox',
       'core-obsidian',
-      'core-vault'
+      'core-vault',
+      'core-ledger'
     ]);
     expect(officialInitial.filter((p) => p.category === 'official').every((p) => !p.enabled)).toBe(true);
     expect(officialInitial.length).toBeGreaterThanOrEqual(7);
@@ -594,7 +596,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
     expect(stateOnDisk.states['hobby-tea']?.settings?.waterTempC).toBe(95);
 
     // 4. Built-in core plugins can be toggled off cleanly without removing their manifests
-    for (const coreId of ['core-inbox', 'core-focus', 'core-obsidian']) {
+    for (const coreId of ['core-inbox', 'core-focus', 'core-obsidian', 'core-ledger']) {
       const offRes = await fetch(`${baseUrl}/api/plugins/${coreId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -657,7 +659,7 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
       (await (await fetch(`${baseUrl}/api/workbench`)).json()) as WorkbenchSnapshot;
 
     // Disabling all cards from the demo preview must not fall back to default-enabled plugins.
-    await patch('layout', { disablePacks: ['core-focus', 'core-inbox', 'core-obsidian'] });
+    await patch('layout', { disablePacks: ['core-focus', 'core-inbox', 'core-obsidian', 'core-ledger'] });
     const empty = await readSnapshot();
     expect(empty.layout.enabledPacks).toEqual([]);
     expect(empty.plugins?.filter(p => p.cardCount && p.enabled)).toEqual([]);
@@ -909,7 +911,30 @@ describe('Workbench Plugin & Slot System (API, Ingest, Health, Local Bundle & Pr
       plugin: { id: 'core-vault', enabled: false }
     });
 
-    // Vault session must be immediately locked when plugin is disabled
+    // Vault entries endpoint must immediately reject with 403 while core-vault is disabled,
+    // while shared master-password session stays unlocked for enabled core-ledger.
+    const blockedEntriesRes = await fetch(`${baseUrl}/api/vault/entries`, {
+      headers: { 'x-czero-vault-token': initJson.sessionToken }
+    });
+    expect(blockedEntriesRes.status).toBe(403);
+    expect(await blockedEntriesRes.json()).toMatchObject({
+      ok: false,
+      error: { code: 'PLUGIN_DISABLED' }
+    });
+
+    const ledgerWhileVaultDisabled = await fetch(`${baseUrl}/api/ledger/overview`, {
+      headers: { 'x-czero-vault-token': initJson.sessionToken }
+    });
+    expect(ledgerWhileVaultDisabled.status).toBe(200);
+
+    // Disabling core-ledger as well (so BOTH encrypted plugins are disabled) immediately locks the shared session
+    const disableLedgerRes = await fetch(`${baseUrl}/api/plugins/core-ledger`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: false })
+    });
+    expect(disableLedgerRes.status).toBe(200);
+
     const statusAfterDisable = (await (
       await fetch(`${baseUrl}/api/vault/status`, {
         headers: { 'x-czero-vault-token': initJson.sessionToken }
