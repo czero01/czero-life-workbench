@@ -1,4 +1,6 @@
 import type { CatCursorCoat, CatCursorPointerMode } from '../../../../schema/weather.js';
+import { acquireCatModel } from './catModelLoader.js';
+import type { createCatModel } from './catModel.js';
 import { CAT_COAT_BY_ID, type CatCoatSpec, type CatWorldState } from './catTypes.js';
 
 interface Vec3 {
@@ -155,14 +157,56 @@ export class CatStickerRenderer {
   private stickerCtx: CanvasRenderingContext2D | null;
   private bodyCanvas: HTMLCanvasElement;
   private bodyCtx: CanvasRenderingContext2D | null;
-  private lastDpr = 1;
+  private lastDpr = 0;
+  private model: ReturnType<typeof createCatModel> = null;
+  private releaseModel: () => void;
+  private modelFrame = document.createElement('canvas');
+  private lastFrameTime = -Infinity;
+  private lastFrameKey = '';
 
   constructor() {
     this.stickerCanvas = document.createElement('canvas');
     this.bodyCanvas = document.createElement('canvas');
     this.stickerCtx = this.stickerCanvas.getContext('2d');
     this.bodyCtx = this.bodyCanvas.getContext('2d');
-    this.ensureBufferSize(1);
+    this.releaseModel = acquireCatModel(model => { this.model = model; });
+  }
+
+  dispose(): void {
+    this.releaseModel();
+    this.model = null;
+  }
+
+  private drawModel(ctx: CanvasRenderingContext2D, world: CatWorldState, coat: CatCoatSpec, scale: number, dark: boolean): boolean {
+    if (!this.model) return false;
+    const key = coat.id + world.clip;
+    const fps = world.clip === 'sleep' ? 12 : world.clip === 'sit' ? 30 : 60;
+    if (key !== this.lastFrameKey || world.time - this.lastFrameTime >= 1/fps - .001) {
+      let frame: HTMLCanvasElement | null;
+      try {
+        frame = this.model.render(world, coat);
+      } catch {
+        this.model = null;
+        return false;
+      }
+      if (!frame) return false;
+      const cache = this.modelFrame;
+      if (cache.width !== frame.width) cache.width = cache.height = frame.width;
+      const surface = cache.getContext('2d')!;
+      surface.clearRect(0, 0, cache.width, cache.height);
+      surface.drawImage(frame, 0, 0);
+      this.lastFrameTime = world.time;
+      this.lastFrameKey = key;
+    }
+    const side = this.model.size * scale;
+    const pixelScale = scale * ctx.getTransform().a;
+    ctx.save();
+    ctx.shadowColor = dark ? 'rgba(0,0,0,.44)' : 'rgba(41,28,21,.19)';
+    ctx.shadowBlur = 3.6 * pixelScale;
+    ctx.shadowOffsetY = 1.8 * pixelScale;
+    ctx.drawImage(this.modelFrame, world.x - side/2, world.y - world.zHeight - this.model.baseline*scale, side, side);
+    ctx.restore();
+    return true;
   }
 
   private ensureBufferSize(dpr: number): void {
@@ -190,7 +234,6 @@ export class CatStickerRenderer {
     dpr: number,
     isDark: boolean
   ): void {
-    this.ensureBufferSize(dpr);
     const coat = CAT_COAT_BY_ID[coatId] ?? CAT_COAT_BY_ID.black;
 
     // 1. Fish treat (under cat so cat overlaps nicely when eating)
@@ -205,25 +248,17 @@ export class CatStickerRenderer {
 
     // 3. Soft ground contact shadow
     const shadowLift = clamp(1 - world.zHeight / 170, 0.28, 1);
-    const shadowRx = (world.rollBlend > 0.35 ? 16 : world.clip === 'sleep' ? 21 : 19) * scale * shadowLift;
-    const shadowRy = 7.5 * scale * shadowLift;
-    const shadowGrad = ctx.createRadialGradient(
-      world.x,
-      world.y + 3 * scale,
-      1,
-      world.x,
-      world.y + 3 * scale,
-      shadowRx
-    );
-    const shadowAlpha = (isDark ? 0.36 : 0.19) * shadowLift;
-    shadowGrad.addColorStop(0, `rgba(22, 18, 16, ${shadowAlpha})`);
-    shadowGrad.addColorStop(0.65, `rgba(22, 18, 16, ${shadowAlpha * 0.45})`);
-    shadowGrad.addColorStop(1, 'rgba(22, 18, 16, 0)');
+    const shadowRx = (world.rollBlend > 0.35 ? 19 : world.clip === 'sleep' ? 29 : 24) * scale * shadowLift;
     ctx.save();
+    ctx.translate(world.x, world.y + 3 * scale);
+    ctx.scale(shadowRx, 8.5 * scale * shadowLift);
+    const shadowGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    const shadowAlpha = (isDark ? 0.58 : 0.29) * shadowLift;
+    shadowGrad.addColorStop(0, `rgba(30, 22, 20, ${shadowAlpha})`);
+    shadowGrad.addColorStop(.55, `rgba(30, 22, 20, ${shadowAlpha*.52})`);
+    shadowGrad.addColorStop(1, 'rgba(30, 22, 20, 0)');
     ctx.fillStyle = shadowGrad;
-    ctx.beginPath();
-    ctx.ellipse(world.x, world.y + 3 * scale, shadowRx, shadowRy, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(-1,-1,2,2);
     ctx.restore();
 
     // 4. Orbiting dizzy stars BEHIND cat
@@ -231,11 +266,11 @@ export class CatStickerRenderer {
       this.drawDizzyStars(ctx, world, scale, false);
     }
 
-    // 5. Render the procedural cat (or rolling 3D furball) onto offscreen buffers with crisp die-cut sticker border
-    if (world.rollBlend > 0.55) {
-      this.drawRollingFurball(ctx, world, coat, scale, isDark);
-    } else {
-      this.drawProceduralStickerCat(ctx, world, coat, scale, isDark);
+    // Keep all interactions available while the 3D chunk loads or WebGL is unavailable.
+    if (!this.drawModel(ctx, world, coat, scale, isDark)) {
+      this.ensureBufferSize(dpr);
+      if (world.rollBlend > 0.55) this.drawRollingFurball(ctx, world, coat, scale, isDark);
+      else this.drawProceduralStickerCat(ctx, world, coat, scale, isDark);
     }
 
     // 6. Orbiting dizzy stars IN FRONT OF cat
@@ -1384,7 +1419,7 @@ export class CatStickerRenderer {
 
     const vw = ctx.canvas.clientWidth || window.innerWidth;
     const rawCx = world.x + 12 * scale;
-    const rawCy = world.y - 52 * scale - world.zHeight - h * 0.5;
+    const rawCy = world.y - 69 * scale - world.zHeight - h * 0.5;
     const cx = clamp(rawCx, w * 0.5 + 12, Math.max(w * 0.5 + 12, vw - w * 0.5 - 12));
     const cy = Math.max(h * 0.5 + 12, rawCy);
 
@@ -1432,7 +1467,7 @@ export class CatStickerRenderer {
     ctx.restore();
   }
 
-  private drawPointerOverlay(
+  drawPointerOverlay(
     ctx: CanvasRenderingContext2D,
     world: CatWorldState,
     mode: CatCursorPointerMode

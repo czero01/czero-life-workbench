@@ -11,6 +11,7 @@ import { createWorkbenchServer } from '../core/server/app.js';
 import { seedSpaceFromExampleIfNeeded } from '../core/server/workbench-loader.js';
 import {
   createCatWorldState,
+  hitTestCat,
   recordCatPointerMove,
   releaseCatGrab,
   startCatGrab,
@@ -168,6 +169,46 @@ describe('Cat Cursor procedural physics engine', () => {
       stepCatSimulation(world, DESKTOP_INPUT, SIM_CONFIG, 0.03);
     }
     expect(world.clip).toBe('sit');
+  });
+
+  it('keeps the larger silhouette clear of the pointer at both edges and finishes corner chases', () => {
+    for (const scale of [0.6, 1, 1.6]) {
+      const config = { ...SIM_CONFIG, scale };
+      const world = createCatWorldState();
+      for (const x of [0, 1279]) {
+        recordCatPointerMove(world, x, 0, world.time, config);
+        for (let i = 0; i < 120; i++) stepCatSimulation(world, DESKTOP_INPUT, config, 1 / 60);
+        expect(world.clip).toBe('sit');
+        expect(world.y).toBeGreaterThanOrEqual(60 * scale);
+        expect(Math.sign(world.yaw)).toBe(x === 0 ? -1 : 1);
+        expect(hitTestCat(world, x, 0, scale)).toBe(false);
+        expect(hitTestCat(world, world.x, world.y - 36 * scale, scale)).toBe(true);
+      }
+      world.x = 180;
+      world.y = 128;
+      triggerCatClick(world, 0, 0, 0, scale);
+      expect(world.pendingClickTarget).toBeTruthy();
+      for (let i = 0; i < 100; i++) stepCatSimulation(world, DESKTOP_INPUT, config, 1 / 60);
+      expect(world.pendingClickTarget).toBeNull();
+      expect(world.soundQueue).toContain('pat');
+      triggerCatTreat(world, 0, 0, 1280, 800);
+      for (let i = 0; i < 140; i++) stepCatSimulation(world, DESKTOP_INPUT, config, 1 / 60);
+      expect(world.treat).toBeNull();
+      expect(world.soundQueue).toContain('treat');
+    }
+  });
+
+  it('restarts repeated paw strikes and starts a new roll upright after recovery', () => {
+    const world = createCatWorldState();
+    triggerCatClick(world, world.x - 30, world.y, 0, 1);
+    stepCatSimulation(world, DESKTOP_INPUT, SIM_CONFIG, 0.04);
+    triggerCatClick(world, world.x - 30, world.y, 0, 1);
+    expect(world.clipTime).toBe(0);
+    triggerCatWheel(world, 160);
+    for (let i = 0; i < 120; i++) stepCatSimulation(world, DESKTOP_INPUT, SIM_CONFIG, 1 / 60);
+    triggerCatWheel(world, -80);
+    expect(world.rollAngle).toBe(0);
+    expect(world.rollSpeed).toBeLessThan(0);
   });
 
   it('naps away from overlapping text inputs while typing and wakes on deliberate movement', () => {

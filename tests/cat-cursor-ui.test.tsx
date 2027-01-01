@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { DEFAULT_CAT_CURSOR_PREFERENCES } from '../core/schema/weather.js';
 import { ThemeProvider } from '../core/theme-runtime/index.js';
 import { CatCursorSettingsSection } from '../core/web/src/components/cat-cursor/CatCursorSettingsSection.js';
+import { subscribeCatSynergy } from '../core/web/src/components/cat-cursor/catSynergy.js';
 import { CatCursorOverlay } from '../core/web/src/components/cat-cursor/CatCursorOverlay.js';
 
 afterEach(() => {
@@ -33,6 +34,33 @@ describe('Cat Cursor UI components', () => {
 
     fireEvent.click(screen.getByRole('switch', { name: '开启或关闭桌面猫鼠标' }));
     expect(onChange).toHaveBeenCalledWith({ enabled: false });
+  });
+
+  it('previews the selected coat and plays the three quick actions without changing preferences', () => {
+    const onChange = vi.fn();
+    const reactToCat = vi.fn();
+    const unsubscribe = subscribeCatSynergy(reactToCat);
+    try {
+      const prefs = { ...DEFAULT_CAT_CURSOR_PREFERENCES, coat: 'black-tabby' as const };
+      const { rerender } = render(<CatCursorSettingsSection preferences={prefs} onChange={onChange} compact />);
+      const grid = screen.getByRole('radiogroup', { name: '选择猫咪毛色' });
+      expect(grid.querySelectorAll('canvas')).toHaveLength(12);
+      expect(screen.getByText('Black Tabby')).toBeTruthy();
+      for (const name of ['摸摸头', '喂小鱼干', '喵一声']) {
+        fireEvent.click(screen.getByRole('button', { name }));
+      }
+      expect(reactToCat.mock.calls.map(([event]) => event.type)).toEqual([
+        'pet-now', 'drop-treat', 'test-meow'
+      ]);
+      expect(onChange).not.toHaveBeenCalled();
+      rerender(<CatCursorSettingsSection preferences={{ ...prefs, coat: 'calico' }} onChange={onChange} />);
+      expect(screen.getByText('Calico')).toBeTruthy();
+      expect(screen.getByRole('radio', { name: '三花猫' }).getAttribute('aria-checked')).toBe('true');
+      rerender(<CatCursorSettingsSection preferences={{ ...prefs, enabled: false }} onChange={onChange} />);
+      expect(screen.getByTestId('cat-cursor-settings').querySelector('canvas')).toBeNull();
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('reveals volume slider when offline cat sounds are enabled', () => {

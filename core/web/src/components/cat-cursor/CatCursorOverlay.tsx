@@ -161,8 +161,12 @@ export const CatCursorOverlay: React.FC<CatCursorOverlayProps> = ({
     let grabStartY = 0;
     const flingSamples: Array<{ x: number; y: number; t: number }> = [];
 
+    let settingsPreview: Element | null = null;
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
+      settingsPreview = e.target instanceof Element
+        ? e.target.closest('.cz-cat-settings')?.querySelector('.cz-cat-preview') ?? null
+        : null;
       const prefs = prefsRef.current;
       const nowSec = performance.now() / 1000;
 
@@ -382,6 +386,11 @@ export const CatCursorOverlay: React.FC<CatCursorOverlayProps> = ({
       // Clear and render frame
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      // The large in-panel preview takes over while choosing a coat.
+      if (settingsPreview?.isConnected && settingsPreview.classList.contains('is-visible')) {
+        if (world.pointerInside) renderer.drawPointerOverlay(ctx, world, prefs.pointerMode);
+        return;
+      }
       renderer.render(
         ctx,
         world,
@@ -399,6 +408,7 @@ export const CatCursorOverlay: React.FC<CatCursorOverlayProps> = ({
       window.cancelAnimationFrame(rafId);
       unsubSynergy();
       audio.dispose();
+      renderer.dispose();
       reducedMotionQuery?.removeEventListener?.('change', onMotionChange);
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', onPointerMove);

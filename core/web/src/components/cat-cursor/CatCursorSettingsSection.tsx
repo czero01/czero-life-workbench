@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Cat,
+  Check,
   Fish,
   Heart,
   Keyboard,
@@ -15,7 +16,10 @@ import type {
   CatCursorPreferences,
   CatCursorPreferencesPatch
 } from '../../../../schema/weather.js';
-import { CAT_COAT_SPECS, type CatCoatSpec } from './catTypes.js';
+import { CatPreview } from './CatPreview.js';
+import { acquireCatModel } from './catModelLoader.js';
+import { createCatWorldState } from './catPhysics.js';
+import { CAT_COAT_BY_ID, CAT_COAT_SPECS, type CatCoatSpec } from './catTypes.js';
 import { emitCatSynergy } from './catSynergy.js';
 import '../../styles/cat-cursor.css';
 
@@ -36,6 +40,20 @@ const POINTER_MODE_OPTIONS: ReadonlyArray<{
 ];
 
 const CoatMiniAvatar: React.FC<{ coat: CatCoatSpec }> = ({ coat }) => {
+  const ref = React.useRef<HTMLCanvasElement>(null);
+  React.useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas || /jsdom/i.test(navigator.userAgent)) return;
+    return acquireCatModel((model) => {
+      const frame = model.render(createCatWorldState(), coat, true);
+      const ctx = canvas.getContext('2d');
+      if (!ctx || !frame) return;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+      canvas.hidden = false;
+    });
+  }, [coat]);
   const leftEar =
     coat.id === 'calico'
       ? coat.furSecondary
@@ -58,11 +76,8 @@ const CoatMiniAvatar: React.FC<{ coat: CatCoatSpec }> = ({ coat }) => {
         : coat.fur;
 
   return (
-    <span
-      className="cz-cat-coat-badge"
-      style={{ background: coat.swatchBg }}
-      aria-hidden="true"
-    >
+    <span className="cz-cat-coat-badge" aria-hidden="true">
+      <canvas ref={ref} width="112" height="112" hidden />
       <svg viewBox="0 0 36 34" width="30" height="28">
         {/* Die-cut sticker halo */}
         <path
@@ -109,8 +124,22 @@ const CoatMiniAvatar: React.FC<{ coat: CatCoatSpec }> = ({ coat }) => {
         {/* Iconic round eyes */}
         {coat.hollowEye ? (
           <>
-            <circle cx="13.8" cy="20" r="2.7" fill={coat.eyePupil} stroke={coat.eyeRing} strokeWidth="1.3" />
-            <circle cx="22.2" cy="20" r="2.7" fill={coat.eyePupil} stroke={coat.eyeRing} strokeWidth="1.3" />
+            <circle
+              cx="13.8"
+              cy="20"
+              r="2.7"
+              fill={coat.eyePupil}
+              stroke={coat.eyeRing}
+              strokeWidth="1.3"
+            />
+            <circle
+              cx="22.2"
+              cy="20"
+              r="2.7"
+              fill={coat.eyePupil}
+              stroke={coat.eyeRing}
+              strokeWidth="1.3"
+            />
           </>
         ) : (
           <>
@@ -138,23 +167,19 @@ export const CatCursorSettingsSection: React.FC<CatCursorSettingsSectionProps> =
     }
   };
 
+  const chosen = CAT_COAT_BY_ID[preferences.coat];
   const scalePercent = Math.round(preferences.scale * 100);
   const volumePercent = Math.round(preferences.soundVolume * 100);
 
   return (
-    <div
-      className={`cz-cat-settings${compact ? ' is-compact' : ''}`}
-      data-testid="cat-cursor-settings"
-    >
+    <div className={`cz-cat-settings${compact ? ' is-compact' : ''}`} data-testid="cat-cursor-settings">
       <div className="cz-cat-settings-head">
         <div className="cz-cat-settings-title-wrap">
           <h3 className="cz-cat-settings-title">
             <Cat size={17} aria-hidden="true" />
             <span>桌面猫鼠标</span>
           </h3>
-          <p className="cz-cat-settings-sub">
-            2.5D 贴纸矢量猫咪伴侣 · 跟随光标、点击拍爪、滚轮翻滚毛球（移动端自动隐藏）
-          </p>
+          <p className="cz-cat-settings-sub">移动时跟随，点击时拍爪，停下来就打个盹。</p>
         </div>
 
         <button
@@ -175,38 +200,52 @@ export const CatCursorSettingsSection: React.FC<CatCursorSettingsSectionProps> =
 
       {preferences.enabled && (
         <>
-          <div className="cz-cat-quick-bar">
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact"
-              onClick={() => emitCatSynergy({ type: 'pet-now' })}
-            >
-              <Heart size={13} aria-hidden="true" />
-              <span>摸摸头</span>
-            </button>
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact"
-              onClick={() => emitCatSynergy({ type: 'drop-treat' })}
-            >
-              <Fish size={13} aria-hidden="true" />
-              <span>喂小鱼干</span>
-            </button>
-            <button
-              type="button"
-              className="cz-btn cz-btn-compact"
-              onClick={() => emitCatSynergy({ type: 'test-meow', text: '喵呜~' })}
-            >
-              <Sparkles size={13} aria-hidden="true" />
-              <span>喵一声</span>
-            </button>
-            <span className="cz-cat-play-hint">
-              滚轮变毛球 · 轻揉撸猫 · 双击空白处喂鱼 · Alt+拖猫可抛扔
-            </span>
+          <div
+            className="cz-cat-stage"
+            style={{ '--coat-tint': chosen.swatchBg } as React.CSSProperties}
+          >
+            <CatPreview coat={chosen.id} />
+            <div className="cz-cat-stage-info">
+              <div className="cz-cat-coat-title">
+                <strong>{chosen.name}</strong>
+                <span lang="en">{chosen.englishName}</span>
+              </div>
+              <div className="cz-cat-quick-bar">
+                <button
+                  type="button"
+                  className="cz-cat-play-btn"
+                  onClick={() => emitCatSynergy({ type: 'pet-now' })}
+                >
+                  <Heart size={16} aria-hidden="true" />
+                  <span>摸摸头</span>
+                </button>
+                <button
+                  type="button"
+                  className="cz-cat-play-btn"
+                  onClick={() => emitCatSynergy({ type: 'drop-treat' })}
+                >
+                  <Fish size={16} aria-hidden="true" />
+                  <span>喂小鱼干</span>
+                </button>
+                <button
+                  type="button"
+                  className="cz-cat-play-btn"
+                  onClick={() => emitCatSynergy({ type: 'test-meow', text: '喵呜~' })}
+                >
+                  <Sparkles size={16} aria-hidden="true" />
+                  <span>喵一声</span>
+                </button>
+              </div>
+              <span className="cz-cat-play-hint">
+                滚动翻跟头{preferences.interactivePlay && ' · 双击空白处喂鱼'}
+              </span>
+            </div>
           </div>
 
           <div className="cz-cat-block">
-            <span className="cz-cat-block-label">毛色外观（12 款）</span>
+            <span className="cz-cat-block-label">
+              毛色外观 <span className="cz-cat-count">{CAT_COAT_SPECS.length} 款</span>
+            </span>
             <div className="cz-cat-coat-grid" role="radiogroup" aria-label="选择猫咪毛色">
               {CAT_COAT_SPECS.map((coat) => {
                 const selected = preferences.coat === coat.id;
@@ -219,6 +258,14 @@ export const CatCursorSettingsSection: React.FC<CatCursorSettingsSectionProps> =
                     className={`cz-cat-coat-chip${selected ? ' is-selected' : ''}`}
                     onClick={() => handleSelectCoat(coat.id, coat.name)}
                   >
+                    {selected && (
+                      <Check
+                        className="cz-cat-selected-mark"
+                        size={13}
+                        strokeWidth={3}
+                        aria-hidden="true"
+                      />
+                    )}
                     <CoatMiniAvatar coat={coat} />
                     <span className="cz-cat-coat-name">{coat.name}</span>
                   </button>
@@ -296,7 +343,7 @@ export const CatCursorSettingsSection: React.FC<CatCursorSettingsSectionProps> =
                 <strong>
                   <Fish size={14} aria-hidden="true" /> 摸猫呼噜 / 抓起抛扔 / 双击喂小鱼干
                 </strong>
-                <small>在空白处双击可扔小鱼干，在猫身上轻揉撸猫，按住猫身或 Alt+拖拽可抛扔</small>
+                <small>来回轻抚会呼噜，按住 Alt 拖动小猫再松开，就能把它抛起来。</small>
               </span>
               <input
                 type="checkbox"
@@ -341,9 +388,7 @@ export const CatCursorSettingsSection: React.FC<CatCursorSettingsSectionProps> =
 
               {preferences.soundEnabled && (
                 <div className="cz-cat-volume-row">
-                  <label htmlFor={compact ? 'cz-cat-vol-modal' : 'cz-cat-vol-settings'}>
-                    音量
-                  </label>
+                  <label htmlFor={compact ? 'cz-cat-vol-modal' : 'cz-cat-vol-settings'}>音量</label>
                   <input
                     id={compact ? 'cz-cat-vol-modal' : 'cz-cat-vol-settings'}
                     type="range"

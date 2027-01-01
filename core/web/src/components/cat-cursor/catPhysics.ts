@@ -10,6 +10,10 @@ import type {
 const TAU = Math.PI * 2;
 const REST_YAW = -Math.PI * 0.22; // Iconic -40° 3/4 view showing both eyes & curved tail
 const GRAVITY = 1580;
+// Keep the ears, lifted tail and sticker edge inside the viewport. Targets at
+// the very corners must use the same bounds as steering or a chase never ends.
+const SIDE_CLEARANCE = 39;
+const TOP_CLEARANCE = 62;
 
 const PET_BUBBLES = ['呼噜呼噜~', '好舒服喵~', '再摸一下嘛', '发出满意的呼噜声'];
 const TREAT_BUBBLES = ['真香！🐟', '谢谢投喂喵~', '小鱼干万岁！', '一口炫完！'];
@@ -184,10 +188,14 @@ export function spawnCatParticles(
 }
 
 export function hitTestCat(world: CatWorldState, px: number, py: number, scale: number): boolean {
-  const dx = px - world.x;
-  const dy = py - (world.y - 16 * scale - world.zHeight);
-  const r = 34 * scale;
-  return dx * dx + dy * dy <= r * r;
+  const dx = (px - world.x) / scale;
+  const dy = (py - world.y + world.zHeight) / scale;
+  if (world.clip === 'sleep' || world.clip === 'lieDown') {
+    return (dx / 26) ** 2 + ((dy + 12) / 17) ** 2 <= 1;
+  }
+  const headX = Math.sin(world.yaw) * 9;
+  return (dx / 18) ** 2 + ((dy + 13) / 17) ** 2 <= 1 ||
+    ((dx - headX) / 19) ** 2 + ((dy + 34) / 21) ** 2 <= 1;
 }
 
 function transitionClip(world: CatWorldState, next: CatClip): void {
@@ -240,6 +248,7 @@ function executePawSlap(
   }
   const clip: CatClip = button === 1 ? 'bothPaws' : button === 2 ? 'rightPaw' : 'leftPaw';
   transitionClip(world, clip);
+  world.clipTime = 0;
   world.squash = 0.88;
   world.impacts.push({
     x: lerp(world.x, x, 0.55),
@@ -266,6 +275,7 @@ export function triggerCatWheel(world: CatWorldState, deltaY: number, deltaX = 0
   world.idleSeconds = 0;
   world.pendingClickTarget = null;
   if (world.clip !== 'roll') {
+    if (world.rollBlend < .01) world.rollAngle = 0;
     transitionClip(world, 'roll');
   }
 }
@@ -359,6 +369,7 @@ export function releaseCatGrab(world: CatWorldState, vx: number, vy: number): vo
   if (world.clip !== 'grabbed') return;
   const speed = Math.hypot(vx, vy);
   if (speed > 210) {
+    world.rollAngle = 0;
     world.vx = clamp(vx, -1350, 1350);
     world.vy = clamp(vy, -1100, 900);
     world.vz = clamp(180 + speed * 0.28, 200, 560);
@@ -567,7 +578,14 @@ export function stepCatSimulation(
   const vw = Math.max(320, input.viewportWidth);
   const vh = Math.max(240, input.viewportHeight);
   const scale = config.scale;
-  const edgePad = 34 * scale;
+  const edgePad = SIDE_CLEARANCE * scale;
+  const top = TOP_CLEARANCE * scale;
+  const limitX = (x: number) => clamp(x, edgePad, vw - edgePad);
+  const limitY = (y: number) => clamp(y, top, vh - edgePad);
+  if (world.clip !== 'grabbed' && world.clip !== 'thrown') {
+    world.x = limitX(world.x);
+    world.y = limitY(world.y);
+  }
 
   // Recover squash toward 1 smoothly
   world.squash = lerp(world.squash, 1, 1 - Math.exp(-dt * 12));
@@ -684,8 +702,8 @@ export function stepCatSimulation(
       world.x = vw - edgePad;
       world.vx = -Math.abs(world.vx) * 0.62;
     }
-    if (world.y < edgePad + 16) {
-      world.y = edgePad + 16;
+    if (world.y < top) {
+      world.y = top;
       world.vy = Math.abs(world.vy) * 0.62;
     } else if (world.y > vh - edgePad) {
       world.y = vh - edgePad;
@@ -737,8 +755,8 @@ export function stepCatSimulation(
 
   // 4. Fish Treat Chase & Eat (high priority fun interaction)
   if (world.treat && !world.treat.eaten) {
-    const dx = world.treat.x - world.x;
-    const dy = world.treat.y - world.y;
+    const dx = limitX(world.treat.x) - world.x;
+    const dy = limitY(world.treat.y) - world.y;
     const dist = Math.hypot(dx, dy);
     if (world.clip !== 'eatTreat') {
       if (dist <= 22 * scale) {
@@ -752,7 +770,7 @@ export function stepCatSimulation(
         enqueueCatSound(world, 'treat');
       } else {
         transitionClip(world, 'chaseTreat');
-        steerToward(world, world.treat.x, world.treat.y, 520 * scale, dt, vw, vh, edgePad);
+        steerToward(world, limitX(world.treat.x), limitY(world.treat.y), 520 * scale, dt, vw, vh, edgePad, top);
         world.animPhase += dt * 15;
       }
       updateFX(world, dt);
@@ -775,12 +793,14 @@ export function stepCatSimulation(
         ? computeTypingSafeAnchor(world, input.typingAvoidRect, vw, vh, scale)
         : { x: world.x, y: world.y };
     }
+    world.typingNapAnchor.x = limitX(world.typingNapAnchor.x);
+    world.typingNapAnchor.y = limitY(world.typingNapAnchor.y);
     const dx = world.typingNapAnchor.x - world.x;
     const dy = world.typingNapAnchor.y - world.y;
     const dist = Math.hypot(dx, dy);
     if (dist > 10) {
       transitionClip(world, 'walk');
-      steerToward(world, world.typingNapAnchor.x, world.typingNapAnchor.y, 210 * scale, dt, vw, vh, edgePad);
+      steerToward(world, world.typingNapAnchor.x, world.typingNapAnchor.y, 210 * scale, dt, vw, vh, edgePad, top);
       world.animPhase += dt * 8.5;
     } else {
       world.vx = 0;
@@ -832,12 +852,12 @@ export function stepCatSimulation(
   // 7. Pending click sprint-and-slap
   if (world.pendingClickTarget) {
     const tgt = world.pendingClickTarget;
-    const dist = Math.hypot(tgt.x - world.x, tgt.y - world.y);
+    const dist = Math.hypot(limitX(tgt.x) - world.x, limitY(tgt.y) - world.y);
     if (dist <= 38 * scale) {
       executePawSlap(world, tgt.x, tgt.y, tgt.button, scale);
     } else {
       transitionClip(world, 'run');
-      steerToward(world, tgt.x, tgt.y, 620 * scale, dt, vw, vh, edgePad);
+      steerToward(world, limitX(tgt.x), limitY(tgt.y), 620 * scale, dt, vw, vh, edgePad, top);
       world.animPhase += dt * 16;
     }
     updateFX(world, dt);
@@ -845,20 +865,23 @@ export function stepCatSimulation(
   }
 
   // 8. Companion Target Follow (offset gently so cat never covers the cursor hotspot!)
-  const offsetX = config.pointerMode === 'laser' ? 12 * scale : 26 * scale;
-  const offsetY = config.pointerMode === 'laser' ? 12 * scale : 22 * scale;
-  const targetX = clamp(world.pointerX + offsetX, edgePad, vw - edgePad);
-  const targetY = clamp(world.pointerY + offsetY, edgePad + 10, vh - edgePad);
+  const laser = config.pointerMode === 'laser';
+  const offsetX = (laser ? 26 : 36) * scale;
+  const offsetY = (laser ? 20 : 27) * scale;
+  const onLeft = world.pointerX > vw - edgePad - offsetX;
+  const targetX = limitX(world.pointerX + (onLeft ? -offsetX : offsetX));
+  const targetY = limitY(world.pointerY + offsetY);
   const distToTarget = Math.hypot(targetX - world.x, targetY - world.y);
 
-  const stopThreshold = config.pointerMode === 'laser' ? 14 * scale : 20 * scale;
+  const stopThreshold = 7 * scale;
   const isSleepingState = world.clip === 'sleep' || world.clip === 'lieDown';
 
   if (world.pointerInside && distToTarget > stopThreshold && !isSleepingState) {
     world.idleSeconds = 0;
-    const maxSpeed = (config.pointerMode === 'laser' ? 540 : 450) * scale;
-    const desiredSpeed = clamp(distToTarget * 3.1, 72 * scale, maxSpeed);
-    steerToward(world, targetX, targetY, desiredSpeed, dt, vw, vh, edgePad);
+    // A long sweep across a wide monitor should catch up in one short sprint.
+    const maxSpeed = Math.max(620 * scale, distToTarget * 3.2);
+    const desiredSpeed = clamp(distToTarget * (laser ? 6.5 : 5.2), 64 * scale, maxSpeed);
+    steerToward(world, targetX, targetY, desiredSpeed, dt, vw, vh, edgePad, top);
 
     const speed = Math.hypot(world.vx, world.vy);
     if (world.pointerDown && speed > 45) {
@@ -879,8 +902,8 @@ export function stepCatSimulation(
     world.pitch = lerp(world.pitch, 0, 1 - Math.exp(-dt * 8));
     world.idleSeconds += dt;
 
-    // Classic -40° resting orientation
-    world.targetYaw = REST_YAW;
+    // Turn back toward the pointer when sitting to its left at the right edge.
+    world.targetYaw = onLeft && world.pointerInside ? -REST_YAW : REST_YAW;
     world.yaw = lerpAngle(world.yaw, world.targetYaw, 1 - Math.exp(-dt * 5.2));
 
     // Gentle head glance toward pointer while sitting awake
@@ -925,7 +948,8 @@ function steerToward(
   dt: number,
   vw: number,
   vh: number,
-  edgePad: number
+  edgePad: number,
+  top: number
 ): void {
   const dx = tx - world.x;
   const dy = ty - world.y;
@@ -939,7 +963,7 @@ function steerToward(
   world.vy = lerp(world.vy, dvy, accel);
 
   world.x = clamp(world.x + world.vx * dt, edgePad, vw - edgePad);
-  world.y = clamp(world.y + world.vy * dt, edgePad + 10, vh - edgePad);
+  world.y = clamp(world.y + world.vy * dt, top, vh - edgePad);
 
   // Compute natural 3D yaw & turn banking lean
   const targetYaw = Math.atan2(world.vx, Math.max(-180, world.vy * 0.72 + 12));
