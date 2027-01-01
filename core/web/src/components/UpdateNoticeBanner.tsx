@@ -28,6 +28,10 @@ export interface UpdateNoticeBannerProps {
 
 function formatStageLabel(stage: string | null): string {
   switch (stage) {
+    case 'staging-downloading':
+      return '正在后台静默下载新版本...';
+    case 'staging-verifying':
+      return '正在后台校验官方签名...';
     case 'downloading':
       return '正在下载并校验官方签名...';
     case 'verifying':
@@ -169,6 +173,16 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
     }
   };
 
+  const isStagedReady = Boolean(
+    status.stagedRelease &&
+      status.latestRelease &&
+      status.stagedRelease.version === status.latestRelease.version
+  );
+
+  const isStagingInBackground = Boolean(
+    status.inFlight.stagingRelease && !isStagedReady && !applying && !restartingTo
+  );
+
   return (
     <div className="cz-updater-stack" aria-label="版本更新与系统通知">
       {(showReleaseBanner || restartingTo) && status.latestRelease && (
@@ -176,17 +190,31 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
           <div className="cz-updater-banner-main">
             <div className="cz-updater-banner-title">
               <ArrowUpCircle size={16} aria-hidden="true" />
-              <span>发现新版本：{status.latestRelease.title}</span>
+              <span>
+                {isStagedReady
+                  ? `新版本已准备就绪：${status.latestRelease.title}`
+                  : `发现新版本：${status.latestRelease.title}`}
+              </span>
               <span className="cz-updater-pill cz-mono-num">
                 v{status.currentVersion} → v{status.latestRelease.version}
               </span>
+              {isStagedReady && (
+                <span className="cz-updater-pill is-ok">已自动下载验签</span>
+              )}
+              {isStagingInBackground && (
+                <span className="cz-updater-pill">后台静默下载中</span>
+              )}
             </div>
             <p className="cz-updater-banner-desc">
               {restartingTo
                 ? `已升级至 v${restartingTo}，正在热重启本地服务并自动重连网页...`
                 : status.updateBlockedReason
                   ? status.updateBlockedReason
-                  : '升级前自动在 my-space/.backups/ 创建快照，你的所有笔记、自建板块、卡片数据与密钥 100% 原位保留；即使暂不更新，当前版本也可正常长期使用。'}
+                  : isStagedReady
+                    ? '已在后台静默下载并完成官方签名校验，不打断当前使用；点击「立即重启更新」秒级生效，不点也会在下次重新启动工作台时自动完成无损更新（自动备份 my-space/，个人数据 100% 原位保留）。'
+                    : isStagingInBackground
+                      ? '正在后台静默下载并校验官方签名，完全不影响当前操作；准备就绪后可一键重启生效，或在下次启动工作台时自动更新。'
+                      : '升级前自动在 my-space/.backups/ 创建快照，你的所有笔记、自建板块、卡片数据与密钥 100% 原位保留；即使暂不更新，当前版本也可正常长期使用。'}
             </p>
             {errorMsg && (
               <p className="cz-updater-banner-desc" style={{ color: '#dc2626' }}>
@@ -214,16 +242,28 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
               <button
                 type="button"
                 className="cz-btn cz-btn-compact is-primary"
-                disabled={applying || Boolean(restartingTo) || status.inFlight.applyingRelease}
+                disabled={
+                  applying ||
+                  Boolean(restartingTo) ||
+                  status.inFlight.applyingRelease ||
+                  isStagingInBackground
+                }
                 onClick={() => void handleApplyRelease()}
               >
-                {(applying || Boolean(restartingTo) || status.inFlight.applyingRelease) && (
+                {(applying ||
+                  Boolean(restartingTo) ||
+                  status.inFlight.applyingRelease ||
+                  isStagingInBackground) && (
                   <Loader2 size={13} className="cz-spin" aria-hidden="true" />
                 )}
                 <span>
                   {applying || restartingTo || status.inFlight.applyingRelease
                     ? formatStageLabel(restartingTo ? 'restarting' : status.inFlight.stage)
-                    : '立即一键更新'}
+                    : isStagingInBackground
+                      ? formatStageLabel(status.inFlight.stage)
+                      : isStagedReady
+                        ? '立即重启更新'
+                        : '立即一键更新'}
                 </span>
               </button>
             )}

@@ -25,7 +25,7 @@ function buildSampleStatus(
     installMode: 'zip',
     apiBaseUrl: 'https://api.c-zero.site/workbench/v1',
     telemetryEnabled: true,
-    autoUpdateEnabled: false,
+    autoUpdateEnabled: true,
     instanceIdPreview: '550e8400-••••-0000',
     telemetryPayloadPreview: {
       protocolVersion: 1,
@@ -58,6 +58,7 @@ function buildSampleStatus(
       signatureBase64: 'c2lnbmF0dXJl',
       newBuiltinPlugins: []
     },
+    stagedRelease: null,
     dismissedReleaseVersion: null,
     announcement: {
       id: 'ann-1',
@@ -96,6 +97,7 @@ function buildSampleStatus(
     lastUpdateRecord: null,
     inFlight: {
       checking: false,
+      stagingRelease: false,
       applyingRelease: false,
       installingPluginId: null,
       stage: null
@@ -211,5 +213,103 @@ describe('Updater & Cloud Official Plugin UI', () => {
       screen.getByRole('button', { name: /查看本机检查更新时实际发送的完整 JSON 字段/ })
     );
     expect(screen.getByText(/"appVersion": "2.0.0"/)).toBeInTheDocument();
+  });
+
+  it('renders staged-ready banner with instant restart CTA and lets user toggle default-on auto-update off in Settings', async () => {
+    const stagedStatus = buildSampleStatus({
+      autoUpdateEnabled: true,
+      stagedRelease: {
+        version: '2.1.0',
+        title: 'C-Zero LifeOS v2.1.0',
+        notesMd: '1. 支持云端官方插件库\n2. 一键热更新',
+        fileSize: 4096,
+        sha256: 'a'.repeat(64),
+        stagedAt: '2026-12-30T10:06:00.000Z'
+      }
+    });
+
+    const patchBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/updater/preferences') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patchBodies.push(body);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            canMutate: true,
+            status: {
+              ...stagedStatus,
+              autoUpdateEnabled: Boolean(body.autoUpdateEnabled),
+              stagedRelease: body.autoUpdateEnabled ? stagedStatus.stagedRelease : null
+            }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ ok: true, canMutate: true, status: stagedStatus }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    render(
+      <>
+        <UpdateNoticeBanner
+          status={stagedStatus}
+          canMutate={true}
+          onStatusUpdated={vi.fn()}
+          onRefreshWorkbench={vi.fn()}
+          onOpenPluginManager={vi.fn()}
+        />
+        <UpdaterSettingsPanel />
+      </>
+    );
+
+    expect(screen.getByText(/新版本已准备就绪：C-Zero LifeOS v2.1.0/)).toBeInTheDocument();
+    expect(screen.getByText('已自动下载验签')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /立即重启更新/ })).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /立即重启升级至 v2.1.0/ })).toBeInTheDocument();
+    });
+
+    const checkboxes = screen.getAllByRole('checkbox');
+    const autoUpdateCheckbox = checkboxes[0] as HTMLInputElement;
+    expect(autoUpdateCheckbox.checked).toBe(true);
+
+    fireEvent.click(autoUpdateCheckbox);
+    await waitFor(() => {
+      expect(patchBodies).toEqual([{ autoUpdateEnabled: false }]);
+      expect(autoUpdateCheckbox.checked).toBe(false);
+    });
+  });
+
+  it('shows non-blocking background staging status while auto-update downloads in background', () => {
+    const stagingStatus = buildSampleStatus({
+      autoUpdateEnabled: true,
+      stagedRelease: null,
+      inFlight: {
+        checking: false,
+        stagingRelease: true,
+        applyingRelease: false,
+        installingPluginId: null,
+        stage: 'staging-downloading'
+      }
+    });
+
+    render(
+      <UpdateNoticeBanner
+        status={stagingStatus}
+        canMutate={true}
+        onStatusUpdated={vi.fn()}
+        onRefreshWorkbench={vi.fn()}
+        onOpenPluginManager={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('后台静默下载中')).toBeInTheDocument();
+    const actionBtn = screen.getByRole('button', { name: /正在后台静默下载新版本/ });
+    expect(actionBtn).toBeDisabled();
   });
 });

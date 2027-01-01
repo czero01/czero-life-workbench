@@ -32,9 +32,14 @@ import {
   isAllowedWorkbenchReleasePath
 } from './packager.js';
 import {
+  isSpaceInitializedOnDisk,
   maskInstanceId,
   readOrInitUpdaterRuntimeState,
+  resolveStagedArchiveAbsPath,
+  resolveStagedReleasesRootDir,
   resolveUpdaterRuntimeDir,
+  resolveUpdaterStateFilePath,
+  UPDATER_STAGED_RELEASES_DIR_NAME,
   writeUpdaterRuntimeState
 } from './state.js';
 import { extractTarGzSafe } from './tar.js';
@@ -44,8 +49,11 @@ import {
   DEFAULT_UPDATE_API_BASE_URL,
   type GitWorktreeProtectionStatus,
   type InstalledOfficialPluginReport,
+  type ManagedGitOverlay,
   type RemoteAnnouncement,
   type RemoteReleaseManifest,
+  type StagedReleaseRecord,
+  type StagedReleaseSummary,
   UPDATER_PROTOCOL_VERSION,
   type UpdateCheckRequest,
   type UpdateCheckResponse,
@@ -112,8 +120,74 @@ export function readWorkbenchPackageJsonSync(repoRoot: string): {
   }
 }
 
+const GIT_DELETED_FILE_MARKER = '__DELETED__';
+
+function parseGitPorcelainPaths(stdout: string): string[] {
+  const paths: string[] = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    if (rawLine.length < 4) continue;
+    let filePart = rawLine.slice(3).trim();
+    if (!filePart) continue;
+    if (filePart.includes(' -> ')) {
+      filePart = filePart.split(' -> ').pop()?.trim() ?? filePart;
+    }
+    if (filePart.startsWith('"') && filePart.endsWith('"') && filePart.length >= 2) {
+      filePart = filePart.slice(1, -1);
+    }
+    if (!filePart || filePart.startsWith('my-space')) continue;
+    paths.push(filePart);
+  }
+  return Array.from(new Set(paths));
+}
+
+async function computeRepoFileDigest(repoRoot: string, relPath: string): Promise<string> {
+  const abs = path.join(repoRoot, relPath);
+  try {
+    const buf = await fs.readFile(abs);
+    return sha256Hex(buf);
+  } catch {
+    return GIT_DELETED_FILE_MARKER;
+  }
+}
+
+async function captureManagedGitOverlay(
+  repoRoot: string,
+  version: string
+): Promise<ManagedGitOverlay | null> {
+  if (!fsSync.existsSync(path.join(repoRoot, '.git'))) {
+    return null;
+  }
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-c', 'core.quotepath=false', 'status', '--porcelain', '--untracked-files=no'],
+      {
+        cwd: repoRoot,
+        timeout: 4_000,
+        maxBuffer: 4 * 1024 * 1024
+      }
+    );
+    const modifiedPaths = parseGitPorcelainPaths(stdout);
+    const fileHashes: Record<string, string> = {};
+    for (const relPath of modifiedPaths) {
+      fileHashes[relPath] = await computeRepoFileDigest(repoRoot, relPath);
+    }
+    return {
+      version,
+      recordedAt: new Date().toISOString(),
+      fileHashes
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function defaultInspectGitWorktree(
-  repoRoot: string
+  repoRoot: string,
+  options?: {
+    currentVersion?: string;
+    managedGitOverlay?: ManagedGitOverlay | null;
+  }
 ): Promise<GitWorktreeProtectionStatus> {
   const gitDir = path.join(repoRoot, '.git');
   if (!fsSync.existsSync(gitDir)) {
@@ -127,19 +201,31 @@ export async function defaultInspectGitWorktree(
   try {
     const { stdout } = await execFileAsync(
       'git',
-      ['status', '--porcelain', '--untracked-files=no'],
+      ['-c', 'core.quotepath=false', 'status', '--porcelain', '--untracked-files=no'],
       {
         cwd: repoRoot,
         timeout: 3_000,
-        maxBuffer: 1024 * 1024
+        maxBuffer: 4 * 1024 * 1024
       }
     );
-    const dirtyFiles = stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-      .map((line) => line.slice(2).trim())
-      .filter((file) => !file.startsWith('my-space'));
+    const candidateFiles = parseGitPorcelainPaths(stdout);
+    const overlay =
+      options?.managedGitOverlay &&
+      options.currentVersion &&
+      options.managedGitOverlay.version === options.currentVersion
+        ? options.managedGitOverlay
+        : null;
+
+    const dirtyFiles: string[] = [];
+    for (const relPath of candidateFiles) {
+      if (overlay && Object.prototype.hasOwnProperty.call(overlay.fileHashes, relPath)) {
+        const currentDigest = await computeRepoFileDigest(repoRoot, relPath);
+        if (currentDigest === overlay.fileHashes[relPath]) {
+          continue;
+        }
+      }
+      dirtyFiles.push(relPath);
+    }
 
     if (dirtyFiles.length > 0) {
       return {
@@ -327,7 +413,7 @@ export class UpdaterManager {
   private readonly publicKeyPem?: string;
   private readonly fetchFn: typeof fetch;
   private readonly nodeVersion: string;
-  private readonly inspectGitFn: (repoRoot: string) => Promise<GitWorktreeProtectionStatus>;
+  private readonly inspectGitFn?: (repoRoot: string) => Promise<GitWorktreeProtectionStatus>;
   private readonly runDepInstallFn: (repoRoot: string) => Promise<void>;
   private readonly isBusyFn: () => boolean;
   private readonly onStatusChanged?: UpdaterManagerOptions['onStatusChanged'];
@@ -337,9 +423,31 @@ export class UpdaterManager {
   private startupTimer: NodeJS.Timeout | null = null;
   private periodicTimer: NodeJS.Timeout | null = null;
   private checking = false;
+  private stagingRelease = false;
+  private stagingPromise: Promise<{
+    staged: boolean;
+    alreadyStaged?: boolean;
+    version?: string;
+    reason?: string;
+  }> | null = null;
   private applyingRelease = false;
   private installingPluginId: string | null = null;
   private stage: string | null = null;
+  private stateMutex: Promise<void> = Promise.resolve();
+
+  private async runStateMutation<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.stateMutex;
+    let release!: () => void;
+    this.stateMutex = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
 
   constructor(options: UpdaterManagerOptions) {
     this.repoRoot = path.resolve(options.repoRoot);
@@ -353,12 +461,72 @@ export class UpdaterManager {
     this.publicKeyPem = options.publicKeyPem;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
     this.nodeVersion = (options.nodeVersion ?? process.versions.node).replace(/^v/, '');
-    this.inspectGitFn = options.inspectGitWorktree ?? defaultInspectGitWorktree;
+    this.inspectGitFn = options.inspectGitWorktree;
     this.runDepInstallFn = options.runDependencyInstall ?? defaultRunDependencyInstall;
     this.isBusyFn = options.isBusy ?? (() => false);
     this.onStatusChanged = options.onStatusChanged;
     this.onWorkbenchMutated = options.onWorkbenchMutated;
     this.onRestartRequested = options.onRestartRequested;
+  }
+
+  private async inspectGitWorktreeWithOverlay(
+    state: UpdaterRuntimeState,
+    currentVersion: string
+  ): Promise<GitWorktreeProtectionStatus> {
+    if (this.inspectGitFn) {
+      return this.inspectGitFn(this.repoRoot);
+    }
+    return defaultInspectGitWorktree(this.repoRoot, {
+      currentVersion,
+      managedGitOverlay: state.managedGitOverlay
+    });
+  }
+
+  private resolveValidStagedRecord(
+    state: UpdaterRuntimeState,
+    currentVersion: string
+  ): { record: StagedReleaseRecord; absPath: string } | null {
+    const staged = state.stagedRelease;
+    if (!staged) return null;
+    if (compareSemver(staged.version, currentVersion) <= 0) {
+      return null;
+    }
+    const absPath = resolveStagedArchiveAbsPath(
+      this.spaceDir,
+      staged.stagedArchiveRelPath
+    );
+    if (!absPath || !fsSync.existsSync(absPath)) {
+      return null;
+    }
+    const remoteLatest = state.lastCheckCache?.latestRelease ?? null;
+    if (remoteLatest) {
+      const matchesLatest =
+        remoteLatest.version === staged.version &&
+        remoteLatest.sha256.toLowerCase() === staged.sha256.toLowerCase();
+      if (!matchesLatest) {
+        return null;
+      }
+    }
+    return { record: staged, absPath };
+  }
+
+  private async clearStagedReleasesOnDisk(): Promise<void> {
+    const stagedRoot = resolveStagedReleasesRootDir(this.spaceDir);
+    await fs.rm(stagedRoot, { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  private async clearStagedReleaseStateAndDisk(
+    state?: UpdaterRuntimeState
+  ): Promise<UpdaterRuntimeState> {
+    await this.clearStagedReleasesOnDisk();
+    const base = state ?? (await this.loadState());
+    if (!base.stagedRelease) return base;
+    const next: UpdaterRuntimeState = {
+      ...base,
+      stagedRelease: null
+    };
+    await writeUpdaterRuntimeState(this.spaceDir, next);
+    return next;
   }
 
   getCurrentVersion(): string {
@@ -397,18 +565,42 @@ export class UpdaterManager {
   private async runScheduledCheckAndMaybeAutoUpdate(): Promise<void> {
     try {
       const status = await this.checkForUpdates();
+      await this.triggerBackgroundStageIfEligible(status);
+    } catch {
+      // Background checks and staging MUST remain 100% fail-silent so offline/old clients never error
+    }
+  }
+
+  /**
+   * Starts non-disruptive background download & signature verification when
+   * auto-update is enabled and a compatible newer release is not yet staged.
+   * Safe to invoke fire-and-forget after interactive checks or preference toggles.
+   */
+  async triggerBackgroundStageIfEligible(
+    preloadedStatus?: UpdaterStatusSnapshot
+  ): Promise<void> {
+    try {
+      const status = preloadedStatus ?? (await this.getStatus());
+      // Chrome / VS Code non-disruptive auto-update model:
+      // silently download, verify signature & stage the new release in the background
+      // without ever killing or restarting the active session mid-work. The staged
+      // bundle is applied instantly when the user clicks "立即重启更新" or automatically
+      // before boot on the next workbench launch.
       if (
         status.autoUpdateEnabled &&
         status.updateAvailable &&
         status.updateCompatible &&
+        !status.stagedRelease &&
         !this.isBusyFn() &&
         !this.applyingRelease &&
-        !this.installingPluginId
+        !this.stagingRelease &&
+        !this.installingPluginId &&
+        isSpaceInitializedOnDisk(this.spaceDir)
       ) {
-        await this.applyWorkbenchUpdate();
+        await this.stageWorkbenchUpdate();
       }
     } catch {
-      // Background checks MUST remain 100% fail-silent so offline/old clients never error
+      // Fail-silent so background staging never disrupts foreground work
     }
   }
 
@@ -479,21 +671,49 @@ export class UpdaterManager {
   }
 
   async getStatus(): Promise<UpdaterStatusSnapshot> {
-    const [state, builtins, officialPlugins, gitProtection, allPluginsScan] =
-      await Promise.all([
-        this.loadState(),
-        this.listBuiltinPluginSummaries(),
-        this.listReportableOfficialPlugins(),
-        this.inspectGitFn(this.repoRoot),
-        listAvailablePluginsWithWarnings(this.repoRoot, this.spaceDir)
-      ]);
-
     const currentVersion = this.getCurrentVersion();
+    const [state, builtins, officialPlugins, allPluginsScan] = await Promise.all([
+      this.loadState(),
+      this.listBuiltinPluginSummaries(),
+      this.listReportableOfficialPlugins(),
+      listAvailablePluginsWithWarnings(this.repoRoot, this.spaceDir)
+    ]);
+    const gitProtection = await this.inspectGitWorktreeWithOverlay(state, currentVersion);
+
     const installMode = this.getInstallMode();
     const telemetryPayloadPreview = this.buildCheckPayload(state, officialPlugins);
 
     const cache = state.lastCheckCache;
-    const latestRelease: RemoteReleaseManifest | null = cache?.latestRelease ?? null;
+    const validStaged = this.resolveValidStagedRecord(state, currentVersion);
+    const stagedRelease: StagedReleaseSummary | null = validStaged
+      ? {
+          version: validStaged.record.version,
+          title: validStaged.record.title,
+          notesMd: validStaged.record.notesMd,
+          fileSize: validStaged.record.fileSize,
+          sha256: validStaged.record.sha256,
+          stagedAt: validStaged.record.stagedAt
+        }
+      : null;
+
+    // If a valid staged release exists even when offline/without fresh cache, expose it cleanly
+    const latestRelease: RemoteReleaseManifest | null =
+      cache?.latestRelease ??
+      (validStaged
+        ? {
+            version: validStaged.record.version,
+            title: validStaged.record.title,
+            notesMd: validStaged.record.notesMd,
+            publishedAt: validStaged.record.publishedAt || validStaged.record.stagedAt,
+            minNodeVersion: validStaged.record.minNodeVersion,
+            schemaVersion: validStaged.record.schemaVersion,
+            dependenciesHash: validStaged.record.dependenciesHash,
+            fileSize: validStaged.record.fileSize,
+            sha256: validStaged.record.sha256,
+            signatureBase64: validStaged.record.signatureBase64,
+            newBuiltinPlugins: []
+          }
+        : null);
     const updateAvailable = Boolean(
       latestRelease && compareSemver(latestRelease.version, currentVersion) > 0
     );
@@ -584,6 +804,7 @@ export class UpdaterManager {
       updateBlockedReason,
       gitProtection,
       latestRelease,
+      stagedRelease,
       dismissedReleaseVersion: state.dismissedReleaseVersion,
       announcement,
       dismissedAnnouncementId: state.dismissedAnnouncementId,
@@ -595,6 +816,7 @@ export class UpdaterManager {
       lastUpdateRecord: state.lastUpdateRecord,
       inFlight: {
         checking: this.checking,
+        stagingRelease: this.stagingRelease,
         applyingRelease: this.applyingRelease,
         installingPluginId: this.installingPluginId,
         stage: this.stage
@@ -636,20 +858,41 @@ export class UpdaterManager {
         throw new Error('更新清单格式不受当前版本支持，已安全保留现有状态');
       }
 
-      const nextState: UpdaterRuntimeState = {
-        ...state,
-        lastCheckedAt: new Date().toISOString(),
-        lastCheckError: null,
-        lastCheckCache: parsed.data
-      };
-      await writeUpdaterRuntimeState(this.spaceDir, nextState);
+      const currentVersion = this.getCurrentVersion();
+      await this.runStateMutation(async () => {
+        const freshState = await this.loadState();
+        let nextStagedRelease = freshState.stagedRelease;
+        if (nextStagedRelease) {
+          const remoteLatest = parsed.data.latestRelease;
+          const stillValid =
+            compareSemver(nextStagedRelease.version, currentVersion) > 0 &&
+            remoteLatest !== null &&
+            remoteLatest.version === nextStagedRelease.version &&
+            remoteLatest.sha256.toLowerCase() === nextStagedRelease.sha256.toLowerCase();
+          if (!stillValid) {
+            nextStagedRelease = null;
+            await this.clearStagedReleasesOnDisk();
+          }
+        }
+
+        const nextState: UpdaterRuntimeState = {
+          ...freshState,
+          lastCheckedAt: new Date().toISOString(),
+          lastCheckError: null,
+          lastCheckCache: parsed.data,
+          stagedRelease: nextStagedRelease
+        };
+        await writeUpdaterRuntimeState(this.spaceDir, nextState);
+      });
     } catch (err) {
-      const state = await this.loadState();
-      await writeUpdaterRuntimeState(this.spaceDir, {
-        ...state,
-        lastCheckedAt: new Date().toISOString(),
-        lastCheckError:
-          err instanceof Error ? err.message : '无法连接更新服务，本地功能不受任何影响'
+      await this.runStateMutation(async () => {
+        const freshState = await this.loadState();
+        await writeUpdaterRuntimeState(this.spaceDir, {
+          ...freshState,
+          lastCheckedAt: new Date().toISOString(),
+          lastCheckError:
+            err instanceof Error ? err.message : '无法连接更新服务，本地功能不受任何影响'
+        });
       });
     } finally {
       this.checking = false;
@@ -663,18 +906,36 @@ export class UpdaterManager {
     telemetryEnabled?: boolean;
     autoUpdateEnabled?: boolean;
   }): Promise<UpdaterStatusSnapshot> {
-    const state = await this.loadState();
-    const nextState: UpdaterRuntimeState = {
-      ...state,
-      ...(patch.telemetryEnabled !== undefined
-        ? { telemetryEnabled: patch.telemetryEnabled }
-        : {}),
-      ...(patch.autoUpdateEnabled !== undefined
-        ? { autoUpdateEnabled: patch.autoUpdateEnabled }
-        : {})
-    };
-    await writeUpdaterRuntimeState(this.spaceDir, nextState);
-    return this.emitStatus('preferences-updated');
+    await this.runStateMutation(async () => {
+      const state = await this.loadState();
+      const disablingAutoUpdate = patch.autoUpdateEnabled === false;
+      if (disablingAutoUpdate) {
+        await this.clearStagedReleasesOnDisk();
+      }
+      const nextState: UpdaterRuntimeState = {
+        ...state,
+        ...(patch.telemetryEnabled !== undefined
+          ? { telemetryEnabled: patch.telemetryEnabled }
+          : {}),
+        ...(patch.autoUpdateEnabled !== undefined
+          ? {
+              autoUpdateEnabled: patch.autoUpdateEnabled,
+              autoUpdateUserConfigured: true
+            }
+          : {}),
+        ...(disablingAutoUpdate ? { stagedRelease: null } : {})
+      };
+      await writeUpdaterRuntimeState(this.spaceDir, nextState);
+    });
+    const snap = await this.emitStatus('preferences-updated');
+
+    // If user explicitly re-enabled auto-update while a compatible update is already known,
+    // start non-disruptive background staging asynchronously without blocking the toggle response.
+    if (patch.autoUpdateEnabled === true) {
+      void this.triggerBackgroundStageIfEligible(snap);
+    }
+
+    return snap;
   }
 
   async dismissNotice(input: {
@@ -788,7 +1049,389 @@ export class UpdaterManager {
     return Buffer.from(await res.arrayBuffer());
   }
 
+  private assertVerifiedReleaseBuffer(
+    archiveBuf: Buffer,
+    release: Pick<
+      RemoteReleaseManifest,
+      'version' | 'fileSize' | 'sha256' | 'minNodeVersion' | 'dependenciesHash' | 'signatureBase64'
+    >
+  ): void {
+    if (archiveBuf.length !== release.fileSize) {
+      throw new SpaceOperationError(
+        'INTEGRITY_MISMATCH',
+        `更新包大小校验不一致（期望 ${release.fileSize} 字节，实际 ${archiveBuf.length} 字节），已中止更新。`,
+        { statusCode: 422 }
+      );
+    }
+
+    const actualSha256 = sha256Hex(archiveBuf);
+    if (actualSha256.toLowerCase() !== release.sha256.toLowerCase()) {
+      throw new SpaceOperationError(
+        'INTEGRITY_MISMATCH',
+        '更新包 SHA-256 哈希校验未通过，已安全中止更新。',
+        { statusCode: 422 }
+      );
+    }
+
+    const sigValid = verifyReleaseArtifactSignature(
+      {
+        version: release.version,
+        sha256: actualSha256,
+        fileSize: archiveBuf.length,
+        minNodeVersion: release.minNodeVersion,
+        dependenciesHash: release.dependenciesHash
+      },
+      release.signatureBase64,
+      this.publicKeyPem
+    );
+    if (!sigValid) {
+      throw new SpaceOperationError(
+        'SIGNATURE_INVALID',
+        '更新包官方 Ed25519 数字签名校验失败，已拒绝解包以确保本地安全。',
+        { statusCode: 422 }
+      );
+    }
+  }
+
+  private assertExtractedReleaseBundleStructure(extractedDir: string): void {
+    const stagedServerEntry = path.join(
+      extractedDir,
+      'dist',
+      'server',
+      'core',
+      'server',
+      'index.js'
+    );
+    const stagedMcpEntry = path.join(extractedDir, ...MCP_STABLE_ENTRYPOINT_SEGMENTS);
+    const stagedWebEntry = path.join(extractedDir, 'dist', 'web', 'index.html');
+    const stagedPkg = path.join(extractedDir, 'package.json');
+    if (
+      !fsSync.existsSync(stagedServerEntry) ||
+      !fsSync.existsSync(stagedMcpEntry) ||
+      !fsSync.existsSync(stagedWebEntry) ||
+      !fsSync.existsSync(stagedPkg)
+    ) {
+      throw new SpaceOperationError(
+        'INVALID_RELEASE_BUNDLE',
+        '更新包缺少必要的编译构建产物（dist/，含服务端、MCP 入口或前端），已安全中止。',
+        { statusCode: 422 }
+      );
+    }
+  }
+
+  /**
+   * Non-disruptively downloads, cryptographically verifies (size + SHA-256 + Ed25519),
+   * dry-validates extracted bundle structure & plugin compatibility, and stages the
+   * release archive locally under `my-space/.runtime/staged-releases/<version>/bundle.tar.gz`.
+   *
+   * NEVER modifies running kernel files or restarts the server.
+   */
+  async stageWorkbenchUpdate(): Promise<{
+    staged: boolean;
+    alreadyStaged?: boolean;
+    version?: string;
+    reason?: string;
+  }> {
+    if (this.stagingPromise) {
+      return this.stagingPromise;
+    }
+    if (this.applyingRelease || this.installingPluginId) {
+      return { staged: false, reason: 'busy' };
+    }
+
+    const run = async (): Promise<{
+      staged: boolean;
+      alreadyStaged?: boolean;
+      version?: string;
+      reason?: string;
+    }> => {
+      if (!isSpaceInitializedOnDisk(this.spaceDir)) {
+        return { staged: false, reason: 'space-not-initialized' };
+      }
+
+      const state = await this.loadState();
+      const currentVersion = this.getCurrentVersion();
+      const release = state.lastCheckCache?.latestRelease ?? null;
+      if (!release || compareSemver(release.version, currentVersion) <= 0) {
+        return { staged: false, reason: 'up-to-date' };
+      }
+
+      if (compareSemver(this.nodeVersion, release.minNodeVersion) < 0) {
+        return { staged: false, reason: 'node-version-too-low' };
+      }
+
+      const gitProtection = await this.inspectGitWorktreeWithOverlay(state, currentVersion);
+      if (gitProtection.blocked) {
+        return { staged: false, reason: 'git-worktree-dirty' };
+      }
+
+      const existingStaged = this.resolveValidStagedRecord(state, currentVersion);
+      if (
+        existingStaged &&
+        existingStaged.record.version === release.version &&
+        existingStaged.record.sha256.toLowerCase() === release.sha256.toLowerCase()
+      ) {
+        return { staged: true, alreadyStaged: true, version: release.version };
+      }
+
+      this.stagingRelease = true;
+      this.stage = 'staging-downloading';
+      await this.emitStatus('stage-downloading');
+
+      const verifyDir = path.join(
+        resolveUpdaterRuntimeDir(this.spaceDir),
+        'staging',
+        `verify-${release.version}-${Date.now()}`
+      );
+
+      try {
+        const downloadUrl = resolveArtifactDownloadUrl(
+          this.apiBaseUrl,
+          release,
+          `kind=release&version=${encodeURIComponent(release.version)}`
+        );
+        const archiveBuf = await this.fetchArchiveBuffer(downloadUrl);
+        this.assertVerifiedReleaseBuffer(archiveBuf, release);
+
+        this.stage = 'staging-verifying';
+        await this.emitStatus('stage-verifying');
+        await fs.mkdir(verifyDir, { recursive: true });
+        await extractTarGzSafe(archiveBuf, verifyDir, {
+          allowPath: isAllowedWorkbenchReleasePath
+        });
+        this.assertExtractedReleaseBundleStructure(verifyDir);
+        await checkReleasePlugins(this.repoRoot, this.spaceDir, verifyDir, release.version);
+
+        // Atomically persist verified archive & prune older staged versions
+        const stagedRoot = resolveStagedReleasesRootDir(this.spaceDir);
+        const safeVersionDirName = release.version.replace(/[^0-9A-Za-z._-]/g, '_');
+        const versionDir = path.join(stagedRoot, safeVersionDirName);
+        await fs.mkdir(versionDir, { recursive: true });
+
+        const archiveRelPath = `${UPDATER_STAGED_RELEASES_DIR_NAME}/${safeVersionDirName}/bundle.tar.gz`;
+        const archiveAbsPath = resolveStagedArchiveAbsPath(this.spaceDir, archiveRelPath);
+        if (!archiveAbsPath) {
+          throw new SpaceOperationError(
+            'INVALID_STAGED_PATH',
+            '暂存更新包路径无效。',
+            { statusCode: 500 }
+          );
+        }
+
+        const tmpArchivePath = `${archiveAbsPath}.${process.pid}.${Date.now()}.tmp`;
+        await fs.writeFile(tmpArchivePath, archiveBuf);
+        await fs.rename(tmpArchivePath, archiveAbsPath);
+
+        // Remove older version directories under staged-releases/ so disk usage stays bounded
+        const existingDirs = await fs.readdir(stagedRoot, { withFileTypes: true }).catch(() => []);
+        for (const entry of existingDirs) {
+          if (entry.name !== safeVersionDirName) {
+            await fs
+              .rm(path.join(stagedRoot, entry.name), { recursive: true, force: true })
+              .catch(() => undefined);
+          }
+        }
+
+        const savedStaged = await this.runStateMutation(async () => {
+          const latestState = await this.loadState();
+          // Respect if user turned off auto-update while the background download was in flight
+          if (!latestState.autoUpdateEnabled) {
+            await this.clearStagedReleasesOnDisk();
+            return false;
+          }
+
+          const stagedRecord: StagedReleaseRecord = {
+            version: release.version,
+            title: release.title,
+            notesMd: release.notesMd,
+            publishedAt: release.publishedAt,
+            minNodeVersion: release.minNodeVersion,
+            schemaVersion: release.schemaVersion,
+            dependenciesHash: release.dependenciesHash,
+            fileSize: release.fileSize,
+            sha256: release.sha256,
+            signatureBase64: release.signatureBase64,
+            stagedArchiveRelPath: archiveRelPath,
+            stagedAt: new Date().toISOString()
+          };
+
+          await writeUpdaterRuntimeState(this.spaceDir, {
+            ...latestState,
+            stagedRelease: stagedRecord
+          });
+          return true;
+        });
+
+        if (!savedStaged) {
+          return { staged: false, reason: 'auto-update-disabled' };
+        }
+
+        await this.emitStatus('staged');
+        return { staged: true, version: release.version };
+      } finally {
+        await fs.rm(verifyDir, { recursive: true, force: true }).catch(() => undefined);
+        this.stagingRelease = false;
+        if (this.stage === 'staging-downloading' || this.stage === 'staging-verifying') {
+          this.stage = null;
+        }
+      }
+    };
+
+    const promise = run().finally(() => {
+      if (this.stagingPromise === promise) {
+        this.stagingPromise = null;
+      }
+    });
+    this.stagingPromise = promise;
+    return promise;
+  }
+
+  /**
+   * Called BEFORE the HTTP server binds on startup (`startWorkbenchServerCli`).
+   * If auto-update is enabled and a valid signature-verified release archive was
+   * previously staged, applies it losslessly from local disk (zero network required)
+   * and returns `{ applied: true }` so the launcher can immediately boot the updated kernel.
+   *
+   * Any failure automatically rolls back and clears the staged record so startup NEVER loops.
+   */
+  async applyPendingStagedUpdateOnStartup(): Promise<{
+    applied: boolean;
+    fromVersion?: string;
+    toVersion?: string;
+    backupDir?: string | null;
+    newPluginIds?: string[];
+    reason?: string;
+  }> {
+    if (
+      !isSpaceInitializedOnDisk(this.spaceDir) ||
+      !fsSync.existsSync(resolveUpdaterStateFilePath(this.spaceDir))
+    ) {
+      return { applied: false, reason: 'not-initialized' };
+    }
+
+    const state = await this.loadState();
+    const currentVersion = this.getCurrentVersion();
+    if (!state.autoUpdateEnabled) {
+      return { applied: false, reason: 'auto-update-disabled' };
+    }
+    if (!state.stagedRelease) {
+      return { applied: false, reason: 'no-staged-release' };
+    }
+    if (compareSemver(state.stagedRelease.version, currentVersion) <= 0) {
+      await this.clearStagedReleaseStateAndDisk(state);
+      return { applied: false, reason: 'already-current' };
+    }
+
+    const stagedAbsPath = resolveStagedArchiveAbsPath(
+      this.spaceDir,
+      state.stagedRelease.stagedArchiveRelPath
+    );
+    if (!stagedAbsPath || !fsSync.existsSync(stagedAbsPath)) {
+      await this.clearStagedReleaseStateAndDisk(state);
+      return { applied: false, reason: 'staged-archive-missing' };
+    }
+
+    if (compareSemver(this.nodeVersion, state.stagedRelease.minNodeVersion) < 0) {
+      return { applied: false, reason: 'node-version-too-low' };
+    }
+
+    const gitProtection = await this.inspectGitWorktreeWithOverlay(state, currentVersion);
+    if (gitProtection.blocked) {
+      return { applied: false, reason: 'git-worktree-dirty' };
+    }
+
+    const release: RemoteReleaseManifest = {
+      version: state.stagedRelease.version,
+      title: state.stagedRelease.title,
+      notesMd: state.stagedRelease.notesMd,
+      publishedAt: state.stagedRelease.publishedAt || state.stagedRelease.stagedAt,
+      minNodeVersion: state.stagedRelease.minNodeVersion,
+      schemaVersion: state.stagedRelease.schemaVersion,
+      dependenciesHash: state.stagedRelease.dependenciesHash,
+      fileSize: state.stagedRelease.fileSize,
+      sha256: state.stagedRelease.sha256,
+      signatureBase64: state.stagedRelease.signatureBase64,
+      newBuiltinPlugins: []
+    };
+
+    try {
+      const outcome = await this.applyReleaseInternal(release, {
+        mode: 'startup',
+        stagedArchiveAbsPath: stagedAbsPath
+      });
+      return {
+        applied: true,
+        fromVersion: outcome.fromVersion,
+        toVersion: outcome.toVersion,
+        backupDir: outcome.backupDir,
+        newPluginIds: outcome.newPluginIds
+      };
+    } catch (err) {
+      // Prevent startup retry loops if a staged package cannot be applied cleanly
+      await this.clearStagedReleaseStateAndDisk().catch(() => undefined);
+      throw err;
+    }
+  }
+
   async applyWorkbenchUpdate(): Promise<{
+    ok: true;
+    fromVersion: string;
+    toVersion: string;
+    backupDir: string | null;
+    newPluginIds: string[];
+    linkedAgentsRequiringMcpReconnect: string[];
+    restarting: boolean;
+  }> {
+    if (this.applyingRelease || this.installingPluginId) {
+      throw new SpaceOperationError(
+        'UPDATE_IN_PROGRESS',
+        '正在执行另一项更新任务，请稍候。',
+        { statusCode: 409 }
+      );
+    }
+
+    // If a background stage is finishing right now, wait briefly so we reuse it cleanly
+    if (this.stagingPromise) {
+      await this.stagingPromise.catch(() => undefined);
+    }
+
+    let status = await this.getStatus();
+    if (!status.latestRelease) {
+      status = await this.checkForUpdates();
+    }
+
+    const release = status.latestRelease;
+    const fromVersion = this.getCurrentVersion();
+    if (!release || compareSemver(release.version, fromVersion) <= 0) {
+      throw new SpaceOperationError(
+        'ALREADY_UP_TO_DATE',
+        `当前已是最新版本（v${fromVersion}）。`,
+        { statusCode: 400 }
+      );
+    }
+
+    const state = await this.loadState();
+    const validStaged = this.resolveValidStagedRecord(state, fromVersion);
+    const matchingStagedPath =
+      validStaged &&
+      validStaged.record.version === release.version &&
+      validStaged.record.sha256.toLowerCase() === release.sha256.toLowerCase()
+        ? validStaged.absPath
+        : undefined;
+
+    return this.applyReleaseInternal(release, {
+      mode: 'interactive',
+      stagedArchiveAbsPath: matchingStagedPath
+    });
+  }
+
+  private async applyReleaseInternal(
+    release: RemoteReleaseManifest,
+    options: {
+      mode: 'interactive' | 'startup';
+      stagedArchiveAbsPath?: string;
+    }
+  ): Promise<{
     ok: true;
     fromVersion: string;
     toVersion: string;
@@ -809,14 +1452,8 @@ export class UpdaterManager {
     this.stage = 'preparing';
 
     try {
-      let status = await this.getStatus();
-      if (!status.latestRelease) {
-        status = await this.checkForUpdates();
-      }
-
-      const release = status.latestRelease;
       const fromVersion = this.getCurrentVersion();
-      if (!release || compareSemver(release.version, fromVersion) <= 0) {
+      if (compareSemver(release.version, fromVersion) <= 0) {
         throw new SpaceOperationError(
           'ALREADY_UP_TO_DATE',
           `当前已是最新版本（v${fromVersion}）。`,
@@ -832,7 +1469,8 @@ export class UpdaterManager {
         );
       }
 
-      const gitProtection = await this.inspectGitFn(this.repoRoot);
+      const preState = await this.loadState();
+      const gitProtection = await this.inspectGitWorktreeWithOverlay(preState, fromVersion);
       if (gitProtection.blocked) {
         throw new SpaceOperationError(
           'GIT_WORKTREE_DIRTY',
@@ -860,50 +1498,34 @@ export class UpdaterManager {
       let kernelSwapped = false;
 
       try {
-        // Step 1: Download & cryptographically verify SHA-256 + Ed25519 signature BEFORE extraction
-        this.stage = 'downloading';
-        await this.emitStatus('stage-downloading');
-        const downloadUrl = resolveArtifactDownloadUrl(
-          this.apiBaseUrl,
-          release,
-          `kind=release&version=${encodeURIComponent(release.version)}`
-        );
-        const archiveBuf = await this.fetchArchiveBuffer(downloadUrl);
-
-        if (archiveBuf.length !== release.fileSize) {
-          throw new SpaceOperationError(
-            'INTEGRITY_MISMATCH',
-            `更新包大小校验不一致（期望 ${release.fileSize} 字节，实际 ${archiveBuf.length} 字节），已中止更新。`,
-            { statusCode: 422 }
-          );
+        // Step 1: Load verified staged archive from local disk if available, else download from remote
+        let archiveBuf: Buffer | null = null;
+        if (options.stagedArchiveAbsPath && fsSync.existsSync(options.stagedArchiveAbsPath)) {
+          this.stage = 'verifying';
+          await this.emitStatus('stage-verifying');
+          try {
+            const localBuf = await fs.readFile(options.stagedArchiveAbsPath);
+            this.assertVerifiedReleaseBuffer(localBuf, release);
+            archiveBuf = localBuf;
+          } catch (stagedErr) {
+            if (options.mode === 'startup') {
+              throw stagedErr;
+            }
+            // Interactive fallback: staged copy corrupted -> discard & re-download fresh
+            await this.clearStagedReleasesOnDisk();
+          }
         }
 
-        const actualSha256 = sha256Hex(archiveBuf);
-        if (actualSha256.toLowerCase() !== release.sha256.toLowerCase()) {
-          throw new SpaceOperationError(
-            'INTEGRITY_MISMATCH',
-            '更新包 SHA-256 哈希校验未通过，已安全中止更新。',
-            { statusCode: 422 }
+        if (!archiveBuf) {
+          this.stage = 'downloading';
+          await this.emitStatus('stage-downloading');
+          const downloadUrl = resolveArtifactDownloadUrl(
+            this.apiBaseUrl,
+            release,
+            `kind=release&version=${encodeURIComponent(release.version)}`
           );
-        }
-
-        const sigValid = verifyReleaseArtifactSignature(
-          {
-            version: release.version,
-            sha256: actualSha256,
-            fileSize: archiveBuf.length,
-            minNodeVersion: release.minNodeVersion,
-            dependenciesHash: release.dependenciesHash
-          },
-          release.signatureBase64,
-          this.publicKeyPem
-        );
-        if (!sigValid) {
-          throw new SpaceOperationError(
-            'SIGNATURE_INVALID',
-            '更新包官方 Ed25519 数字签名校验失败，已拒绝解包以确保本地安全。',
-            { statusCode: 422 }
-          );
+          archiveBuf = await this.fetchArchiveBuffer(downloadUrl);
+          this.assertVerifiedReleaseBuffer(archiveBuf, release);
         }
 
         // Step 2: Safe extraction into isolated staging directory + structure sanity check
@@ -911,30 +1533,7 @@ export class UpdaterManager {
         await extractTarGzSafe(archiveBuf, extractedDir, {
           allowPath: isAllowedWorkbenchReleasePath
         });
-
-        const stagedServerEntry = path.join(
-          extractedDir,
-          'dist',
-          'server',
-          'core',
-          'server',
-          'index.js'
-        );
-        const stagedMcpEntry = path.join(extractedDir, ...MCP_STABLE_ENTRYPOINT_SEGMENTS);
-        const stagedWebEntry = path.join(extractedDir, 'dist', 'web', 'index.html');
-        const stagedPkg = path.join(extractedDir, 'package.json');
-        if (
-          !fsSync.existsSync(stagedServerEntry) ||
-          !fsSync.existsSync(stagedMcpEntry) ||
-          !fsSync.existsSync(stagedWebEntry) ||
-          !fsSync.existsSync(stagedPkg)
-        ) {
-          throw new SpaceOperationError(
-            'INVALID_RELEASE_BUNDLE',
-            '更新包缺少必要的编译构建产物（dist/，含服务端、MCP 入口或前端），已安全中止。',
-            { statusCode: 422 }
-          );
-        }
+        this.assertExtractedReleaseBundleStructure(extractedDir);
 
         const verifyNewKernel = await checkReleasePlugins(
           this.repoRoot, this.spaceDir, extractedDir, release.version
@@ -976,17 +1575,26 @@ export class UpdaterManager {
         }
         await loadWorkbenchSnapshot(this.repoRoot, this.spaceDir);
 
-        // Step 7: Record update success, newly shipped built-in plugins & linked external MCP agents
+        // Record managed Git overlay digests so clean `git clone` users can update consecutively
+        const managedGitOverlay = await captureManagedGitOverlay(
+          this.repoRoot,
+          release.version
+        );
+
+        // Step 7: Record update success, clear staged archive, note newly shipped plugins & MCP agents
         const postBuiltins = await this.listBuiltinPluginSummaries();
         const newPluginIds = postBuiltins
           .map((p) => p.id)
           .filter((id) => !preBuiltinIdSet.has(id));
         const linkedAgentsRequiringMcpReconnect = await this.readLinkedAgentsReadOnly();
 
+        await this.clearStagedReleasesOnDisk();
         const state = await this.loadState();
         const updatedState = await writeUpdaterRuntimeState(this.spaceDir, {
           ...state,
           dismissedReleaseVersion: null,
+          stagedRelease: null,
+          managedGitOverlay,
           seenBuiltinPluginIds: [
             ...new Set([...state.seenBuiltinPluginIds, ...Array.from(preBuiltinIdSet)])
           ],
@@ -1009,6 +1617,19 @@ export class UpdaterManager {
         });
 
         await fs.rm(stagingRoot, { recursive: true, force: true }).catch(() => undefined);
+
+        if (options.mode === 'startup') {
+          this.stage = null;
+          return {
+            ok: true,
+            fromVersion,
+            toVersion: release.version,
+            backupDir: spaceBackupDir,
+            newPluginIds,
+            linkedAgentsRequiringMcpReconnect,
+            restarting: false
+          };
+        }
 
         this.stage = 'restarting';
         await this.emitStatus('restarting');
@@ -1054,6 +1675,7 @@ export class UpdaterManager {
           const state = await this.loadState();
           const updatedState = await writeUpdaterRuntimeState(this.spaceDir, {
             ...state,
+            ...(options.mode === 'startup' ? { stagedRelease: null } : {}),
             lastUpdateRecord: {
               fromVersion,
               toVersion: release.version,
@@ -1108,6 +1730,10 @@ export class UpdaterManager {
         '正在执行另一项更新或插件安装任务，请稍候。',
         { statusCode: 409 }
       );
+    }
+
+    if (this.stagingPromise) {
+      await this.stagingPromise.catch(() => undefined);
     }
 
     this.installingPluginId = pluginId;

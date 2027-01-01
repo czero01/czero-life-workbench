@@ -63,9 +63,15 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
           text: `暂未连上更新服务（${res.status.lastCheckError}），本地功能不受任何影响。`
         });
       } else if (res.status.updateAvailable && res.status.latestRelease) {
+        const isReady =
+          res.status.stagedRelease?.version === res.status.latestRelease.version;
         setFeedback({
           type: 'ok',
-          text: `发现新版本 v${res.status.latestRelease.version}：${res.status.latestRelease.title}`
+          text: isReady
+            ? `新版本 v${res.status.latestRelease.version} 已在后台下载验签就绪，可立即重启升级或下次启动自动生效。`
+            : res.status.autoUpdateEnabled && res.status.updateCompatible
+              ? `发现新版本 v${res.status.latestRelease.version}：${res.status.latestRelease.title}，正在后台静默下载验签...`
+              : `发现新版本 v${res.status.latestRelease.version}：${res.status.latestRelease.title}`
         });
       } else {
         setFeedback({
@@ -141,6 +147,12 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
     return null;
   }
 
+  const isStagedReady = Boolean(
+    status.stagedRelease &&
+      status.latestRelease &&
+      status.stagedRelease.version === status.latestRelease.version
+  );
+
   return (
     <section
       className="cz-v2-panel cz-panel-span-2"
@@ -185,14 +197,20 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
               <button
                 type="button"
                 className="cz-btn cz-btn-compact is-primary"
-                disabled={applying}
+                disabled={applying || status.inFlight.stagingRelease}
                 onClick={() => void handleApplyUpdate()}
               >
-                {applying && <Loader2 size={13} className="cz-spin" aria-hidden="true" />}
+                {(applying || status.inFlight.stagingRelease) && (
+                  <Loader2 size={13} className="cz-spin" aria-hidden="true" />
+                )}
                 <span>
                   {applying
                     ? '正在备份并升级...'
-                    : `一键升级至 v${status.latestRelease.version}`}
+                    : status.inFlight.stagingRelease
+                      ? '后台静默下载验签中...'
+                      : isStagedReady
+                        ? `立即重启升级至 v${status.latestRelease.version}`
+                        : `一键升级至 v${status.latestRelease.version}`}
                 </span>
               </button>
             )}
@@ -212,6 +230,19 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
         </div>
       )}
 
+      {isStagedReady && status.stagedRelease && !status.updateBlockedReason && (
+        <div
+          className="cz-wizard-result-banner is-ok"
+          role="status"
+          style={{ marginBottom: 12 }}
+        >
+          <p>
+            新版本 <code className="cz-mono-num">v{status.stagedRelease.version}</code>{' '}
+            已在后台静默下载并完成官方签名校验，点击上方「立即重启升级」可秒级生效；不点也会在下次重新启动工作台时自动完成无损更新。
+          </p>
+        </div>
+      )}
+
       {status.updateBlockedReason && (
         <div className="cz-reset-safety-note" style={{ marginBottom: 12 }}>
           <ShieldCheck size={15} aria-hidden="true" />
@@ -224,8 +255,8 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
           <div>
             <strong>自动无损更新</strong>
             <p>
-              关闭时（默认）发现新版本仅在顶栏提醒，由你点击一键更新（不更新也可永久正常使用旧版）；开启后将在空闲或启动时自动创建{' '}
-              <code>my-space/.backups/</code> 快照并完成签名校验升级。
+              开启时（默认）发现新版本会在后台静默下载并完成官方签名校验，绝不中途打断当前操作；你可随时点击「立即重启更新」，或在下次重新启动工作台时自动创建{' '}
+              <code>my-space/.backups/</code> 快照并完成无损切换。关闭后仅在顶栏提醒，完全由你手动确认升级（不更新也可永久正常使用旧版）。
             </p>
           </div>
           <label className="cz-wiz-checkbox-row" style={{ flexShrink: 0 }}>

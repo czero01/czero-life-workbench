@@ -80,6 +80,7 @@ export async function handleUpdaterApiRequest(
   if (method === 'POST' && pathname === '/api/updater/check') {
     const status = await updaterManager.checkForUpdates();
     sendJson(res, 200, { ok: true, canMutate: true, status });
+    void updaterManager.triggerBackgroundStageIfEligible(status);
     return true;
   }
 

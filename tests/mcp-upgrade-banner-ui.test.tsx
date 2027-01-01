@@ -38,6 +38,7 @@ function makeBaseStatus(
     updateBlockedReason: null,
     gitProtection: { isGitRepo: false, blocked: false, dirtyFiles: [] },
     latestRelease: null,
+    stagedRelease: null,
     dismissedReleaseVersion: null,
     announcement: null,
     dismissedAnnouncementId: null,
@@ -49,6 +50,7 @@ function makeBaseStatus(
     lastUpdateRecord: null,
     inFlight: {
       checking: false,
+      stagingRelease: false,
       applyingRelease: false,
       installingPluginId: null,
       stage: null

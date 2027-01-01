@@ -152,24 +152,63 @@ export const LastUpdateRecordSchema = z.object({
 
 export type LastUpdateRecord = z.infer<typeof LastUpdateRecordSchema>;
 
+export const StagedReleaseRecordSchema = z.object({
+  version: SemverStringSchema,
+  title: z.string().trim().min(1).max(120),
+  notesMd: z.string().max(20000).default(''),
+  publishedAt: z.string().trim().min(1).max(64).default(''),
+  minNodeVersion: SemverStringSchema.default('22.5.0'),
+  schemaVersion: z.string().trim().min(1).max(32).default('2.0.0'),
+  dependenciesHash: z.string().trim().min(8).max(128),
+  fileSize: z.number().int().positive(),
+  sha256: z.string().trim().regex(/^[a-f0-9]{64}$/i, 'Invalid sha256 hex'),
+  signatureBase64: z.string().trim().min(16).max(512),
+  /** Relative archive path inside `my-space/.runtime/` (e.g. `staged-releases/0.1.3/bundle.tar.gz`) */
+  stagedArchiveRelPath: z.string().trim().min(1).max(240),
+  stagedAt: z.string()
+});
+
+export type StagedReleaseRecord = z.infer<typeof StagedReleaseRecordSchema>;
+
+export const ManagedGitOverlaySchema = z.object({
+  version: SemverStringSchema,
+  recordedAt: z.string(),
+  fileHashes: z.record(z.string(), z.string())
+});
+
+export type ManagedGitOverlay = z.infer<typeof ManagedGitOverlaySchema>;
+
 export const UpdaterRuntimeStateSchema = z
   .object({
     schemaVersion: z.literal('1.0.0').default('1.0.0'),
     instanceId: z.string().uuid(),
     telemetryEnabled: z.boolean().default(true),
-    autoUpdateEnabled: z.boolean().default(false),
+    autoUpdateEnabled: z.boolean().default(true),
+    /** True once the user explicitly toggled auto-update in Settings; distinguishes user opt-out from legacy v0.1.0-v0.1.2 default `false` */
+    autoUpdateUserConfigured: z.boolean().default(false),
     dismissedReleaseVersion: z.string().nullable().default(null),
     dismissedAnnouncementId: z.string().nullable().default(null),
     seenBuiltinPluginIds: z.array(safeIdSchema).default([]),
     lastCheckedAt: z.string().nullable().default(null),
     lastCheckError: z.string().nullable().default(null),
     lastCheckCache: UpdateCheckResponseSchema.nullable().default(null),
+    stagedRelease: StagedReleaseRecordSchema.nullable().default(null),
+    managedGitOverlay: ManagedGitOverlaySchema.nullable().default(null),
     lastUpdateRecord: LastUpdateRecordSchema.nullable().default(null),
     updatedAt: z.string()
   })
   .passthrough();
 
 export type UpdaterRuntimeState = z.infer<typeof UpdaterRuntimeStateSchema>;
+
+export interface StagedReleaseSummary {
+  version: string;
+  title: string;
+  notesMd: string;
+  fileSize: number;
+  sha256: string;
+  stagedAt: string;
+}
 
 export interface CatalogOfficialPluginStatus extends CatalogOfficialPlugin {
   installState: 'not-installed' | 'installed' | 'update-available' | 'builtin';
@@ -204,6 +243,8 @@ export interface UpdaterStatusSnapshot {
   updateBlockedReason: string | null;
   gitProtection: GitWorktreeProtectionStatus;
   latestRelease: RemoteReleaseManifest | null;
+  /** Non-null when a newer release bundle has already been silently downloaded, signature-verified, and staged locally */
+  stagedRelease: StagedReleaseSummary | null;
   dismissedReleaseVersion: string | null;
   announcement: RemoteAnnouncement | null;
   dismissedAnnouncementId: string | null;
@@ -220,6 +261,7 @@ export interface UpdaterStatusSnapshot {
   lastUpdateRecord: LastUpdateRecord | null;
   inFlight: {
     checking: boolean;
+    stagingRelease: boolean;
     applyingRelease: boolean;
     installingPluginId: string | null;
     stage: string | null;

@@ -11,6 +11,7 @@ import {
 
 export const UPDATER_RUNTIME_DIR_NAME = '.runtime';
 export const UPDATER_STATE_FILE_NAME = 'updater-state.json';
+export const UPDATER_STAGED_RELEASES_DIR_NAME = 'staged-releases';
 export const MACHINE_INSTANCE_ID_DIR_NAME = '.czero-life-workbench';
 export const MACHINE_INSTANCE_ID_FILE_NAME = 'instance-id';
 
@@ -37,6 +38,23 @@ export function resolveUpdaterRuntimeDir(spaceDir: string): string {
 
 export function resolveUpdaterStateFilePath(spaceDir: string): string {
   return path.join(resolveUpdaterRuntimeDir(spaceDir), UPDATER_STATE_FILE_NAME);
+}
+
+export function resolveStagedReleasesRootDir(spaceDir: string): string {
+  return path.join(resolveUpdaterRuntimeDir(spaceDir), UPDATER_STAGED_RELEASES_DIR_NAME);
+}
+
+export function resolveStagedArchiveAbsPath(
+  spaceDir: string,
+  stagedArchiveRelPath: string
+): string | null {
+  const runtimeDir = path.resolve(resolveUpdaterRuntimeDir(spaceDir));
+  const resolved = path.resolve(runtimeDir, stagedArchiveRelPath);
+  const rel = path.relative(runtimeDir, resolved);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    return null;
+  }
+  return resolved;
 }
 
 /**
@@ -112,13 +130,16 @@ export function createInitialUpdaterRuntimeState(
     schemaVersion: '1.0.0',
     instanceId: isValidInstanceUuid(instanceId) ? instanceId.trim().toLowerCase() : randomUUID(),
     telemetryEnabled: true,
-    autoUpdateEnabled: false,
+    autoUpdateEnabled: true,
+    autoUpdateUserConfigured: false,
     dismissedReleaseVersion: null,
     dismissedAnnouncementId: null,
     seenBuiltinPluginIds: [...new Set(initialBuiltinPluginIds)],
     lastCheckedAt: null,
     lastCheckError: null,
     lastCheckCache: null,
+    stagedRelease: null,
+    managedGitOverlay: null,
     lastUpdateRecord: null,
     updatedAt: new Date().toISOString()
   });
@@ -133,7 +154,8 @@ export async function readOrInitUpdaterRuntimeState(
   const statePath = resolveUpdaterStateFilePath(resolvedSpace);
   try {
     const raw = await fs.readFile(statePath, 'utf-8');
-    const parsed = UpdaterRuntimeStateSchema.safeParse(JSON.parse(raw));
+    const rawJson = JSON.parse(raw) as Record<string, unknown>;
+    const parsed = UpdaterRuntimeStateSchema.safeParse(rawJson);
     if (parsed.success) {
       uninitializedMemoryStateBySpace.delete(resolvedSpace);
       const machine = await readOrInitMachineInstanceId(
@@ -146,13 +168,23 @@ export async function readOrInitUpdaterRuntimeState(
         parsed.data.seenBuiltinPluginIds.length === 0 &&
         currentBuiltinPluginIds.length > 0 &&
         !parsed.data.lastUpdateRecord;
+      // Seamless default migration: legacy state files from v0.1.0-v0.1.2 lacked
+      // `autoUpdateUserConfigured` and wrote `autoUpdateEnabled: false` as the old default.
+      // Upgrade those untouched files to the new Chrome/VS Code default (`true`) once, while
+      // strictly respecting any explicit user choice (`autoUpdateUserConfigured: true`).
+      const shouldMigrateLegacyAutoUpdateDefault =
+        rawJson.autoUpdateUserConfigured === undefined &&
+        parsed.data.autoUpdateEnabled === false;
 
-      if (idChanged || shouldSeedBuiltins) {
+      if (idChanged || shouldSeedBuiltins || shouldMigrateLegacyAutoUpdateDefault) {
         const next: UpdaterRuntimeState = {
           ...parsed.data,
           ...(idChanged ? { instanceId: machine.instanceId } : {}),
           ...(shouldSeedBuiltins
             ? { seenBuiltinPluginIds: [...new Set(currentBuiltinPluginIds)] }
+            : {}),
+          ...(shouldMigrateLegacyAutoUpdateDefault
+            ? { autoUpdateEnabled: true, autoUpdateUserConfigured: false }
             : {}),
           updatedAt: new Date().toISOString()
         };

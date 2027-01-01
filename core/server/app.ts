@@ -367,6 +367,7 @@ export function createWorkbenchServer(
         currentVersion: status.currentVersion,
         updateAvailable: status.updateAvailable,
         latestVersion: status.latestRelease?.version ?? null,
+        stagedVersion: status.stagedRelease?.version ?? null,
         pluginUpdatesCount: status.pluginUpdatesCount,
         hasAnnouncement: Boolean(status.announcement),
         inFlight: status.inFlight,

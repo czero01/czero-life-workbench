@@ -96,6 +96,51 @@ export async function startWorkbenchServerCli(
       })();
     }
   });
+
+  // Chrome / VS Code auto-update model: if a verified release archive was silently
+  // staged during a prior session and auto-update is enabled, apply it cleanly BEFORE
+  // binding the HTTP port or opening watchers, then immediately boot the new kernel.
+  if (
+    process.env.CZERO_DEV_MODE !== '1' &&
+    process.env.CZERO_DISABLE_STARTUP_AUTO_UPDATE !== '1'
+  ) {
+    try {
+      const startupApplied = await server.updaterManager.applyPendingStagedUpdateOnStartup();
+      if (startupApplied.applied) {
+        console.log(
+          `[czero-server] startup auto-update applied (v${startupApplied.fromVersion} -> v${startupApplied.toVersion}); booting updated kernel...`
+        );
+        try {
+          await server.close();
+        } catch (err) {
+          console.error('[czero-server] error closing server after startup update:', err);
+        }
+        if (process.env.CZERO_SUPERVISED === '1') {
+          process.exit(CZERO_RESTART_EXIT_CODE);
+        }
+        try {
+          const child = spawn(process.execPath, process.argv.slice(1), {
+            cwd: process.cwd(),
+            env: {
+              ...process.env,
+              CZERO_DISABLE_STARTUP_AUTO_UPDATE: '1'
+            },
+            detached: true,
+            stdio: 'inherit'
+          });
+          child.unref();
+        } catch (err) {
+          console.error('[czero-server] failed to respawn server after startup update:', err);
+        }
+        process.exit(0);
+      }
+    } catch (err) {
+      console.warn(
+        `[czero-server] startup staged update skipped (${err instanceof Error ? err.message : String(err)}); continuing with current version.`
+      );
+    }
+  }
+
   const port = await server.start();
   const lan = await detectLanInfo(port);
 

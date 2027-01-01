@@ -12,7 +12,10 @@ const extraArgs = process.argv.slice(2);
 
 const serverProc = spawn(npxBin, ['tsx', 'core/server/index.ts', ...extraArgs], {
   cwd: repoRoot,
-  env: process.env,
+  env: {
+    ...process.env,
+    CZERO_DEV_MODE: '1'
+  },
   stdio: 'inherit'
 });
 
