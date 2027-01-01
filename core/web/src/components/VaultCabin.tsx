@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronRight,
   Copy,
   Download,
   Eye,
@@ -10,7 +9,6 @@ import {
   LockKeyhole,
   Pencil,
   Plus,
-  RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -27,7 +25,6 @@ import {
   deleteVaultEntry,
   exportVaultBackup,
   exportVaultPlaintext,
-  generateCryptographicSecret,
   listVaultEntries,
   restoreVaultBackup,
   revealVaultEntry,
@@ -115,11 +112,15 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const [formTitle, setFormTitle] = useState('');
   const [formCategory, setFormCategory] = useState<VaultCategory>('password');
   const [formSecret, setFormSecret] = useState('');
-  const [formSecretVisible, setFormSecretVisible] = useState(false);
+  const [formSecretVisible, setFormSecretVisible] = useState(true);
   const [formUsername, setFormUsername] = useState('');
   const [formNotes, setFormNotes] = useState('');
-  const [formNotesOpen, setFormNotesOpen] = useState(false);
+  const [loadingEditEntry, setLoadingEditEntry] = useState(false);
+  const [editRevealFailed, setEditRevealFailed] = useState(false);
   const [savingEntry, setSavingEntry] = useState(false);
+  const editRevealSeqRef = useRef(0);
+  const editSecretDirtyRef = useRef(false);
+  const editNotesDirtyRef = useRef(false);
 
   // Shared master-password change modal
   const [changePwdOpen, setChangePwdOpen] = useState(false);
@@ -142,9 +143,14 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const [exportingPlaintext, setExportingPlaintext] = useState(false);
 
   const clearEphemeralSecrets = useCallback(() => {
+    editRevealSeqRef.current += 1;
     setEntries([]);
     setRevealedMap({});
+    setEditingEntry(null);
     setFormSecret('');
+    setFormNotes('');
+    setLoadingEditEntry(false);
+    setEditRevealFailed(false);
     setRestorePassword('');
     setPlaintextPassword('');
     setPlaintextAckRisk(false);
@@ -222,7 +228,21 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     [session, entries.length]
   );
 
+  const closeEntryModal = useCallback(() => {
+    if (savingEntry) return;
+    editRevealSeqRef.current += 1;
+    setEntryModalOpen(false);
+    setEditingEntry(null);
+    setFormSecret('');
+    setFormNotes('');
+    setLoadingEditEntry(false);
+    setEditRevealFailed(false);
+  }, [savingEntry]);
+
   const openCreateModal = () => {
+    editRevealSeqRef.current += 1;
+    editSecretDirtyRef.current = false;
+    editNotesDirtyRef.current = false;
     setEditingEntry(null);
     setFormTitle('');
     setFormCategory(
@@ -231,38 +251,57 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
         : 'password'
     );
     setFormSecret('');
-    setFormSecretVisible(false);
+    setFormSecretVisible(true);
     setFormUsername('');
     setFormNotes('');
-    setFormNotesOpen(false);
+    setLoadingEditEntry(false);
+    setEditRevealFailed(false);
     setEntryModalOpen(true);
   };
 
   const openEditModal = async (entry: VaultEntrySummary) => {
+    const reqSeq = ++editRevealSeqRef.current;
+    editSecretDirtyRef.current = false;
+    editNotesDirtyRef.current = false;
+
+    const cached = revealedMap[entry.id];
     setEditingEntry(entry);
     setFormTitle(entry.title);
     setFormCategory(entry.category);
-    setFormSecret('');
-    setFormSecretVisible(false);
+    setFormSecret(cached?.secretValue ?? '');
+    setFormSecretVisible(true);
     setFormUsername(entry.username ?? '');
-    setFormNotes(revealedMap[entry.id]?.notes ?? '');
-    setFormNotesOpen(false);
+    setFormNotes(cached?.notes ?? '');
+    setEditRevealFailed(false);
+    setLoadingEditEntry(!cached && Boolean(sessionToken));
     setEntryModalOpen(true);
 
-    if (entry.hasNotes && !revealedMap[entry.id] && sessionToken) {
+    if (!cached && sessionToken) {
       try {
         const revealed = await revealVaultEntry(sessionToken, entry.id);
-        setFormNotes(revealed.notes ?? '');
+        if (editRevealSeqRef.current !== reqSeq) return;
+        if (!editSecretDirtyRef.current) {
+          setFormSecret(revealed.secretValue);
+        }
+        if (!editNotesDirtyRef.current) {
+          setFormNotes(revealed.notes ?? '');
+        }
         session.updateExpiresAtIso(revealed.expiresAt);
-      } catch {
-        // Non-fatal; user can still edit other fields
+      } catch (err) {
+        if (editRevealSeqRef.current !== reqSeq) return;
+        setEditRevealFailed(true);
+        session.handleApiError(err);
+      } finally {
+        if (editRevealSeqRef.current === reqSeq) {
+          setLoadingEditEntry(false);
+        }
       }
     }
   };
 
   const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!sessionToken || savingEntry) return;
+    if (!sessionToken || savingEntry || loadingEditEntry) return;
     session.setErrorMsg(null);
 
     const trimmedTitle = formTitle.trim();
@@ -274,7 +313,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       session.setErrorMsg('请填写账号。');
       return;
     }
-    if (!editingEntry && !formSecret) {
+    if ((!editingEntry || !editRevealFailed) && !formSecret) {
       session.setErrorMsg(formCategory === 'password' ? '请填写密码。' : '请填写内容。');
       return;
     }
@@ -287,7 +326,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           category: formCategory,
           ...(formSecret ? { secretValue: formSecret } : {}),
           ...(formCategory === 'password' ? { username: formUsername.trim() } : {}),
-          notes: formNotes.trim() ? formNotes : null
+          ...(!editRevealFailed || editNotesDirtyRef.current
+            ? { notes: formNotes.trim() ? formNotes : null }
+            : {})
         });
         setEntries((prev) =>
           prev.map((item) => (item.id === editingEntry.id ? res.entry : item))
@@ -315,7 +356,12 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
         session.updateExpiresAtIso(res.expiresAt);
         session.showToast('已加密存入本地密钥库');
       }
+      editRevealSeqRef.current += 1;
+      setEditingEntry(null);
       setFormSecret('');
+      setFormNotes('');
+      setLoadingEditEntry(false);
+      setEditRevealFailed(false);
       setEntryModalOpen(false);
     } catch (err) {
       session.handleApiError(err);
@@ -1024,7 +1070,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={editingEntry ? '编辑加密密钥' : '新增加密密钥'}
-          onClick={() => !savingEntry && setEntryModalOpen(false)}
+          onClick={closeEntryModal}
         >
           <div className="cz-modal cz-shell-modal cz-vault-modal" onClick={(e) => e.stopPropagation()}>
             <div className="cz-panel-header">
@@ -1052,7 +1098,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 className="cz-btn cz-close-btn"
                 aria-label="关闭密钥编辑窗口"
                 disabled={savingEntry}
-                onClick={() => setEntryModalOpen(false)}
+                onClick={closeEntryModal}
               >
                 <X size={16} />
               </button>
@@ -1120,23 +1166,10 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                 <div className="cz-vault-field-head">
                   <label htmlFor="vault-entry-secret">
                     {formCategory === 'password' ? '密码' : '内容'}{' '}
-                    {editingEntry ? '（留空则保留原内容）' : '*'}
+                    {editingEntry && editRevealFailed ? '（留空则保留原内容）' : '*'}
                   </label>
-                  <div className="cz-vault-inline-tools">
-                    {formCategory === 'password' && (
-                      <button
-                        type="button"
-                        className="cz-btn cz-btn-compact"
-                        onClick={() => {
-                          setFormSecret(generateCryptographicSecret(20));
-                          setFormSecretVisible(true);
-                        }}
-                      >
-                        <RefreshCw size={12} aria-hidden="true" />
-                        生成强密码
-                      </button>
-                    )}
-                    {!CATEGORY_META[formCategory].multiline && (
+                  {!CATEGORY_META[formCategory].multiline && (
+                    <div className="cz-vault-inline-tools">
                       <button
                         type="button"
                         className="cz-btn cz-btn-compact"
@@ -1144,8 +1177,8 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                       >
                         {formSecretVisible ? '隐藏' : '显示'}
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
                 {CATEGORY_META[formCategory].multiline ? (
                   <textarea
@@ -1153,16 +1186,22 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                     className="cz-textarea cz-mono-num"
                     rows={5}
                     spellCheck={false}
+                    disabled={loadingEditEntry}
                     placeholder={
-                      editingEntry
-                        ? '留空保留原内容'
-                        : formCategory === 'recovery-note'
-                          ? '直接粘贴或输入任意文本内容（如虚拟卡号/有效期/CVV、助记词、恢复码、SSH 私钥等）…'
-                          : '粘贴密钥内容…'
+                      loadingEditEntry
+                        ? '正在读取原内容…'
+                        : editingEntry && editRevealFailed
+                          ? '留空保留原内容'
+                          : formCategory === 'recovery-note'
+                            ? '直接粘贴或输入任意文本内容（如虚拟卡号/有效期/CVV、助记词、恢复码、SSH 私钥等）…'
+                            : '粘贴密钥内容…'
                     }
                     value={formSecret}
-                    onChange={(e) => setFormSecret(e.target.value)}
-                    required={!editingEntry}
+                    onChange={(e) => {
+                      editSecretDirtyRef.current = true;
+                      setFormSecret(e.target.value);
+                    }}
+                    required={!editingEntry || !editRevealFailed}
                   />
                 ) : (
                   <input
@@ -1171,53 +1210,44 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                     className="cz-input cz-mono-num"
                     autoComplete="new-password"
                     spellCheck={false}
+                    disabled={loadingEditEntry}
                     placeholder={
-                      editingEntry
-                        ? '留空保留原内容'
-                        : formCategory === 'password'
-                          ? '输入或粘贴密码'
-                          : '粘贴 API Key'
+                      loadingEditEntry
+                        ? '正在读取原内容…'
+                        : editingEntry && editRevealFailed
+                          ? '留空保留原内容'
+                          : formCategory === 'password'
+                            ? '输入或粘贴密码'
+                            : '粘贴 API Key'
                     }
                     value={formSecret}
-                    onChange={(e) => setFormSecret(e.target.value)}
-                    required={!editingEntry}
+                    onChange={(e) => {
+                      editSecretDirtyRef.current = true;
+                      setFormSecret(e.target.value);
+                    }}
+                    required={!editingEntry || !editRevealFailed}
                   />
                 )}
               </div>
 
               {(formCategory !== 'recovery-note' || hasNoteContent) && (
-                <div className="cz-vault-optional-block">
-                  <button
-                    type="button"
-                    className={`cz-vault-optional-toggle${formNotesOpen ? ' is-open' : ''}`}
-                    aria-expanded={formNotesOpen}
-                    onClick={() => setFormNotesOpen((v) => !v)}
-                  >
-                    <ChevronRight size={15} className="cz-vault-optional-chevron" aria-hidden="true" />
-                    <span>备注（可选）</span>
-                    {hasNoteContent ? (
-                      <span className="cz-vault-optional-count">已填写</span>
-                    ) : (
-                      <span className="cz-vault-optional-hint">可填网址或说明</span>
-                    )}
-                  </button>
-
-                  {formNotesOpen && (
-                    <div className="cz-vault-optional-body">
-                      <div className="cz-vault-field">
-                        <textarea
-                          id="vault-entry-notes"
-                          aria-label="备注"
-                          className="cz-textarea"
-                          rows={3}
-                          maxLength={4000}
-                          placeholder="可填写登录网址、用途说明或备忘"
-                          value={formNotes}
-                          onChange={(e) => setFormNotes(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                  )}
+                <div className="cz-vault-field">
+                  <label htmlFor="vault-entry-notes">备注（可选）</label>
+                  <textarea
+                    id="vault-entry-notes"
+                    className="cz-textarea"
+                    rows={3}
+                    maxLength={4000}
+                    disabled={loadingEditEntry}
+                    placeholder={
+                      loadingEditEntry ? '正在读取备注…' : '可填写登录网址、用途说明或备忘'
+                    }
+                    value={formNotes}
+                    onChange={(e) => {
+                      editNotesDirtyRef.current = true;
+                      setFormNotes(e.target.value);
+                    }}
+                  />
                 </div>
               )}
 
@@ -1226,11 +1256,15 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                   type="button"
                   className="cz-btn"
                   disabled={savingEntry}
-                  onClick={() => setEntryModalOpen(false)}
+                  onClick={closeEntryModal}
                 >
                   取消
                 </button>
-                <button type="submit" className="cz-btn is-primary" disabled={savingEntry}>
+                <button
+                  type="submit"
+                  className="cz-btn is-primary"
+                  disabled={savingEntry || loadingEditEntry}
+                >
                   {savingEntry ? '保存中…' : editingEntry ? '保存更改' : '加密保存'}
                 </button>
               </div>
