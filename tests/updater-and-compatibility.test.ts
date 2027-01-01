@@ -21,6 +21,9 @@ import {
   generateReleaseSigningKeyPair,
   isAllowedWorkbenchReleasePath,
   packTarGzEntries,
+  readOrInitUpdaterRuntimeState,
+  resetUninitializedUpdaterStateCacheForTests,
+  resolveUpdaterStateFilePath,
   verifyReleaseArtifactSignature
 } from '../core/updater/index.js';
 
@@ -873,5 +876,67 @@ describe('UpdaterManager end-to-end check, privacy isolation, hot update, auto-r
     } finally {
       await server.close();
     }
+  });
+
+  it('persists one stable machine anonymous ID across multiple folders and uninitialized demo restarts without polluting demo spaceDir', async () => {
+    const machineDir = await makeTempDir('czero-machine-id-');
+    const machineIdFilePath = path.join(machineDir, 'instance-id');
+
+    // 1. Existing initialized folder A migrates its existing instanceId into machineIdFilePath
+    const repoA = await seedMockRepoRoot('2.0.0');
+    const spaceA = path.join(repoA, 'my-space');
+    await ensureMinimalSpace(repoA, spaceA);
+    const legacyUuid = '11111111-2222-4333-8444-555555555555';
+    await fs.mkdir(path.join(spaceA, '.runtime'), { recursive: true });
+    await fs.writeFile(
+      resolveUpdaterStateFilePath(spaceA),
+      JSON.stringify({
+        schemaVersion: '1.0.0',
+        instanceId: legacyUuid,
+        telemetryEnabled: true,
+        autoUpdateEnabled: false,
+        dismissedReleaseVersion: null,
+        dismissedAnnouncementId: null,
+        seenBuiltinPluginIds: ['core-focus'],
+        lastCheckedAt: null,
+        lastCheckError: null,
+        lastCheckCache: null,
+        lastUpdateRecord: null,
+        updatedAt: new Date().toISOString()
+      }),
+      'utf-8'
+    );
+
+    const stateA = await readOrInitUpdaterRuntimeState(spaceA, ['core-focus'], {
+      machineIdFilePath
+    });
+    expect(stateA.instanceId).toBe(legacyUuid);
+    expect((await fs.readFile(machineIdFilePath, 'utf-8')).trim()).toBe(legacyUuid);
+
+    // 2. Deploying a second folder B on the same machine reuses the exact same instanceId
+    const repoB = await seedMockRepoRoot('2.0.0');
+    const spaceB = path.join(repoB, 'my-space');
+    await ensureMinimalSpace(repoB, spaceB);
+    const stateB = await readOrInitUpdaterRuntimeState(spaceB, ['core-focus'], {
+      machineIdFilePath
+    });
+    expect(stateB.instanceId).toBe(legacyUuid);
+
+    // 3. Uninitialized demo folder C reuses the same ID across simulated process restarts
+    //    while keeping spaceC completely clean (zero files created inside spaceC)
+    const spaceC = await makeTempDir('czero-demo-space-');
+    const stateC1 = await readOrInitUpdaterRuntimeState(spaceC, ['core-focus'], {
+      machineIdFilePath
+    });
+    expect(stateC1.instanceId).toBe(legacyUuid);
+    expect(await fs.readdir(spaceC)).toEqual([]);
+
+    // Simulate server restart in demo mode
+    resetUninitializedUpdaterStateCacheForTests();
+    const stateC2 = await readOrInitUpdaterRuntimeState(spaceC, ['core-focus'], {
+      machineIdFilePath
+    });
+    expect(stateC2.instanceId).toBe(legacyUuid);
+    expect(await fs.readdir(spaceC)).toEqual([]);
   });
 });
