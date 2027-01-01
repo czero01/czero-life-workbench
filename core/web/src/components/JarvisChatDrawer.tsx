@@ -27,7 +27,6 @@ import { useVoice } from '../voice/useVoice.js';
 import type { VoiceTurn } from '../voice/voiceSession.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import type { PendingJarvisPrompt } from '../utils/jarvisTrigger.js';
-import { emitCatSynergy } from './cat-cursor/catSynergy.js';
 import { SourceIcon } from './SourceIcon.js';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -768,9 +767,6 @@ export const JarvisChatDrawer: React.FC<JarvisChatDrawerProps> = ({
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
-      if (!encounteredError && accumulatedText.trim()) {
-        emitCatSynergy({ type: 'jarvis-reply' });
-      }
 
       // Keep local session cache in sync & refresh persisted sessions without clobbering active messages
       if (resolvedSessionId) {

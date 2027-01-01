@@ -45,8 +45,7 @@ export default defineConfig({
             'tests/notification-schedules.test.ts',
             'tests/updater-and-compatibility.test.ts',
             'tests/updater-mcp-resilience.test.ts',
-            'tests/bookmarks-api.test.ts',
-            'tests/cat-cursor-api.test.ts'
+            'tests/bookmarks-api.test.ts'
           ]
         }
       },
@@ -85,8 +84,7 @@ export default defineConfig({
             'tests/mcp-upgrade-banner-ui.test.tsx',
             'tests/updater-ui.test.tsx',
             'tests/bookmarks-ui.test.tsx',
-            'tests/mobile-polish.test.tsx',
-            'tests/cat-cursor-ui.test.tsx'
+            'tests/mobile-polish.test.tsx'
           ]
         }
       }

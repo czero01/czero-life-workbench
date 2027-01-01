@@ -14,14 +14,9 @@ import {
   type ResolvedPlugin
 } from '../../../schema/plugin.js';
 import type { Profile } from '../../../schema/profile.js';
-import type {
-  CatCursorPreferences,
-  CatCursorPreferencesPatch
-} from '../../../schema/weather.js';
 import type { ResolvedPack, ResolvedTheme } from '../../../schema/workbench.js';
 import type { SpaceResetOptions, SpaceResetResponse } from '../hooks/useWorkbench.js';
 import type { CabinId } from '../types/v2.js';
-import { CatCursorSettingsSection } from './cat-cursor/CatCursorSettingsSection.js';
 import { DeskWeather } from './DeskWeather.js';
 import { useDeskWeather } from '../hooks/useDeskWeather.js';
 import { DeskScene } from './DeskScene.js';
@@ -563,9 +558,6 @@ export interface ProfileAppearanceModalProps {
   themes: ResolvedTheme[];
   activeTheme: string;
   colorMode: ColorMode;
-  catCursor?: CatCursorPreferences;
-  catCursorSaving?: boolean;
-  onChangeCatCursor?: (patch: CatCursorPreferencesPatch) => Promise<void>;
   onClose: () => void;
   onChangeTheme: (patch: { activeTheme?: string; colorMode?: ColorMode }) => Promise<void>;
 }
@@ -581,9 +573,6 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
   themes,
   activeTheme,
   colorMode,
-  catCursor,
-  catCursorSaving = false,
-  onChangeCatCursor,
   onClose,
   onChangeTheme
 }) => {
@@ -727,15 +716,6 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
               )}
             </div>
           </section>
-
-          {catCursor && onChangeCatCursor && (
-            <CatCursorSettingsSection
-              preferences={catCursor}
-              saving={catCursorSaving}
-              compact
-              onChange={onChangeCatCursor}
-            />
-          )}
         </div>
       </div>
     </div>

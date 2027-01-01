@@ -4,13 +4,8 @@ import {
   THINKING_DEPTH_OPTIONS
 } from './AgentModelPicker.js';
 import { useTheme } from '../../../theme-runtime/index.js';
-import type {
-  CatCursorPreferences,
-  CatCursorPreferencesPatch
-} from '../../../schema/weather.js';
 import { useMobileLayout } from '../hooks/useMobileLayout.js';
 import type { HashSettingsAnchor } from '../utils/hashRoute.js';
-import { CatCursorSettingsSection } from './cat-cursor/CatCursorSettingsSection.js';
 import { FeishuSyncPanel } from './FeishuSyncPanel.js';
 import { NotificationsSettingsPanel } from './NotificationsSettingsPanel.js';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
@@ -73,9 +68,6 @@ export interface AutopilotMcpHubProps {
     activeTheme?: string;
     colorMode?: 'light' | 'dark' | 'system';
   }) => Promise<void>;
-  catCursor?: CatCursorPreferences;
-  catCursorSaving?: boolean;
-  onChangeCatCursor?: (patch: CatCursorPreferencesPatch) => Promise<void>;
   onResetSpace?: (opts?: {
     mode?: 'clean-start' | 'clear-kb';
     clearKb?: boolean;
@@ -139,9 +131,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   activeTheme,
   colorMode,
   onChangeTheme,
-  catCursor,
-  catCursorSaving = false,
-  onChangeCatCursor,
   onResetSpace,
   onOpenZeroBarrierOnboarding
 }) => {
@@ -533,16 +522,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                     {themeFeedback.text}
                   </span>
                 )}
-              </section>
-            )}
-
-            {catCursor && onChangeCatCursor && (
-              <section className="cz-v2-panel" aria-label="桌面猫鼠标">
-                <CatCursorSettingsSection
-                  preferences={catCursor}
-                  saving={catCursorSaving}
-                  onChange={onChangeCatCursor}
-                />
               </section>
             )}
 

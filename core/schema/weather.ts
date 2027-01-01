@@ -190,88 +190,14 @@ export const deskWeatherStateSchema = z.object({
 
 export type DeskWeatherState = z.infer<typeof deskWeatherStateSchema>;
 
-export const CAT_CURSOR_COATS = [
-  'black',
-  'orange',
-  'tuxedo',
-  'white',
-  'gray',
-  'ragdoll',
-  'calico',
-  'golden-shaded',
-  'silver-shaded',
-  'siamese',
-  'abyssinian',
-  'black-tabby'
-] as const;
-
-export const catCursorCoatSchema = z.enum(CAT_CURSOR_COATS);
-export type CatCursorCoat = z.infer<typeof catCursorCoatSchema>;
-
-export const CAT_CURSOR_POINTER_MODES = ['off', 'dot', 'laser'] as const;
-export const catCursorPointerModeSchema = z.enum(CAT_CURSOR_POINTER_MODES);
-export type CatCursorPointerMode = z.infer<typeof catCursorPointerModeSchema>;
-
-export const DEFAULT_CAT_CURSOR_PREFERENCES = {
-  enabled: true,
-  coat: 'black' as CatCursorCoat,
-  scale: 1,
-  pointerMode: 'off' as CatCursorPointerMode,
-  napWhileTyping: true,
-  interactivePlay: true,
-  synergyBubbles: true,
-  soundEnabled: false,
-  soundVolume: 0.6
-} as const;
-
-export const catCursorPreferencesSchema = z
-  .object({
-    enabled: z.boolean().default(DEFAULT_CAT_CURSOR_PREFERENCES.enabled),
-    coat: catCursorCoatSchema.default(DEFAULT_CAT_CURSOR_PREFERENCES.coat),
-    scale: z.number().finite().min(0.6).max(1.6).default(DEFAULT_CAT_CURSOR_PREFERENCES.scale),
-    pointerMode: catCursorPointerModeSchema.default(DEFAULT_CAT_CURSOR_PREFERENCES.pointerMode),
-    napWhileTyping: z.boolean().default(DEFAULT_CAT_CURSOR_PREFERENCES.napWhileTyping),
-    interactivePlay: z.boolean().default(DEFAULT_CAT_CURSOR_PREFERENCES.interactivePlay),
-    synergyBubbles: z.boolean().default(DEFAULT_CAT_CURSOR_PREFERENCES.synergyBubbles),
-    soundEnabled: z.boolean().default(DEFAULT_CAT_CURSOR_PREFERENCES.soundEnabled),
-    soundVolume: z
-      .number()
-      .finite()
-      .min(0)
-      .max(1)
-      .default(DEFAULT_CAT_CURSOR_PREFERENCES.soundVolume)
-  })
-  .passthrough();
-
-export type CatCursorPreferences = z.infer<typeof catCursorPreferencesSchema>;
-
-export const catCursorPreferencesPatchSchema = z
-  .object({
-    enabled: z.boolean().optional(),
-    coat: catCursorCoatSchema.optional(),
-    scale: z.number().finite().min(0.6).max(1.6).optional(),
-    pointerMode: catCursorPointerModeSchema.optional(),
-    napWhileTyping: z.boolean().optional(),
-    interactivePlay: z.boolean().optional(),
-    synergyBubbles: z.boolean().optional(),
-    soundEnabled: z.boolean().optional(),
-    soundVolume: z.number().finite().min(0).max(1).optional()
-  })
-  .strict();
-
-export type CatCursorPreferencesPatch = z.infer<typeof catCursorPreferencesPatchSchema>;
-
-export const deskPreferencesSchema = z
-  .object({
-    sidebarChecklists: z
-      .array(z.string().trim().min(1).max(160))
-      .max(12)
-      .nullable()
-      .default(null),
-    catCursor: catCursorPreferencesSchema.default({ ...DEFAULT_CAT_CURSOR_PREFERENCES }),
-    updatedAt: z.string().nullable().default(null)
-  })
-  .passthrough();
+export const deskPreferencesSchema = z.object({
+  sidebarChecklists: z
+    .array(z.string().trim().min(1).max(160))
+    .max(12)
+    .nullable()
+    .default(null),
+  updatedAt: z.string().nullable().default(null)
+});
 
 export type DeskPreferences = z.infer<typeof deskPreferencesSchema>;
 

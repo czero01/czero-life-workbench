@@ -3,10 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { atomicWriteJson, resolveSafeChild, withSpaceLock } from '../schema/paths.js';
 import {
-  DEFAULT_CAT_CURSOR_PREFERENCES,
   type DeskPreferences,
-  catCursorPreferencesPatchSchema,
-  catCursorPreferencesSchema,
   deskPreferencesSchema
 } from '../schema/weather.js';
 import {
@@ -23,8 +20,7 @@ const PatchDeskPreferencesSchema = z.object({
     .array(z.string().trim().min(1).max(160))
     .max(12)
     .nullable()
-    .optional(),
-  catCursor: catCursorPreferencesPatchSchema.optional()
+    .optional()
 });
 
 export interface CreateDeskPreferencesRouteHandlerOptions {
@@ -44,7 +40,6 @@ export interface DeskPreferencesRouteHandler {
 
 const EMPTY_PREFERENCES: DeskPreferences = {
   sidebarChecklists: null,
-  catCursor: { ...DEFAULT_CAT_CURSOR_PREFERENCES },
   updatedAt: null
 };
 
@@ -104,14 +99,8 @@ export function createDeskPreferencesRouteHandler(
             : parsed.data.sidebarChecklists === null
               ? null
               : Array.from(new Set(parsed.data.sidebarChecklists));
-        const mergedCatCursor = catCursorPreferencesSchema.parse({
-          ...DEFAULT_CAT_CURSOR_PREFERENCES,
-          ...(current.catCursor ?? {}),
-          ...(parsed.data.catCursor ?? {})
-        });
         const updated: DeskPreferences = {
           sidebarChecklists: deduplicated,
-          catCursor: mergedCatCursor,
           updatedAt: new Date().toISOString()
         };
         const filePath = resolveSafeChild(spaceDir, DESK_PREFERENCES_FILENAME);

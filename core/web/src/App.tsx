@@ -7,8 +7,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { ThemeProvider } from '../../theme-runtime/index.js';
 import { AutopilotMcpHub } from './components/AutopilotMcpHub.js';
 import { BentoGrid } from './components/BentoGrid.js';
-import { CatCursorOverlay } from './components/cat-cursor/CatCursorOverlay.js';
-import { emitCatSynergy } from './components/cat-cursor/catSynergy.js';
 import { cabinOrigin, transitionCabin, type CabinOrigin } from './components/cabinMotion.js';
 import { ConnectorsHub } from './components/ConnectorsHub.js';
 import { isConnectorTemporarilyDelisted } from './components/connectorVisibility.js';
@@ -43,7 +41,6 @@ import {
   fetchConnectors,
   fetchKbStats
 } from './hooks/useV2Api.js';
-import { useCatCursorPreferences } from './hooks/useCatCursorPreferences.js';
 import { useMobileLayout } from './hooks/useMobileLayout.js';
 import {
   useWorkbench,
@@ -88,22 +85,6 @@ export const App: React.FC = () => {
     resetSpace,
     fetchLanInfo
   } = useWorkbench();
-
-  const {
-    preferences: catCursorPrefs,
-    saving: catCursorSaving,
-    updatePreferences: updateCatCursorPrefs
-  } = useCatCursorPreferences(v2Events.deskPreferences ?? 0);
-
-  const handleToggleChecklistItem = useCallback(
-    async (packId: string, cardId: string, itemId: string, nextChecked?: boolean) => {
-      await toggleChecklistItem(packId, cardId, itemId, nextChecked);
-      if (nextChecked) {
-        emitCatSynergy({ type: 'todo-completed' });
-      }
-    },
-    [toggleChecklistItem]
-  );
 
   const initialRoute = useMemo(() => readCurrentHashRoute(), []);
   const hashSyncModeRef = useRef<'push' | 'replace'>('replace');
@@ -1089,8 +1070,6 @@ export const App: React.FC = () => {
           onOpenSettings={() => navigate('notifications')}
         />
 
-        <CatCursorOverlay preferences={catCursorPrefs} disabled={mobile} />
-
         <TopBar
           defaultWide={Boolean(pluginToolsId || hasDedicatedPluginWorkspace(selectedPackPlugin))}
           profile={snapshot.profile}
@@ -1153,7 +1132,7 @@ export const App: React.FC = () => {
               synergyHints={snapshot.crossPackSynergyHints}
               onSelectPack={openCabin}
               onToggleItem={(packId, cardId, itemId, nextChecked) =>
-                handleToggleChecklistItem(packId, cardId, itemId, nextChecked)
+                toggleChecklistItem(packId, cardId, itemId, nextChecked)
               }
               onMutateCard={upsertCardData}
               actionContext={moldActionContext}
@@ -1235,9 +1214,6 @@ export const App: React.FC = () => {
               activeTheme={snapshot.layout.activeTheme}
               colorMode={snapshot.layout.colorMode}
               onChangeTheme={handleChangeTheme}
-              catCursor={catCursorPrefs}
-              catCursorSaving={catCursorSaving}
-              onChangeCatCursor={updateCatCursorPrefs}
               onResetSpace={handleResetSpace}
               onOpenConnectors={handleOpenConnectors}
               onOpenZeroBarrierOnboarding={openZeroBarrierOnboarding}
@@ -1264,7 +1240,7 @@ export const App: React.FC = () => {
                 onOpenConnectors={handleOpenConnectors}
                 onDataMutated={handleV2DataMutated}
                 onToggleItem={(packId, cardId, itemId, nextChecked) =>
-                  handleToggleChecklistItem(packId, cardId, itemId, nextChecked)
+                  toggleChecklistItem(packId, cardId, itemId, nextChecked)
                 }
                 onMutateCard={upsertCardData}
                 onTriggerQuickPrompt={handleTriggerQuickPrompt}
@@ -1410,7 +1386,7 @@ export const App: React.FC = () => {
           }}
           onDataMutated={handleV2DataMutated}
           onToggleItem={(packId, cardId, itemId, nextChecked) =>
-            handleToggleChecklistItem(packId, cardId, itemId, nextChecked)
+            toggleChecklistItem(packId, cardId, itemId, nextChecked)
           }
           onMutateCard={upsertCardData}
           actionContext={moldActionContext}
@@ -1462,9 +1438,6 @@ export const App: React.FC = () => {
           themes={snapshot.themes}
           activeTheme={snapshot.layout.activeTheme}
           colorMode={snapshot.layout.colorMode}
-          catCursor={catCursorPrefs}
-          catCursorSaving={catCursorSaving}
-          onChangeCatCursor={updateCatCursorPrefs}
           onClose={() => setProfileModalOpen(false)}
           onChangeTheme={handleChangeTheme}
         />
