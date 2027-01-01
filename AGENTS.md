@@ -29,6 +29,12 @@ Every time an AI session modifies repository code, scripts, tests, or tracked do
 3. **Commit Message (Chinese, Clear & Specific)**: Write the commit message in **Chinese**, clearly describing what was modified and why (e.g., `修复顶栏折叠状态下主题切换按钮错位问题` or `补充 AI 会话代码改动后自动提交中文 commit 规范`).
 4. **No Empty Commits / No Auto-Push**: Skip committing if the session made no changes to tracked project files. **NEVER** run `git push` unless explicitly instructed by the user.
 
+### Post-Change Open-Source Boundary & Data Sync Report (Mandatory After Every Code Change)
+
+After **every** code, plugin, or module change in this workspace (whether modifying the open-source workbench OR adding/updating a private personal plugin), you **MUST** follow [`.agents/skills/post-change-boundary-report/SKILL.md`](.agents/skills/post-change-boundary-report/SKILL.md) (mirrored at [`.codex/skills/post-change-boundary-report/SKILL.md`](.codex/skills/post-change-boundary-report/SKILL.md)) before concluding the turn:
+- Verify via `git status` / `git check-ignore` and clearly state **whether open-source tracked files were touched**, listing open-source changes vs private plugin changes separately.
+- Explicitly report **where every new module stores its data/attachments**, **whether each path is synced to Feishu Cloud** (verified against `core/sync/packager.ts` & `core/sync/exclusions.ts`), and **whether it could ever be pulled into the open-source repo or release bundle**.
+
 ### Official Release & Knowledge-Base Distribution Sync (Mandatory When Publishing)
 
 Whenever the repository owner explicitly asks to **publish a new version to the open-source repository** or **publish/update an official plugin or board**, you **MUST** read and execute [`.codex/skills/publish-workbench-release/SKILL.md`](.codex/skills/publish-workbench-release/SKILL.md) (mirrored at [`.agents/skills/publish-workbench-release/SKILL.md`](.agents/skills/publish-workbench-release/SKILL.md)):
@@ -122,6 +128,7 @@ Always inspect `crossPackConstraints`, enabled packs, and KB freshness (via `wor
 - **Install external theme or pack**: `.codex/skills/install-theme-or-pack/SKILL.md`
 - **Upgrade workbench safely**: `.codex/skills/upgrade-workbench/SKILL.md`
 - **Publish open-source release & sync KB backend distribution (Maintainer)**: `.codex/skills/publish-workbench-release/SKILL.md` (mirrored at `.agents/skills/publish-workbench-release/SKILL.md`)
+- **Post-change open-source boundary & Feishu sync audit report**: `.codex/skills/post-change-boundary-report/SKILL.md` (mirrored at `.agents/skills/post-change-boundary-report/SKILL.md`)
 - **Connect & sync data sources**: `.codex/skills/connect-data-source/SKILL.md`
 - **Cross-source KB deep research**: `.codex/skills/kb-research/SKILL.md`
 
