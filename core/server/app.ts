@@ -20,6 +20,10 @@ import {
 } from '../kb/index.js';
 import { createCustomPack, upsertCardData } from '../mcp-server/store.js';
 import {
+  type MemberAccountManager,
+  createMemberAccountManager
+} from '../member/index.js';
+import {
   type ExecFileFn,
   type NotificationHub,
   NotificationError,
@@ -61,10 +65,12 @@ import {
   buildEmptyMoldPayload,
   createMinimalProfile,
   isCleanStartSpace,
+  isMemberPluginId,
   listAvailablePacks,
   listAvailableThemes,
   readCardDataFile,
   resolvePackManifest,
+  resolvePluginAccessTier,
   resolveRepoRoot,
   resolveSafeChild,
   resolveSpaceDir,
@@ -98,10 +104,8 @@ import {
   sendJson
 } from './http-utils.js';
 import { detectLanInfo } from './lan.js';
-import {
-  handleLedgerApiRequest,
-  isLedgerMutationPath
-} from './ledger-routes.js';
+import { handleLedgerApiRequest, isLedgerMutationPath } from './ledger-routes.js';
+import { handleMemberApiRequest } from './member-routes.js';
 import { handleNotificationApiRequest } from './notification-routes.js';
 import { handleObsidianApiRequest } from './obsidian-routes.js';
 import { handleEnergyApiRequest } from './energy-routes.js';
@@ -149,6 +153,8 @@ export interface CreateWorkbenchServerOptions {
   disableFeishuSyncBackground?: boolean;
   updaterFetch?: typeof fetch;
   updaterApiBaseUrl?: string;
+  memberFetch?: typeof fetch;
+  memberApiBaseUrl?: string;
   updaterPublicKeyPem?: string;
   updaterNodeVersion?: string;
   updaterInspectGitWorktree?: (repoRoot: string) => Promise<GitWorktreeProtectionStatus>;
@@ -177,6 +183,7 @@ export interface WorkbenchServerHandle {
   vaultManager: VaultSessionManager;
   feishuSyncManager: FeishuSyncManager;
   updaterManager: UpdaterManager;
+  memberAccountManager: MemberAccountManager;
   notificationHub: NotificationHub;
 }
 
@@ -350,10 +357,27 @@ export function createWorkbenchServer(
     }).catch(() => undefined);
   };
 
+  const memberAccountManager = createMemberAccountManager({
+    spaceDir,
+    apiBaseUrl: options.memberApiBaseUrl ?? options.updaterApiBaseUrl,
+    fetchFn: options.memberFetch ?? options.updaterFetch,
+    onStatusChanged: (status) => {
+      broadcastEvent('member-updated', {
+        authenticated: status.authenticated,
+        isVip: status.user?.isVip ?? false,
+        isAnnualVip: status.user?.isAnnualVip ?? false,
+        isTrialVip: status.user?.isTrialVip ?? false,
+        expiresAt: status.user?.expiresAt ?? null,
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
   const updaterManager = createUpdaterManager({
     repoRoot,
     spaceDir,
     pluginManager,
+    memberAccountManager,
     apiBaseUrl: options.updaterApiBaseUrl,
     publicKeyPem: options.updaterPublicKeyPem,
     fetchFn: options.updaterFetch,
@@ -854,6 +878,27 @@ export function createWorkbenchServer(
       }
 
       const { packId, cardId, itemId, checked } = parsed.data;
+      if (isMemberPluginId(packId)) {
+        const plugin = await pluginManager.getPlugin(packId);
+        const snap = await updaterManager.getStatus().catch(() => null);
+        const remoteTier = snap?.memberCatalogPlugins?.find((p) => p.id === packId)?.accessTier;
+        const effectiveTier =
+          remoteTier === 'trial_or_paid' || remoteTier === 'paid_only'
+            ? remoteTier
+            : plugin
+              ? resolvePluginAccessTier(plugin.manifest)
+              : 'paid_only';
+        const ent = await memberAccountManager.evaluatePluginEntitlement(packId, effectiveTier);
+        if (!ent.allowed) {
+          sendError(
+            res,
+            ent.reasonCode === 'LOGIN_REQUIRED' ? 401 : 403,
+            'MEMBERSHIP_READ_ONLY',
+            ent.message
+          );
+          return;
+        }
+      }
       const toggleOutcome = await withSpaceLock(spaceDir, async () => {
         const exampleDir = path.join(repoRoot, 'my-space.example');
         const lookupSpaceDir = hasInitializedSpace(spaceDir)
@@ -1176,6 +1221,31 @@ export function createWorkbenchServer(
 
     if (method === 'POST' && pathname === '/api/cards/upsert') {
       const body = await readJsonBody(req);
+      const rawPackId =
+        body && typeof body === 'object' && !Array.isArray(body) && typeof (body as Record<string, unknown>).packId === 'string'
+          ? String((body as Record<string, unknown>).packId).trim().toLowerCase()
+          : '';
+      if (rawPackId && isMemberPluginId(rawPackId)) {
+        const plugin = await pluginManager.getPlugin(rawPackId);
+        const snap = await updaterManager.getStatus().catch(() => null);
+        const remoteTier = snap?.memberCatalogPlugins?.find((p) => p.id === rawPackId)?.accessTier;
+        const effectiveTier =
+          remoteTier === 'trial_or_paid' || remoteTier === 'paid_only'
+            ? remoteTier
+            : plugin
+              ? resolvePluginAccessTier(plugin.manifest)
+              : 'paid_only';
+        const ent = await memberAccountManager.evaluatePluginEntitlement(rawPackId, effectiveTier);
+        if (!ent.allowed) {
+          sendError(
+            res,
+            ent.reasonCode === 'LOGIN_REQUIRED' ? 401 : 403,
+            'MEMBERSHIP_READ_ONLY',
+            ent.message
+          );
+          return;
+        }
+      }
       const exampleDir = path.join(repoRoot, 'my-space.example');
       const fallbackSpaceDir = hasInitializedSpace(exampleDir) ? exampleDir : undefined;
 
@@ -1339,6 +1409,24 @@ export function createWorkbenchServer(
       if (handledNotifications) {
         return;
       }
+      const handledMember = await handleMemberApiRequest({
+        req,
+        res,
+        method,
+        pathname,
+        searchParams,
+        memberAccountManager,
+        updaterManager,
+        ensureInitializedSpace: async () => {
+          if (!hasInitializedSpace(spaceDir)) {
+            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+          }
+        },
+        resolveRemoteAddress: options.resolveRemoteAddress
+      });
+      if (handledMember) {
+        return;
+      }
       const handledUpdater = await handleUpdaterApiRequest({
         req,
         res,
@@ -1434,6 +1522,8 @@ export function createWorkbenchServer(
         pathname,
         searchParams,
         pluginManager,
+        memberAccountManager,
+        updaterManager,
         ensureInitializedSpace: async () => {
           if (!hasInitializedSpace(spaceDir)) {
             await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
@@ -1802,6 +1892,7 @@ export function createWorkbenchServer(
     vaultManager,
     feishuSyncManager,
     updaterManager,
+    memberAccountManager,
     notificationHub
   };
 }

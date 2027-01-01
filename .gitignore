@@ -13,6 +13,7 @@ connectors/installed/*
 plugins/installed/*
 !plugins/installed/.gitkeep
 !plugins/installed/README.md
+member-plugins/
 .DS_Store
 *.log
 .env

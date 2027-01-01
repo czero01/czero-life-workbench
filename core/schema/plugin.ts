@@ -46,18 +46,35 @@ export const RESERVED_PLUGIN_IDS = new Set<string>([
 ]);
 
 /**
- * Reserved prefixes exclusively owned by official built-in (`core-*`) and official
- * cloud catalog (`official-*`) plugins. User/Agent custom plugins cannot use these
- * prefixes so future official boards never collide with existing user data in `my-space/`.
+ * Reserved prefixes exclusively owned by official built-in (`core-*`), official
+ * free cloud catalog (`official-*`), and paid/trial member (`member-*`) plugins.
+ * User/Agent custom plugins cannot use these prefixes so future platform boards
+ * never collide with existing user data in `my-space/`.
  */
 export const RESERVED_OFFICIAL_PLUGIN_PREFIXES = ['core-', 'official-'] as const;
+export const RESERVED_MEMBER_PLUGIN_PREFIX = 'member-' as const;
+export const RESERVED_PLATFORM_PLUGIN_PREFIXES = ['core-', 'official-', 'member-'] as const;
 
 export function isReservedOfficialPluginPrefix(id: string): boolean {
   const normalized = id.trim().toLowerCase();
   return RESERVED_OFFICIAL_PLUGIN_PREFIXES.some((prefix) => normalized.startsWith(prefix));
 }
 
-export const PLUGIN_CATEGORIES = ['core', 'official', 'custom', 'plugin'] as const;
+export function isMemberPluginId(id: string): boolean {
+  const normalized = id.trim().toLowerCase();
+  return normalized.startsWith(RESERVED_MEMBER_PLUGIN_PREFIX) && normalized.length > RESERVED_MEMBER_PLUGIN_PREFIX.length;
+}
+
+export function isReservedCatalogPluginPrefix(id: string): boolean {
+  const normalized = id.trim().toLowerCase();
+  return RESERVED_PLATFORM_PLUGIN_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
+export const PLUGIN_ACCESS_TIERS = ['free', 'trial_or_paid', 'paid_only'] as const;
+export const PluginAccessTierSchema = z.enum(PLUGIN_ACCESS_TIERS);
+export type PluginAccessTier = z.infer<typeof PluginAccessTierSchema>;
+
+export const PLUGIN_CATEGORIES = ['core', 'official', 'member', 'custom', 'plugin'] as const;
 export const PluginCategorySchema = z.enum(PLUGIN_CATEGORIES);
 export type PluginCategory = z.infer<typeof PluginCategorySchema>;
 
@@ -546,6 +563,8 @@ const RawPluginManifestSchema = z
       .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, 'minWorkbenchVersion must be semver (e.g. 2.0.0)')
       .optional(),
     category: PluginCategorySchema.optional(),
+    accessTier: PluginAccessTierSchema.optional(),
+    isObfuscated: z.boolean().optional(),
     icon: z.string().trim().min(1).max(32).default('module'),
     iconAsset: safePackIconAssetSchema.optional(),
     accentToken: AccentTokenSchema.default('indigo'),
@@ -791,6 +810,9 @@ export function resolvePluginCategory(
   manifest: PluginManifest,
   source: PluginSource
 ): PluginCategory {
+  if (isMemberPluginId(manifest.id) || manifest.category === 'member') {
+    return 'member';
+  }
   if (manifest.category) {
     return manifest.category;
   }
@@ -807,13 +829,26 @@ export function resolvePluginCategory(
   return 'custom';
 }
 
+export function resolvePluginAccessTier(manifest: Pick<PluginManifest, 'id' | 'accessTier'>): PluginAccessTier {
+  if (isMemberPluginId(manifest.id)) {
+    if (manifest.accessTier === 'trial_or_paid' || manifest.accessTier === 'paid_only') {
+      return manifest.accessTier;
+    }
+    return 'paid_only';
+  }
+  return 'free';
+}
+
 export function pluginToPackSource(
   manifest: PluginManifest,
   source: PluginSource
-): 'core' | 'official' | 'installed' | 'custom' | 'plugin' {
+): 'core' | 'official' | 'member' | 'installed' | 'custom' | 'plugin' {
   const category = resolvePluginCategory(manifest, source);
   if (category === 'core') {
     return 'core';
+  }
+  if (category === 'member') {
+    return 'member';
   }
   if (category === 'plugin') {
     return 'plugin';
@@ -1074,13 +1109,15 @@ export function pluginToPackManifest(
   }
 
   const defaultBadge =
-    manifest.slots.workspace?.kind === 'remote-url'
-      ? '外部服务'
-      : manifest.slots.workspace?.kind === 'local-bundle'
-        ? '本地扩展包'
-        : category === 'custom'
-          ? '定制模块'
-          : '扩展板块';
+    category === 'member'
+      ? '会员插件'
+      : manifest.slots.workspace?.kind === 'remote-url'
+        ? '外部服务'
+        : manifest.slots.workspace?.kind === 'local-bundle'
+          ? '本地扩展包'
+          : category === 'custom'
+            ? '定制模块'
+            : '扩展板块';
 
   const normalizedIcon = resolvePackIconId({
     icon: manifest.icon,

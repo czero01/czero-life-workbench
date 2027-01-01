@@ -1011,6 +1011,7 @@ export interface V2SseCounters {
   vault?: number;
   agents?: number;
   updater?: number;
+  member?: number;
   notifications?: number;
   weather?: number;
   deskPreferences?: number;

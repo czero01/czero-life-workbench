@@ -359,6 +359,13 @@ export function useWorkbench(): UseWorkbenchResult {
         energy: (prev.energy ?? 0) + 1
       }));
     };
+    const handleMemberUpdated = () => {
+      markActivity();
+      setV2Events((prev) => ({
+        ...prev,
+        member: (prev.member ?? 0) + 1
+      }));
+    };
     const handleHeartbeat = () => {
       markActivity();
       if (!liveConnectedRef.current) {
@@ -381,6 +388,7 @@ export function useWorkbench(): UseWorkbenchResult {
       eventSource.removeEventListener('vault-updated', handleVaultUpdated);
       eventSource.removeEventListener('agent-updated', handleAgentUpdated);
       eventSource.removeEventListener('updater-updated', handleUpdaterUpdated);
+      eventSource.removeEventListener('member-updated', handleMemberUpdated);
       eventSource.removeEventListener('notifications-updated', handleNotificationsUpdated);
       eventSource.removeEventListener('notification-alert', handleNotificationAlert);
       eventSource.removeEventListener('weather-updated', handleWeatherUpdated);
@@ -423,6 +431,7 @@ export function useWorkbench(): UseWorkbenchResult {
       next.addEventListener('vault-updated', handleVaultUpdated);
       next.addEventListener('agent-updated', handleAgentUpdated);
       next.addEventListener('updater-updated', handleUpdaterUpdated);
+      next.addEventListener('member-updated', handleMemberUpdated);
       next.addEventListener('notifications-updated', handleNotificationsUpdated);
       next.addEventListener('notification-alert', handleNotificationAlert);
       next.addEventListener('weather-updated', handleWeatherUpdated);

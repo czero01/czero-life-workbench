@@ -3,8 +3,9 @@ import {
   type CZeroChartThemeTokens,
   resolveChartThemeTokens
 } from '../../../charts/tokens.js';
+import type { MemberPluginEntitlement } from '../../../member/types.js';
 import type { MoldMutationHandler } from '../../../molds/index.js';
-import type { ResolvedPlugin } from '../../../schema/plugin.js';
+import { type ResolvedPlugin, isMemberPluginId } from '../../../schema/plugin.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
 import {
   JARVIS_BRIDGE_ACTION,
@@ -35,7 +36,9 @@ export interface PluginBridgeRequestMessage {
     | 'kb.getDoc'
     | 'bus.pull'
     | 'bus.ack'
-    | 'jarvis.trigger';
+    | 'jarvis.trigger'
+    | 'member.status'
+    | 'member.cloudRequest';
   params?: Record<string, unknown>;
 }
 
@@ -104,7 +107,8 @@ export function readHostThemeSnapshot(accentToken: string): HostThemeSnapshot {
 
 export function buildPluginBridgeInitPayload(
   plugin: ResolvedPlugin,
-  pack?: ResolvedPack | null
+  pack?: ResolvedPack | null,
+  memberEntitlement?: MemberPluginEntitlement | null
 ): Record<string, unknown> {
   return {
     protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
@@ -125,6 +129,23 @@ export function buildPluginBridgeInitPayload(
       action: JARVIS_BRIDGE_ACTION,
       deepLinkHash: JARVIS_DEEP_LINK_HASH
     },
+    membership: memberEntitlement
+      ? {
+          isMemberPlugin: isMemberPluginId(plugin.id),
+          accessTier: memberEntitlement.accessTier,
+          entitled: memberEntitlement.allowed,
+          readOnly: memberEntitlement.readOnly,
+          reasonCode: memberEntitlement.reasonCode,
+          message: memberEntitlement.message
+        }
+      : {
+          isMemberPlugin: isMemberPluginId(plugin.id),
+          accessTier: 'free',
+          entitled: true,
+          readOnly: false,
+          reasonCode: null,
+          message: ''
+        },
     permissions: plugin.manifest.permissions,
     cardIds: pack?.cards.map((c) => c.id) ?? []
   };
@@ -172,13 +193,22 @@ export async function handlePluginBridgeRequest(options: {
   plugin: ResolvedPlugin;
   pack?: ResolvedPack | null;
   request: PluginBridgeRequestMessage;
+  memberEntitlement?: MemberPluginEntitlement | null;
   onMutateCard?: MoldMutationHandler;
   onTriggerJarvis?: (payload: NormalizedJarvisTriggerPayload) => void;
   /** Restricts untrusted remote-url iframes to safe UI-only actions (`theme.get`, `jarvis.trigger`). */
   allowedActions?: ReadonlySet<PluginBridgeRequestMessage['action']>;
   fetchFn?: typeof fetch;
 }): Promise<PluginBridgeResponseMessage> {
-  const { plugin, pack, request, onMutateCard, onTriggerJarvis, allowedActions } = options;
+  const {
+    plugin,
+    pack,
+    request,
+    memberEntitlement,
+    onMutateCard,
+    onTriggerJarvis,
+    allowedActions
+  } = options;
   const fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
   const requestId = request.requestId;
   const params = request.params ?? {};
@@ -265,6 +295,13 @@ export async function handlePluginBridgeRequest(options: {
         };
 
       case 'self.card.mutate': {
+        if (memberEntitlement?.readOnly) {
+          return makeErrorResponse(
+            requestId,
+            'MEMBERSHIP_READ_ONLY',
+            memberEntitlement.message || '会员已到期，当前仅支持只读查看本地历史数据。'
+          );
+        }
         if (!perms.has('cards:write:self')) {
           return makeErrorResponse(
             requestId,
@@ -428,6 +465,86 @@ export async function handlePluginBridgeRequest(options: {
             errObj.code ?? `HTTP_${res.status}`,
             errObj.message ?? 'Failed to acknowledge DataBus cursor.'
           );
+        }
+        return {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:response',
+          requestId,
+          ok: true,
+          data: res.body
+        };
+      }
+
+      case 'member.status': {
+        const res = await fetchJsonBridge(
+          fetchFn,
+          `/api/plugins/${encodedId}/bridge/member/status`
+        );
+        if (!res.ok) {
+          const errObj = (res.body.error as { code?: string; message?: string } | undefined) ?? {};
+          return makeErrorResponse(
+            requestId,
+            errObj.code ?? `HTTP_${res.status}`,
+            errObj.message ?? '读取会员状态失败'
+          );
+        }
+        return {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:response',
+          requestId,
+          ok: true,
+          data: res.body
+        };
+      }
+
+      case 'member.cloudRequest': {
+        if (!isMemberPluginId(plugin.id)) {
+          return makeErrorResponse(
+            requestId,
+            'NOT_A_MEMBER_PLUGIN',
+            'Only member-* plugins can invoke member.cloudRequest.'
+          );
+        }
+        if (memberEntitlement?.readOnly) {
+          return makeErrorResponse(
+            requestId,
+            'MEMBERSHIP_READ_ONLY',
+            memberEntitlement.message || '会员已到期，云端功能已暂停，本地历史数据保留只读。'
+          );
+        }
+        const action = typeof params.action === 'string' ? params.action.trim() : '';
+        if (!action) {
+          return makeErrorResponse(
+            requestId,
+            'VALIDATION_ERROR',
+            'Missing "action" path for member.cloudRequest.'
+          );
+        }
+        const res = await fetchJsonBridge(
+          fetchFn,
+          `/api/plugins/${encodedId}/bridge/member/cloud`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action,
+              method: params.method === 'GET' ? 'GET' : 'POST',
+              ...(params.query && typeof params.query === 'object' ? { query: params.query } : {}),
+              ...(params.body && typeof params.body === 'object' ? { body: params.body } : {})
+            })
+          }
+        );
+        if (!res.ok) {
+          const errObj = (res.body.error as { code?: string; message?: string } | undefined) ?? {};
+          const msg =
+            typeof res.body.error === 'string'
+              ? res.body.error
+              : errObj.message ?? '调用会员云端接口失败';
+          const code =
+            typeof res.body.code === 'string'
+              ? res.body.code
+              : errObj.code ?? `HTTP_${res.status}`;
+          return makeErrorResponse(requestId, code, msg);
         }
         return {
           protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,

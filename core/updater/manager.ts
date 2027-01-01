@@ -4,6 +4,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { MCP_STABLE_ENTRYPOINT_SEGMENTS } from '../mcp-server/contract.js';
+import {
+  type MemberAccountManager,
+  evaluateMemberEntitlementFromStatus
+} from '../member/index.js';
 import { migrateSpace, snapshotSpace } from '../migrator/index.js';
 import {
   assertBundleReady, assertPluginUpgradeCompatible, checkReleasePlugins, readUpgradeManifest
@@ -14,6 +18,8 @@ import {
   PluginManifestSchema,
   SpaceOperationError,
   compareSemver,
+  isMemberPluginId,
+  isReservedCatalogPluginPrefix,
   isReservedOfficialPluginPrefix,
   listAvailablePluginsWithWarnings,
   resolveSafeChild
@@ -44,6 +50,7 @@ import {
 } from './state.js';
 import { extractTarGzSafe } from './tar.js';
 import {
+  type CatalogMemberPluginStatus,
   type CatalogOfficialPlugin,
   type CatalogOfficialPluginStatus,
   DEFAULT_UPDATE_API_BASE_URL,
@@ -74,6 +81,7 @@ export interface UpdaterManagerOptions {
   repoRoot: string;
   spaceDir: string;
   pluginManager: PluginManager;
+  memberAccountManager?: MemberAccountManager;
   apiBaseUrl?: string;
   publicKeyPem?: string;
   fetchFn?: typeof fetch;
@@ -409,6 +417,7 @@ export class UpdaterManager {
   private readonly repoRoot: string;
   private readonly spaceDir: string;
   private readonly pluginManager: PluginManager;
+  private readonly memberAccountManager?: MemberAccountManager;
   private readonly apiBaseUrl: string;
   private readonly publicKeyPem?: string;
   private readonly fetchFn: typeof fetch;
@@ -453,6 +462,7 @@ export class UpdaterManager {
     this.repoRoot = path.resolve(options.repoRoot);
     this.spaceDir = path.resolve(options.spaceDir);
     this.pluginManager = options.pluginManager;
+    this.memberAccountManager = options.memberAccountManager;
     this.apiBaseUrl = (
       options.apiBaseUrl?.trim() ||
       process.env.CZERO_UPDATE_API_BASE?.trim() ||
@@ -622,10 +632,10 @@ export class UpdaterManager {
     const scan = await listAvailablePluginsWithWarnings(this.repoRoot, this.spaceDir);
     const reports: InstalledOfficialPluginReport[] = [];
     for (const item of scan.plugins) {
-      // STRICT PRIVACY BOUNDARY: ONLY report official/core prefixed public plugins.
-      // NEVER report user/Agent custom plugins (`my-space/plugins/*` or non-official IDs).
+      // STRICT PRIVACY BOUNDARY: ONLY report core/official/member catalog plugins.
+      // NEVER report user/Agent custom plugins (`my-space/plugins/*` or non-platform IDs).
       if (item.source === 'registered') continue;
-      if (!isReservedOfficialPluginPrefix(item.manifest.id)) continue;
+      if (!isReservedCatalogPluginPrefix(item.manifest.id)) continue;
       reports.push({
         id: item.manifest.id,
         version: item.manifest.version,
@@ -738,6 +748,7 @@ export class UpdaterManager {
     );
 
     const catalogPlugins: CatalogOfficialPluginStatus[] = [];
+    const memberCatalogPlugins: CatalogMemberPluginStatus[] = [];
     let pluginUpdatesCount = 0;
 
     for (const remotePlugin of cache?.officialPlugins ?? []) {
@@ -777,6 +788,60 @@ export class UpdaterManager {
       });
     }
 
+    const memberStatus = this.memberAccountManager
+      ? await this.memberAccountManager.getStatus({ refresh: false }).catch(() => null)
+      : null;
+
+    for (const remoteMemberPlugin of cache?.memberPlugins ?? []) {
+      if (!isMemberPluginId(remoteMemberPlugin.id)) {
+        continue;
+      }
+      const compatibleWithWorkbench =
+        compareSemver(currentVersion, remoteMemberPlugin.minWorkbenchVersion) >= 0;
+      const incompatibilityReason = compatibleWithWorkbench
+        ? undefined
+        : `需要工作台版本 >= v${remoteMemberPlugin.minWorkbenchVersion}（当前为 v${currentVersion}）`;
+
+      const local = localById.get(remoteMemberPlugin.id);
+      let installState: CatalogOfficialPluginStatus['installState'] = 'not-installed';
+      let installedVersion: string | null = null;
+
+      if (local) {
+        installedVersion = local.manifest.version;
+        if (compareSemver(remoteMemberPlugin.version, local.manifest.version) > 0) {
+          installState = 'update-available';
+          if (compatibleWithWorkbench) {
+            pluginUpdatesCount += 1;
+          }
+        } else {
+          installState = 'installed';
+        }
+      }
+
+      const accessTier =
+        remoteMemberPlugin.accessTier === 'trial_or_paid' ? 'trial_or_paid' : 'paid_only';
+      const entitlement = evaluateMemberEntitlementFromStatus(
+        remoteMemberPlugin.id,
+        accessTier,
+        memberStatus ?? { authenticated: false, user: null }
+      );
+
+      memberCatalogPlugins.push({
+        ...remoteMemberPlugin,
+        category: 'member',
+        pluginKind: 'member',
+        accessTier,
+        installState,
+        installedVersion,
+        compatibleWithWorkbench,
+        ...(incompatibilityReason ? { incompatibilityReason } : {}),
+        entitled: entitlement.allowed,
+        readOnly: entitlement.readOnly,
+        entitlementReasonCode: entitlement.reasonCode,
+        entitlementMessage: entitlement.message
+      });
+    }
+
     const seenSet = new Set(state.seenBuiltinPluginIds);
     const unseenNewBuiltinPlugins = builtins.filter(
       (b) => !seenSet.has(b.id) && !b.enabled
@@ -809,6 +874,7 @@ export class UpdaterManager {
       announcement,
       dismissedAnnouncementId: state.dismissedAnnouncementId,
       catalogPlugins,
+      memberCatalogPlugins,
       pluginUpdatesCount,
       unseenNewBuiltinPlugins,
       lastCheckedAt: state.lastCheckedAt,
@@ -1006,18 +1072,43 @@ export class UpdaterManager {
     }
   }
 
-  private async fetchArchiveBuffer(downloadEndpoint: string): Promise<Buffer> {
+  private async fetchArchiveBuffer(
+    downloadEndpoint: string,
+    options?: { bearerToken?: string | null }
+  ): Promise<Buffer> {
+    const headers: Record<string, string> = {
+      Accept: 'application/gzip, application/octet-stream, application/json'
+    };
+    if (options?.bearerToken) {
+      headers.Authorization = `Bearer ${options.bearerToken}`;
+    }
     const res = await this.fetchFn(downloadEndpoint, {
       method: 'GET',
-      headers: {
-        Accept: 'application/gzip, application/octet-stream, application/json'
-      },
+      headers,
       signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
     });
     if (!res.ok) {
+      const errJson = (await res.json().catch(() => null)) as {
+        error?: string;
+        code?: string;
+      } | null;
+      if (res.status === 401) {
+        throw new SpaceOperationError(
+          errJson?.code || 'AUTH_REQUIRED',
+          errJson?.error || '请先登录 C-Zero 会员账号后再下载会员插件',
+          { statusCode: 401 }
+        );
+      }
+      if (res.status === 403) {
+        throw new SpaceOperationError(
+          errJson?.code || 'MEMBERSHIP_REQUIRED',
+          errJson?.error || '当前账号暂未满足该会员插件的访问权限要求',
+          { statusCode: 403 }
+        );
+      }
       throw new SpaceOperationError(
-        'UPDATE_DOWNLOAD_FAILED',
-        `下载更新包失败（HTTP ${res.status}）`,
+        errJson?.code || 'UPDATE_DOWNLOAD_FAILED',
+        errJson?.error || `下载更新包失败（HTTP ${res.status}）`,
         { statusCode: 502 }
       );
     }
@@ -1716,10 +1807,11 @@ export class UpdaterManager {
     action: 'installed' | 'updated';
     enabled: boolean;
   }> {
-    if (!isReservedOfficialPluginPrefix(pluginId)) {
+    const isMember = isMemberPluginId(pluginId);
+    if (!isReservedCatalogPluginPrefix(pluginId)) {
       throw new SpaceOperationError(
         'INVALID_OFFICIAL_PLUGIN_ID',
-        `云端官方插件 ID 必须以 "official-" 或 "core-" 开头（收到 "${pluginId}"）。`,
+        `云端插件 ID 必须以 "official-"、"core-" 或 "member-" 开头（收到 "${pluginId}"）。`,
         { statusCode: 400 }
       );
     }
@@ -1741,20 +1833,56 @@ export class UpdaterManager {
 
     try {
       let status = await this.getStatus();
-      let remotePlugin: CatalogOfficialPlugin | undefined = status.catalogPlugins.find(
-        (p) => p.id === pluginId
-      );
+      const findInCatalog = (snap: UpdaterStatusSnapshot): CatalogOfficialPlugin | undefined =>
+        isMember
+          ? (snap.memberCatalogPlugins ?? []).find((p) => p.id === pluginId)
+          : snap.catalogPlugins.find((p) => p.id === pluginId);
+
+      let remotePlugin = findInCatalog(status);
       if (!remotePlugin) {
         status = await this.checkForUpdates();
-        remotePlugin = status.catalogPlugins.find((p) => p.id === pluginId);
+        remotePlugin = findInCatalog(status);
       }
 
       if (!remotePlugin) {
         throw new SpaceOperationError(
           'PLUGIN_NOT_IN_CATALOG',
-          `未在官方云端插件目录中找到 "${pluginId}"。`,
+          `未在云端${isMember ? '会员' : '官方'}插件目录中找到 "${pluginId}"。`,
           { statusCode: 404 }
         );
+      }
+
+      let memberBearerToken: string | null = null;
+      if (isMember) {
+        if (!this.memberAccountManager) {
+          throw new SpaceOperationError(
+            'AUTH_REQUIRED',
+            '当前工作台未启用会员账号模块，无法安装会员插件。',
+            { statusCode: 401 }
+          );
+        }
+        const requiredTier =
+          remotePlugin.accessTier === 'trial_or_paid' ? 'trial_or_paid' : 'paid_only';
+        const entitlement = await this.memberAccountManager.evaluatePluginEntitlement(
+          pluginId,
+          requiredTier,
+          { refresh: true }
+        );
+        if (!entitlement.allowed) {
+          throw new SpaceOperationError(
+            entitlement.reasonCode || 'MEMBERSHIP_REQUIRED',
+            entitlement.message,
+            { statusCode: entitlement.reasonCode === 'LOGIN_REQUIRED' ? 401 : 403 }
+          );
+        }
+        memberBearerToken = await this.memberAccountManager.getBearerToken();
+        if (!memberBearerToken) {
+          throw new SpaceOperationError(
+            'LOGIN_REQUIRED',
+            '请先登录 C-Zero 会员账号后再安装会员插件',
+            { statusCode: 401 }
+          );
+        }
       }
 
       const currentVersion = this.getCurrentVersion();
@@ -1811,7 +1939,9 @@ export class UpdaterManager {
             remotePlugin.version
           )}`
         );
-        const archiveBuf = await this.fetchArchiveBuffer(downloadUrl);
+        const archiveBuf = await this.fetchArchiveBuffer(downloadUrl, {
+          bearerToken: memberBearerToken
+        });
 
         if (archiveBuf.length !== remotePlugin.fileSize) {
           throw new SpaceOperationError(

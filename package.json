@@ -27,6 +27,7 @@
     "release:keygen": "tsx scripts/release-publish.ts keygen",
     "release:publish": "tsx scripts/release-publish.ts release",
     "release:plugin": "tsx scripts/release-publish.ts plugin",
+    "release:member-plugin": "tsx scripts/release-publish.ts member-plugin",
     "test": "vitest run"
   },
   "dependencies": {

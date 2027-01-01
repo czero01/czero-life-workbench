@@ -1,12 +1,20 @@
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { MemberAccountManager } from '../member/index.js';
 import {
   PLUGIN_HTTP_API_VERSION_HEADER,
   PLUGIN_HTTP_CONTRACT_VERSION,
   type PluginManager
 } from '../plugins/index.js';
-import { SpaceOperationError, safeIdSchema } from '../schema/index.js';
+import {
+  type PluginAccessTier,
+  SpaceOperationError,
+  isMemberPluginId,
+  resolvePluginAccessTier,
+  safeIdSchema
+} from '../schema/index.js';
+import type { UpdaterManager } from '../updater/index.js';
 import {
   MAX_IMPORT_BODY_BYTES,
   assertLocalOrLanRequest,
@@ -24,12 +32,34 @@ export interface PluginRouteContext {
   pathname: string;
   searchParams: URLSearchParams;
   pluginManager: PluginManager;
+  memberAccountManager?: MemberAccountManager;
+  updaterManager?: UpdaterManager;
   ensureInitializedSpace: () => Promise<void>;
   broadcastWorkbenchUpdate: (reason: string, relPath?: string | null) => void;
   broadcastEvent: (eventName: string, payload: unknown) => void;
   onPluginUpdated?: (pluginId: string, enabled: boolean) => void | Promise<void>;
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
   proxyFetch?: typeof fetch;
+}
+
+async function resolveEffectiveMemberTier(
+  pluginId: string,
+  manifestTier: PluginAccessTier,
+  updaterManager?: UpdaterManager
+): Promise<PluginAccessTier> {
+  if (!isMemberPluginId(pluginId)) return 'free';
+  if (updaterManager) {
+    try {
+      const snap = await updaterManager.getStatus();
+      const remote = snap.memberCatalogPlugins?.find((p) => p.id === pluginId);
+      if (remote && (remote.accessTier === 'trial_or_paid' || remote.accessTier === 'paid_only')) {
+        return remote.accessTier;
+      }
+    } catch {
+      // fallback to manifest tier
+    }
+  }
+  return manifestTier === 'trial_or_paid' ? 'trial_or_paid' : 'paid_only';
 }
 
 const MAX_PROXY_REQ_BYTES = 10 * 1024 * 1024;
@@ -555,6 +585,26 @@ export async function handlePluginApiRequest(
       return true;
     }
     if (method === 'POST') {
+      if (isMemberPluginId(pluginId) && ctx.memberAccountManager) {
+        const targetPlugin = await pluginManager.getPlugin(pluginId);
+        if (targetPlugin) {
+          const tier = await resolveEffectiveMemberTier(
+            pluginId,
+            resolvePluginAccessTier(targetPlugin.manifest),
+            ctx.updaterManager
+          );
+          const ent = await ctx.memberAccountManager.evaluatePluginEntitlement(pluginId, tier);
+          if (!ent.allowed) {
+            sendError(
+              res,
+              ent.reasonCode === 'LOGIN_REQUIRED' ? 401 : 403,
+              'MEMBERSHIP_READ_ONLY',
+              ent.message
+            );
+            return true;
+          }
+        }
+      }
       const token = extractIngestToken(req);
       const body = await readJsonBody(req, MAX_IMPORT_BODY_BYTES);
       const outcome = await pluginManager.ingest(pluginId, token, body);
@@ -837,6 +887,109 @@ export async function handlePluginApiRequest(
         chunkRange
       });
       sendJson(res, 200, outcome);
+      return true;
+    }
+
+    if (bridgeTail === 'member/status' && method === 'GET') {
+      const targetPlugin = await pluginManager.getPlugin(pluginId);
+      if (!targetPlugin) {
+        sendError(res, 404, 'UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`);
+        return true;
+      }
+      const isMember = isMemberPluginId(pluginId);
+      const tier = isMember
+        ? await resolveEffectiveMemberTier(
+            pluginId,
+            resolvePluginAccessTier(targetPlugin.manifest),
+            ctx.updaterManager
+          )
+        : 'free';
+      if (!isMember || !ctx.memberAccountManager) {
+        sendJson(res, 200, {
+          ok: true,
+          isMemberPlugin: isMember,
+          accessTier: tier,
+          entitled: !isMember,
+          readOnly: isMember,
+          reasonCode: isMember ? 'LOGIN_REQUIRED' : null,
+          message: isMember ? '请先登录 C-Zero 会员账号' : '免费插件',
+          user: null
+        });
+        return true;
+      }
+      const accountStatus = await ctx.memberAccountManager.getStatus({ refresh: false });
+      const entitlement = await ctx.memberAccountManager.evaluatePluginEntitlement(pluginId, tier);
+      sendJson(res, 200, {
+        ok: true,
+        isMemberPlugin: true,
+        accessTier: tier,
+        entitled: entitlement.allowed,
+        readOnly: entitlement.readOnly,
+        reasonCode: entitlement.reasonCode,
+        message: entitlement.message,
+        user: accountStatus.user
+          ? {
+              maskedContact: accountStatus.user.maskedContact,
+              isVip: accountStatus.user.isVip,
+              isAnnualVip: accountStatus.user.isAnnualVip,
+              isTrialVip: accountStatus.user.isTrialVip,
+              plan: accountStatus.user.membership?.plan ?? null,
+              expiresAt: accountStatus.user.expiresAt
+            }
+          : null
+      });
+      return true;
+    }
+
+    if (bridgeTail === 'member/cloud' && method === 'POST') {
+      if (!isMemberPluginId(pluginId)) {
+        sendError(res, 400, 'NOT_A_MEMBER_PLUGIN', '仅会员插件可调用云端会员网关。');
+        return true;
+      }
+      if (!ctx.memberAccountManager) {
+        sendError(res, 503, 'MEMBER_SERVICE_UNAVAILABLE', '会员服务暂不可用。');
+        return true;
+      }
+      const targetPlugin = await pluginManager.getPlugin(pluginId);
+      if (!targetPlugin || !targetPlugin.enabled) {
+        sendError(res, 403, 'PLUGIN_DISABLED', `会员插件 "${pluginId}" 未启用。`);
+        return true;
+      }
+      const tier = await resolveEffectiveMemberTier(
+        pluginId,
+        resolvePluginAccessTier(targetPlugin.manifest),
+        ctx.updaterManager
+      );
+      const raw = await readJsonBody(req);
+      const obj =
+        raw && typeof raw === 'object' && !Array.isArray(raw)
+          ? (raw as Record<string, unknown>)
+          : {};
+      const actionPath =
+        typeof obj.action === 'string'
+          ? obj.action
+          : typeof obj.path === 'string'
+            ? obj.path
+            : '';
+      const reqMethod = obj.method === 'GET' ? 'GET' : 'POST';
+      const query =
+        obj.query && typeof obj.query === 'object' && !Array.isArray(obj.query)
+          ? (obj.query as Record<string, string>)
+          : undefined;
+      const body =
+        obj.body && typeof obj.body === 'object' && !Array.isArray(obj.body)
+          ? (obj.body as Record<string, unknown>)
+          : undefined;
+
+      const cloudOutcome = await ctx.memberAccountManager.proxyMemberCloudRequest({
+        pluginId,
+        accessTier: tier,
+        actionPath,
+        method: reqMethod,
+        query,
+        body
+      });
+      sendJson(res, cloudOutcome.status, cloudOutcome.data);
       return true;
     }
   }

@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import {
   AccentTokenSchema,
+  PluginAccessTierSchema,
   PluginCategorySchema,
   PluginWorkspaceKindSchema,
   safeIdSchema
 } from '../schema/index.js';
+import type { MemberEntitlementReasonCode } from '../member/types.js';
 
 export const UPDATER_PROTOCOL_VERSION = 1 as const;
 export const DEFAULT_UPDATE_API_BASE_URL = 'https://api.c-zero.site/workbench/v1';
@@ -81,6 +83,9 @@ export const CatalogOfficialPluginSchema = z.object({
   icon: z.string().trim().min(1).max(32).default('module'),
   accentToken: AccentTokenSchema.default('indigo'),
   category: PluginCategorySchema.default('official'),
+  pluginKind: z.enum(['official', 'member']).default('official'),
+  accessTier: PluginAccessTierSchema.default('free'),
+  isObfuscated: z.boolean().default(false),
   workspaceKind: PluginWorkspaceKindSchema.default('molds'),
   description: z.string().trim().min(1).max(300),
   changelogMd: z.string().max(8000).default(''),
@@ -114,6 +119,7 @@ export const UpdateCheckResponseSchema = z.object({
   checkedAt: z.string(),
   latestRelease: RemoteReleaseManifestSchema.nullable().default(null),
   officialPlugins: z.array(CatalogOfficialPluginSchema).max(200).default([]),
+  memberPlugins: z.array(CatalogOfficialPluginSchema).max(200).default([]),
   announcement: RemoteAnnouncementSchema.nullable().default(null)
 });
 
@@ -217,6 +223,13 @@ export interface CatalogOfficialPluginStatus extends CatalogOfficialPlugin {
   incompatibilityReason?: string;
 }
 
+export interface CatalogMemberPluginStatus extends CatalogOfficialPluginStatus {
+  entitled: boolean;
+  readOnly: boolean;
+  entitlementReasonCode: MemberEntitlementReasonCode;
+  entitlementMessage: string;
+}
+
 export interface GitWorktreeProtectionStatus {
   isGitRepo: boolean;
   blocked: boolean;
@@ -249,6 +262,7 @@ export interface UpdaterStatusSnapshot {
   announcement: RemoteAnnouncement | null;
   dismissedAnnouncementId: string | null;
   catalogPlugins: CatalogOfficialPluginStatus[];
+  memberCatalogPlugins?: CatalogMemberPluginStatus[];
   pluginUpdatesCount: number;
   unseenNewBuiltinPlugins: Array<{
     id: string;

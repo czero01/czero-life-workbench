@@ -4,23 +4,37 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Crown,
+  Download,
   ExternalLink,
   KeyRound,
   Loader2,
+  Lock,
   PanelLeft,
+  RefreshCw,
   Search,
+  ShieldCheck,
   ShieldOff,
   Sparkles,
   Trash2,
   X
 } from 'lucide-react';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  evaluateMemberEntitlementFromStatus,
+  formatRemainingMembershipLabel,
+  memberAccessTierLabel
+} from '../../../member/entitlement.js';
+import type { MemberAccountStatusSnapshot } from '../../../member/types.js';
 import type { CardSize, Layout } from '../../../schema/layout.js';
 import { PACK_ICON_MAX_BYTES } from '../../../schema/pack-icons.js';
 import {
   hasDedicatedPluginWorkspace,
   isLocalLedgerPlugin,
   isLocalVaultPlugin,
+  isMemberPluginId,
+  resolvePluginAccessTier,
+  type PluginAccessTier,
   type PluginHealthResult,
   type PluginLoadIssue,
   type PluginNavSlot,
@@ -30,7 +44,10 @@ import {
 } from '../../../schema/plugin.js';
 import type { CrossPackConstraints } from '../../../schema/profile.js';
 import type { ResolvedPack } from '../../../schema/workbench.js';
-import type { UpdaterStatusSnapshot } from '../../../updater/types.js';
+import type {
+  CatalogMemberPluginStatus,
+  UpdaterStatusSnapshot
+} from '../../../updater/types.js';
 import {
   buildPluginIngestCurlExample,
   checkPluginHealthApi,
@@ -39,11 +56,16 @@ import {
   rotatePluginTokenApi,
   updatePluginApi
 } from '../hooks/usePluginApi.js';
+import {
+  installOfficialCatalogPluginApi,
+  triggerUpdaterCheck
+} from '../hooks/useUpdaterApi.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
 import type { LayoutPatchPayload } from '../hooks/useWorkbench.js';
 import { HomeCardChoices, homeSummary } from './HomeCardChoices.js';
 import { packPlacements, setHomeChoice } from './homePlacements.js';
 import '../styles/pack-manager.css';
+import '../styles/member.css';
 import { OfficialPluginCatalogSection } from './OfficialPluginCatalogSection.js';
 import { PackMark } from './PackMark.js';
 import { PluginManagerPanel, navSlotLabel, usePluginCreationPrompt } from './PluginManagerPanel.js';
@@ -69,6 +91,14 @@ export interface PackManagerDrawerProps {
   updaterStatus?: UpdaterStatusSnapshot | null;
   canMutateUpdater?: boolean;
   onUpdaterStatusChange?: (next: UpdaterStatusSnapshot, canMutate?: boolean) => void;
+  memberStatus?: MemberAccountStatusSnapshot | null;
+  canMutateMember?: boolean;
+  onOpenMemberAccess?: (opts: {
+    mode: 'login' | 'upgrade' | 'account';
+    targetPlugin?: { id: string; name: string; accessTier: PluginAccessTier };
+  }) => void;
+  pendingAutoInstallPluginId?: string | null;
+  onAutoInstallHandled?: () => void;
 }
 
 interface UnifiedBoardEntry {
@@ -126,6 +156,9 @@ function synthesizePluginFromPack(
 }
 
 function resolvePluginBadgeLabel(plugin: ResolvedPlugin): string {
+  if (isMemberPluginId(plugin.id) || plugin.category === 'member' || plugin.manifest.category === 'member') {
+    return '会员插件';
+  }
   const wsKind = plugin.effectiveWorkspace?.kind;
   if (wsKind === 'builtin') return '核心插件';
   if (wsKind === 'local-bundle') return '本地扩展包';
@@ -134,6 +167,27 @@ function resolvePluginBadgeLabel(plugin: ResolvedPlugin): string {
   if (plugin.source === 'official') return '官方插件';
   if (plugin.editable) return '自建插件';
   return '扩展插件';
+}
+
+type PluginCategoryGroup = 'core' | 'member' | 'custom';
+
+function classifyPluginGroup(plugin: ResolvedPlugin): PluginCategoryGroup {
+  if (
+    isMemberPluginId(plugin.id) ||
+    plugin.category === 'member' ||
+    plugin.manifest.category === 'member'
+  ) {
+    return 'member';
+  }
+  if (
+    plugin.effectiveWorkspace?.kind === 'builtin' ||
+    plugin.category === 'core' ||
+    plugin.manifest.category === 'core' ||
+    plugin.source === 'official'
+  ) {
+    return 'core';
+  }
+  return 'custom';
 }
 
 export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
@@ -153,7 +207,12 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   onPackIconUploaded,
   updaterStatus = null,
   canMutateUpdater = false,
-  onUpdaterStatusChange
+  onUpdaterStatusChange,
+  memberStatus = null,
+  canMutateMember = true,
+  onOpenMemberAccess,
+  pendingAutoInstallPluginId = null,
+  onAutoInstallHandled
 }) => {
   const [formOpen, setFormOpen] = useState(false);
   const creationPrompt = usePluginCreationPrompt();
@@ -163,6 +222,9 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
   const [expandedId, setExpandedId] = useState<string | null>();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
+  const [categoryTab, setCategoryTab] = useState<'all' | 'core' | 'member' | 'custom'>('all');
+  const [installingMemberId, setInstallingMemberId] = useState<string | null>(null);
+  const [syncingCatalog, setSyncingCatalog] = useState(false);
 
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ message: string; plugin?: ResolvedPlugin; action?: RepairAction }>();
@@ -202,6 +264,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     setExpandedId(targetId);
     setSearchQuery('');
     setStatusFilter('all');
+    setCategoryTab('all');
     setExpandedIngestId(null);
     setRevealedToken(null);
     setUploadNotice(null);
@@ -304,6 +367,139 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     });
   }, [unifiedEntries, statusFilter, normalizedQuery]);
 
+  const memberCatalog = useMemo<CatalogMemberPluginStatus[]>(
+    () => updaterStatus?.memberCatalogPlugins ?? [],
+    [updaterStatus?.memberCatalogPlugins]
+  );
+
+  const memberCatalogById = useMemo(
+    () => new Map(memberCatalog.map((item) => [item.id, item])),
+    [memberCatalog]
+  );
+
+  const remoteOnlyMemberPlugins = useMemo(() => {
+    const installedIds = new Set(unifiedEntries.map((e) => e.id));
+    return memberCatalog.filter((item) => {
+      if (installedIds.has(item.id)) return false;
+      if (statusFilter === 'enabled') return false;
+      if (!normalizedQuery) return true;
+      return (
+        item.name.toLowerCase().includes(normalizedQuery) ||
+        item.description.toLowerCase().includes(normalizedQuery) ||
+        item.id.toLowerCase().includes(normalizedQuery) ||
+        '会员插件'.includes(normalizedQuery)
+      );
+    });
+  }, [memberCatalog, unifiedEntries, statusFilter, normalizedQuery]);
+
+  const groupedVisibleEntries = useMemo(() => {
+    const core: UnifiedBoardEntry[] = [];
+    const member: UnifiedBoardEntry[] = [];
+    const custom: UnifiedBoardEntry[] = [];
+    for (const entry of visibleEntries) {
+      const group = classifyPluginGroup(entry.plugin);
+      if (group === 'core') core.push(entry);
+      else if (group === 'member') member.push(entry);
+      else custom.push(entry);
+    }
+    return { core, member, custom };
+  }, [visibleEntries]);
+
+  const totalCoreCount = useMemo(
+    () => unifiedEntries.filter((e) => classifyPluginGroup(e.plugin) === 'core').length,
+    [unifiedEntries]
+  );
+  const totalMemberCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const e of unifiedEntries) {
+      if (classifyPluginGroup(e.plugin) === 'member') ids.add(e.id);
+    }
+    for (const m of memberCatalog) ids.add(m.id);
+    return ids.size;
+  }, [unifiedEntries, memberCatalog]);
+  const totalCustomCount = useMemo(
+    () => unifiedEntries.filter((e) => classifyPluginGroup(e.plugin) === 'custom').length,
+    [unifiedEntries]
+  );
+
+  const executeMemberPluginInstall = async (
+    item: Pick<CatalogMemberPluginStatus, 'id' | 'name' | 'accessTier'>
+  ) => {
+    if (!canMutateUpdater || installingMemberId !== null) return;
+    setInstallingMemberId(item.id);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const outcome = await installOfficialCatalogPluginApi(item.id, true);
+      onUpdaterStatusChange?.(outcome.status, canMutateUpdater);
+      setNoticeMsg(
+        outcome.action === 'updated'
+          ? `会员插件「${item.name}」已无损更新至 v${outcome.version}`
+          : `会员插件「${item.name}」v${outcome.version} 已下载安装并开启`
+      );
+      await onRefreshWorkbench?.();
+      setExpandedId(item.id);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `安装会员插件「${item.name}」失败`);
+    } finally {
+      setInstallingMemberId(null);
+    }
+  };
+
+  const handleActivateRemoteMemberPlugin = async (item: CatalogMemberPluginStatus) => {
+    if (!item.compatibleWithWorkbench) {
+      setErrorMsg(item.incompatibilityReason || '当前工作台版本过低，请先更新主程序');
+      return;
+    }
+    const entitlement = evaluateMemberEntitlementFromStatus(
+      item.id,
+      item.accessTier,
+      memberStatus ?? { authenticated: false, user: null }
+    );
+    if (!entitlement.allowed) {
+      onOpenMemberAccess?.({
+        mode: entitlement.reasonCode === 'LOGIN_REQUIRED' ? 'login' : 'upgrade',
+        targetPlugin: {
+          id: item.id,
+          name: item.name,
+          accessTier: item.accessTier
+        }
+      });
+      return;
+    }
+    await executeMemberPluginInstall(item);
+  };
+
+  const handleRefreshMemberCatalog = async () => {
+    if (syncingCatalog) return;
+    setSyncingCatalog(true);
+    setErrorMsg(null);
+    try {
+      const res = await triggerUpdaterCheck();
+      onUpdaterStatusChange?.(res.status, res.canMutate);
+      setNoticeMsg('已同步最新会员与官方插件目录');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '拉取云端插件目录失败');
+    } finally {
+      setSyncingCatalog(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!open || !pendingAutoInstallPluginId) return;
+    const item = memberCatalogById.get(pendingAutoInstallPluginId);
+    onAutoInstallHandled?.();
+    if (!item) return;
+    const ent = evaluateMemberEntitlementFromStatus(
+      item.id,
+      item.accessTier,
+      memberStatus ?? { authenticated: false, user: null }
+    );
+    if (ent.allowed) {
+      void executeMemberPluginInstall(item);
+    }
+  }, [open, pendingAutoInstallPluginId, memberCatalogById, memberStatus]);
+
   if (!open) return null;
 
   const currentId = expandedId === undefined
@@ -311,7 +507,8 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     : expandedId;
   const enabledCount = unifiedEntries.filter((entry) => entry.isEnabled).length;
   const disabledCount = unifiedEntries.length - enabledCount;
-  const showSearchToolbar = !formOpen && unifiedEntries.length > 4;
+  const showSearchToolbar = !formOpen && unifiedEntries.length + remoteOnlyMemberPlugins.length > 4;
+  const showCategoryTabs = !formOpen && (totalMemberCount > 0 || updaterStatus !== null || totalCustomCount > 0);
 
   const copyText = async (key: string, text: string) => {
     if (await copyTextToClipboard(text)) {
@@ -605,6 +802,28 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
           </div>
         )}
         {noticeMsg && <div className="cz-pack-upload-note" role="status">{noticeMsg}</div>}
+        {showCategoryTabs && (
+          <div className="pm-category-tabs" role="group" aria-label="按插件类别筛选">
+            {([
+              { id: 'all' as const, label: '全部', count: unifiedEntries.length + remoteOnlyMemberPlugins.length },
+              { id: 'core' as const, label: '核心插件', count: totalCoreCount },
+              { id: 'member' as const, label: '会员插件', count: totalMemberCount },
+              { id: 'custom' as const, label: '自建插件', count: totalCustomCount }
+            ]).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={categoryTab === tab.id}
+                className={`pm-category-tab${categoryTab === tab.id ? ' is-active' : ''}`}
+                onClick={() => setCategoryTab(tab.id)}
+              >
+                {tab.id === 'member' && <Crown size={13} aria-hidden="true" />}
+                <span>{tab.label}</span>
+                <small>{tab.count}</small>
+              </button>
+            ))}
+          </div>
+        )}
         {showSearchToolbar && (
           <div className="pm-toolbar" role="region" aria-label="筛选插件">
             <label className="pm-search">
@@ -668,10 +887,13 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                 </section>
               );
             })}
-            {!formOpen && !unifiedEntries.length && !pluginIssues.length && (
+            {!formOpen && !unifiedEntries.length && !remoteOnlyMemberPlugins.length && !pluginIssues.length && (
               <p className="cz-empty-state">还没有插件。点击「AI创造插件」添加第一个板块。</p>
             )}
-            {!formOpen && unifiedEntries.length > 0 && visibleEntries.length === 0 && (
+            {!formOpen &&
+              unifiedEntries.length > 0 &&
+              visibleEntries.length === 0 &&
+              remoteOnlyMemberPlugins.length === 0 && (
               <div className="pm-empty-filter" role="status">
                 <span>没有找到匹配的插件</span>
                 <button
@@ -680,15 +902,17 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                   onClick={() => {
                     setSearchQuery('');
                     setStatusFilter('all');
+                    setCategoryTab('all');
                   }}
                 >
                   显示全部插件
                 </button>
               </div>
             )}
-            {!formOpen && visibleEntries.map((entry) => {
+            {!formOpen && (() => {
+              const renderInstalledEntry = (entry: UnifiedBoardEntry) => {
               const { plugin, pack, isEnabled, backedByPluginApi } = entry;
-              const isBusy = busyPluginId !== null;
+              const isBusy = busyPluginId !== null || installingMemberId !== null;
               const expanded = currentId === plugin.id;
               const accentToken = pack?.accentOverride ?? plugin.manifest.accentToken;
               const boardTitle = pack?.customTitle || plugin.manifest.name;
@@ -707,6 +931,21 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
               const isRemote = wsKind === 'remote-url';
               const isVaultPlugin = isLocalVaultPlugin(plugin);
               const isLedgerPlugin = isLocalLedgerPlugin(plugin);
+              const isMemberEntry = isMemberPluginId(plugin.id);
+              const remoteMemberMeta = isMemberEntry ? memberCatalogById.get(plugin.id) : undefined;
+              const effectiveMemberTier: PluginAccessTier = isMemberEntry
+                ? remoteMemberMeta?.accessTier ?? resolvePluginAccessTier(plugin.manifest)
+                : 'free';
+              const memberEntitlement = isMemberEntry
+                ? evaluateMemberEntitlementFromStatus(
+                    plugin.id,
+                    effectiveMemberTier,
+                    memberStatus ?? { authenticated: false, user: null }
+                  )
+                : null;
+              const memberHasUpdate = Boolean(
+                remoteMemberMeta && remoteMemberMeta.installState === 'update-available'
+              );
               const canIngest = supportsPluginIngest(plugin);
               const hasExternalWorkspace =
                 wsKind === 'remote-url' || wsKind === 'local-bundle' || wsKind === 'builtin';
@@ -793,6 +1032,23 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                       <span className="pm-name">
                         <strong>{boardTitle}</strong>
                         <span className="pm-type">{resolvePluginBadgeLabel(plugin)}</span>
+                        {isMemberEntry && (
+                          <span
+                            className={`pm-tier-pill ${
+                              effectiveMemberTier === 'trial_or_paid' ? 'is-trial' : 'is-paid'
+                            }`}
+                          >
+                            {memberAccessTierLabel(effectiveMemberTier)}
+                          </span>
+                        )}
+                        {isMemberEntry && memberEntitlement?.readOnly && (
+                          <span className="pm-tier-pill is-readonly">只读 · 需续费/登录</span>
+                        )}
+                        {memberHasUpdate && remoteMemberMeta && (
+                          <span className="pm-tier-pill is-vip-ok">
+                            可更新至 v{remoteMemberMeta.version}
+                          </span>
+                        )}
                         {hasPluginError &&
                           <span className="pm-type">需要检查</span>}
                       </span>
@@ -821,6 +1077,60 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                   )}
 
                   {expanded && <div className="pm-details">
+                    {isMemberEntry && memberEntitlement?.readOnly && onOpenMemberAccess && (
+                      <div className="cz-member-readonly-banner" role="status">
+                        <div className="cz-member-readonly-copy">
+                          <Lock size={14} aria-hidden="true" />
+                          <span>
+                            {memberEntitlement.message}（本地历史记录保留只读查看）
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact is-primary"
+                          onClick={() =>
+                            onOpenMemberAccess({
+                              mode:
+                                memberEntitlement.reasonCode === 'LOGIN_REQUIRED'
+                                  ? 'login'
+                                  : 'upgrade',
+                              targetPlugin: {
+                                id: plugin.id,
+                                name: boardTitle,
+                                accessTier: effectiveMemberTier
+                              }
+                            })
+                          }
+                        >
+                          {memberEntitlement.reasonCode === 'LOGIN_REQUIRED'
+                            ? '立即登录'
+                            : '续费 / 领 3 天体验'}
+                        </button>
+                      </div>
+                    )}
+
+                    {memberHasUpdate && remoteMemberMeta && canMutateUpdater && (
+                      <div className="pm-tools">
+                        <button
+                          type="button"
+                          className="cz-btn cz-btn-compact is-primary"
+                          disabled={installingMemberId !== null}
+                          onClick={() => void handleActivateRemoteMemberPlugin(remoteMemberMeta)}
+                        >
+                          {installingMemberId === plugin.id ? (
+                            <Loader2 size={13} className="cz-spin" aria-hidden="true" />
+                          ) : (
+                            <Download size={13} aria-hidden="true" />
+                          )}
+                          <span>
+                            {installingMemberId === plugin.id
+                              ? '正在更新…'
+                              : `一键更新至 v${remoteMemberMeta.version}`}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
                     {isEnabled && pack && pack.cards.length > 0 && (
                       <HomeCardChoices pack={pack} placements={layout.bentoCards} busy={isBusy}
                         onChange={(cardId, choice) => void handleCardUpdate(pack, cardId, choice)} />
@@ -1095,8 +1405,212 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                   </div>}
                 </section>
               );
-            })}
-            {!formOpen && updaterStatus && (
+              };
+
+              const showCore = categoryTab === 'all' || categoryTab === 'core';
+              const showMember = categoryTab === 'all' || categoryTab === 'member';
+              const showCustom = categoryTab === 'all' || categoryTab === 'custom';
+              const hasAnyMemberVisible =
+                groupedVisibleEntries.member.length > 0 || remoteOnlyMemberPlugins.length > 0;
+              const renderMemberSection =
+                showMember && (categoryTab === 'member' || hasAnyMemberVisible);
+
+              return (
+                <>
+                  {showCore && groupedVisibleEntries.core.length > 0 && (
+                    <section className="pm-group-section" aria-label="核心插件">
+                      {showCategoryTabs && (
+                        <div className="pm-group-header">
+                          <h3 className="pm-group-title">
+                            <span>核心插件</span>
+                            <span className="pm-group-count">
+                              {groupedVisibleEntries.core.length}
+                            </span>
+                          </h3>
+                        </div>
+                      )}
+                      {groupedVisibleEntries.core.map(renderInstalledEntry)}
+                    </section>
+                  )}
+
+                  {renderMemberSection && (
+                    <section className="pm-group-section" aria-label="会员插件">
+                      <div className="pm-group-header">
+                        <h3 className="pm-group-title">
+                          <Crown size={14} aria-hidden="true" />
+                          <span>会员插件</span>
+                          <span className="pm-group-count">
+                            {groupedVisibleEntries.member.length + remoteOnlyMemberPlugins.length}
+                          </span>
+                        </h3>
+                        {canMutateUpdater && (
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact"
+                            disabled={syncingCatalog}
+                            onClick={() => void handleRefreshMemberCatalog()}
+                          >
+                            <RefreshCw
+                              size={12}
+                              className={syncingCatalog ? 'cz-spin' : undefined}
+                              aria-hidden="true"
+                            />
+                            <span>{syncingCatalog ? '同步中…' : '刷新会员目录'}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {onOpenMemberAccess && (
+                        <div className="pm-member-account-strip">
+                          <div className="pm-member-account-info">
+                            {memberStatus?.authenticated && memberStatus.user ? (
+                              <>
+                                <ShieldCheck size={14} aria-hidden="true" />
+                                <strong>{memberStatus.user.maskedContact}</strong>
+                                <span
+                                  className={`pm-tier-pill ${
+                                    memberStatus.user.isAnnualVip
+                                      ? 'is-vip-ok'
+                                      : memberStatus.user.isTrialVip
+                                        ? 'is-trial'
+                                        : 'is-readonly'
+                                  }`}
+                                >
+                                  {formatRemainingMembershipLabel(memberStatus.user)}
+                                </span>
+                              </>
+                            ) : (
+                              <span>
+                                会员插件按需登录知识库会员账号后下载安装，不影响开源功能免费使用
+                              </span>
+                            )}
+                          </div>
+                          {canMutateMember && (
+                            <div className="pm-member-account-actions">
+                              {memberStatus?.authenticated && memberStatus.user ? (
+                                <button
+                                  type="button"
+                                  className="cz-btn cz-btn-compact"
+                                  onClick={() => onOpenMemberAccess({ mode: 'account' })}
+                                >
+                                  账号管理
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="cz-btn cz-btn-compact"
+                                    onClick={() => onOpenMemberAccess({ mode: 'upgrade' })}
+                                  >
+                                    领 3 天体验
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="cz-btn cz-btn-compact is-primary"
+                                    onClick={() => onOpenMemberAccess({ mode: 'login' })}
+                                  >
+                                    登录会员账号
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {groupedVisibleEntries.member.map(renderInstalledEntry)}
+
+                      {remoteOnlyMemberPlugins.map((item) => {
+                        const busy = installingMemberId === item.id;
+                        const ent = evaluateMemberEntitlementFromStatus(
+                          item.id,
+                          item.accessTier,
+                          memberStatus ?? { authenticated: false, user: null }
+                        );
+                        return (
+                          <div key={item.id} className="pm-member-remote-card">
+                            <div className="pm-member-remote-main">
+                              <div className="pm-member-remote-title">
+                                <span>{item.name}</span>
+                                <span className="pm-type">会员插件</span>
+                                <span
+                                  className={`pm-tier-pill ${
+                                    item.accessTier === 'trial_or_paid' ? 'is-trial' : 'is-paid'
+                                  }`}
+                                >
+                                  {memberAccessTierLabel(item.accessTier)}
+                                </span>
+                                <span className="cz-updater-pill cz-mono-num">v{item.version}</span>
+                              </div>
+                              <p className="pm-member-remote-desc">{item.description}</p>
+                              {!item.compatibleWithWorkbench && item.incompatibilityReason && (
+                                <p className="pm-member-remote-desc" style={{ color: '#b45309' }}>
+                                  {item.incompatibilityReason}
+                                </p>
+                              )}
+                            </div>
+                            {canMutateUpdater && (
+                              <button
+                                type="button"
+                                className="cz-btn cz-btn-compact is-primary"
+                                disabled={!item.compatibleWithWorkbench || busy || installingMemberId !== null}
+                                onClick={() => void handleActivateRemoteMemberPlugin(item)}
+                              >
+                                {busy ? (
+                                  <Loader2 size={13} className="cz-spin" aria-hidden="true" />
+                                ) : ent.allowed ? (
+                                  <Download size={13} aria-hidden="true" />
+                                ) : (
+                                  <Lock size={13} aria-hidden="true" />
+                                )}
+                                <span>
+                                  {busy
+                                    ? '下载安装中…'
+                                    : ent.allowed
+                                      ? '开启并安装'
+                                      : ent.reasonCode === 'LOGIN_REQUIRED'
+                                        ? '登录并开启'
+                                        : '解锁并开启'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {!hasAnyMemberVisible && (
+                        <p className="pm-hint" role="status">
+                          当前暂无可拉取的会员插件，点击上方「刷新会员目录」实时同步知识库后台最新上架列表。
+                        </p>
+                      )}
+                    </section>
+                  )}
+
+                  {showCustom && groupedVisibleEntries.custom.length > 0 && (
+                    <section className="pm-group-section" aria-label="自建插件">
+                      {showCategoryTabs && (
+                        <div className="pm-group-header">
+                          <h3 className="pm-group-title">
+                            <span>自建插件</span>
+                            <span className="pm-group-count">
+                              {groupedVisibleEntries.custom.length}
+                            </span>
+                          </h3>
+                        </div>
+                      )}
+                      {groupedVisibleEntries.custom.map(renderInstalledEntry)}
+                    </section>
+                  )}
+
+                  {categoryTab === 'custom' && groupedVisibleEntries.custom.length === 0 && (
+                    <p className="pm-hint" role="status">
+                      还没有自建插件。点击右上角「AI创造插件」，把你的想法直接变成专属板块。
+                    </p>
+                  )}
+                </>
+              );
+            })()}
+            {!formOpen && updaterStatus && (categoryTab === 'all' || categoryTab === 'core') && (
               <OfficialPluginCatalogSection
                 status={updaterStatus}
                 canMutate={canMutateUpdater}

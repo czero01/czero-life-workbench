@@ -21,6 +21,7 @@ import {
   RESERVED_PLUGIN_IDS,
   type ResolvedPlugin,
   isLoopbackWorkspaceUrl,
+  isReservedCatalogPluginPrefix,
   isReservedOfficialPluginPrefix,
   isSafeRestartScriptRelativePath,
   packManifestToPluginManifest,
@@ -533,7 +534,7 @@ export async function listAvailablePluginsWithWarnings(
       for (const entry of entries) {
         if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
         if (!safeIdSchema.safeParse(entry.name).success) continue;
-        if (RESERVED_PLUGIN_IDS.has(entry.name) || isReservedOfficialPluginPrefix(entry.name)) {
+        if (RESERVED_PLUGIN_IDS.has(entry.name) || isReservedCatalogPluginPrefix(entry.name)) {
           continue;
         }
         const manifestPath = resolveSafeChild(spacePluginsDir, entry.name, 'plugin.json');
@@ -547,7 +548,7 @@ export async function listAvailablePluginsWithWarnings(
   // Legacy registrations own their IDs even before the first migration.
   const { registry } = await readPluginRegistryFile(spaceDir);
   for (const issue of issues) {
-    if (issue.code === 'INVALID_REGISTRY' && issue.id && !isReservedOfficialPluginPrefix(issue.id)) {
+    if (issue.code === 'INVALID_REGISTRY' && issue.id && !isReservedCatalogPluginPrefix(issue.id)) {
       preExistingUserIds.add(issue.id);
     }
   }
@@ -555,7 +556,7 @@ export async function listAvailablePluginsWithWarnings(
     const customDir = resolveSafeChild(spaceDir, 'custom-packs');
     const legacyNames = (await pathExists(customDir)) ? await fs.readdir(customDir) : [];
     for (const id of [...Object.keys(registry.registered), ...legacyNames.filter(n => n.endsWith('.json')).map(n => n.slice(0, -5))]) {
-      if (safeIdSchema.safeParse(id).success && !isReservedOfficialPluginPrefix(id)) preExistingUserIds.add(id);
+      if (safeIdSchema.safeParse(id).success && !isReservedCatalogPluginPrefix(id)) preExistingUserIds.add(id);
     }
   }
 
@@ -625,6 +626,27 @@ export async function listAvailablePluginsWithWarnings(
     pluginsById.set(item.manifest.id, item);
   }
   warnings.push(...installedResult.warnings);
+
+  // 2a. Optional local maintainer dev mode for closed-source `member-plugins/`
+  // Only loads when explicitly enabled via CZERO_LOAD_DEV_MEMBER_PLUGINS=1;
+  // installed obfuscated bundles under `plugins/installed/` take precedence if present.
+  if (process.env.CZERO_LOAD_DEV_MEMBER_PLUGINS === '1') {
+    const devMemberDir = path.join(repoRoot, 'member-plugins');
+    if (await pathExists(devMemberDir)) {
+      const devMemberResult = await scanPluginDirectories(devMemberDir, {
+        source: 'installed',
+        issues,
+        states,
+        layoutEnabledSet
+      });
+      for (const item of devMemberResult.plugins) {
+        if (!pluginsById.has(item.manifest.id)) {
+          pluginsById.set(item.manifest.id, item);
+        }
+      }
+      warnings.push(...devMemberResult.warnings);
+    }
+  }
 
   // 2b. Legacy `packs/installed/<id>/manifest.json` fallback
   const legacyInstalledPacks = await scanLegacyPackDirectoriesAsPlugins(

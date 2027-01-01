@@ -28,6 +28,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
+  buildSignedMemberPluginBundle,
   buildSignedOfficialPluginBundle,
   buildSignedWorkbenchReleaseBundle,
   derivePublicKeyPemFromPrivateKey,
@@ -275,6 +276,9 @@ async function runPublishPlugin(argv: string[]): Promise<void> {
     icon: bundle.icon,
     accentToken: bundle.accentToken,
     category: bundle.category,
+    pluginKind: bundle.pluginKind,
+    accessTier: bundle.accessTier,
+    isObfuscated: bundle.isObfuscated,
     workspaceKind: bundle.workspaceKind,
     description: bundle.description,
     changelogMd: values.changelog ?? '',
@@ -351,6 +355,201 @@ async function runPublishPlugin(argv: string[]): Promise<void> {
   );
 }
 
+async function publishSingleMemberPlugin(options: {
+  pluginDir: string;
+  changelog: string;
+  minWorkbenchVersion?: string;
+  accessTierOverride?: 'trial_or_paid' | 'paid_only';
+  obfuscate: boolean;
+  privateKeyPem: string;
+  outDir?: string;
+  apiUrl?: string;
+  apiToken?: string;
+  draft: boolean;
+}): Promise<Record<string, unknown>> {
+  const bundle = await buildSignedMemberPluginBundle({
+    pluginDir: options.pluginDir,
+    privateKeyPem: options.privateKeyPem,
+    minWorkbenchVersion: options.minWorkbenchVersion,
+    accessTierOverride: options.accessTierOverride,
+    obfuscate: options.obfuscate
+  });
+
+  const outDir = path.resolve(
+    options.outDir ||
+      path.join(os.tmpdir(), 'czero-member-plugins', `${bundle.id}-${bundle.version}`)
+  );
+  await fs.mkdir(outDir, { recursive: true });
+  const archiveName = `${bundle.id}-v${bundle.version}.tar.gz`;
+  const archivePath = path.join(outDir, archiveName);
+  const manifestPath = path.join(outDir, 'member-plugin-release.json');
+
+  const pluginReleaseMeta = {
+    id: bundle.id,
+    name: bundle.name,
+    version: bundle.version,
+    minWorkbenchVersion: bundle.minWorkbenchVersion,
+    icon: bundle.icon,
+    accentToken: bundle.accentToken,
+    category: 'member',
+    pluginKind: 'member',
+    accessTier: bundle.accessTier,
+    isObfuscated: bundle.isObfuscated,
+    workspaceKind: bundle.workspaceKind,
+    description: bundle.description,
+    changelogMd: options.changelog,
+    author: bundle.author,
+    fileName: archiveName,
+    fileSize: bundle.fileSize,
+    sha256: bundle.sha256,
+    signatureBase64: bundle.signatureBase64,
+    enabled: !options.draft,
+    publishedAt: new Date().toISOString()
+  };
+
+  await fs.writeFile(archivePath, bundle.archiveBuffer);
+  await fs.writeFile(manifestPath, `${JSON.stringify(pluginReleaseMeta, null, 2)}\n`, 'utf-8');
+
+  if (options.apiUrl) {
+    if (!options.apiToken) {
+      throw new Error('指定了 --api-url 但缺少 --token 或环境变量 WORKBENCH_RELEASE_API_TOKEN');
+    }
+    const form = new FormData();
+    form.set('metadata', JSON.stringify(pluginReleaseMeta));
+    form.set(
+      'file',
+      new Blob([new Uint8Array(bundle.archiveBuffer)], { type: 'application/gzip' }),
+      archiveName
+    );
+    const res = await fetch(options.apiUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${options.apiToken}`
+      },
+      body: form
+    });
+    const bodyText = await res.text();
+    if (!res.ok) {
+      throw new Error(`上传会员插件「${bundle.id}」至知识库后台失败（HTTP ${res.status}）：${bodyText}`);
+    }
+    return {
+      ok: true,
+      mode: 'published-remote',
+      archivePath,
+      manifestPath,
+      pluginId: bundle.id,
+      version: bundle.version,
+      accessTier: bundle.accessTier,
+      isObfuscated: bundle.isObfuscated,
+      obfuscatedFiles: bundle.obfuscatedFiles ?? [],
+      fileSize: bundle.fileSize,
+      sha256: bundle.sha256,
+      remote: JSON.parse(bodyText)
+    };
+  }
+
+  return {
+    ok: true,
+    mode: 'packed-local',
+    archivePath,
+    manifestPath,
+    pluginId: bundle.id,
+    version: bundle.version,
+    accessTier: bundle.accessTier,
+    isObfuscated: bundle.isObfuscated,
+    obfuscatedFiles: bundle.obfuscatedFiles ?? [],
+    fileSize: bundle.fileSize,
+    sha256: bundle.sha256
+  };
+}
+
+async function runPublishMemberPlugin(argv: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      dir: { type: 'string' },
+      all: { type: 'boolean', default: false },
+      root: { type: 'string' },
+      tier: { type: 'string' },
+      changelog: { type: 'string', default: '' },
+      'min-workbench': { type: 'string' },
+      'no-obfuscate': { type: 'boolean', default: false },
+      'private-key': { type: 'string' },
+      'out-dir': { type: 'string' },
+      'api-url': { type: 'string' },
+      token: { type: 'string' },
+      draft: { type: 'boolean', default: false }
+    }
+  });
+
+  if (values.tier && values.tier !== 'trial_or_paid' && values.tier !== 'paid_only') {
+    throw new Error('--tier 仅支持 "trial_or_paid"（体验会员可用）或 "paid_only"（正式会员专享）');
+  }
+  const accessTierOverride = values.tier as 'trial_or_paid' | 'paid_only' | undefined;
+  const privateKeyPem = await loadPrivateKeyPem(values['private-key']);
+  const apiUrl = values['api-url']?.trim() || process.env.CZERO_PLUGIN_RELEASE_API_URL?.trim();
+  const apiToken = values.token?.trim() || process.env.WORKBENCH_RELEASE_API_TOKEN?.trim();
+
+  if (values.all) {
+    const memberRoot = path.resolve(values.root || path.join(repoRoot, 'member-plugins'));
+    if (!fsSync.existsSync(memberRoot)) {
+      throw new Error(`未找到会员插件私有仓库目录：${memberRoot}`);
+    }
+    const entries = await fs.readdir(memberRoot, { withFileTypes: true });
+    const pluginDirs = entries
+      .filter((e) => e.isDirectory() && e.name.startsWith('member-'))
+      .map((e) => path.join(memberRoot, e.name))
+      .filter((dir) => fsSync.existsSync(path.join(dir, 'plugin.json')));
+
+    if (pluginDirs.length === 0) {
+      throw new Error(`目录 "${memberRoot}" 下没有可发布的 member-* 插件。`);
+    }
+
+    const results: Array<Record<string, unknown>> = [];
+    for (const dir of pluginDirs) {
+      const res = await publishSingleMemberPlugin({
+        pluginDir: dir,
+        changelog: values.changelog ?? '',
+        minWorkbenchVersion: values['min-workbench'],
+        accessTierOverride,
+        obfuscate: !values['no-obfuscate'],
+        privateKeyPem,
+        outDir: values['out-dir']
+          ? path.join(path.resolve(values['out-dir']), path.basename(dir))
+          : undefined,
+        apiUrl,
+        apiToken,
+        draft: Boolean(values.draft)
+      });
+      results.push(res);
+    }
+
+    console.log(JSON.stringify({ ok: true, count: results.length, results }, null, 2));
+    return;
+  }
+
+  if (!values.dir) {
+    throw new Error(
+      '请提供 --dir <会员插件目录路径>（如 ./member-plugins/member-cloud-pulse），或使用 --all 批量打包/发布全部会员插件'
+    );
+  }
+
+  const outcome = await publishSingleMemberPlugin({
+    pluginDir: values.dir,
+    changelog: values.changelog ?? '',
+    minWorkbenchVersion: values['min-workbench'],
+    accessTierOverride,
+    obfuscate: !values['no-obfuscate'],
+    privateKeyPem,
+    outDir: values['out-dir'],
+    apiUrl,
+    apiToken,
+    draft: Boolean(values.draft)
+  });
+
+  console.log(JSON.stringify(outcome, null, 2));
+}
+
 async function main(): Promise<void> {
   const [subcmd, ...rest] = process.argv.slice(2);
   if (subcmd === 'keygen') {
@@ -359,8 +558,12 @@ async function main(): Promise<void> {
     await runPublishRelease(rest);
   } else if (subcmd === 'plugin') {
     await runPublishPlugin(rest);
+  } else if (subcmd === 'member-plugin') {
+    await runPublishMemberPlugin(rest);
   } else {
-    throw new Error('用法: tsx scripts/release-publish.ts <keygen | release | plugin> [options]');
+    throw new Error(
+      '用法: tsx scripts/release-publish.ts <keygen | release | plugin | member-plugin> [options]'
+    );
   }
 }
 

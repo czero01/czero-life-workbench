@@ -3,9 +3,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MCP_STABLE_ENTRYPOINT_SEGMENTS } from '../mcp-server/contract.js';
 import {
+  type PluginAccessTier,
   PluginManifestSchema,
   type PluginWorkspaceKind,
-  isReservedOfficialPluginPrefix
+  isMemberPluginId,
+  isReservedOfficialPluginPrefix,
+  resolvePluginAccessTier
 } from '../schema/index.js';
 import {
   computeDependenciesHash,
@@ -13,6 +16,7 @@ import {
   signPluginArtifact,
   signReleaseArtifact
 } from './crypto.js';
+import { prepareObfuscatedMemberPluginStage } from './obfuscator.js';
 import { type TarPackEntry, normalizeSafeArchiveRelPath, packTarGzEntries } from './tar.js';
 
 /**
@@ -49,6 +53,7 @@ export const RELEASE_INCLUDED_ROOT_FILES = [
 
 const FORBIDDEN_RELEASE_SEGMENTS = new Set([
   'my-space',
+  'member-plugins',
   'node_modules',
   '.git',
   '.secrets',
@@ -318,7 +323,10 @@ export interface PackedOfficialPluginBundle {
   minWorkbenchVersion: string;
   icon: string;
   accentToken: string;
-  category: 'core' | 'official' | 'custom' | 'plugin';
+  category: 'core' | 'official' | 'member' | 'custom' | 'plugin';
+  pluginKind: 'official' | 'member';
+  accessTier: PluginAccessTier;
+  isObfuscated: boolean;
   workspaceKind: PluginWorkspaceKind;
   description: string;
   author: string;
@@ -327,6 +335,7 @@ export interface PackedOfficialPluginBundle {
   sha256: string;
   signatureBase64: string;
   fileCount: number;
+  obfuscatedFiles?: string[];
 }
 
 export async function buildSignedOfficialPluginBundle(options: {
@@ -380,6 +389,9 @@ export async function buildSignedOfficialPluginBundle(options: {
     icon: manifest.icon,
     accentToken: manifest.accentToken,
     category: manifest.category ?? 'official',
+    pluginKind: 'official',
+    accessTier: 'free',
+    isObfuscated: false,
     workspaceKind: manifest.slots.workspace?.kind ?? 'molds',
     description: manifest.description,
     author: manifest.author ?? 'C-Zero Official',
@@ -389,4 +401,120 @@ export async function buildSignedOfficialPluginBundle(options: {
     signatureBase64,
     fileCount: entries.length
   };
+}
+
+/**
+ * Builds, obfuscates (esbuild minify + XOR/Base64 string-table encoding, stripping maps/src),
+ * packs, and Ed25519-signs a closed-source paid/trial Member Plugin (`member-*`).
+ */
+export async function buildSignedMemberPluginBundle(options: {
+  pluginDir: string;
+  privateKeyPem: string;
+  minWorkbenchVersion?: string;
+  accessTierOverride?: 'trial_or_paid' | 'paid_only';
+  obfuscate?: boolean;
+}): Promise<PackedOfficialPluginBundle> {
+  const pluginDir = path.resolve(options.pluginDir);
+  const manifestPath = path.join(pluginDir, 'plugin.json');
+  if (!fsSync.existsSync(manifestPath)) {
+    throw new Error(`Missing plugin.json in "${pluginDir}"`);
+  }
+
+  const rawManifestObj = JSON.parse(await fs.readFile(manifestPath, 'utf-8')) as Record<
+    string,
+    unknown
+  >;
+  const manifest = PluginManifestSchema.parse(rawManifestObj);
+
+  if (!isMemberPluginId(manifest.id)) {
+    throw new Error(
+      `Member plugin ID "${manifest.id}" must start with "member-" to stay strictly isolated from official free plugins and user boards.`
+    );
+  }
+
+  const accessTier: 'trial_or_paid' | 'paid_only' =
+    options.accessTierOverride ??
+    (resolvePluginAccessTier(manifest) === 'trial_or_paid'
+      ? 'trial_or_paid'
+      : 'paid_only');
+
+  const shouldObfuscate = options.obfuscate !== false;
+  const stagingDir = await fs.mkdtemp(
+    path.join(path.dirname(pluginDir), `.tmp-member-pack-${manifest.id}-`)
+  );
+
+  try {
+    let obfuscatedFiles: string[] = [];
+    if (shouldObfuscate) {
+      const stageRes = await prepareObfuscatedMemberPluginStage({
+        sourcePluginDir: pluginDir,
+        stagingDir,
+        pluginId: manifest.id,
+        version: manifest.version
+      });
+      obfuscatedFiles = stageRes.obfuscatedJsFiles;
+    } else {
+      await fs.cp(pluginDir, stagingDir, { recursive: true });
+    }
+
+    // Stamp normalized category/accessTier/isObfuscated into staged plugin.json
+    const stagedManifestPath = path.join(stagingDir, 'plugin.json');
+    const stampedManifest = {
+      ...rawManifestObj,
+      category: 'member',
+      accessTier,
+      isObfuscated: shouldObfuscate
+    };
+    await fs.writeFile(
+      stagedManifestPath,
+      `${JSON.stringify(stampedManifest, null, 2)}\n`,
+      'utf-8'
+    );
+
+    const entries: TarPackEntry[] = [];
+    await collectDirectoryFiles(stagingDir, '', isAllowedPluginBundlePath, entries);
+    if (!entries.some((e) => e.relPath === 'plugin.json')) {
+      throw new Error('Member plugin archive is missing plugin.json');
+    }
+
+    const minWorkbenchVersion =
+      options.minWorkbenchVersion?.trim() || manifest.minWorkbenchVersion || '0.1.0';
+    const archiveBuffer = await packTarGzEntries(entries);
+    const fileSize = archiveBuffer.length;
+    const sha256 = sha256Hex(archiveBuffer);
+    const signatureBase64 = signPluginArtifact(
+      {
+        id: manifest.id,
+        version: manifest.version,
+        sha256,
+        fileSize,
+        minWorkbenchVersion
+      },
+      options.privateKeyPem
+    );
+
+    return {
+      id: manifest.id,
+      name: manifest.name,
+      version: manifest.version,
+      minWorkbenchVersion,
+      icon: manifest.icon,
+      accentToken: manifest.accentToken,
+      category: 'member',
+      pluginKind: 'member',
+      accessTier,
+      isObfuscated: shouldObfuscate,
+      workspaceKind: manifest.slots.workspace?.kind ?? 'local-bundle',
+      description: manifest.description,
+      author: manifest.author ?? 'C-Zero Member',
+      archiveBuffer,
+      fileSize,
+      sha256,
+      signatureBase64,
+      fileCount: entries.length,
+      obfuscatedFiles
+    };
+  } finally {
+    await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+  }
 }

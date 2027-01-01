@@ -59,6 +59,7 @@ import {
   type PluginWorkspaceConfig,
   PluginWorkspaceConfigSchema,
   RESERVED_PLUGIN_IDS,
+  isReservedCatalogPluginPrefix,
   isReservedOfficialPluginPrefix,
   packManifestToPluginManifest,
   pluginToPackManifest,
@@ -1710,14 +1711,14 @@ export async function createCustomPackInSpace(
     );
   }
 
-  if (isReservedOfficialPluginPrefix(input.id)) {
+  if (isReservedCatalogPluginPrefix(input.id)) {
     throw new SpaceOperationError(
       'PACK_ID_CONFLICT',
-      `Plugin ID "${input.id}" uses a reserved official prefix ("core-" or "official-").`,
+      `Plugin ID "${input.id}" uses a reserved platform prefix ("core-", "official-", or "member-").`,
       {
         statusCode: 409,
         correctionHint:
-          'Prefixes "core-" and "official-" are reserved for built-in and official catalog plugins. Choose a custom ID such as "hobby-..." or "my-...".'
+          'Prefixes "core-", "official-", and "member-" are reserved for built-in, official catalog, and member plugins. Choose a custom ID such as "hobby-..." or "my-...".'
       }
     );
   }

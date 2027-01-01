@@ -60,7 +60,7 @@ import {
   isHttpOrHttpsUrl,
   isEncryptedLocalPlugin,
   isLoopbackWorkspaceUrl,
-  isReservedOfficialPluginPrefix,
+  isReservedCatalogPluginPrefix,
   isSafeHealthUrl,
   isSafeRestartScriptRelativePath,
   isValidPluginMediaRef,
@@ -680,10 +680,10 @@ export class PluginManager {
       );
     }
 
-    if (isReservedOfficialPluginPrefix(input.id)) {
+    if (isReservedCatalogPluginPrefix(input.id)) {
       throw new SpaceOperationError(
         'PLUGIN_ID_CONFLICT',
-        `Plugin ID "${input.id}" uses a reserved official prefix ("core-" or "official-"). Choose a custom ID such as "hobby-..." or "my-...".`,
+        `Plugin ID "${input.id}" uses a reserved platform prefix ("core-", "official-", or "member-"). Choose a custom ID such as "hobby-..." or "my-...".`,
         { statusCode: 409 }
       );
     }

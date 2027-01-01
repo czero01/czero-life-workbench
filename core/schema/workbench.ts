@@ -11,7 +11,7 @@ import type { PluginLoadIssue, ResolvedPlugin } from './plugin.js';
 import type { Profile } from './profile.js';
 import type { ThemeManifest } from './theme.js';
 
-export type PackSource = 'core' | 'official' | 'installed' | 'custom' | 'plugin';
+export type PackSource = 'core' | 'official' | 'member' | 'installed' | 'custom' | 'plugin';
 export type ThemeSource = 'official' | 'installed';
 
 export interface ResolvedCard<M extends MoldId = MoldId> {

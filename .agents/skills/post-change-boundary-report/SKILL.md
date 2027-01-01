@@ -14,7 +14,7 @@ description: 在 C-Zero LifeOS 工作台（czero-life-workbench）完成代码�
 1. **必须提醒（输出本规范的极简说明）**：
    - 本次改动修改、新增或删除了任何**会影响开源仓库/发版包**的文件（如 `core/`、`plugins/core-*`、`plugins/official-*`、`themes/`、`connectors/`、`docs/`、`scripts/`、`.agents/`、`.codex/`、`AGENTS.md`、`package.json` 等 Git 追踪文件，或未被 `.gitignore` 忽略的新文件）。
 2. **不要提醒（静默跳过）**：
-   - 本次改动**仅限本地私人插件或个人数据**（`plugins/installed/*`、`my-space/*` 或开源仓库外的独立目录），且后台实测确认开源仓库内容未受任何影响。
+   - 本次改动**仅限本地私人插件、独立私有会员插件仓或个人数据**（`plugins/installed/*`、`member-plugins/*`、`my-space/*` 或开源仓库外的独立目录），且后台实测确认开源仓库内容未受任何影响。
    - 满足该条件时，**直接省略「改动边界说明」，也不要专门加一句「未动开源」去打扰用户**（除非用户主动询问）。
 
 ---
@@ -23,7 +23,7 @@ description: 在 C-Zero LifeOS 工作台（czero-life-workbench）完成代码�
 
 1. **查开源边界**：运行 `git status --short` / `git check-ignore`，确认是否触碰了开源部分：
    - **开源部分**（会进开源仓/发版包）：`core/`、`plugins/core-*`、`plugins/official-*`、`themes/`、`connectors/`、`docs/`、`scripts/`、`.agents/`、`.codex/`、`AGENTS.md`、`package.json` 等未忽略路径。
-   - **私人部分**（不会进开源仓）：`plugins/installed/*`、`my-space/*`，以及开源仓库外面的独立文件夹。
+   - **私人部分**（不会进开源仓）：`plugins/installed/*`、`member-plugins/*`（独立私有 Git 仓）、`my-space/*`，以及开源仓库外面的独立文件夹。
 2. **仅当本次改动同时涉及新增数据存储或私人插件时，顺手查飞书同步**（对照 `core/sync/packager.ts` 和 `core/sync/exclusions.ts`）：
    - **会自动进飞书**：`my-space/data/<插件id>/` 下的直接 `.json` / `.md` 文件、`my-space/assets/card-assets/` 图片、`my-space/plugins/`、`my-space/.vault/`（加密）、`my-space/kb/sources/`（开启知识库同步时）。
    - **不会进飞书（仅存本机）**：`plugins/installed/*`（插件代码本身）、仓库外的独立目录、`my-space/media/`、`my-space/.runtime/`、以及 `my-space/data/<id>/子文件夹/` 或 `.sqlite/.zip/.mp4` 等被排除文件。

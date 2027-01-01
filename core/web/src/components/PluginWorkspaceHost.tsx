@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Crown,
   ExternalLink,
   Layers3,
   Loader2,
@@ -14,6 +15,8 @@ import {
   Settings2,
   WifiOff
 } from 'lucide-react';
+import { evaluateMemberEntitlementFromStatus } from '../../../member/entitlement.js';
+import type { MemberAccountStatusSnapshot } from '../../../member/types.js';
 import {
   MoldRenderer,
   type MoldActionContext,
@@ -21,7 +24,10 @@ import {
   type MoldToggleHandler
 } from '../../../molds/index.js';
 import {
+  type PluginAccessTier,
   isEncryptedLocalPlugin,
+  isMemberPluginId,
+  resolvePluginAccessTier,
   type PluginHealthResult,
   type ResolvedPlugin
 } from '../../../schema/plugin.js';
@@ -86,6 +92,12 @@ export interface PluginWorkspaceHostProps {
   onMutateCard?: MoldMutationHandler;
   onTriggerQuickPrompt?: (payload: PluginQuickPromptPayload) => void;
   actionContext?: MoldActionContext;
+  memberStatus?: MemberAccountStatusSnapshot | null;
+  memberAccessTier?: PluginAccessTier;
+  onOpenMemberAccess?: (opts: {
+    mode: 'login' | 'upgrade' | 'account';
+    targetPlugin?: { id: string; name: string; accessTier: PluginAccessTier };
+  }) => void;
 }
 
 function buildSandboxAttribute(plugin: ResolvedPlugin): string {
@@ -160,7 +172,10 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   onToggleItem,
   onMutateCard,
   onTriggerQuickPrompt,
-  actionContext
+  actionContext,
+  memberStatus = null,
+  memberAccessTier,
+  onOpenMemberAccess
 }) => {
   const [health, setHealth] = useState<PluginHealthResult | null>(null);
   const [checking, setChecking] = useState(false);
@@ -185,6 +200,21 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     plugin.effectiveWorkspace?.kind === 'builtin' &&
       plugin.effectiveWorkspace.builtinKey
   );
+  const isMemberPlugin = isMemberPluginId(plugin.id);
+  const effectiveMemberTier: PluginAccessTier = isMemberPlugin
+    ? memberAccessTier === 'trial_or_paid' || memberAccessTier === 'paid_only'
+      ? memberAccessTier
+      : resolvePluginAccessTier(plugin.manifest)
+    : 'free';
+  const memberEntitlement = useMemo(() => {
+    if (!isMemberPlugin) return null;
+    return evaluateMemberEntitlementFromStatus(
+      plugin.id,
+      effectiveMemberTier,
+      memberStatus ?? { authenticated: false, user: null }
+    );
+  }, [isMemberPlugin, plugin.id, effectiveMemberTier, memberStatus]);
+  const isMemberReadOnly = Boolean(memberEntitlement?.readOnly);
   const isLocalBundleWorkspace = plugin.effectiveWorkspace?.kind === 'local-bundle';
   const isRemoteUrlWorkspace = plugin.effectiveWorkspace?.kind === 'remote-url';
   const canRestartService = Boolean(plugin.canRestartService && isRemoteUrlWorkspace);
@@ -312,7 +342,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         return;
       }
       if (msg.type === 'bridge:ready') {
-        postToFrame(buildPluginBridgeInitPayload(plugin, pack));
+        postToFrame(buildPluginBridgeInitPayload(plugin, pack, memberEntitlement));
         return;
       }
       if (
@@ -324,7 +354,8 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
           plugin,
           pack,
           request: msg as unknown as PluginBridgeRequestMessage,
-          onMutateCard,
+          memberEntitlement,
+          onMutateCard: isMemberReadOnly ? undefined : onMutateCard,
           onTriggerJarvis: handleBridgeJarvisTrigger,
           ...(isRemoteUrlWorkspace ? { allowedActions: remoteAllowedActions } : {})
         }).then((reply) => {
@@ -360,9 +391,34 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     isRemoteUrlWorkspace,
     plugin,
     pack,
+    memberEntitlement,
+    isMemberReadOnly,
     onMutateCard,
     onTriggerQuickPrompt
   ]);
+
+  useEffect(() => {
+    if (!isLocalBundleWorkspace || !isMemberPlugin || !memberEntitlement) return;
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        {
+          protocol: PLUGIN_HOST_BRIDGE_PROTOCOL,
+          type: 'bridge:membership-changed',
+          membership: {
+            isMemberPlugin: true,
+            accessTier: memberEntitlement.accessTier,
+            entitled: memberEntitlement.allowed,
+            readOnly: memberEntitlement.readOnly,
+            reasonCode: memberEntitlement.reasonCode,
+            message: memberEntitlement.message
+          }
+        },
+        '*'
+      );
+    } catch {
+      // ignore detached iframe
+    }
+  }, [isLocalBundleWorkspace, isMemberPlugin, memberEntitlement]);
 
   const handleEnableLanProxy = async () => {
     setEnablingProxy(true);
@@ -710,6 +766,37 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             </button>
           </div>
         )}
+      {isMemberReadOnly && memberEntitlement && (
+        <div className="cz-member-readonly-banner" role="status">
+          <div className="cz-member-readonly-copy">
+            <Crown size={15} aria-hidden="true" />
+            <span>
+              <strong>当前为只读查看模式</strong> · {memberEntitlement.message}（历史记录已完整保留，续费或登录后可恢复全部交互与云端能力）
+            </span>
+          </div>
+          {onOpenMemberAccess && (
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact is-primary"
+              onClick={() =>
+                onOpenMemberAccess({
+                  mode: memberEntitlement.reasonCode === 'LOGIN_REQUIRED' ? 'login' : 'upgrade',
+                  targetPlugin: {
+                    id: plugin.id,
+                    name: plugin.manifest.name,
+                    accessTier: effectiveMemberTier
+                  }
+                })
+              }
+            >
+              {memberEntitlement.reasonCode === 'LOGIN_REQUIRED'
+                ? '登录会员账号'
+                : '续费 / 领 3 天体验'}
+            </button>
+          )}
+        </div>
+      )}
+
       {activeTab === 'cards' && pack ? (
         <div className="cz-plugin-cards-view">
           {pack.cards.map((card) => (
@@ -722,8 +809,8 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
                 packId={pack.manifest.id}
                 card={card}
                 compact={false}
-                onToggleItem={onToggleItem}
-                onMutateCard={onMutateCard}
+                onToggleItem={isMemberReadOnly ? undefined : onToggleItem}
+                onMutateCard={isMemberReadOnly ? undefined : onMutateCard}
                 actionContext={actionContext}
               />
             </section>

@@ -18,14 +18,15 @@ For beginner 3-minute setup and double-click OS launchers, see [GETTING-STARTED.
 - **NEVER** modify `core/` or `my-space.example/` to save personal data, credentials, or niche hobbies.
 - **NEVER** leak, index, log, copy into `.backups/`, or return plaintext credentials from `my-space/.secrets/` (`0700` dir / `0600` files).
 - **NEVER** delete or overwrite `my-space/` without first creating a snapshot or running `npm run migrate` (which automatically backs up `my-space/` to `my-space/.backups/<YYYYMMDD-HHmmss>/` while excluding `.secrets/` and `kb/index.sqlite*`).
-- **NEVER** commit `my-space/`, `plugins/installed/`, `themes/installed/`, or `connectors/installed/` to Git (all protected by `.gitignore`), and **NEVER** run `git push` unless explicitly instructed by the repository owner.
+- **NEVER** commit `my-space/`, `member-plugins/`, `plugins/installed/`, `themes/installed/`, or `connectors/installed/` to the open-source Git repo (all protected by `.gitignore`), and **NEVER** run `git push` unless explicitly instructed by the repository owner.
+- **Closed-Source Member Plugins (`member-plugins/`)**: Paid/trial member plugins (`member-*`) live inside the gitignored nested independent private Git repo `member-plugins/`. When modifying files under `member-plugins/`, ALWAYS commit inside `member-plugins/` (`git -C member-plugins add/commit`) so they go strictly to the owner's private GitHub repository and NEVER enter the open-source repository or release bundle. Independent member-plugin publishing follows [`.agents/skills/publish-member-plugin/SKILL.md`](.agents/skills/publish-member-plugin/SKILL.md) (mirrored at [`.codex/skills/publish-member-plugin/SKILL.md`](.codex/skills/publish-member-plugin/SKILL.md)).
 
 ### Git Auto-Commit After Code Changes (Mandatory Workflow)
 
 Every time an AI session modifies repository code, scripts, tests, or tracked documentation, **automatically create one local `git commit` before finishing the turn**:
 
 1. **Scope**: Stage **only** the files changed for the current task (prefer explicit `git add <file...>` over `git add -A`). Do **not** bundle unrelated pre-existing uncommitted changes.
-2. **Safety Check**: Verify with `git status` / `git diff --cached` that `my-space/`, `.secrets/`, `plugins/installed/`, `themes/installed/`, `connectors/installed/`, and any credentials or private data are NOT staged.
+2. **Safety Check**: Verify with `git status` / `git diff --cached` that `my-space/`, `.secrets/`, `member-plugins/`, `plugins/installed/`, `themes/installed/`, `connectors/installed/`, and any credentials or private data are NOT staged.
 3. **Commit Message (Chinese, Clear & Specific)**: Write the commit message in **Chinese**, clearly describing what was modified and why (e.g., `修复顶栏折叠状态下主题切换按钮错位问题` or `补充 AI 会话代码改动后自动提交中文 commit 规范`).
 4. **No Empty Commits / No Auto-Push**: Skip committing if the session made no changes to tracked project files. **NEVER** run `git push` unless explicitly instructed by the user.
 
@@ -128,6 +129,7 @@ Always inspect `crossPackConstraints`, enabled packs, and KB freshness (via `wor
 - **Install external theme or pack**: `.codex/skills/install-theme-or-pack/SKILL.md`
 - **Upgrade workbench safely**: `.codex/skills/upgrade-workbench/SKILL.md`
 - **Publish open-source release & sync KB backend distribution (Maintainer)**: `.codex/skills/publish-workbench-release/SKILL.md` (mirrored at `.agents/skills/publish-workbench-release/SKILL.md`)
+- **Publish closed-source member plugin (`member-*`, Maintainer)**: `.codex/skills/publish-member-plugin/SKILL.md` (mirrored at `.agents/skills/publish-member-plugin/SKILL.md`)
 - **Post-change open-source boundary report (only when open-source repo files are affected)**: `.codex/skills/post-change-boundary-report/SKILL.md` (mirrored at `.agents/skills/post-change-boundary-report/SKILL.md`)
 - **Connect & sync data sources**: `.codex/skills/connect-data-source/SKILL.md`
 - **Cross-source KB deep research**: `.codex/skills/kb-research/SKILL.md`

@@ -1,8 +1,11 @@
 import { STUDIO_THEME_ID } from '../../schema/appearance.js';
 import type { ColorMode } from '../../schema/layout.js';
 import type { ChecklistPayload } from '../../schema/molds.js';
+import { evaluateMemberEntitlementFromStatus } from '../../member/entitlement.js';
 import {
   hasDedicatedPluginWorkspace,
+  isMemberPluginId,
+  resolvePluginAccessTier,
   type PluginNavSlot,
   type ResolvedPlugin
 } from '../../schema/plugin.js';
@@ -26,6 +29,11 @@ import { JarvisChatDrawer } from './components/JarvisChatDrawer.js';
 import { KbDocReaderDrawer } from './components/KbDocReaderDrawer.js';
 import { KnowledgeExplorer } from './components/KnowledgeExplorer.js';
 import { LanQrModal } from './components/LanQrModal.js';
+import {
+  MemberAccessModal,
+  type MemberModalMode,
+  type MemberModalTargetPlugin
+} from './components/MemberAccessModal.js';
 import { PackManagerDrawer } from './components/PackManagerDrawer.js';
 import {
   PluginContextMenu,
@@ -50,6 +58,10 @@ import {
   fetchFeishuSyncStatus,
   type FeishuSyncStatusSnapshot
 } from './hooks/useFeishuSyncApi.js';
+import {
+  fetchMemberStatus,
+  type MemberStatusResponse
+} from './hooks/useMemberApi.js';
 import {
   fetchUpdaterStatus,
   type UpdaterStatusResponse
@@ -173,7 +185,38 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [v2Events.updater]);
+  }, [v2Events.updater, v2Events.member]);
+
+  const [memberInfo, setMemberInfo] = useState<MemberStatusResponse | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchMemberStatus().then((res) => {
+      if (!cancelled && res) {
+        setMemberInfo(res);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [v2Events.member]);
+
+  const [memberModal, setMemberModal] = useState<{
+    open: boolean;
+    mode: MemberModalMode;
+    targetPlugin?: MemberModalTargetPlugin | null;
+  }>({ open: false, mode: 'login', targetPlugin: null });
+  const [pendingAutoInstallPluginId, setPendingAutoInstallPluginId] = useState<string | null>(null);
+
+  const openMemberAccessModal = useCallback(
+    (opts: { mode: MemberModalMode; targetPlugin?: MemberModalTargetPlugin }) => {
+      setMemberModal({
+        open: true,
+        mode: opts.mode,
+        targetPlugin: opts.targetPlugin ?? null
+      });
+    },
+    []
+  );
   // Shared in-memory-only master-password session token for core-vault & core-ledger (NEVER persisted)
   const [vaultSessionToken, setVaultSessionToken] = useState<string | null>(null);
   const [billsAiSummary, setBillsAiSummary] = useState<{
@@ -1293,10 +1336,56 @@ export const App: React.FC = () => {
               packs={snapshot.packs}
               synergyHints={snapshot.crossPackSynergyHints}
               onSelectPack={openCabin}
-              onToggleItem={(packId, cardId, itemId, nextChecked) =>
-                toggleChecklistItem(packId, cardId, itemId, nextChecked)
-              }
-              onMutateCard={upsertCardData}
+              onToggleItem={(packId, cardId, itemId, nextChecked) => {
+                if (isMemberPluginId(packId)) {
+                  const target = plugins.find((p) => p.id === packId);
+                  const tier =
+                    updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === packId)?.accessTier ??
+                    (target ? resolvePluginAccessTier(target.manifest) : 'paid_only');
+                  const ent = evaluateMemberEntitlementFromStatus(
+                    packId,
+                    tier,
+                    memberInfo?.status ?? { authenticated: false, user: null }
+                  );
+                  if (!ent.allowed) {
+                    openMemberAccessModal({
+                      mode: ent.reasonCode === 'LOGIN_REQUIRED' ? 'login' : 'upgrade',
+                      targetPlugin: {
+                        id: packId,
+                        name: target?.manifest.name ?? packId,
+                        accessTier: tier
+                      }
+                    });
+                    return;
+                  }
+                }
+                return toggleChecklistItem(packId, cardId, itemId, nextChecked);
+              }}
+              onMutateCard={async (packId, cardId, operation, payload) => {
+                if (isMemberPluginId(packId)) {
+                  const target = plugins.find((p) => p.id === packId);
+                  const tier =
+                    updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === packId)?.accessTier ??
+                    (target ? resolvePluginAccessTier(target.manifest) : 'paid_only');
+                  const ent = evaluateMemberEntitlementFromStatus(
+                    packId,
+                    tier,
+                    memberInfo?.status ?? { authenticated: false, user: null }
+                  );
+                  if (!ent.allowed) {
+                    openMemberAccessModal({
+                      mode: ent.reasonCode === 'LOGIN_REQUIRED' ? 'login' : 'upgrade',
+                      targetPlugin: {
+                        id: packId,
+                        name: target?.manifest.name ?? packId,
+                        accessTier: tier
+                      }
+                    });
+                    return;
+                  }
+                }
+                return upsertCardData(packId, cardId, operation, payload);
+              }}
               actionContext={moldActionContext}
               onUpdateLayout={updateLayout}
               onOpenPackManager={() => openPackManager()}
@@ -1407,6 +1496,12 @@ export const App: React.FC = () => {
                 onMutateCard={upsertCardData}
                 onTriggerQuickPrompt={handleTriggerQuickPrompt}
                 actionContext={moldActionContext}
+                memberStatus={memberInfo?.status ?? null}
+                memberAccessTier={
+                  updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === activePlugin.id)
+                    ?.accessTier
+                }
+                onOpenMemberAccess={openMemberAccessModal}
               />
             ) : (
               <div className="cz-plugin-offline-card" role="status">
@@ -1586,6 +1681,36 @@ export const App: React.FC = () => {
               status: nextStatus
             }))
           }
+          memberStatus={memberInfo?.status ?? null}
+          canMutateMember={memberInfo?.canMutate ?? true}
+          onOpenMemberAccess={openMemberAccessModal}
+          pendingAutoInstallPluginId={pendingAutoInstallPluginId}
+          onAutoInstallHandled={() => setPendingAutoInstallPluginId(null)}
+        />
+
+        <MemberAccessModal
+          open={memberModal.open}
+          initialMode={memberModal.mode}
+          targetPlugin={memberModal.targetPlugin ?? null}
+          memberStatus={memberInfo?.status ?? null}
+          onClose={() => setMemberModal((prev) => ({ ...prev, open: false }))}
+          onMemberStatusChange={(nextMemberStatus, nextUpdaterStatus) => {
+            setMemberInfo((prev) => ({
+              ok: true,
+              canMutate: prev?.canMutate ?? true,
+              status: nextMemberStatus
+            }));
+            if (nextUpdaterStatus) {
+              setUpdaterInfo((prev) => ({
+                ok: true,
+                canMutate: prev?.canMutate ?? true,
+                status: nextUpdaterStatus
+              }));
+            }
+          }}
+          onEntitledReady={(plugin) => {
+            setPendingAutoInstallPluginId(plugin.id);
+          }}
         />
 
         <NicknameEditModal
