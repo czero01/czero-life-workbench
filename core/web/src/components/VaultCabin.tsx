@@ -97,6 +97,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const [allSecretsHidden, setAllSecretsHidden] = useState(false);
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const hydrateSeqRef = useRef(0);
+  const hydrateInFlightIdsRef = useRef<Set<string>>(new Set());
+  const hydrateAttemptedIdsRef = useRef<Set<string>>(new Set());
 
   // Add / Edit entry modal
   const [entryModalOpen, setEntryModalOpen] = useState(false);
@@ -135,6 +138,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
 
   const clearEphemeralSecrets = useCallback(() => {
     editRevealSeqRef.current += 1;
+    hydrateSeqRef.current += 1;
+    hydrateInFlightIdsRef.current.clear();
+    hydrateAttemptedIdsRef.current.clear();
     setEntries([]);
     setAllSecretsHidden(false);
     setEditingEntry(null);
@@ -155,12 +161,18 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   // Immediately wipe any loaded plaintext secrets when user switches away from Vault cabin
   useEffect(() => {
     return () => {
+      hydrateSeqRef.current += 1;
+      hydrateInFlightIdsRef.current.clear();
+      hydrateAttemptedIdsRef.current.clear();
       setEntries([]);
     };
   }, []);
 
   const sessionRefExpiresUpdate = useCallback(async (_status: unknown, activeToken: string | null) => {
     if (!activeToken) return;
+    hydrateSeqRef.current += 1;
+    hydrateInFlightIdsRef.current.clear();
+    hydrateAttemptedIdsRef.current.clear();
     const list = await listVaultEntries(activeToken, { includeSecrets: true });
     setEntries(list.entries);
   }, []);
@@ -174,8 +186,119 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     onLockedCleanup: clearEphemeralSecrets
   });
 
+  // Fallback hydration: if the running backend hasn't restarted to support `?includeSecrets=true`
+  // or Vite HMR kept stale entries without inline secrets, transparently hydrate via `/reveal`.
+  const hydrateMissingSecrets = useCallback(
+    async (activeToken: string, candidateEntries: VaultEntrySummary[]) => {
+      const toFetch = candidateEntries.filter(
+        (item) =>
+          item.secretValue === undefined &&
+          !hydrateInFlightIdsRef.current.has(item.id) &&
+          !hydrateAttemptedIdsRef.current.has(item.id)
+      );
+      if (toFetch.length === 0) return;
+
+      const seq = hydrateSeqRef.current;
+      for (const item of toFetch) {
+        hydrateInFlightIdsRef.current.add(item.id);
+      }
+
+      const BATCH_SIZE = 8;
+      let latestExpiresAt: string | null = null;
+
+      try {
+        for (let i = 0; i < toFetch.length; i += BATCH_SIZE) {
+          if (hydrateSeqRef.current !== seq) return;
+          const batch = toFetch.slice(i, i + BATCH_SIZE);
+          const resolved = new Map<string, { secretValue: string; notes?: string }>();
+          let authError: VaultApiError | null = null;
+
+          await Promise.all(
+            batch.map(async (item) => {
+              try {
+                const res = await revealVaultEntry(activeToken, item.id);
+                resolved.set(item.id, {
+                  secretValue: res.secretValue,
+                  ...(res.notes !== undefined ? { notes: res.notes } : {})
+                });
+                if (res.expiresAt) {
+                  latestExpiresAt = res.expiresAt;
+                }
+              } catch (err) {
+                if (
+                  err instanceof VaultApiError &&
+                  (err.code === 'VAULT_LOCKED' || err.code === 'INVALID_SESSION')
+                ) {
+                  authError = err;
+                }
+              } finally {
+                hydrateAttemptedIdsRef.current.add(item.id);
+                hydrateInFlightIdsRef.current.delete(item.id);
+              }
+            })
+          );
+
+          if (hydrateSeqRef.current !== seq) return;
+          if (authError) {
+            session.handleApiError(authError);
+            return;
+          }
+          if (resolved.size > 0) {
+            setEntries((prev) =>
+              prev.map((item) => {
+                const hit = resolved.get(item.id);
+                if (!hit) return item;
+                return {
+                  ...item,
+                  secretValue: hit.secretValue,
+                  ...(hit.notes !== undefined ? { notes: hit.notes } : {})
+                };
+              })
+            );
+          }
+        }
+
+        if (hydrateSeqRef.current === seq && latestExpiresAt) {
+          session.updateExpiresAtIso(latestExpiresAt);
+        }
+      } finally {
+        for (const item of toFetch) {
+          hydrateInFlightIdsRef.current.delete(item.id);
+        }
+      }
+    },
+    [session.handleApiError, session.updateExpiresAtIso]
+  );
+
+  useEffect(() => {
+    if (!session.isUnlocked || !sessionToken || allSecretsHidden) return;
+    const hasMissing = entries.some(
+      (item) =>
+        item.secretValue === undefined &&
+        !hydrateInFlightIdsRef.current.has(item.id) &&
+        !hydrateAttemptedIdsRef.current.has(item.id)
+    );
+    if (!hasMissing) return;
+    void hydrateMissingSecrets(sessionToken, entries);
+  }, [session.isUnlocked, sessionToken, allSecretsHidden, entries, hydrateMissingSecrets]);
+
+  const handleToggleAllSecretsHidden = useCallback(() => {
+    const nextHidden = !allSecretsHidden;
+    setAllSecretsHidden(nextHidden);
+    if (!nextHidden && sessionToken) {
+      hydrateAttemptedIdsRef.current.clear();
+      const hasMissing = entries.some((item) => item.secretValue === undefined);
+      if (hasMissing) {
+        void hydrateMissingSecrets(sessionToken, entries);
+      }
+    }
+  }, [allSecretsHidden, sessionToken, entries, hydrateMissingSecrets]);
+
   const handleInitialized = useCallback(
     (res: VaultUnlockResponse) => {
+      hydrateSeqRef.current += 1;
+      hydrateInFlightIdsRef.current.clear();
+      hydrateAttemptedIdsRef.current.clear();
       session.applyUnlockSuccess(res, { entryCount: 0 });
       setEntries([]);
       setAllSecretsHidden(false);
@@ -186,6 +309,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
 
   const handleUnlocked = useCallback(
     async (res: VaultUnlockResponse) => {
+      hydrateSeqRef.current += 1;
+      hydrateInFlightIdsRef.current.clear();
+      hydrateAttemptedIdsRef.current.clear();
       const list = await listVaultEntries(res.sessionToken, { includeSecrets: true });
       setEntries(list.entries);
       setAllSecretsHidden(false);
@@ -558,6 +684,9 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
       setRestoreFileName('');
       setRestorePassword('');
       setRestoreOverwrite(false);
+      hydrateSeqRef.current += 1;
+      hydrateInFlightIdsRef.current.clear();
+      hydrateAttemptedIdsRef.current.clear();
       const list = await listVaultEntries(res.sessionToken, { includeSecrets: true });
       setEntries(list.entries);
       setAllSecretsHidden(false);
@@ -672,7 +801,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               type="button"
               className="cz-btn cz-btn-compact"
               aria-pressed={allSecretsHidden}
-              onClick={() => setAllSecretsHidden((prev) => !prev)}
+              onClick={handleToggleAllSecretsHidden}
             >
               {allSecretsHidden ? (
                 <Eye size={14} aria-hidden="true" />

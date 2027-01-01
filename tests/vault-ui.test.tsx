@@ -504,4 +504,75 @@ describe('VaultCabin Plaintext Export UI', () => {
     });
     expect(await screen.findByText('已更新备注信息')).toBeTruthy();
   });
+
+  it('automatically hydrates secrets via /reveal fallback when server list omits inline secretValue', async () => {
+    const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    let revealCalls = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/vault/status') {
+        return jsonResponse({
+          ok: true,
+          initialized: true,
+          unlocked: true,
+          autoLockMinutes: 10,
+          expiresAt,
+          remainingSeconds: 600,
+          loopbackOnly: true,
+          aiIsolated: true,
+          entryCount: 1
+        });
+      }
+      if (url === '/api/vault/entries/sec-legacy-1/reveal' && init?.method === 'POST') {
+        revealCalls += 1;
+        return jsonResponse({
+          ok: true,
+          id: 'sec-legacy-1',
+          secretValue: 'FallbackRevealed!2027',
+          notes: '兼容旧后端未重启场景',
+          expiresAt
+        });
+      }
+      if (url.startsWith('/api/vault/entries')) {
+        // Simulate an older backend process that ignores `?includeSecrets=true`
+        return jsonResponse({
+          ok: true,
+          entries: [
+            {
+              id: 'sec-legacy-1',
+              title: 'Legacy Backend Account',
+              category: 'password',
+              username: 'legacy@example.com',
+              tags: [],
+              favorite: false,
+              hasNotes: true,
+              maskedPreview: '••••••2027',
+              createdAt: '2027-01-01T10:00:00.000Z',
+              updatedAt: '2027-01-01T10:00:00.000Z'
+            }
+          ],
+          total: 1,
+          expiresAt
+        });
+      }
+      return jsonResponse({ ok: false, error: { code: 'NOT_FOUND', message: url } }, 404);
+    }) as typeof fetch;
+
+    render(
+      <VaultCabin sessionToken="valid-session-token" onSessionTokenChange={() => {}} />
+    );
+
+    expect(await screen.findByText('FallbackRevealed!2027')).toBeTruthy();
+    expect(screen.getByText('兼容旧后端未重启场景')).toBeTruthy();
+    expect(revealCalls).toBe(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '全部隐藏' }));
+    expect(screen.queryByText('FallbackRevealed!2027')).toBeNull();
+    expect(screen.getByText('••••••2027')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '全部展示' }));
+    expect(screen.getByText('FallbackRevealed!2027')).toBeTruthy();
+    expect(screen.getByText('兼容旧后端未重启场景')).toBeTruthy();
+  });
 });
