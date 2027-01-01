@@ -163,7 +163,7 @@ describe('VaultCabin Plaintext Export UI', () => {
     ).toBeTruthy();
   });
 
-  it('keeps header uncluttered with overflow actions and renders prominent bottom add CTA for empty and non-empty lists', async () => {
+  it('keeps secondary actions in the header menu and the add action beside search', async () => {
     const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -217,11 +217,10 @@ describe('VaultCabin Plaintext Export UI', () => {
     expect(screen.queryByRole('button', { name: '修改主密码' })).toBeNull();
     expect(screen.queryByRole('button', { name: '导出加密备份' })).toBeNull();
 
-    // Prominent bottom CTA appears when entries are present
-    const bottomAddBtn = screen.getByRole('button', { name: '添加账号密码 / 密钥' });
-    expect(bottomAddBtn.className).toContain('cz-vault-add-btn-lg');
+    const addBtn = screen.getByRole('button', { name: '添加账号密码 / 密钥' });
+    expect(addBtn.closest('section')?.getAttribute('aria-label')).toBe('筛选与搜索密钥');
 
-    // Switching to an empty category ("账号密码") renders a prominent category-specific CTA inside empty card
+    // Switching to an empty category ("账号密码") updates the category-specific action
     expect(screen.queryByRole('tab', { name: /Token/ })).toBeNull();
     expect(screen.queryByRole('tab', { name: /SSH/ })).toBeNull();
     expect(screen.getByRole('tab', { name: /自定义/ })).toBeTruthy();
@@ -230,7 +229,7 @@ describe('VaultCabin Plaintext Export UI', () => {
     expect(await screen.findByText('还没有账号密码')).toBeTruthy();
 
     const addPasswordBtn = screen.getByRole('button', { name: '添加账号密码' });
-    expect(addPasswordBtn.className).toContain('cz-vault-add-btn-lg');
+    expect(addPasswordBtn).toBe(addBtn);
     fireEvent.click(addPasswordBtn);
 
     const dialog = await screen.findByRole('dialog', { name: '新增加密密钥' });
@@ -503,6 +502,53 @@ describe('VaultCabin Plaintext Export UI', () => {
       notes: '已更新备注信息'
     });
     expect(await screen.findByText('已更新备注信息')).toBeTruthy();
+  });
+
+  it('expands only overflowing cards, copies the full value and clears expanded text on hide', async () => {
+    const expiresAt = new Date(Date.now() + 600_000).toISOString();
+    const longValue = ['第一行', '第二行', '第三行', '第四行', '最后一行'].join('\n');
+    const longNotes = '这是一段换行的备注。'.repeat(10);
+    const entries = [
+      { id: 'long', title: '多行条目', secretValue: longValue },
+      { id: 'notes', title: '带备注条目', secretValue: '示例', notes: longNotes },
+      { id: 'short', title: '短条目', secretValue: '单行' }
+    ].map((entry) => ({
+      category: 'recovery-note', tags: [], favorite: false, maskedPreview: '••••••',
+      createdAt: expiresAt, updatedAt: expiresAt, ...entry
+    }));
+    globalThis.fetch = vi.fn(async (input) => jsonResponse(
+      input === '/api/vault/status'
+        ? { ok: true, initialized: true, unlocked: true, autoLockMinutes: 10, expiresAt }
+        : { ok: true, entries, total: entries.length, expiresAt }
+    ));
+    // jsdom does not lay out lines. Simulate overflow in a value and a note independently.
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return this.textContent === longValue || this.textContent === longNotes ? 120 : 0;
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    try {
+      render(<VaultCabin sessionToken="preview" onSessionTokenChange={() => {}} />);
+      const [first, second, third] = (await screen.findAllByRole('article')).map((el) => within(el));
+      const expand = first.getByRole('button', { name: '展开全文' });
+      expect(third.queryByRole('button', { name: '展开全文' })).toBeNull();
+      fireEvent.click(first.getByRole('button', { name: '复制内容' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(longValue));
+      fireEvent.click(expand);
+      expect(expand.getAttribute('aria-expanded')).toBe('true');
+      expect(second.getByRole('button', { name: '展开全文' }).getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(first.getByRole('button', { name: '收起全文' }));
+      expect(expand.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(second.getByRole('button', { name: '展开全文' }));
+      fireEvent.click(screen.getByRole('button', { name: '全部隐藏' }));
+      expect(screen.queryByText(longNotes)).toBeNull();
+      expect(screen.queryByText(/最后一行/)).toBeNull();
+      expect(screen.queryByRole('button', { name: /全文/ })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '全部展示' }));
+      expect(screen.getAllByRole('button', { name: '展开全文' })).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('automatically hydrates secrets via /reveal fallback when server list omits inline secretValue', async () => {

@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   Copy,
   Download,
   Eye,
@@ -81,6 +82,70 @@ function formatDateCompact(iso: string): string {
   return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
 }
 
+/** Only offer expansion when wrapping at the current card width actually hides text. */
+function VaultEntryText({ value, notes, category }: {
+  value: string;
+  notes?: string;
+  category: VaultCategory;
+}) {
+  const multiline = CATEGORY_META[category].multiline;
+  const valueRef = useRef<HTMLPreElement>(null);
+  const notesRef = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [truncated, setTruncated] = useState(false);
+  const contentId = React.useId();
+
+  useLayoutEffect(() => {
+    if (expanded) return;
+    const fields = [valueRef.current, notesRef.current];
+    const measure = () => setTruncated(fields.some((el) => el && el.scrollHeight > el.clientHeight + 1));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    fields.forEach((el) => el && observer.observe(el));
+    return () => observer.disconnect();
+  }, [expanded, value, notes, category]);
+
+  return (
+    <div className="cz-vault-entry-text">
+      <div id={contentId} className={expanded ? 'is-expanded' : 'is-preview'}>
+        <div className="cz-vault-secret-box">
+          {category === 'password' && <span className="cz-vault-field-label">密码</span>}
+          <pre
+            ref={valueRef}
+            className={`cz-vault-secret-plain${multiline ? ' is-multiline' : ' cz-mono-num'}`}
+          >
+            {value}
+          </pre>
+        </div>
+        {notes && (
+          <div className="cz-vault-secret-box">
+            <span className="cz-vault-field-label">备注</span>
+            <div ref={notesRef} className="cz-vault-revealed-notes">{notes}</div>
+          </div>
+        )}
+      </div>
+      {(truncated || expanded) && (
+        <button
+          type="button"
+          className="cz-vault-expand"
+          aria-expanded={expanded}
+          aria-controls={contentId}
+          onClick={() => {
+            if (expanded && valueRef.current && valueRef.current.getBoundingClientRect().top < 0) {
+              valueRef.current.closest('article')?.scrollIntoView({ block: 'start', behavior: 'instant' });
+            }
+            setExpanded(!expanded);
+          }}
+        >
+          {expanded ? '收起全文' : '展开全文'}
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export const VaultCabin: React.FC<VaultCabinProps> = ({
   sessionToken,
   vaultTick = 0,
@@ -93,7 +158,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<VaultCategory | 'all'>('all');
   const [favoriteOnly, setFavoriteOnly] = useState(false);
 
-  // Global display toggle: unlocked entries show full content by default until hidden via header switch
+  // Unlocked previews use plaintext until hidden via the header switch.
   const [allSecretsHidden, setAllSecretsHidden] = useState(false);
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -757,7 +822,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
 
   return (
     <main
-      className={`cz-main cz-v2-cabin cz-vault-cabin${
+      className={`cz-main cz-v2-cabin cz-vault-cabin cz-vault-library${
         variant === 'drawer' ? ' is-drawer-variant' : ''
       }`}
       aria-label="本地加密密钥库"
@@ -768,13 +833,10 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
           <p className="cz-cabin-page-desc cz-vault-subline">
             {session.isUnlocked ? (
               <>
-                <span className="cz-vault-live-dot" aria-hidden="true" />
+                <ShieldCheck size={16} aria-hidden="true" />
                 <span>本地加密 · AI 不可读</span>
-                <span className="cz-vault-subline-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span className="cz-mono-num">
-                  {formatCountdown(session.remainingSessionSeconds)} 后自动锁定
+                <span className="cz-vault-countdown">
+                  <span className="cz-mono-num">{formatCountdown(session.remainingSessionSeconds)}</span> 后自动锁定
                 </span>
               </>
             ) : (
@@ -918,56 +980,52 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
         />
       ) : (
         <>
-          <section className="cz-vault-filter-bar" aria-label="筛选与搜索密钥">
-            <div className="cz-vault-search-wrap">
-              <Search size={15} className="cz-vault-search-icon" aria-hidden="true" />
-              <input
-                type="search"
-                className="cz-input cz-vault-search-input"
-                aria-label="筛选密钥条目"
-                placeholder="搜索标题或账号…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
+          <section className="cz-vault-toolbar" aria-label="筛选与搜索密钥">
+            <div className="cz-vault-categories" role="tablist" aria-label="按密钥分类筛选">
+              {(['all', ...visibleFilterCategories] as const).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  role="tab"
+                  aria-selected={categoryFilter === cat}
+                  onClick={() => setCategoryFilter(cat)}
+                >
+                  {cat === 'all' ? '全部' : CATEGORY_META[cat].shortLabel}
+                  <span>{cat === 'all' ? entries.length : countByCategory.get(cat) ?? 0}</span>
+                </button>
+              ))}
             </div>
-
-            <div className="cz-filter-pill-row" role="tablist" aria-label="按密钥分类筛选">
+            <div className="cz-vault-tools">
+              <div className="cz-vault-search-wrap">
+                <Search size={16} className="cz-vault-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  className="cz-input cz-vault-search-input"
+                  aria-label="筛选密钥条目"
+                  placeholder="搜索标题、账号或备注"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
               <button
                 type="button"
-                role="tab"
-                aria-selected={categoryFilter === 'all'}
-                className={`cz-filter-pill${categoryFilter === 'all' ? ' is-active' : ''}`}
-                onClick={() => setCategoryFilter('all')}
-              >
-                全部 ({entries.length})
-              </button>
-              {visibleFilterCategories.map((cat) => {
-                const meta = CATEGORY_META[cat];
-                const Icon = meta.icon;
-                const count = countByCategory.get(cat) ?? 0;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    role="tab"
-                    aria-selected={categoryFilter === cat}
-                    className={`cz-filter-pill${categoryFilter === cat ? ' is-active' : ''}`}
-                    onClick={() => setCategoryFilter(cat)}
-                  >
-                    <Icon size={13} />
-                    <span>{meta.shortLabel}</span>
-                    {count > 0 && <span className="cz-mono-num">({count})</span>}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                className={`cz-filter-pill${favoriteOnly ? ' is-active' : ''}`}
+                className="cz-btn cz-vault-favorites"
+                aria-label="仅看常用"
+                title="仅看常用"
                 aria-pressed={favoriteOnly}
                 onClick={() => setFavoriteOnly((v) => !v)}
               >
-                <Star size={13} />
-                <span>仅看常用</span>
+                <Star size={16} fill={favoriteOnly ? 'currentColor' : 'none'} />
+                <span>常用</span>
+              </button>
+              <button
+                type="button"
+                className="cz-btn is-primary cz-vault-create"
+                aria-label={addEntryCtaLabel}
+                onClick={openCreateModal}
+              >
+                <Plus size={17} aria-hidden="true" />
+                添加
               </button>
             </div>
           </section>
@@ -983,15 +1041,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                     : `还没有${activeCategoryShortLabel}`}
               </h3>
               <div className="cz-vault-empty-actions">
-                <button
-                  type="button"
-                  className="cz-btn is-primary cz-vault-add-btn-lg"
-                  onClick={openCreateModal}
-                >
-                  <Plus size={18} aria-hidden="true" />
-                  <span>{addEntryCtaLabel}</span>
-                </button>
-                {(searchQuery.trim() || favoriteOnly) && (
+                {searchQuery.trim() || favoriteOnly ? (
                   <button
                     type="button"
                     className="cz-btn"
@@ -1002,161 +1052,146 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                   >
                     清空筛选
                   </button>
+                ) : (
+                  <button type="button" className="cz-btn" onClick={openCreateModal}>
+                    {entries.length ? '在此分类新建' : '新建第一条密钥'}
+                  </button>
                 )}
               </div>
             </section>
           ) : (
-            <>
-              <section className="cz-vault-grid" aria-label="密钥列表">
-                {filteredEntries.map((entry) => {
-                  const meta = CATEGORY_META[entry.category];
-                  const Icon = meta.icon;
-                  const showPlaintext = !allSecretsHidden && entry.secretValue !== undefined;
-                  const isBusy = busyEntryId === entry.id;
-                  const isConfirmingDelete = confirmDeleteId === entry.id;
+            <section className="cz-vault-grid" aria-label="密钥列表">
+              {filteredEntries.map((entry) => {
+                const meta = CATEGORY_META[entry.category];
+                const Icon = meta.icon;
+                const isBusy = busyEntryId === entry.id;
+                const isConfirmingDelete = confirmDeleteId === entry.id;
 
-                  return (
-                    <article key={entry.id} className="cz-vault-entry-card">
-                      <div className="cz-vault-entry-head">
-                        <div className="cz-vault-entry-title-group">
-                          <span className="cz-vault-cat-pill">
-                            <Icon size={13} />
-                            {meta.shortLabel}
-                          </span>
-                          <h3 className="cz-vault-entry-title">{entry.title}</h3>
+                return (
+                  <article key={entry.id} className="cz-vault-entry-card" data-category={entry.category}>
+                    <div className="cz-vault-entry-head">
+                      <span className="cz-vault-category-icon" aria-hidden="true">
+                        <Icon size={21} />
+                      </span>
+                      <div className="cz-vault-entry-title-group">
+                        <h3 className="cz-vault-entry-title">{entry.title}</h3>
+                        <div className="cz-vault-entry-caption">
+                          {meta.shortLabel}
+                          <span aria-hidden="true">·</span>
+                          <time dateTime={entry.updatedAt}>{formatDateCompact(entry.updatedAt)}更新</time>
                         </div>
-                        <button
-                          type="button"
-                          className={`cz-vault-star-btn${entry.favorite ? ' is-fav' : ''}`}
-                          aria-label={entry.favorite ? '取消常用收藏' : '标记为常用'}
-                          aria-pressed={entry.favorite}
-                          disabled={isBusy}
-                          onClick={() => void handleToggleFavorite(entry)}
-                        >
-                          <Star size={15} fill={entry.favorite ? 'currentColor' : 'none'} />
-                        </button>
                       </div>
+                      <button
+                        type="button"
+                        className={`cz-vault-icon-btn${entry.favorite ? ' is-fav' : ''}`}
+                        aria-label={entry.favorite ? '取消常用收藏' : '标记为常用'}
+                        aria-pressed={entry.favorite}
+                        disabled={isBusy}
+                        onClick={() => void handleToggleFavorite(entry)}
+                      >
+                        <Star size={18} fill={entry.favorite ? 'currentColor' : 'none'} />
+                      </button>
+                    </div>
 
-                      {(entry.username || entry.serviceUrl) && (
-                        <div className="cz-vault-entry-meta">
-                          {entry.username && (
-                            <div className="cz-vault-meta-row">
-                              <span className="cz-muted-text">账号 / ID</span>
-                              <code className="cz-mono-num">{entry.username}</code>
-                              <button
-                                type="button"
-                                className="cz-vault-mini-copy"
-                                aria-label={`复制账号 ${entry.username}`}
-                                onClick={async () => {
-                                  if (await copySecretToClipboard(entry.username!)) {
-                                    session.showToast('已复制账号');
-                                  }
-                                }}
-                              >
-                                <Copy size={12} />
-                              </button>
-                            </div>
-                          )}
-                          {entry.serviceUrl && (
-                            <div className="cz-vault-meta-row">
-                              <span className="cz-muted-text">服务 / 地址</span>
-                              <span className="cz-vault-url-text">{entry.serviceUrl}</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="cz-vault-secret-box">
-                        {showPlaintext ? (
-                          <>
-                            <pre className="cz-vault-secret-plain cz-mono-num">
-                              {entry.secretValue}
-                            </pre>
-                            {entry.notes && (
-                              <div className="cz-vault-revealed-notes">
-                                <strong>备注：</strong>
-                                <span>{entry.notes}</span>
-                              </div>
-                            )}
-                          </>
-                        ) : (
-                          <code className="cz-vault-secret-masked cz-mono-num">
-                            {entry.maskedPreview}
-                          </code>
+                    {(entry.username || entry.serviceUrl) && (
+                      <div className="cz-vault-entry-meta">
+                        {entry.username && (
+                          <div className="cz-vault-meta-row">
+                            <span>账号</span>
+                            <span className="cz-vault-account">{entry.username}</span>
+                            <button
+                              type="button"
+                              className="cz-vault-icon-btn"
+                              title="复制账号"
+                              aria-label={`复制账号 ${entry.username}`}
+                              onClick={async () => {
+                                if (await copySecretToClipboard(entry.username!)) {
+                                  session.showToast('已复制账号');
+                                }
+                              }}
+                            >
+                              <Copy size={15} />
+                            </button>
+                          </div>
+                        )}
+                        {entry.serviceUrl && (
+                          <div className="cz-vault-meta-row">
+                            <span>地址</span>
+                            <span className="cz-vault-url-text">{entry.serviceUrl}</span>
+                          </div>
                         )}
                       </div>
+                    )}
 
-                      {entry.tags.length > 0 && (
-                        <div className="cz-vault-tags-row">
-                          {entry.tags.map((tag) => (
-                            <span key={tag} className="cz-hero-tag">
-                              #{tag}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="cz-vault-entry-foot">
-                        <span className="cz-muted-text cz-mono-num">
-                          更新于 {formatDateCompact(entry.updatedAt)}
-                        </span>
-                        <div className="cz-vault-entry-actions">
-                          <button
-                            type="button"
-                            className="cz-btn cz-btn-compact is-primary"
-                            disabled={isBusy}
-                            onClick={() => void handleCopyEntrySecret(entry)}
-                          >
-                            <Copy size={13} />
-                            复制
-                          </button>
-                          <button
-                            type="button"
-                            className="cz-btn cz-btn-compact"
-                            aria-label={`编辑 ${entry.title}`}
-                            disabled={isBusy}
-                            onClick={() => void openEditModal(entry)}
-                          >
-                            <Pencil size={13} />
-                          </button>
-                          {isConfirmingDelete ? (
-                            <button
-                              type="button"
-                              className="cz-btn cz-btn-compact cz-btn-danger"
-                              disabled={isBusy}
-                              onClick={() => void handleDeleteEntry(entry.id)}
-                            >
-                              确认删除
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="cz-btn cz-btn-compact"
-                              aria-label={`删除 ${entry.title}`}
-                              disabled={isBusy}
-                              onClick={() => setConfirmDeleteId(entry.id)}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          )}
-                        </div>
+                    {!allSecretsHidden && entry.secretValue !== undefined ? (
+                      <VaultEntryText value={entry.secretValue} notes={entry.notes} category={entry.category} />
+                    ) : (
+                      <div className="cz-vault-secret-box">
+                        {entry.category === 'password' && <span className="cz-vault-field-label">密码</span>}
+                        <code className="cz-vault-secret-masked cz-mono-num">
+                          {entry.maskedPreview}
+                        </code>
                       </div>
-                    </article>
-                  );
-                })}
-              </section>
+                    )}
 
-              <div className="cz-vault-bottom-add">
-                <button
-                  type="button"
-                  className="cz-btn is-primary cz-vault-add-btn-lg"
-                  onClick={openCreateModal}
-                >
-                  <Plus size={18} aria-hidden="true" />
-                  <span>{addEntryCtaLabel}</span>
-                </button>
-              </div>
-            </>
+                    {entry.tags.length > 0 && (
+                      <div className="cz-vault-tags-row">
+                        {entry.tags.map((tag) => (
+                          <span key={tag} className="cz-hero-tag">
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="cz-vault-entry-foot">
+                      <button
+                        type="button"
+                        className="cz-vault-copy-btn"
+                        disabled={isBusy}
+                        onClick={() => void handleCopyEntrySecret(entry)}
+                      >
+                        <Copy size={15} />
+                        {entry.category === 'password' ? '复制密码' : meta.multiline ? '复制内容' : '复制密钥'}
+                      </button>
+                      <div className="cz-vault-entry-actions">
+                        <button
+                          type="button"
+                          className="cz-vault-icon-btn"
+                          title="编辑"
+                          aria-label={`编辑 ${entry.title}`}
+                          disabled={isBusy}
+                          onClick={() => void openEditModal(entry)}
+                        >
+                          <Pencil size={16} />
+                        </button>
+                        {isConfirmingDelete ? (
+                          <button
+                            type="button"
+                            className="cz-btn cz-btn-compact cz-btn-danger"
+                            disabled={isBusy}
+                            onClick={() => void handleDeleteEntry(entry.id)}
+                          >
+                            确认删除
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="cz-vault-icon-btn is-delete"
+                            title="删除"
+                            aria-label={`删除 ${entry.title}`}
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteId(entry.id)}
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </section>
           )}
         </>
       )}
