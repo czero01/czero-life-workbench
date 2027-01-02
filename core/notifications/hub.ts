@@ -186,6 +186,22 @@ function diffCalendarDays(targetYmd: string, todayYmd: string): number | null {
   return Math.round((tUtc - nUtc) / (24 * 60 * 60 * 1000));
 }
 
+function buildWorkbenchHashUrl(
+  baseUrlRaw: string | undefined,
+  hashPath: string
+): string | undefined {
+  const trimmed = baseUrlRaw?.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+    parsed.hash = hashPath.startsWith('#') ? hashPath : `#${hashPath}`;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
 export class NotificationHub {
   readonly spaceDir: string;
   readonly repoRoot: string;
@@ -1232,17 +1248,7 @@ export class NotificationHub {
 
     const config = await this.readConfig();
     const rawBaseUrl = config.publicBaseUrl.trim() || this.getLocalWorkbenchUrl?.()?.trim() || '';
-    let memoLinkUrl: string | undefined;
-    if (rawBaseUrl) {
-      try {
-        const parsedUrl = new URL(rawBaseUrl);
-        if (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') {
-          memoLinkUrl = `${rawBaseUrl.replace(/\/+$/, '')}/#pack/core-memo/memo-list`;
-        }
-      } catch {
-        memoLinkUrl = undefined;
-      }
-    }
+    const memoLinkUrl = buildWorkbenchHashUrl(rawBaseUrl, '#pack/core-memo/memo-list');
 
     const nowMs = this.now().getTime();
     const activeScheduleIds = new Set<string>();
@@ -1486,6 +1492,12 @@ export class NotificationHub {
 
           const titlePrefix =
             packId === 'core-subscriptions' ? '订阅到期提醒' : `${pack.manifest.name}提醒`;
+          const rawBaseUrl =
+            config.publicBaseUrl.trim() || this.getLocalWorkbenchUrl?.()?.trim() || '';
+          const countdownLinkUrl = buildWorkbenchHashUrl(
+            rawBaseUrl,
+            `#pack/${encodeURIComponent(packId)}/${encodeURIComponent(card.id)}`
+          );
 
           const res = await this.send({
             title: `${titlePrefix}：${event.label}（${timingText}）`,
@@ -1493,6 +1505,7 @@ export class NotificationHub {
             level,
             category: packId === 'core-subscriptions' ? 'subscription-renewal' : 'countdown',
             source: `plugin:${packId}`,
+            ...(countdownLinkUrl ? { url: countdownLinkUrl } : {}),
             dedupeKey: `plugin:${packId}:countdown:${card.id}:${event.id}:${todayYmd}`,
             cooldownMs: COUNTDOWN_ALERT_COOLDOWN_MS,
             force

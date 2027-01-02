@@ -1,4 +1,5 @@
 mod config;
+mod notifications;
 mod sidecar;
 mod slots;
 mod tray;
@@ -210,10 +211,16 @@ fn install_macos_edit_menu(app: &AppHandle) -> Result<(), String> {
         "C-Zero LifeOS",
         true,
         &[
-            &tauri::menu::PredefinedMenuItem::about(app, None, None).map_err(|e| e.to_string())?,
+            &tauri::menu::PredefinedMenuItem::about(app, Some("关于 C-Zero LifeOS"), None)
+                .map_err(|e| e.to_string())?,
             &tauri::menu::PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?,
-            &tauri::menu::PredefinedMenuItem::hide(app, None).map_err(|e| e.to_string())?,
-            &tauri::menu::PredefinedMenuItem::hide_others(app, None).map_err(|e| e.to_string())?,
+            &tauri::menu::PredefinedMenuItem::hide(app, Some("隐藏 C-Zero LifeOS"))
+                .map_err(|e| e.to_string())?,
+            &tauri::menu::PredefinedMenuItem::hide_others(app, Some("隐藏其他"))
+                .map_err(|e| e.to_string())?,
+            &tauri::menu::PredefinedMenuItem::show_all(app, Some("全部显示"))
+                .map_err(|e| e.to_string())?,
+            &tauri::menu::PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?,
             &tauri::menu::PredefinedMenuItem::quit(app, Some("完全退出 C-Zero LifeOS"))
                 .map_err(|e| e.to_string())?,
         ],
@@ -276,6 +283,10 @@ pub fn run() {
             let handle = app.handle().clone();
             let shell_version = app.package_info().version.to_string();
 
+            // Initialize native OS notification delegates early so click-to-open works even on cold launch
+            notifications::init(&handle);
+            let desktop_bridge = notifications::start_desktop_bridge(handle.clone())?;
+
             #[cfg(target_os = "macos")]
             let _ = install_macos_edit_menu(&handle);
 
@@ -302,6 +313,7 @@ pub fn run() {
                 node_bin,
                 paths.runtime_dir.clone(),
                 shell_version.clone(),
+                Some(desktop_bridge),
             );
             let shell_store = Arc::new(Mutex::new(ShellUpdateStore::default()));
 
@@ -387,6 +399,23 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running C-Zero LifeOS desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building C-Zero LifeOS desktop application")
+        .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } => {
+                if !has_visible_windows {
+                    tray::show_and_focus_main_window(app);
+                }
+            }
+            tauri::RunEvent::Exit => {
+                if let Some(state) = app.try_state::<DesktopAppState>() {
+                    state.sidecar.stop();
+                }
+            }
+            _ => {}
+        });
 }

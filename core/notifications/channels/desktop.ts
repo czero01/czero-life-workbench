@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import http from 'node:http';
 import { promisify } from 'node:util';
 import type { NotificationChannelDelivery, NotificationLevel } from '../types.js';
 
@@ -23,7 +24,99 @@ export interface DesktopSendOptions {
   sound?: boolean;
   platform?: NodeJS.Platform;
   execFileFn?: ExecFileFn;
+  fetchFn?: typeof fetch;
+  desktopBridgeUrl?: string;
+  desktopBridgeToken?: string;
   timeoutMs?: number;
+}
+
+interface DesktopBridgeResponsePayload {
+  ok?: boolean;
+  mode?: string;
+  summary?: string;
+  error?: string;
+  errorHint?: string;
+}
+
+async function postDesktopBridgeNotification(params: {
+  bridgeUrl: string;
+  bridgeToken: string;
+  payload: {
+    title: string;
+    subtitle: string;
+    body: string;
+    level: NotificationLevel;
+    category: string;
+    sound: boolean;
+    url?: string;
+  };
+  timeoutMs: number;
+  fetchFn?: typeof fetch;
+}): Promise<{ statusCode: number; data: DesktopBridgeResponsePayload }> {
+  const endpoint = `${params.bridgeUrl.replace(/\/+$/, '')}/notify`;
+  const bodyJson = JSON.stringify(params.payload);
+
+  if (params.fetchFn) {
+    const res = await params.fetchFn(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.bridgeToken}`
+      },
+      body: bodyJson,
+      signal: AbortSignal.timeout(params.timeoutMs)
+    });
+    const text = await res.text();
+    let parsed: DesktopBridgeResponsePayload = {};
+    try {
+      parsed = JSON.parse(text) as DesktopBridgeResponsePayload;
+    } catch {
+      parsed = { ok: false, error: text || `HTTP ${res.status}` };
+    }
+    return { statusCode: res.status, data: parsed };
+  }
+
+  // Direct loopback node:http request bypasses any system/env HTTP_PROXY (VPN/Clash) interference.
+  const target = new URL(endpoint);
+  return await new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port,
+        path: `${target.pathname}${target.search}`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Length': Buffer.byteLength(bodyJson, 'utf-8'),
+          Authorization: `Bearer ${params.bridgeToken}`,
+          Connection: 'close'
+        },
+        timeout: params.timeoutMs
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf-8');
+          let parsed: DesktopBridgeResponsePayload = {};
+          try {
+            parsed = JSON.parse(text) as DesktopBridgeResponsePayload;
+          } catch {
+            parsed = { ok: false, error: text || `HTTP ${res.statusCode ?? 0}` };
+          }
+          resolve({ statusCode: res.statusCode ?? 0, data: parsed });
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error('桌面客户端通知桥接响应超时'));
+    });
+    req.on('error', reject);
+    req.write(bodyJson, 'utf-8');
+    req.end();
+  });
 }
 
 function defaultExecFile(
@@ -88,6 +181,69 @@ export async function sendDesktopNotification(
   const title = compactDesktopText(options.payload.title, 80);
   const body = compactDesktopText(options.payload.body, 220);
   const subtitle = resolveSubtitle(options.payload.level, options.payload.category);
+
+  // When running inside the native C-Zero LifeOS Tauri desktop app, route notifications
+  // through the authenticated loopback bridge so OS notifications carry C-Zero LifeOS's
+  // own app identity & icon (never Script Editor) and bring the app to front on click.
+  const bridgeUrl = (
+    options.desktopBridgeUrl ?? process.env.CZERO_DESKTOP_BRIDGE_URL ?? ''
+  ).trim();
+  const bridgeToken = (
+    options.desktopBridgeToken ?? process.env.CZERO_DESKTOP_BRIDGE_TOKEN ?? ''
+  ).trim();
+
+  if (bridgeUrl) {
+    try {
+      const bridgeTimeoutMs = Math.max(timeoutMs, 20_000);
+      const { statusCode, data } = await postDesktopBridgeNotification({
+        bridgeUrl,
+        bridgeToken,
+        payload: {
+          title,
+          subtitle,
+          body,
+          level: options.payload.level,
+          category: options.payload.category,
+          sound,
+          ...(options.payload.url ? { url: options.payload.url } : {})
+        },
+        timeoutMs: bridgeTimeoutMs,
+        fetchFn: options.fetchFn
+      });
+      const durationMs = Math.max(0, Date.now() - startedAt);
+      const mode = data.mode || `desktop-shell-${platform}`;
+      if (statusCode >= 200 && statusCode < 300 && data.ok) {
+        return {
+          channelId: 'desktop',
+          mode,
+          ok: true,
+          durationMs,
+          summary: data.summary || '已发送 C-Zero LifeOS 桌面原生通知'
+        };
+      }
+      return {
+        channelId: 'desktop',
+        mode,
+        ok: false,
+        durationMs,
+        error: data.error || `桌面客户端发送原生通知失败（HTTP ${statusCode}）`,
+        errorHint:
+          data.errorHint ||
+          (platform === 'darwin'
+            ? '请前往「系统设置 → 通知 → C-Zero LifeOS」开启允许通知，并确认未开启勿扰模式。'
+            : '请确认系统通知权限已开启且未处于勿扰模式。')
+      };
+    } catch (err) {
+      return {
+        channelId: 'desktop',
+        mode: `desktop-shell-${platform}`,
+        ok: false,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        error: `连接 C-Zero LifeOS 桌面通知服务失败：${err instanceof Error ? err.message : String(err)}`,
+        errorHint: '请重新打开 C-Zero LifeOS 桌面客户端后再试。'
+      };
+    }
+  }
 
   try {
     if (platform === 'darwin') {

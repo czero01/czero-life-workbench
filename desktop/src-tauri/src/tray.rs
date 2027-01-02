@@ -1,4 +1,5 @@
 use crate::config::{save_config, DesktopConfig, DesktopPaths};
+use crate::notifications::{send_native_notification, DesktopNotificationRequest};
 use crate::sidecar::SidecarSupervisor;
 use crate::updater_loop::{check_and_predownload_shell_update, ShellUpdateStore};
 use std::sync::{Arc, Mutex};
@@ -6,7 +7,6 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 pub const TRAY_ID_OPEN: &str = "tray_open";
@@ -16,6 +16,7 @@ pub const TRAY_ID_AUTOSTART: &str = "tray_autostart";
 pub const TRAY_ID_QUIT: &str = "tray_quit";
 
 pub fn show_and_focus_main_window(app: &AppHandle) {
+    crate::notifications::activate_app();
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -171,12 +172,22 @@ pub fn handle_main_window_close_request(
             let _ = window.hide();
         }
         if should_notify {
-            let _ = app
-                .notification()
-                .builder()
-                .title("C-Zero LifeOS 已在后台继续运行")
-                .body("定时提醒、手机局域网访问与无感热更新保持在线；点击托盘图标可随时唤出窗口，或在托盘菜单完全退出。")
-                .show();
+            let app_h = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = send_native_notification(
+                    &app_h,
+                    DesktopNotificationRequest {
+                        title: "C-Zero LifeOS 已在后台继续运行".to_string(),
+                        subtitle: Some("C-Zero LifeOS · 后台常驻".to_string()),
+                        body: "定时提醒、手机局域网访问与无感热更新保持在线；点击此通知或托盘图标可随时唤出窗口。".to_string(),
+                        level: Some("info".to_string()),
+                        category: Some("system".to_string()),
+                        sound: false,
+                        url: Some("#desk".to_string()),
+                    },
+                )
+                .await;
+            });
         }
         true // prevent close
     } else {

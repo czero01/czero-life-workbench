@@ -22,6 +22,7 @@ import {
   XCircle
 } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { isTauriDesktop } from '../utils/desktopBridge.js';
 import type {
   BarkLevelMode,
   FeishuNotificationMode,
@@ -1301,7 +1302,15 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
             {status?.desktopPlatform === 'darwin' && (
               <>
                 <br />
-                如果未看到横幅，请在「系统设置 → 通知」中检查终端、脚本编辑器或 <code>terminal-notifier</code> 的通知权限。
+                {isTauriDesktop() ? (
+                  <>
+                    点击系统通知可直接唤起 <strong>C-Zero LifeOS</strong> 并定位到对应板块；如果未看到横幅，请在「系统设置 → 通知 → C-Zero LifeOS」中开启允许通知。
+                  </>
+                ) : (
+                  <>
+                    如果未看到横幅，请在「系统设置 → 通知」中检查终端、脚本编辑器或 <code>terminal-notifier</code> 的通知权限。
+                  </>
+                )}
               </>
             )}
           </div>

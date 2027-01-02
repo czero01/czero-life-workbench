@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -536,6 +537,111 @@ describe('Notification Channels (Feishu, WeCom, DingTalk)', () => {
     expect(linuxCalls[0].file).toBe('notify-send');
     expect(linuxCalls[0].args).toContain('--urgency=critical');
   });
+
+  it('routes desktop notifications through the authenticated Tauri desktop bridge without falling back to osascript', async () => {
+    const execCalls: string[] = [];
+    const execStub: ExecFileFn = async (file) => {
+      execCalls.push(file);
+      return { stdout: '', stderr: '' };
+    };
+
+    const received: Array<{
+      auth?: string;
+      url?: string;
+      body: Record<string, unknown>;
+    }> = [];
+
+    let nextResponse: { status: number; body: Record<string, unknown> } = {
+      status: 200,
+      body: {
+        ok: true,
+        mode: 'desktop-shell-macos',
+        summary: '已发送 C-Zero LifeOS 桌面原生通知'
+      }
+    };
+
+    const bridgeServer = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        received.push({
+          auth: req.headers.authorization,
+          url: req.url,
+          body: JSON.parse(Buffer.concat(chunks).toString('utf-8')) as Record<string, unknown>
+        });
+        res.writeHead(nextResponse.status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(nextResponse.body));
+      });
+    });
+
+    await new Promise<void>((resolve) => bridgeServer.listen(0, '127.0.0.1', resolve));
+    const addr = bridgeServer.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      const okRes = await sendDesktopNotification({
+        platform: 'darwin',
+        execFileFn: execStub,
+        desktopBridgeUrl: `http://127.0.0.1:${port}`,
+        desktopBridgeToken: 'secret-bridge-token-123',
+        sound: true,
+        payload: {
+          title: '订阅到期提醒：iCloud 云空间',
+          body: '板块：订阅管理\n明天到期',
+          level: 'warning',
+          category: 'subscription-renewal',
+          url: 'http://127.0.0.1:51454/#pack/core-subscriptions/renewal-calendar'
+        }
+      });
+
+      expect(okRes.ok).toBe(true);
+      expect(okRes.mode).toBe('desktop-shell-macos');
+      expect(execCalls).toEqual([]); // Must NOT invoke osascript or terminal-notifier
+      expect(received).toHaveLength(1);
+      expect(received[0].url).toBe('/notify');
+      expect(received[0].auth).toBe('Bearer secret-bridge-token-123');
+      expect(received[0].body).toMatchObject({
+        title: '订阅到期提醒：iCloud 云空间',
+        subtitle: 'C-Zero LifeOS · 重要提醒',
+        body: '板块：订阅管理 · 明天到期',
+        level: 'warning',
+        category: 'subscription-renewal',
+        sound: true,
+        url: 'http://127.0.0.1:51454/#pack/core-subscriptions/renewal-calendar'
+      });
+
+      // When macOS denies C-Zero LifeOS notification permission, report clearly and never fall back to Script Editor
+      nextResponse = {
+        status: 200,
+        body: {
+          ok: false,
+          mode: 'desktop-shell-macos',
+          error: 'macOS 系统已关闭 C-Zero LifeOS 的通知权限',
+          errorHint: '请前往「系统设置 → 通知 → C-Zero LifeOS」开启允许通知。'
+        }
+      };
+
+      const deniedRes = await sendDesktopNotification({
+        platform: 'darwin',
+        execFileFn: execStub,
+        desktopBridgeUrl: `http://127.0.0.1:${port}`,
+        desktopBridgeToken: 'secret-bridge-token-123',
+        payload: {
+          title: '测试',
+          body: '权限关闭测试',
+          level: 'info',
+          category: 'test'
+        }
+      });
+
+      expect(deniedRes.ok).toBe(false);
+      expect(deniedRes.mode).toBe('desktop-shell-macos');
+      expect(deniedRes.errorHint).toContain('C-Zero LifeOS');
+      expect(execCalls).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => bridgeServer.close(() => resolve()));
+    }
+  });
 });
 
 describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
@@ -910,11 +1016,14 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
     );
 
     const sentTitles: string[] = [];
+    const inAppUrls: Array<string | undefined> = [];
     const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const parsed = JSON.parse(String(init?.body ?? '{}')) as {
         markdown?: { title?: string };
+        actionCard?: { title?: string; singleURL?: string };
       };
-      if (parsed.markdown?.title) sentTitles.push(parsed.markdown.title);
+      const title = parsed.markdown?.title ?? parsed.actionCard?.title;
+      if (title) sentTitles.push(title);
       return makeJsonResponse({ errcode: 0, errmsg: 'ok' });
     }) as unknown as typeof fetch;
 
@@ -923,6 +1032,10 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
       repoRoot: REPO_ROOT,
       fetchFn: fetchMock,
       execFileFn: async () => ({ stdout: '', stderr: '' }),
+      getLocalWorkbenchUrl: () => 'http://127.0.0.1:4310/#notifications',
+      onInAppNotification: (evt) => {
+        inAppUrls.push(evt.url);
+      },
       now: () => new Date(2026, 11, 31, 9, 0, 0)
     });
 
@@ -939,6 +1052,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
     expect(firstRun.matchedCount).toBe(1);
     expect(secondRun.sentCount).toBe(0); // deduped for today
     expect(sentTitles[0]).toContain('域名续费');
+    expect(inAppUrls[0]).toBe('http://127.0.0.1:4310/#pack/core-subscriptions/renewal-calendar');
 
     // Respects core-subscriptions advanceNoticeDays (5 days) when event is 3 days ahead & force re-triggers
     await fs.writeFile(

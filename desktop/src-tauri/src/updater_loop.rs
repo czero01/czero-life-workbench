@@ -68,7 +68,11 @@ pub fn notify_webview_event(app: &AppHandle, event_name: &str) {
 
 pub fn navigate_main_window_to_port(app: &AppHandle, port: u16) {
     if let Some(window) = app.get_webview_window("main") {
-        if let Ok(url) = Url::parse(&format!("http://127.0.0.1:{port}")) {
+        let target = match crate::notifications::take_pending_deep_link_hash() {
+            Some(hash) => format!("http://127.0.0.1:{port}/{hash}"),
+            None => format!("http://127.0.0.1:{port}"),
+        };
+        if let Ok(url) = Url::parse(&target) {
             let _ = window.navigate(url);
         }
     }

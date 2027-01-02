@@ -61,12 +61,22 @@ fn parse_semver(raw: &str) -> Option<Version> {
     Version::parse(raw.trim().trim_start_matches('v')).ok()
 }
 
-pub fn should_prefer_seed_over_active(seed_version: &str, active_version: Option<&str>) -> bool {
+pub fn should_prefer_seed_over_active(
+    seed_version: &str,
+    seed_sha256: Option<&str>,
+    active_version: Option<&str>,
+    active_sha256: Option<&str>,
+) -> bool {
     let Some(active) = active_version else {
         return true;
     };
     match (parse_semver(seed_version), parse_semver(active)) {
-        (Some(s), Some(a)) => s > a,
+        (Some(s), Some(a)) if s > a => true,
+        (Some(s), Some(a)) if s == a => match (seed_sha256, active_sha256) {
+            (Some(seed_hash), Some(active_hash)) => !seed_hash.is_empty() && seed_hash != active_hash,
+            (Some(seed_hash), None) => !seed_hash.is_empty(),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -167,7 +177,14 @@ pub fn ensure_seed_or_active_slot(
     if let Ok(meta_raw) = fs::read_to_string(seed_meta_path) {
         if let Ok(meta) = serde_json::from_str::<SeedMeta>(&meta_raw) {
             let active_ver = existing.as_ref().map(|r| r.version.as_str());
-            if should_prefer_seed_over_active(&meta.version, active_ver) && seed_archive_path.is_file() {
+            let active_sha = existing.as_ref().and_then(|r| r.sha256.as_deref());
+            if should_prefer_seed_over_active(
+                &meta.version,
+                meta.sha256.as_deref(),
+                active_ver,
+                active_sha,
+            ) && seed_archive_path.is_file()
+            {
                 let clean_ver = meta.version.trim().trim_start_matches('v').to_string();
                 let slot_rel = format!("releases/v{clean_ver}");
                 let target_dir = resolve_slot_dir(runtime_dir, &slot_rel)?;
@@ -417,4 +434,38 @@ fn extract_tar_gz_safe(archive_path: &Path, dest_dir: &Path) -> Result<(), Strin
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefers_seed_when_missing_newer_or_same_version_with_new_hash() {
+        assert!(should_prefer_seed_over_active("0.1.2", Some("aaa"), None, None));
+        assert!(should_prefer_seed_over_active(
+            "0.1.3",
+            Some("bbb"),
+            Some("0.1.2"),
+            Some("aaa")
+        ));
+        assert!(!should_prefer_seed_over_active(
+            "0.1.2",
+            Some("aaa"),
+            Some("0.1.3"),
+            Some("bbb")
+        ));
+        assert!(should_prefer_seed_over_active(
+            "0.1.2",
+            Some("new-hash"),
+            Some("0.1.2"),
+            Some("old-hash")
+        ));
+        assert!(!should_prefer_seed_over_active(
+            "0.1.2",
+            Some("same-hash"),
+            Some("0.1.2"),
+            Some("same-hash")
+        ));
+    }
 }

@@ -1,3 +1,4 @@
+use crate::notifications::DesktopBridgeConfig;
 use crate::slots::{self, ActiveSlotRecord};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -27,15 +28,22 @@ pub struct SidecarSupervisor {
     node_bin: PathBuf,
     runtime_dir: PathBuf,
     shell_version: String,
+    desktop_bridge: Option<DesktopBridgeConfig>,
 }
 
 impl SidecarSupervisor {
-    pub fn new(node_bin: PathBuf, runtime_dir: PathBuf, shell_version: String) -> Self {
+    pub fn new(
+        node_bin: PathBuf,
+        runtime_dir: PathBuf,
+        shell_version: String,
+        desktop_bridge: Option<DesktopBridgeConfig>,
+    ) -> Self {
         Self {
             inner: Arc::new(Mutex::new(None)),
             node_bin,
             runtime_dir,
             shell_version,
+            desktop_bridge,
         }
     }
 
@@ -168,6 +176,11 @@ impl SidecarSupervisor {
             .env("CZERO_SPACE_DIR", space_dir)
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
+
+        if let Some(bridge) = &self.desktop_bridge {
+            cmd.env("CZERO_DESKTOP_BRIDGE_URL", &bridge.url)
+                .env("CZERO_DESKTOP_BRIDGE_TOKEN", &bridge.token);
+        }
 
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
