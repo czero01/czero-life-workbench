@@ -1163,30 +1163,34 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(screen.queryByText(ethernet)).toBeNull();
   });
 
-  it('keeps width and appearance shortcuts available without checklists and remembers the desktop width', async () => {
+  it('keeps appearance and sync shortcuts available without checklists and omits the page-width toggle', async () => {
     const snapshot = await buildMockSnapshot();
     snapshot.packs[0].cards = [];
     const state = createDefaultMockState(snapshot, await buildMockConnectors());
     restoreNetwork = installMockNetwork(state).restore;
-    const view = render(<App />);
+    render(<App />);
     const shortcuts = within(await screen.findByRole('group', { name: '快捷操作' }));
     expect(screen.queryByRole('meter')).toBeNull();
-    expect(shortcuts.getByRole('button', { name: '标准', pressed: true })).toBeTruthy();
-    fireEvent.click(shortcuts.getByRole('button', { name: '宽屏' }));
-    expect(shortcuts.getByRole('button', { name: '宽屏', pressed: true })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: '页面宽度' })).toBeNull();
+    expect(shortcuts.queryByRole('button', { name: '标准' })).toBeNull();
+    expect(shortcuts.queryByRole('button', { name: '宽屏' })).toBeNull();
     fireEvent.click(shortcuts.getByRole('button', { name: '主题外观' }));
     expect(screen.getByRole('dialog', { name: '主题外观' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '关闭主题外观' }));
     expect(shortcuts.getByRole('button', { name: '手机扫码看' })).toBeTruthy();
     expect(shortcuts.getByRole('button', { name: /飞书云空间同步/ })).toBeTruthy();
     expect(document.querySelector('.work-rail .bar-tools .cz-topbar-sync-badge')).toBeNull();
-    view.unmount();
-    render(<App />);
-    expect(await screen.findByRole('button', { name: '宽屏', pressed: true })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '收起侧边栏' }));
-    fireEvent.click(screen.getByRole('button', { name: '切换到标准宽度' }));
-    fireEvent.click(screen.getByRole('button', { name: '展开侧边栏' }));
-    expect(screen.getByRole('button', { name: '标准', pressed: true })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: '页面宽度' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /切换到(标准宽度|宽屏)/ })).toBeNull();
+    const sidebarCss = await fs.readFile(
+      path.join(resolveRepoRoot(), 'core', 'web', 'src', 'styles', 'sidebar.css'),
+      'utf8'
+    );
+    expect(sidebarCss).toContain('--page-width: 100%;');
+    expect(sidebarCss).toContain('--rail-edge: 16px;');
+    expect(sidebarCss).toContain('--rail-gap: 20px;');
+    expect(sidebarCss).not.toContain('.rail-width');
     expect(state.calls.every(call => call.method === 'GET')).toBe(true);
   });
 
@@ -1334,7 +1338,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     expect(screen.getByRole('tab', { name: '工作台', selected: true })).toBeTruthy();
   });
 
-  it('opens a temporary sidebar on narrower screens without changing the wide-screen preference', async () => {
+  it('opens a temporary sidebar on narrower screens and adapts to phone layout', async () => {
     const state = createDefaultMockState(await buildMockSnapshot(), await buildMockConnectors());
     restoreNetwork = installMockNetwork(state).restore;
     const narrow = Object.assign(new EventTarget(), { matches: true });

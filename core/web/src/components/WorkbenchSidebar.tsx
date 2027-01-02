@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check, ChevronDown, FoldHorizontal, Layers3, PanelLeftClose, PanelLeftOpen, Puzzle, SlidersHorizontal, UnfoldHorizontal
+  Check, ChevronDown, Layers3, PanelLeftClose, PanelLeftOpen, Puzzle, SlidersHorizontal
 } from 'lucide-react';
 import type { ChecklistPayload } from '../../../schema/molds.js';
 import type { ResolvedPlugin } from '../../../schema/plugin.js';
@@ -13,7 +13,6 @@ interface SidebarProps {
   children: React.ReactNode;
   tools: React.ReactNode;
   shortcuts?: React.ReactNode;
-  defaultWide?: boolean;
   packs: ResolvedPack[];
   extraPackPlugins?: ResolvedPlugin[];
   deskPreferencesTick?: number;
@@ -25,7 +24,6 @@ interface SidebarProps {
 
 const maxPins = 3;
 const pinsKey = 'czero.sidebar.checklists';
-const widthKey = 'czero.sidebar.wide';
 const collapsedKey = 'czero.sidebar.collapsed';
 
 // Store only display preferences. Checklist content and counts always come from the live snapshot.
@@ -97,40 +95,11 @@ function CompletionRing({
   );
 }
 
-function PageWidth({ collapsed, defaultWide }: { collapsed: boolean; defaultWide: boolean }) {
-  const [preference, setPreference] = useState(() => readPreference(widthKey));
-  const wide = typeof preference === 'boolean' ? preference : defaultWide;
-
-  function select(next: boolean) {
-    setPreference(next);
-    savePreference(widthKey, next);
-  }
-
-  const label = wide ? '切换到标准宽度' : '切换到宽屏';
-  return (
-    <div className="rail-width" role="group" aria-label="页面宽度" data-wide={wide}>
-      {collapsed ? (
-        <button type="button" aria-label={label} data-hint={label} onClick={() => select(!wide)}>
-          {wide ? <FoldHorizontal size={18} /> : <UnfoldHorizontal size={18} />}
-        </button>
-      ) : <>
-        <button type="button" aria-pressed={!wide} title="标准宽度，保留两侧留白" onClick={() => select(false)}>
-          <FoldHorizontal size={14} strokeWidth={1.9} /><span>标准</span>
-        </button>
-        <button type="button" aria-pressed={wide} title="宽屏，利用两侧空间" onClick={() => select(true)}>
-          <UnfoldHorizontal size={14} strokeWidth={1.9} /><span>宽屏</span>
-        </button>
-      </>}
-    </div>
-  );
-}
-
 export function WorkbenchSidebar({
   brand,
   children,
   tools,
   shortcuts,
-  defaultWide = false,
   packs,
   extraPackPlugins = [],
   deskPreferencesTick = 0,
@@ -408,10 +377,11 @@ export function WorkbenchSidebar({
         </div>}
       </div>
       {tools}
-      <div className="rail-shortcuts" role="group" aria-label="快捷操作">
-        {!narrow && <PageWidth collapsed={collapsed} defaultWide={defaultWide} />}
-        {shortcuts}
-      </div>
+      {shortcuts && (
+        <div className="rail-shortcuts" role="group" aria-label="快捷操作">
+          {shortcuts}
+        </div>
+      )}
       {collapsed && hint && <div className="rail-hint" role="tooltip" style={{ top: hint.y }}>
         <span>{hint.label}</span>{hint.detail && <small>{hint.detail}</small>}
       </div>}

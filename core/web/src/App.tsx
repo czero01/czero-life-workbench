@@ -1283,7 +1283,6 @@ export const App: React.FC = () => {
         />
 
         <TopBar
-          defaultWide={Boolean(pluginToolsId || hasDedicatedPluginWorkspace(selectedPackPlugin))}
           profile={snapshot.profile}
           workbenchVersion={
             updaterInfo?.status.displayVersion ||

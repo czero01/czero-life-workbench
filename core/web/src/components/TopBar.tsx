@@ -34,7 +34,6 @@ export interface TopBarProps {
   updateAvailable?: boolean;
   latestVersion?: string | null;
   mobile?: boolean;
-  defaultWide?: boolean;
   liveConnected: boolean;
   packs?: ResolvedPack[];
   plugins?: ResolvedPlugin[];
@@ -71,7 +70,7 @@ const tabs = [
 
 export const TopBar: React.FC<TopBarProps> = ({
   profile, workbenchVersion, workbenchVersionDetail = null, updateAvailable = false, latestVersion = null,
-  mobile = false, defaultWide, liveConnected, packs = [], plugins = [], enabledPackIds = [],
+  mobile = false, liveConnected, packs = [], plugins = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
   weatherTick = 0, deskPreferencesTick = 0,
   feishuSyncSummary, onOpenFeishuSync,
@@ -408,7 +407,6 @@ export const TopBar: React.FC<TopBarProps> = ({
       </header>
     ) : (
       <WorkbenchSidebar brand={brand} tools={tools} packs={enabledPacks}
-        defaultWide={defaultWide}
         deskPreferencesTick={deskPreferencesTick}
         shortcuts={<>
           {onOpenProfileAppearance && (

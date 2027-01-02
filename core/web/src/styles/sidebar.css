@@ -13,10 +13,10 @@
     --workspace-width: calc(100% - var(--cabin-gutter, 0px));
     width: var(--workspace-width);
     --rail-size: 254px;
-    --rail-gap: clamp(24px, var(--workspace-width) * .027, 50px);
-    --rail-edge: max(clamp(24px, 3vw, 56px), (var(--workspace-width) - 1224px - var(--rail-size) - var(--rail-gap)) / 2);
+    --rail-gap: 20px;
+    --rail-edge: 16px;
     --rail-motion: 380ms cubic-bezier(.22,.86,.22,1);
-    --page-width: min(100%, 1224px);
+    --page-width: 100%;
     padding-inline: calc(var(--rail-edge) + var(--rail-size) + var(--rail-gap)) var(--rail-edge);
     transition: padding-inline var(--rail-motion);
   }
@@ -25,15 +25,6 @@
   .desk-hero { margin-top: 16px; }
   .desk-hero::before { right: -1%; }
   .cz-desk-canvas { container: desk / inline-size; }
-}
-
-/* Embedded apps start wide. An explicit width choice also applies to open drawers. */
-@media (min-width: 1100px) {
-  .cz-desk-layout:has(> .work-rail .rail-width[data-wide=true]) {
-    --rail-edge: 16px;
-    --rail-gap: 20px;
-    --page-width: 100%;
-  }
 }
 
 /* Base the column count on usable space after the sidebar has taken its share. */
@@ -308,42 +299,11 @@
 .rail-shortcuts {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 4px;
+  gap: 4px;
   margin: 0 15px;
   padding: 10px 0 12px;
   border-top: 1px solid #38495620;
-}
-.rail-width {
-  position: relative;
-  isolation: isolate;
-  flex: 1 0 100%;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px;
-  padding: 3px;
-  overflow: hidden;
-  border-radius: 11px;
-  background: #2b40560f;
-  box-shadow: inset 0 1px 2px #1c2e420c, inset 0 0 0 1px #2b40560d;
-}
-.rail-width::before {
-  content: '';
-  position: absolute;
-  z-index: 0;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc(50% - 4.5px);
-  border-radius: 8px;
-  background: #fffffffa;
-  box-shadow: 0 2px 6px -1px #2230421c, 0 1px 2px #1b2c440e, inset 0 1px 0 #fff;
-  transition: transform 280ms cubic-bezier(.22, .86, .24, 1);
-  pointer-events: none;
-}
-.rail-width[data-wide=true]::before {
-  transform: translateX(calc(100% + 3px));
 }
 .rail-shortcuts > .tool-icon {
   flex: none;
@@ -362,67 +322,12 @@
   padding: 0 9px;
   border-radius: 10px;
 }
-.rail-width button {
-  position: relative;
-  z-index: 1;
-  justify-content: center;
-  width: 100%;
-  height: 28px;
-  gap: 6px;
-  padding: 0 10px;
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: .01em;
-  color: #596573;
-  white-space: nowrap;
-  border-radius: 8px;
-  transition: background .18s, color .18s, box-shadow .18s;
-}
-.rail-width button svg {
-  flex: none;
-  opacity: .8;
-  transition: opacity .18s;
-}
-.work-rail[data-collapsed=false] .rail-width button:active { transform: none; }
-.rail-width button:hover:not([aria-pressed=true]) {
-  color: #1c242d;
-  background: #ffffff52;
-}
-.rail-width button:hover svg,
-.rail-width button[aria-pressed=true] svg {
-  opacity: 1;
-}
-.rail-width button[aria-pressed=true] {
-  color: #18202a;
-  font-weight: 600;
-  background: transparent;
-}
 .work-rail[data-collapsed=true] .rail-shortcuts {
   flex-direction: column;
   flex-wrap: nowrap;
   padding-block: 8px 12px;
   margin-top: 7px;
   gap: 2px;
-}
-.work-rail[data-collapsed=true] .rail-width {
-  flex: none;
-  display: flex;
-  padding: 0;
-  overflow: visible;
-  background: none;
-  box-shadow: none;
-}
-.work-rail[data-collapsed=true] .rail-width::before { display: none; }
-.work-rail[data-collapsed=true] .rail-width button {
-  height: 36px;
-  width: 40px;
-  padding: 0;
-  color: #495562;
-  border-radius: 11px;
-}
-.work-rail[data-collapsed=true] .rail-width button:hover {
-  background: #ffffff8c;
-  color: #131820;
 }
 .work-rail[data-collapsed=true] .rail-shortcuts > .tool-icon {
   flex: none;
@@ -508,19 +413,15 @@
   .rail-progress { margin-bottom: 7px; padding-bottom: 7px; }
   .rail-packs::before { margin-block: 7px; }
   .work-rail .bar-tools { padding-block: 3px; }
-  .rail-shortcuts { padding-block: 6px 8px; gap: 5px 4px; }
-  .rail-width button { height: 26px; }
+  .rail-shortcuts { padding-block: 6px 8px; gap: 4px; }
   .rail-shortcuts > .tool-icon { height: 28px; }
   .work-rail .rail-shortcuts > .cz-topbar-sync-badge { height: 28px; }
   .work-rail[data-collapsed=true] .rail-shortcuts { padding-block: 4px; gap: 0; }
   .work-rail[data-collapsed=true] .rail-shortcuts :is(button, .tool-icon, .cz-topbar-sync-badge) { height: 32px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .rail-width::before { transition: none; }
-}
 @media (max-height: 460px) {
   .work-rail[data-collapsed=true] .rail-shortcuts .tool-icon { display: none; }
-  .work-rail[data-collapsed=true] .rail-shortcuts:not(:has(.rail-width, .cz-topbar-sync-badge)) { display: none; }
+  .work-rail[data-collapsed=true] .rail-shortcuts:not(:has(.cz-topbar-sync-badge)) { display: none; }
   .work-rail .bar-tools { gap: 0; }
   .work-rail .menu-sheet { max-height: calc(100dvh - 60px); }
 }
