@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CZERO_RESTART_EXIT_CODE } from '../updater/index.js';
@@ -101,9 +102,12 @@ export async function startWorkbenchServerCli(
   // check for the latest signed release (fail-silent when offline, reusing any already-staged
   // archive on disk) and apply it losslessly so every launch — including from AI Agents —
   // automatically boots on the newest version.
+  // Under the Tauri desktop shell (`CZERO_DESKTOP_SHELL=1`), the Rust supervisor handles
+  // instant A/B slot promotion before spawning Node so window paint is never blocked.
   if (
     process.env.CZERO_DEV_MODE !== '1' &&
-    process.env.CZERO_DISABLE_STARTUP_AUTO_UPDATE !== '1'
+    process.env.CZERO_DISABLE_STARTUP_AUTO_UPDATE !== '1' &&
+    process.env.CZERO_DESKTOP_SHELL !== '1'
   ) {
     try {
       const startupApplied = await server.updaterManager.syncAndApplyUpdateOnStartup({
@@ -171,9 +175,17 @@ export async function startWorkbenchServerCli(
   });
 }
 
+function safeRealpath(targetPath: string): string {
+  try {
+    return fsSync.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
 const isDirectExecution =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  Boolean(process.argv[1]) &&
+  safeRealpath(process.argv[1]) === safeRealpath(fileURLToPath(import.meta.url));
 
 if (isDirectExecution) {
   startWorkbenchServerCli().catch((err) => {

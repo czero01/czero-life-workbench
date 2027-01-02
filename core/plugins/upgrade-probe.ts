@@ -1,6 +1,7 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import {
   listAvailablePluginsWithWarnings,
   pluginToPackManifest,
@@ -58,9 +59,20 @@ export async function pluginCompatibilityInventory(repoRoot: string, spaceDir: s
   return checks;
 }
 
+function safeRealpath(targetPath: string): string {
+  try {
+    return fsSync.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
 // The updater launches the verified replacement build in a fresh process so the old
 // Node module cache cannot inadvertently validate the new release with old schemas.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] &&
+  safeRealpath(process.argv[1]) === safeRealpath(fileURLToPath(import.meta.url))
+) {
   pluginCompatibilityInventory(process.argv[2], process.argv[3]).then(
     checks => process.stdout.write(JSON.stringify(checks)),
     () => { process.exitCode = 1; }

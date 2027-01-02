@@ -1,4 +1,5 @@
 export * from './crypto.js';
+export * from './desktop-slots.js';
 export * from './manager.js';
 export * from './obfuscator.js';
 export * from './packager.js';

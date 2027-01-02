@@ -1,8 +1,10 @@
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { atomicWriteJson, resolveSafeChild } from '../schema/paths.js';
+import { pathToFileURL } from 'node:url';
+import { atomicWriteJson, resolveAddonsDir, resolveSafeChild } from '../schema/paths.js';
 import type { SqliteKbStore } from './sqlite-store.js';
 import { applyMaxChunksPerDoc } from './sqlite-store.js';
 import { extractSearchPlan } from './tokenizer.js';
@@ -321,12 +323,50 @@ function normalizeAndTruncateVector(raw: ArrayLike<number>, targetDims: number):
 }
 
 /**
+ * Dynamically loads `@huggingface/transformers` from either the desktop on-demand
+ * `addons/semantic-onnx/` directory or the local repository `node_modules/`.
+ */
+export async function loadTransformersRuntime(
+  addonsDir?: string
+): Promise<typeof import('@huggingface/transformers')> {
+  const resolvedAddons = addonsDir ?? resolveAddonsDir();
+  const addonPkgJson = path.join(
+    resolvedAddons,
+    'semantic-onnx',
+    'node_modules',
+    '@huggingface',
+    'transformers',
+    'package.json'
+  );
+  if (fsSync.existsSync(addonPkgJson)) {
+    try {
+      const req = createRequire(addonPkgJson);
+      const resolvedEntry = req.resolve('@huggingface/transformers');
+      return (await import(
+        /* @vite-ignore */ pathToFileURL(resolvedEntry).href
+      )) as typeof import('@huggingface/transformers');
+    } catch {
+      // Fall through to standard resolution
+    }
+  }
+
+  try {
+    return await import('@huggingface/transformers');
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `尚未安装本地语义向量检索扩展包（semantic-onnx），请先在知识库设置中点击按需下载，或继续使用内置 SQLite FTS5 极速词法检索。（底层详情：${detail}）`
+    );
+  }
+}
+
+/**
  * Creates a lazy-loaded local ONNX embedding provider powered by `@huggingface/transformers`
  * + `onnxruntime-node` (CPU). Never imports ONNX until `ensureReady()` is invoked.
  */
 export function createOnnxEmbeddingProvider(
   preset: InternalPresetSpec,
-  options: { cacheDir: string; mirror: SemanticMirrorMode }
+  options: { cacheDir: string; mirror: SemanticMirrorMode; addonsDir?: string }
 ): KbEmbeddingProvider {
   let embedFn: ((texts: string[]) => Promise<Float32Array[]>) | null = null;
   let loadPromise: Promise<void> | null = null;
@@ -336,7 +376,7 @@ export function createOnnxEmbeddingProvider(
     endpoint: MirrorEndpoint | null,
     onProgress?: (event: KbEmbeddingProgressEvent) => void
   ): Promise<void> => {
-    const transformers = await import('@huggingface/transformers');
+    const transformers = await loadTransformersRuntime(options.addonsDir);
     const { AutoModel, AutoTokenizer, env, pipeline } = transformers;
 
     await fs.mkdir(options.cacheDir, { recursive: true });

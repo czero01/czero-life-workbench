@@ -8,7 +8,7 @@ import {
   Sparkles,
   X
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { UpdaterStatusSnapshot } from '../../../updater/types.js';
 import { updatePluginApi } from '../hooks/usePluginApi.js';
 import {
@@ -17,6 +17,13 @@ import {
   fetchUpdaterStatus,
   waitForServerRestartVersion
 } from '../hooks/useUpdaterApi.js';
+import {
+  type DesktopShellUpdateState,
+  getDesktopShellStatus,
+  installDesktopShellUpdate,
+  isTauriDesktop,
+  triggerDesktopKernelHotSwap
+} from '../utils/desktopBridge.js';
 import '../styles/updater.css';
 
 export interface UpdateNoticeBannerProps {
@@ -64,26 +71,57 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   const [restartingTo, setRestartingTo] = useState<string | null>(null);
   const [enablingPluginId, setEnablingPluginId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [shellState, setShellState] = useState<DesktopShellUpdateState | null>(null);
+  const [installingShell, setInstallingShell] = useState(false);
 
-  if (!status) return null;
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let cancelled = false;
+    const syncShell = () => {
+      void getDesktopShellStatus().then((st) => {
+        if (!cancelled && st) setShellState(st);
+      });
+    };
+    syncShell();
+    const onShellEvent = () => syncShell();
+    window.addEventListener('czero:shell-update-ready', onShellEvent);
+    window.addEventListener('czero:desktop-status-changed', onShellEvent);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('czero:shell-update-ready', onShellEvent);
+      window.removeEventListener('czero:desktop-status-changed', onShellEvent);
+    };
+  }, []);
 
-  const showReleaseBanner =
-    status.updateAvailable &&
-    status.latestRelease !== null &&
-    status.dismissedReleaseVersion !== status.latestRelease.version;
+  if (!status && !shellState?.updateReady) return null;
 
-  const showPostUpdateBanner =
-    (status.lastUpdateRecord !== null && !status.lastUpdateRecord.acknowledged) ||
-    status.unseenNewBuiltinPlugins.length > 0;
+  const showShellUpdateBanner = Boolean(shellState?.updateReady && shellState.pendingVersion);
 
-  const showPluginUpdateHint =
-    !showReleaseBanner && status.pluginUpdatesCount > 0;
+  const showReleaseBanner = Boolean(
+    status &&
+      status.updateAvailable &&
+      status.latestRelease !== null &&
+      status.dismissedReleaseVersion !== status.latestRelease.version
+  );
 
-  const showAnnouncement =
-    status.announcement !== null &&
-    status.dismissedAnnouncementId !== status.announcement.id;
+  const showPostUpdateBanner = Boolean(
+    status &&
+      ((status.lastUpdateRecord !== null && !status.lastUpdateRecord.acknowledged) ||
+        status.unseenNewBuiltinPlugins.length > 0)
+  );
+
+  const showPluginUpdateHint = Boolean(
+    status && !showReleaseBanner && status.pluginUpdatesCount > 0
+  );
+
+  const showAnnouncement = Boolean(
+    status &&
+      status.announcement !== null &&
+      status.dismissedAnnouncementId !== status.announcement.id
+  );
 
   if (
+    !showShellUpdateBanner &&
     !showReleaseBanner &&
     !showPostUpdateBanner &&
     !showPluginUpdateHint &&
@@ -93,12 +131,35 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
     return null;
   }
 
+  const handleInstallShellUpdate = async () => {
+    if (!shellState?.updateReady || installingShell) return;
+    setInstallingShell(true);
+    setErrorMsg(null);
+    try {
+      await installDesktopShellUpdate();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '客户端整包更新未能启动，请稍后重试');
+      setInstallingShell(false);
+    }
+  };
+
   const handleApplyRelease = async () => {
-    if (!status.latestRelease || !canMutate) return;
+    if (!status?.latestRelease || !canMutate) return;
     setApplying(true);
     setErrorMsg(null);
     const targetVer = status.latestRelease.version;
     try {
+      // In desktop A/B slot mode when the slot is already staged & probed, ask the Tauri
+      // Rust supervisor for an instant 1-2s slot swap directly.
+      if (isTauriDesktop() && status.desktopSlotMode && status.pendingSlotVersion === targetVer) {
+        setRestartingTo(targetVer);
+        await triggerDesktopKernelHotSwap();
+        const ready = await waitForServerRestartVersion(targetVer, 25_000);
+        if (ready) {
+          window.location.reload();
+          return;
+        }
+      }
       const res = await applyWorkbenchUpdateApi();
       onStatusUpdated(res.status);
       if (res.restarting) {
@@ -123,7 +184,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   };
 
   const handleDismissRelease = async () => {
-    if (!status.latestRelease || !canMutate) return;
+    if (!status?.latestRelease || !canMutate) return;
     try {
       const res = await dismissUpdaterNoticeApi({
         releaseVersion: status.latestRelease.version
@@ -135,7 +196,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   };
 
   const handleAcknowledgePostUpdate = async () => {
-    if (!canMutate) return;
+    if (!status || !canMutate) return;
     try {
       const res = await dismissUpdaterNoticeApi({
         acknowledgeLastUpdate: true,
@@ -148,7 +209,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   };
 
   const handleEnableNewBuiltinPlugin = async (pluginId: string) => {
-    if (!canMutate) return;
+    if (!status || !canMutate) return;
     setEnablingPluginId(pluginId);
     setErrorMsg(null);
     try {
@@ -167,7 +228,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   };
 
   const handleDismissAnnouncement = async () => {
-    if (!status.announcement || !canMutate) return;
+    if (!status?.announcement || !canMutate) return;
     try {
       const res = await dismissUpdaterNoticeApi({
         announcementId: status.announcement.id
@@ -179,18 +240,55 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   };
 
   const isStagedReady = Boolean(
-    status.stagedRelease &&
-      status.latestRelease &&
-      status.stagedRelease.version === status.latestRelease.version
+    status &&
+      ((status.stagedRelease &&
+        status.latestRelease &&
+        status.stagedRelease.version === status.latestRelease.version) ||
+        (status.desktopSlotMode &&
+          status.pendingSlotVersion &&
+          status.latestRelease &&
+          status.pendingSlotVersion === status.latestRelease.version))
   );
 
   const isStagingInBackground = Boolean(
-    status.inFlight.stagingRelease && !isStagedReady && !applying && !restartingTo
+    status?.inFlight.stagingRelease && !isStagedReady && !applying && !restartingTo
   );
 
   return (
     <div className="cz-updater-stack" aria-label="版本更新与系统通知">
-      {(showReleaseBanner || restartingTo) && status.latestRelease && (
+      {showShellUpdateBanner && shellState && (
+        <section className="cz-updater-banner is-update" role="status">
+          <div className="cz-updater-banner-main">
+            <div className="cz-updater-banner-title">
+              <ArrowUpCircle size={16} aria-hidden="true" />
+              <span>客户端整包更新已下载就绪</span>
+              <span className="cz-updater-pill cz-mono-num">
+                v{shellState.shellVersion} → v{shellState.pendingVersion}
+              </span>
+              <span className="cz-updater-pill is-ok">后台已预下载验签</span>
+            </div>
+            <p className="cz-updater-banner-desc">
+              新版桌面客户端已在后台自动下载完成，你的 <code>my-space/</code> 个人空间独立保存、升级零损失。点击右侧按钮即可一键替换并重启。
+            </p>
+            {shellState.pendingNotes && (
+              <div className="cz-updater-notes-box">{shellState.pendingNotes}</div>
+            )}
+          </div>
+          <div className="cz-updater-banner-actions">
+            <button
+              type="button"
+              className="cz-btn cz-btn-compact is-primary"
+              disabled={installingShell}
+              onClick={() => void handleInstallShellUpdate()}
+            >
+              {installingShell && <Loader2 size={13} className="cz-spin" aria-hidden="true" />}
+              <span>{installingShell ? '正在替换并重启...' : '一键重启更新客户端'}</span>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {(showReleaseBanner || restartingTo) && status?.latestRelease && (
         <section className="cz-updater-banner is-update" role="status">
           <div className="cz-updater-banner-main">
             <div className="cz-updater-banner-title">
@@ -287,7 +385,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
         </section>
       )}
 
-      {showPostUpdateBanner && (
+      {showPostUpdateBanner && status && (
         <section
           className={`cz-updater-banner ${
             status.lastUpdateRecord?.status === 'rolled_back' ? 'is-warning' : 'is-applied'
@@ -357,7 +455,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
         </section>
       )}
 
-      {showPluginUpdateHint && (
+      {showPluginUpdateHint && status && (
         <section className="cz-updater-banner" role="status">
           <div className="cz-updater-banner-main">
             <div className="cz-updater-banner-title">
@@ -377,7 +475,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
         </section>
       )}
 
-      {showAnnouncement && status.announcement && (
+      {showAnnouncement && status?.announcement && (
         <section
           className={`cz-updater-banner ${
             status.announcement.level === 'warning' ? 'is-warning' : ''

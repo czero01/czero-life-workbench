@@ -76,6 +76,7 @@ import {
   resolvePluginCategory,
   resolvePluginHealthTargetUrl,
   resolvePluginLookup,
+  resolveInstalledAssetsDir,
   resolveSafeChild,
   safeFileNameSchema,
   safeIdSchema,
@@ -1055,7 +1056,10 @@ export class PluginManager {
       // free up its original directory for a future installation.
       let archivedDir: string | undefined;
       if (lookup.source === 'installed') {
-        const parent = resolveSafeChild(this.repoRoot, lookup.isLegacyPack ? 'packs' : 'plugins', 'installed');
+        const parent = resolveInstalledAssetsDir(
+          this.repoRoot,
+          lookup.isLegacyPack ? 'packs' : 'plugins'
+        );
         const installedDir = resolveSafeChild(parent, pluginId);
         if (lookup.pluginDir !== installedDir) {
           throw new SecurityError('插件目录与插件 ID 不匹配。');

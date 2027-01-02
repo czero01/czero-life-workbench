@@ -93,6 +93,7 @@ import {
   createUpdaterManager,
   resolveWorkbenchVersionDisplay
 } from '../updater/index.js';
+import { createAddonsRouteHandler } from './addons-routes.js';
 import {
   type BookmarkDnsLookupFn,
   handleCardAssetRequest
@@ -114,7 +115,11 @@ import { handlePackIconRequest } from './pack-icon-routes.js';
 import { handlePluginApiRequest } from './plugin-routes.js';
 import { resetWorkbenchSpace } from './space-reset.js';
 import { handleSyncApiRequest } from './sync-routes.js';
-import { handleUpdaterApiRequest } from './updater-routes.js';
+import {
+  type ClientActivitySnapshot,
+  type UpdaterIdleCheckSnapshot,
+  handleUpdaterApiRequest
+} from './updater-routes.js';
 import { handleVaultApiRequest } from './vault-routes.js';
 import { handleVoice } from './voice.js';
 import { createWeatherRouteHandler } from './weather-routes.js';
@@ -154,6 +159,10 @@ export interface CreateWorkbenchServerOptions {
   disableFeishuSyncBackground?: boolean;
   updaterFetch?: typeof fetch;
   updaterApiBaseUrl?: string;
+  updaterShellVersion?: string | null;
+  updaterDesktopRuntimeDir?: string | null;
+  addonsDir?: string;
+  addonsFetch?: typeof fetch;
   memberFetch?: typeof fetch;
   memberApiBaseUrl?: string;
   updaterPublicKeyPem?: string;
@@ -383,6 +392,8 @@ export function createWorkbenchServer(
     publicKeyPem: options.updaterPublicKeyPem,
     fetchFn: options.updaterFetch,
     nodeVersion: options.updaterNodeVersion,
+    shellVersion: options.updaterShellVersion,
+    desktopRuntimeDir: options.updaterDesktopRuntimeDir,
     inspectGitWorktree: options.updaterInspectGitWorktree,
     runDependencyInstall: options.updaterRunDependencyInstall,
     isBusy: () => activeChatAborts.size > 0,
@@ -516,6 +527,89 @@ export function createWorkbenchServer(
     }
   });
 
+  const clientActivity: ClientActivitySnapshot = {
+    hasUnsavedEdits: false,
+    voiceActive: false,
+    lastInteractionAt: Date.now(),
+    updatedAt: 0
+  };
+
+  const recordClientActivity = (patch: {
+    hasUnsavedEdits?: boolean;
+    voiceActive?: boolean;
+    lastInteractionAt?: number;
+  }): ClientActivitySnapshot => {
+    if (typeof patch.hasUnsavedEdits === 'boolean') {
+      clientActivity.hasUnsavedEdits = patch.hasUnsavedEdits;
+    }
+    if (typeof patch.voiceActive === 'boolean') {
+      clientActivity.voiceActive = patch.voiceActive;
+    }
+    if (typeof patch.lastInteractionAt === 'number' && Number.isFinite(patch.lastInteractionAt)) {
+      clientActivity.lastInteractionAt = patch.lastInteractionAt;
+    }
+    clientActivity.updatedAt = Date.now();
+    return { ...clientActivity };
+  };
+
+  const evaluateIdleCheck = async (): Promise<UpdaterIdleCheckSnapshot> => {
+    const status = await updaterManager.getStatus();
+    const feishuSnapshot = await feishuSyncManager.getStatus().catch(() => null);
+    const reasons: string[] = [];
+    const activeChatCount = activeChatAborts.size;
+    const feishuSyncInFlight = Boolean(feishuSnapshot?.inFlight);
+    const staleHeartbeat =
+      clientActivity.updatedAt > 0 && Date.now() - clientActivity.updatedAt > 5 * 60 * 1000;
+    const clientBusy =
+      !staleHeartbeat && (clientActivity.hasUnsavedEdits || clientActivity.voiceActive);
+    const idleMs = Math.max(0, Date.now() - clientActivity.lastInteractionAt);
+
+    if (!status.pendingSlotVersion && !status.stagedRelease) {
+      reasons.push('no-pending-update');
+    }
+    if (!status.autoUpdateEnabled) {
+      reasons.push('auto-update-disabled');
+    }
+    if (activeChatCount > 0) {
+      reasons.push('active-ai-chat');
+    }
+    if (feishuSyncInFlight) {
+      reasons.push('feishu-sync-in-flight');
+    }
+    if (status.inFlight.applyingRelease || status.inFlight.stagingRelease || status.inFlight.installingPluginId) {
+      reasons.push('updater-busy');
+    }
+    if (clientBusy) {
+      if (clientActivity.voiceActive) reasons.push('voice-session-active');
+      if (clientActivity.hasUnsavedEdits) reasons.push('unsaved-client-edits');
+    }
+
+    return {
+      safeToHotSwap: reasons.length === 0,
+      reasons,
+      currentVersion: status.currentVersion,
+      pendingSlotVersion: status.pendingSlotVersion ?? null,
+      stagedReleaseVersion: status.stagedRelease?.version ?? null,
+      activeChatCount,
+      feishuSyncInFlight,
+      clientBusy,
+      idleMs
+    };
+  };
+
+  const addonsRoutes = createAddonsRouteHandler({
+    repoRoot,
+    spaceDir,
+    addonsDir: options.addonsDir,
+    apiBaseUrl: options.updaterApiBaseUrl,
+    fetchFn: options.addonsFetch ?? options.updaterFetch,
+    updaterManager,
+    resolveRemoteAddress: options.resolveRemoteAddress,
+    onAddonStatusChanged: (event) => {
+      broadcastEvent('addons-updated', event);
+    }
+  });
+
   const weatherRoutes = createWeatherRouteHandler({
     spaceDir,
     broadcastEvent,
@@ -609,6 +703,10 @@ export function createWorkbenchServer(
       });
     }
 
+    if (await addonsRoutes.handleRequest(req, res, method, pathname)) {
+      return;
+    }
+
     if (
       await weatherRoutes.handleRequest(req, res, method, pathname, searchParams)
     ) {
@@ -633,6 +731,8 @@ export function createWorkbenchServer(
         version: currentVersion,
         displayVersion: versionDisplay.displayVersion,
         isLocalDevBuild: versionDisplay.isLocalDevBuild,
+        shellVersion: updaterManager.getShellVersion(),
+        desktopSlotMode: Boolean(updaterManager.getDesktopRuntimeDir()),
         port: boundPort,
         spaceDir,
         isDemoFallback: !hasInitializedSpace(spaceDir),
@@ -1446,7 +1546,9 @@ export function createWorkbenchServer(
             await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
           }
         },
-        resolveRemoteAddress: options.resolveRemoteAddress
+        resolveRemoteAddress: options.resolveRemoteAddress,
+        recordClientActivity,
+        evaluateIdleCheck
       });
       if (handledUpdater) {
         return;

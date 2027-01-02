@@ -177,8 +177,10 @@ async function collectDirectoryFiles(
 export interface PackedWorkbenchReleaseBundle {
   version: string;
   minNodeVersion: string;
+  minShellVersion?: string;
   schemaVersion: string;
   dependenciesHash: string;
+  bundledRuntime: boolean;
   archiveBuffer: Buffer;
   fileSize: number;
   sha256: string;
@@ -197,9 +199,20 @@ export async function buildSignedWorkbenchReleaseBundle(options: {
   privateKeyPem: string;
   versionOverride?: string;
   minNodeVersion?: string;
+  minShellVersion?: string;
   schemaVersion?: string;
+  /** When true, packs the zero-node_modules esbuild desktop kernel from `dist/desktop-kernel/` (~5-9 MB). */
+  desktopSlim?: boolean;
 }): Promise<PackedWorkbenchReleaseBundle> {
-  const repoRoot = path.resolve(options.repoRoot);
+  const sourceRoot = options.desktopSlim
+    ? path.join(path.resolve(options.repoRoot), 'dist', 'desktop-kernel')
+    : path.resolve(options.repoRoot);
+  const repoRoot = sourceRoot;
+  if (options.desktopSlim && !fsSync.existsSync(path.join(repoRoot, 'package.json'))) {
+    throw new Error(
+      'Missing dist/desktop-kernel/. Run "npm run build && npm run build:desktop-kernel" before packing a desktop-slim release.'
+    );
+  }
   const pkgPath = path.join(repoRoot, 'package.json');
   const rawPkg = JSON.parse(await fs.readFile(pkgPath, 'utf-8')) as {
     version?: string;
@@ -297,11 +310,14 @@ export async function buildSignedWorkbenchReleaseBundle(options: {
       }
     }
 
+    const minShellVersion = options.minShellVersion?.trim() || undefined;
     return {
       version,
       minNodeVersion,
+      ...(minShellVersion ? { minShellVersion } : {}),
       schemaVersion,
       dependenciesHash,
+      bundledRuntime: Boolean(options.desktopSlim || (effectivePkgObj as { czeroBundledRuntime?: unknown }).czeroBundledRuntime === true),
       archiveBuffer,
       fileSize,
       sha256,

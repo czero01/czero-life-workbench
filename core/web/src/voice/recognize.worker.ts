@@ -1,12 +1,17 @@
 /// <reference types="vite/client" />
 import { createOnlineRecognizer, initASRModule, OnlineRecognizerTypes } from '@sherpaw/asr';
-import modelUrl from 'ptmaker-asr-zh-ctc/model.int8.onnx?url';
-import tokensUrl from 'ptmaker-asr-zh-ctc/tokens.txt?url';
 import { normalizeAddress } from './speech.js';
+
+const VOICE_ASR_ADDON_BASE = '/api/addons/voice-asr';
+const modelUrl = `${VOICE_ASR_ADDON_BASE}/model.int8.onnx`;
+const tokensUrl = `${VOICE_ASR_ADDON_BASE}/tokens.txt`;
 
 // Keep audio inside this tab. Only decoded text ever leaves the recognizer.
 async function readAsset(url: string) {
   const response = await fetch(url);
+  if (response.status === 404 || response.status === 503) {
+    throw Object.assign(new Error('Voice model addon not installed'), { code: 'ADDON_MISSING' });
+  }
   if (!response.ok) throw new Error('Voice model unavailable');
   return new Uint8Array(await response.arrayBuffer());
 }
@@ -53,4 +58,10 @@ async function init() {
   };
   self.postMessage({ type: 'ready' });
 }
-void init().catch(() => self.postMessage({ type: 'error' }));
+void init().catch((err: unknown) => {
+  const code =
+    err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+      ? err.code
+      : undefined;
+  self.postMessage({ type: 'error', code });
+});

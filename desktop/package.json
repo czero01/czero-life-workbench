@@ -1,0 +1,16 @@
+{
+  "name": "czero-life-workbench-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "C-Zero LifeOS Tauri v2 Native Desktop Shell (macOS & Windows)",
+  "scripts": {
+    "prepare:sidecar": "node scripts/prepare-sidecar.mjs",
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}

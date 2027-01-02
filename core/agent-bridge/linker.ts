@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { SecurityError, atomicWriteFile, resolveRepoRoot } from '../schema/paths.js';
-import { resolveMcpEntrypoint } from './adapters.js';
+import { resolveMcpEntrypoint, resolveMcpNodeCommand } from './adapters.js';
 import {
   LocalAgentIdSchema,
   type AgentMcpInspectOptions,
@@ -668,7 +668,7 @@ export function inspectCodexTomlMcpServer(content: string): InspectedCodexMcpSer
   }
 
   const entrypoint =
-    args.find((item) => item.includes('mcp-server')) ?? args[0] ?? null;
+    args.find((item) => item.includes('mcp-server') || item.includes('mcp-entry')) ?? args[0] ?? null;
 
   return {
     found,
@@ -679,10 +679,14 @@ export function inspectCodexTomlMcpServer(content: string): InspectedCodexMcpSer
   };
 }
 
-export function buildCodexTomlBlock(entrypoint: string, spaceDir: string): string {
+export function buildCodexTomlBlock(
+  entrypoint: string,
+  spaceDir: string,
+  nodeCommand = resolveMcpNodeCommand()
+): string {
   return [
     '[mcp_servers.czero_workbench]',
-    'command = "node"',
+    `command = ${JSON.stringify(nodeCommand)}`,
     `args = [${JSON.stringify(path.resolve(entrypoint))}]`,
     '',
     '[mcp_servers.czero_workbench.env]',
@@ -893,10 +897,11 @@ export function buildAgentMcpSnippet(
   const resolvedSpace = path.resolve(spaceDir);
   const entrypoint = resolveMcpEntrypoint(resolvedRoot);
 
+  const nodeCommand = resolveMcpNodeCommand();
   if (agentId === 'codex') {
     return {
       format: 'toml',
-      snippet: buildCodexTomlBlock(entrypoint, resolvedSpace),
+      snippet: buildCodexTomlBlock(entrypoint, resolvedSpace, nodeCommand),
       fallbackCommand: 'npm run mcp:config -- --client codex'
     };
   }
@@ -907,7 +912,7 @@ export function buildAgentMcpSnippet(
         servers: {
           [SERVER_KEY_KEBAB]: {
             type: 'local',
-            command: ['node', entrypoint],
+            command: [nodeCommand, entrypoint],
             environment: {
               CZERO_SPACE_DIR: resolvedSpace
             },
@@ -919,14 +924,14 @@ export function buildAgentMcpSnippet(
     return {
       format: 'json',
       snippet: JSON.stringify(payload, null, 2),
-      fallbackCommand: `opencode mcp add --global --env CZERO_SPACE_DIR=${shellQuote(resolvedSpace)} ${SERVER_KEY_KEBAB} -- node ${shellQuote(entrypoint)}`
+      fallbackCommand: `opencode mcp add --global --env CZERO_SPACE_DIR=${shellQuote(resolvedSpace)} ${SERVER_KEY_KEBAB} -- ${shellQuote(nodeCommand)} ${shellQuote(entrypoint)}`
     };
   }
 
   const standardPayload = {
     mcpServers: {
       [SERVER_KEY_KEBAB]: {
-        command: 'node',
+        command: nodeCommand,
         args: [entrypoint],
         env: {
           CZERO_SPACE_DIR: resolvedSpace
@@ -939,10 +944,10 @@ export function buildAgentMcpSnippet(
   let fallbackCommand: string | undefined;
   switch (agentId) {
     case 'claude':
-      fallbackCommand = `claude mcp add --scope user ${SERVER_KEY_KEBAB} -e CZERO_SPACE_DIR=${shellQuote(resolvedSpace)} -- node ${shellQuote(entrypoint)}`;
+      fallbackCommand = `claude mcp add --scope user ${SERVER_KEY_KEBAB} -e CZERO_SPACE_DIR=${shellQuote(resolvedSpace)} -- ${shellQuote(nodeCommand)} ${shellQuote(entrypoint)}`;
       break;
     case 'antigravity':
-      fallbackCommand = `agy mcp add -e CZERO_SPACE_DIR=${shellQuote(resolvedSpace)} ${SERVER_KEY_KEBAB} -- node ${shellQuote(entrypoint)}`;
+      fallbackCommand = `agy mcp add -e CZERO_SPACE_DIR=${shellQuote(resolvedSpace)} ${SERVER_KEY_KEBAB} -- ${shellQuote(nodeCommand)} ${shellQuote(entrypoint)}`;
       break;
     case 'cursor':
       fallbackCommand = 'npm run mcp:config -- --client cursor';
@@ -1482,6 +1487,7 @@ export async function linkAgentMcp(
     };
   }
 
+  const nodeCommand = resolveMcpNodeCommand();
   if (target.schemaKind === 'opencode-mcp-servers') {
     const existingMcp = asPlainObject(rootObj.mcp) ?? {};
     const existingServers = asPlainObject(existingMcp.servers) ?? {};
@@ -1491,7 +1497,7 @@ export async function linkAgentMcp(
         ...existingServers,
         [SERVER_KEY_KEBAB]: {
           type: 'local',
-          command: ['node', entrypoint],
+          command: [nodeCommand, entrypoint],
           environment: {
             CZERO_SPACE_DIR: spaceDir
           },
@@ -1504,7 +1510,7 @@ export async function linkAgentMcp(
     rootObj.mcpServers = {
       ...existingServers,
       [SERVER_KEY_KEBAB]: {
-        command: 'node',
+        command: nodeCommand,
         args: [entrypoint],
         env: {
           CZERO_SPACE_DIR: spaceDir

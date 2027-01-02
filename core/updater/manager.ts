@@ -19,12 +19,21 @@ import {
   PluginManifestSchema,
   SpaceOperationError,
   compareSemver,
+  isDesktopShellRuntime,
   isMemberPluginId,
   isReservedCatalogPluginPrefix,
   isReservedOfficialPluginPrefix,
   listAvailablePluginsWithWarnings,
+  resolveDesktopRuntimeDir,
+  resolveInstalledAssetsDir,
   resolveSafeChild
 } from '../schema/index.js';
+import {
+  clearPendingSlot,
+  isBadKernelVersion,
+  readPendingSlot,
+  stageExtractedKernelIntoSlot
+} from './desktop-slots.js';
 import { loadWorkbenchSnapshot } from '../server/workbench-loader.js';
 import {
   computeDependenciesHash,
@@ -89,6 +98,10 @@ export interface UpdaterManagerOptions {
   fetchFn?: typeof fetch;
   /** Override current Node version for deterministic tests */
   nodeVersion?: string;
+  /** Override current desktop shell version (`CZERO_SHELL_VERSION`) */
+  shellVersion?: string | null;
+  /** Override writable desktop A/B slot runtime directory (`CZERO_RUNTIME_DIR`) */
+  desktopRuntimeDir?: string | null;
   /** Override git dirty-worktree check for deterministic tests */
   inspectGitWorktree?: (repoRoot: string) => Promise<GitWorktreeProtectionStatus>;
   /** Override npm install step when dependenciesHash changes */
@@ -109,23 +122,26 @@ export interface UpdaterManagerOptions {
 export function readWorkbenchPackageJsonSync(repoRoot: string): {
   version: string;
   dependenciesHash: string;
+  bundledRuntime: boolean;
 } {
   const pkgPath = path.join(repoRoot, 'package.json');
   try {
     const raw = fsSync.readFileSync(pkgPath, 'utf-8');
-    const parsed = JSON.parse(raw) as { version?: string };
+    const parsed = JSON.parse(raw) as { version?: string; czeroBundledRuntime?: unknown };
     const version =
       typeof parsed.version === 'string' && parsed.version.trim()
         ? parsed.version.trim()
         : '0.1.0';
     return {
       version,
-      dependenciesHash: computeDependenciesHash(raw)
+      dependenciesHash: computeDependenciesHash(raw),
+      bundledRuntime: parsed.czeroBundledRuntime === true
     };
   } catch {
     return {
       version: '0.1.0',
-      dependenciesHash: computeDependenciesHash({})
+      dependenciesHash: computeDependenciesHash({}),
+      bundledRuntime: false
     };
   }
 }
@@ -474,6 +490,8 @@ export class UpdaterManager {
   private readonly publicKeyPem?: string;
   private readonly fetchFn: typeof fetch;
   private readonly nodeVersion: string;
+  private readonly shellVersion: string | null;
+  private readonly desktopRuntimeDir: string | null;
   private readonly inspectGitFn?: (repoRoot: string) => Promise<GitWorktreeProtectionStatus>;
   private readonly runDepInstallFn: (repoRoot: string) => Promise<void>;
   private readonly isBusyFn: () => boolean;
@@ -523,6 +541,19 @@ export class UpdaterManager {
     this.publicKeyPem = options.publicKeyPem;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
     this.nodeVersion = (options.nodeVersion ?? process.versions.node).replace(/^v/, '');
+    const envShell = process.env.CZERO_SHELL_VERSION?.trim();
+    this.shellVersion =
+      options.shellVersion !== undefined
+        ? options.shellVersion
+        : envShell
+          ? envShell.replace(/^v/, '')
+          : null;
+    this.desktopRuntimeDir =
+      options.desktopRuntimeDir !== undefined
+        ? options.desktopRuntimeDir
+          ? path.resolve(options.desktopRuntimeDir)
+          : null
+        : resolveDesktopRuntimeDir();
     this.inspectGitFn = options.inspectGitWorktree;
     this.runDepInstallFn = options.runDependencyInstall ?? defaultRunDependencyInstall;
     this.isBusyFn = options.isBusy ?? (() => false);
@@ -595,8 +626,19 @@ export class UpdaterManager {
     return readWorkbenchPackageJsonSync(this.repoRoot).version;
   }
 
-  getInstallMode(): 'zip' | 'git' {
+  getInstallMode(): 'zip' | 'git' | 'desktop' {
+    if (this.desktopRuntimeDir || isDesktopShellRuntime()) {
+      return 'desktop';
+    }
     return fsSync.existsSync(path.join(this.repoRoot, '.git')) ? 'git' : 'zip';
+  }
+
+  getDesktopRuntimeDir(): string | null {
+    return this.desktopRuntimeDir;
+  }
+
+  getShellVersion(): string | null {
+    return this.shellVersion;
   }
 
   startBackgroundTasks(): void {
@@ -721,6 +763,7 @@ export class UpdaterManager {
       osPlatform: process.platform,
       osArch: process.arch,
       nodeVersion: this.nodeVersion,
+      ...(this.shellVersion ? { shellVersion: this.shellVersion } : {}),
       installMode,
       officialPlugins: state.telemetryEnabled ? officialPlugins : []
     };
@@ -790,7 +833,14 @@ export class UpdaterManager {
     let updateBlockedReason: string | null = null;
 
     if (updateAvailable && latestRelease) {
-      if (compareSemver(this.nodeVersion, latestRelease.minNodeVersion) < 0) {
+      if (
+        this.shellVersion &&
+        latestRelease.minShellVersion &&
+        compareSemver(this.shellVersion, latestRelease.minShellVersion) < 0
+      ) {
+        updateCompatible = false;
+        updateBlockedReason = `新版本 v${latestRelease.version} 需要桌面客户端壳 >= v${latestRelease.minShellVersion}（当前壳版本为 v${this.shellVersion}）。请先点击客户端整包更新。`;
+      } else if (compareSemver(this.nodeVersion, latestRelease.minNodeVersion) < 0) {
         updateCompatible = false;
         updateBlockedReason = `新版本 v${latestRelease.version} 需要 Node.js >= ${latestRelease.minNodeVersion}（当前为 v${this.nodeVersion}）。当前旧版工作台可继续正常使用，升级 Node.js 后即可一键更新。`;
       } else if (gitProtection.blocked) {
@@ -910,6 +960,10 @@ export class UpdaterManager {
       currentVersion
     );
 
+    const pendingSlot = this.desktopRuntimeDir
+      ? await readPendingSlot(this.desktopRuntimeDir).catch(() => null)
+      : null;
+
     return {
       currentVersion,
       displayVersion: versionDisplay.displayVersion,
@@ -920,6 +974,10 @@ export class UpdaterManager {
       osPlatform: process.platform,
       osArch: process.arch,
       installMode,
+      shellVersion: this.shellVersion,
+      desktopSlotMode: Boolean(this.desktopRuntimeDir),
+      pendingSlotVersion: pendingSlot?.version ?? null,
+      availableAddons: cache?.addons ?? {},
       apiBaseUrl: this.apiBaseUrl,
       telemetryEnabled: state.telemetryEnabled,
       autoUpdateEnabled: state.autoUpdateEnabled,
@@ -1308,6 +1366,18 @@ export class UpdaterManager {
         return { staged: false, reason: 'up-to-date' };
       }
 
+      if (
+        this.shellVersion &&
+        release.minShellVersion &&
+        compareSemver(this.shellVersion, release.minShellVersion) < 0
+      ) {
+        return { staged: false, reason: 'shell-version-too-low' };
+      }
+
+      if (this.desktopRuntimeDir && (await isBadKernelVersion(this.desktopRuntimeDir, release.version))) {
+        return { staged: false, reason: 'previously-rolled-back-slot' };
+      }
+
       if (compareSemver(this.nodeVersion, release.minNodeVersion) < 0) {
         return { staged: false, reason: 'node-version-too-low' };
       }
@@ -1354,6 +1424,18 @@ export class UpdaterManager {
         });
         this.assertExtractedReleaseBundleStructure(verifyDir);
         await checkReleasePlugins(this.repoRoot, this.spaceDir, verifyDir, release.version);
+
+        // In desktop A/B slot mode, pre-populate the isolated target slot & pending.json so
+        // the Tauri Rust supervisor can seamlessly hot-swap on idle/tray or one-click switch.
+        if (this.desktopRuntimeDir) {
+          await stageExtractedKernelIntoSlot({
+            runtimeDir: this.desktopRuntimeDir,
+            version: release.version,
+            extractedDir: verifyDir,
+            sha256: release.sha256,
+            minShellVersion: release.minShellVersion ?? null
+          });
+        }
 
         // Atomically persist verified archive & prune older staged versions
         const stagedRoot = resolveStagedReleasesRootDir(this.spaceDir);
@@ -1752,6 +1834,18 @@ export class UpdaterManager {
         );
       }
 
+      if (
+        this.shellVersion &&
+        release.minShellVersion &&
+        compareSemver(this.shellVersion, release.minShellVersion) < 0
+      ) {
+        throw new SpaceOperationError(
+          'SHELL_VERSION_TOO_LOW',
+          `升级至 v${release.version} 需要桌面客户端壳 >= v${release.minShellVersion}（当前壳版本为 v${this.shellVersion}）。请先点击客户端整包更新。`,
+          { statusCode: 409 }
+        );
+      }
+
       if (compareSemver(this.nodeVersion, release.minNodeVersion) < 0) {
         throw new SpaceOperationError(
           'NODE_VERSION_TOO_LOW',
@@ -1845,34 +1939,62 @@ export class UpdaterManager {
           });
           spaceBackupDir = snap.backupDir;
         }
-        await copyKernelForRollback(this.repoRoot, rollbackDir);
+        if (this.desktopRuntimeDir) {
+          // Desktop A/B slot apply: never mutate the active slot in place; write isolated slot + pending.json
+          this.stage = 'applying';
+          await this.emitStatus('stage-applying');
+          await stageExtractedKernelIntoSlot({
+            runtimeDir: this.desktopRuntimeDir,
+            version: release.version,
+            extractedDir,
+            sha256: release.sha256,
+            minShellVersion: release.minShellVersion ?? null
+          });
 
-        // Step 4: Swap managed kernel & built-in plugin files (preserving my-space & */installed)
-        this.stage = 'applying';
-        await this.emitStatus('stage-applying');
-        kernelSwapped = true;
-        await syncExtractedReleaseIntoRepo(extractedDir, this.repoRoot);
+          this.stage = 'migrating';
+          await this.emitStatus('stage-migrating');
+          if (
+            fsSync.existsSync(path.join(this.spaceDir, 'profile.json')) &&
+            fsSync.existsSync(path.join(this.spaceDir, 'layout.json'))
+          ) {
+            await migrateSpace(this.spaceDir, { skipBackup: true });
+            await verifyNewKernel?.();
+          }
+          await loadWorkbenchSnapshot(extractedDir, this.spaceDir);
+        } else {
+          await copyKernelForRollback(this.repoRoot, rollbackDir);
 
-        // Step 5: Install npm dependencies ONLY if production dependenciesHash changed
-        if (release.dependenciesHash !== previousPkg.dependenciesHash) {
-          this.stage = 'installing-deps';
-          await this.emitStatus('stage-installing-deps');
-          await this.runDepInstallFn(this.repoRoot);
-        }
+          // Step 4: Swap managed kernel & built-in plugin files (preserving my-space & */installed)
+          this.stage = 'applying';
+          await this.emitStatus('stage-applying');
+          kernelSwapped = true;
+          await syncExtractedReleaseIntoRepo(extractedDir, this.repoRoot);
 
-        await verifyNewKernel?.();
+          // Step 5: Install npm dependencies ONLY if production dependenciesHash changed
+          if (
+            !previousPkg.bundledRuntime &&
+            !isDesktopShellRuntime() &&
+            release.dependenciesHash !== previousPkg.dependenciesHash
+          ) {
+            this.stage = 'installing-deps';
+            await this.emitStatus('stage-installing-deps');
+            await this.runDepInstallFn(this.repoRoot);
+          }
 
-        // Step 6: Run lossless schema migration & verify workbench snapshot loads cleanly
-        this.stage = 'migrating';
-        await this.emitStatus('stage-migrating');
-        if (
-          fsSync.existsSync(path.join(this.spaceDir, 'profile.json')) &&
-          fsSync.existsSync(path.join(this.spaceDir, 'layout.json'))
-        ) {
-          await migrateSpace(this.spaceDir, { skipBackup: true });
           await verifyNewKernel?.();
+
+          // Step 6: Run lossless schema migration & verify workbench snapshot loads cleanly
+          this.stage = 'migrating';
+          await this.emitStatus('stage-migrating');
+          if (
+            fsSync.existsSync(path.join(this.spaceDir, 'profile.json')) &&
+            fsSync.existsSync(path.join(this.spaceDir, 'layout.json'))
+          ) {
+            await migrateSpace(this.spaceDir, { skipBackup: true });
+            await verifyNewKernel?.();
+          }
+          await loadWorkbenchSnapshot(this.repoRoot, this.spaceDir);
         }
-        await loadWorkbenchSnapshot(this.repoRoot, this.spaceDir);
 
         // Record managed Git overlay digests so clean `git clone` users can update consecutively
         const managedGitOverlay = await captureManagedGitOverlay(
@@ -1954,6 +2076,9 @@ export class UpdaterManager {
           restarting: restartScheduled
         };
       } catch (err) {
+        if (this.desktopRuntimeDir) {
+          await clearPendingSlot(this.desktopRuntimeDir).catch(() => undefined);
+        }
         if (kernelSwapped && fsSync.existsSync(rollbackDir)) {
           try {
             await syncExtractedReleaseIntoRepo(rollbackDir, this.repoRoot);
@@ -2114,7 +2239,7 @@ export class UpdaterManager {
         );
       }
 
-      const installedRoot = path.join(this.repoRoot, 'plugins', 'installed');
+      const installedRoot = resolveInstalledAssetsDir(this.repoRoot, 'plugins');
       await fs.mkdir(installedRoot, { recursive: true });
       const targetPluginDir = resolveSafeChild(installedRoot, pluginId);
       const isUpgrade = fsSync.existsSync(path.join(targetPluginDir, 'plugin.json'));

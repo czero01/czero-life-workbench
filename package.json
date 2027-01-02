@@ -13,6 +13,8 @@
     "build:server": "tsc -p tsconfig.server.json",
     "build:web": "vite build",
     "build:plugin-sdk": "node scripts/build-plugin-sdk.mjs",
+    "build:desktop-kernel": "node scripts/build-desktop-bundle.mjs",
+    "desktop:prepare": "npm run build && npm run build:desktop-kernel && node desktop/scripts/prepare-sidecar.mjs",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "start": "node scripts/start-supervised.mjs",
     "start:direct": "node dist/server/core/server/index.js",

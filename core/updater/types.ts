@@ -37,7 +37,8 @@ export const UpdateCheckRequestSchema = z.object({
   osPlatform: z.string().trim().min(1).max(32),
   osArch: z.string().trim().min(1).max(32),
   nodeVersion: z.string().trim().min(1).max(32),
-  installMode: z.enum(['zip', 'git']),
+  shellVersion: SemverStringSchema.optional(),
+  installMode: z.enum(['zip', 'git', 'desktop']),
   officialPlugins: z.array(InstalledOfficialPluginReportSchema).max(64).default([])
 });
 
@@ -60,6 +61,7 @@ export const RemoteReleaseManifestSchema = z.object({
   notesMd: z.string().max(20000).default(''),
   publishedAt: z.string().trim().min(1).max(64),
   minNodeVersion: SemverStringSchema.default('22.5.0'),
+  minShellVersion: SemverStringSchema.optional(),
   schemaVersion: z.string().trim().min(1).max(32).default('2.0.0'),
   dependenciesHash: z.string().trim().min(8).max(128),
   fileSize: z.number().int().positive(),
@@ -114,12 +116,23 @@ export const RemoteAnnouncementSchema = z.object({
 
 export type RemoteAnnouncement = z.infer<typeof RemoteAnnouncementSchema>;
 
+export const AddonManifestEntrySchema = z.object({
+  version: SemverStringSchema.default('1.0.0'),
+  fileSize: z.number().int().positive(),
+  sha256: z.string().trim().regex(/^[a-f0-9]{64}$/i, 'Invalid sha256 hex'),
+  downloadUrl: z.string().trim().max(2048).optional(),
+  downloadPath: z.string().trim().max(1024).optional()
+});
+
+export type AddonManifestEntry = z.infer<typeof AddonManifestEntrySchema>;
+
 export const UpdateCheckResponseSchema = z.object({
   ok: z.literal(true),
   checkedAt: z.string(),
   latestRelease: RemoteReleaseManifestSchema.nullable().default(null),
   officialPlugins: z.array(CatalogOfficialPluginSchema).max(200).default([]),
   memberPlugins: z.array(CatalogOfficialPluginSchema).max(200).default([]),
+  addons: z.record(z.string(), AddonManifestEntrySchema).optional().default({}),
   announcement: RemoteAnnouncementSchema.nullable().default(null)
 });
 
@@ -164,6 +177,7 @@ export const StagedReleaseRecordSchema = z.object({
   notesMd: z.string().max(20000).default(''),
   publishedAt: z.string().trim().min(1).max(64).default(''),
   minNodeVersion: SemverStringSchema.default('22.5.0'),
+  minShellVersion: SemverStringSchema.optional(),
   schemaVersion: z.string().trim().min(1).max(32).default('2.0.0'),
   dependenciesHash: z.string().trim().min(8).max(128),
   fileSize: z.number().int().positive(),
@@ -247,7 +261,11 @@ export interface UpdaterStatusSnapshot {
   nodeVersion: string;
   osPlatform: string;
   osArch: string;
-  installMode: 'zip' | 'git';
+  installMode: 'zip' | 'git' | 'desktop';
+  shellVersion?: string | null;
+  desktopSlotMode?: boolean;
+  pendingSlotVersion?: string | null;
+  availableAddons?: Record<string, AddonManifestEntry>;
   apiBaseUrl: string;
   telemetryEnabled: boolean;
   autoUpdateEnabled: boolean;

@@ -48,6 +48,7 @@ import {
 } from './components/TopBar.js';
 import type { FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
 import { NotificationToastHost } from './components/NotificationToastHost.js';
+import { startClientActivityHeartbeat } from './utils/desktopBridge.js';
 import { UpdateNoticeBanner } from './components/UpdateNoticeBanner.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
 import {
@@ -175,6 +176,15 @@ export const App: React.FC = () => {
   }, [v2Events.sync, toFeishuBadgeSummary]);
 
   const [updaterInfo, setUpdaterInfo] = useState<UpdaterStatusResponse | null>(null);
+  useEffect(() => {
+    return startClientActivityHeartbeat({
+      isBusy: () => ({
+        voiceActive: Boolean(
+          (window as unknown as { __CZERO_VOICE_ACTIVE__?: boolean }).__CZERO_VOICE_ACTIVE__
+        )
+      })
+    });
+  }, []);
   useEffect(() => {
     let cancelled = false;
     void fetchUpdaterStatus().then((res) => {

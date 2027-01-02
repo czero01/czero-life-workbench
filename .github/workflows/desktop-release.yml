@@ -1,0 +1,197 @@
+name: Build & Publish C-Zero Desktop Client
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+  workflow_dispatch:
+    inputs:
+      shell_version:
+        description: 'Desktop shell SemVer (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+      release_notes:
+        description: 'Chinese release notes shown on download page & updater'
+        required: false
+        default: '桌面客户端版本更新，所有个人数据（my-space）独立隔离零损保留。'
+      publish_to_admin:
+        description: 'Upload signed artifacts to admin.c-zero.site & Tencent COS'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-14
+            rust_target: aarch64-apple-darwin
+            target_slug: darwin-aarch64
+            installer_ext: dmg
+            updater_ext: app.tar.gz
+          - platform: macos-15-intel
+            rust_target: x86_64-apple-darwin
+            target_slug: darwin-x86_64
+            installer_ext: dmg
+            updater_ext: app.tar.gz
+          - platform: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            target_slug: windows-x86_64
+            installer_ext: exe
+            updater_ext: nsis.zip
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Install root & desktop dependencies
+        run: |
+          npm ci
+          npm --prefix desktop ci
+
+      - name: Build slim zero-node_modules workbench kernel
+        run: |
+          npm run build
+          npm run build:desktop-kernel
+
+      - name: Stage verified Node 22 Sidecar & seed-kernel.tar.gz
+        run: |
+          node desktop/scripts/prepare-sidecar.mjs --target ${{ matrix.rust_target }}
+
+      - name: Sync shell version and Tauri updater public key
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.shell_version }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          SHELL_VER="${INPUT_VERSION:-${GITHUB_REF_NAME#desktop-v}}"
+          echo "SHELL_VERSION=$SHELL_VER" >> "$GITHUB_ENV"
+          node -e '
+            const fs = require("node:fs");
+            const ver = process.env.SHELL_VER;
+            const pubkey = process.env.TAURI_UPDATER_PUBKEY;
+            const confPath = "desktop/src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
+            if (ver) conf.version = ver;
+            if (pubkey) conf.plugins.updater.pubkey = pubkey.trim();
+            fs.writeFileSync(confPath, JSON.stringify(conf, null, 2) + "\n");
+          ' SHELL_VER="$SHELL_VER"
+
+      - name: Build & sign Tauri v2 desktop bundle
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # macOS Developer ID code signing & Apple notarization
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          projectPath: desktop
+          args: --target ${{ matrix.rust_target }}
+          tagName: desktop-v__VERSION__
+          releaseName: 'C-Zero LifeOS Desktop v__VERSION__'
+          releaseBody: '自动构建并签名的 C-Zero LifeOS 桌面客户端（macOS Apple Silicon / Intel & Windows x64）。'
+          releaseDraft: true
+          prerelease: false
+
+      - name: Upload signed installer & updater artifact to admin.c-zero.site / COS
+        if: ${{ (github.event_name == 'push' || inputs.publish_to_admin) && secrets.WORKBENCH_RELEASE_API_TOKEN != '' }}
+        shell: bash
+        env:
+          WORKBENCH_RELEASE_API_TOKEN: ${{ secrets.WORKBENCH_RELEASE_API_TOKEN }}
+          DESKTOP_RELEASE_API_URL: ${{ vars.DESKTOP_RELEASE_API_URL || 'https://admin.c-zero.site/api/admin/workbench/desktop-releases' }}
+          TARGET_SLUG: ${{ matrix.target_slug }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+          RELEASE_NOTES: ${{ inputs.release_notes || '桌面客户端新版本发布，支持无感热更新与后台托盘常驻。' }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const crypto = require("node:crypto");
+
+            const bundleRoot = path.join("desktop/src-tauri/target", process.env.RUST_TARGET, "release/bundle");
+            function walk(dir, out = []) {
+              if (!fs.existsSync(dir)) return out;
+              for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, e.name);
+                if (e.isDirectory()) walk(p, out);
+                else out.push(p);
+              }
+              return out;
+            }
+            const files = walk(bundleRoot);
+            const installer = files.find((f) => f.endsWith(".dmg") || (f.endsWith("-setup.exe") && !f.endsWith(".sig")));
+            const updaterBundle = files.find((f) => f.endsWith(".app.tar.gz") || f.endsWith(".nsis.zip") || f.endsWith("-setup.exe"));
+            const sigFile = files.find((f) => f === updaterBundle + ".sig") || files.find((f) => f.endsWith(".sig"));
+
+            if (!installer || !updaterBundle) {
+              console.error("Missing bundle files under", bundleRoot, files);
+              process.exit(1);
+            }
+
+            (async () => {
+              const installerBuf = fs.readFileSync(installer);
+              const updaterBuf = fs.readFileSync(updaterBundle);
+              const signature = sigFile ? fs.readFileSync(sigFile, "utf8").trim() : "";
+
+              const metadata = {
+                shellVersion: process.env.SHELL_VERSION,
+                targetSlug: process.env.TARGET_SLUG,
+                rustTarget: process.env.RUST_TARGET,
+                notesMd: process.env.RELEASE_NOTES,
+                installerFileName: path.basename(installer),
+                installerSize: installerBuf.length,
+                installerSha256: crypto.createHash("sha256").update(installerBuf).digest("hex"),
+                updaterFileName: path.basename(updaterBundle),
+                updaterSize: updaterBuf.length,
+                updaterSha256: crypto.createHash("sha256").update(updaterBuf).digest("hex"),
+                tauriSignature: signature,
+                publishedAt: new Date().toISOString()
+              };
+
+              const form = new FormData();
+              form.set("metadata", JSON.stringify(metadata));
+              form.set("installer", new Blob([installerBuf]), metadata.installerFileName);
+              form.set("updater", new Blob([updaterBuf]), metadata.updaterFileName);
+
+              const res = await fetch(process.env.DESKTOP_RELEASE_API_URL, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${process.env.WORKBENCH_RELEASE_API_TOKEN}` },
+                body: form
+              });
+              const txt = await res.text();
+              if (!res.ok) {
+                throw new Error(`Upload failed (${res.status}): ${txt}`);
+              }
+              console.log("Uploaded desktop release:", metadata.targetSlug, metadata.shellVersion, txt);
+            })().catch((err) => {
+              console.error(err);
+              process.exit(1);
+            });
+          '

@@ -78,6 +78,7 @@ import {
   SecurityError,
   atomicWriteFile,
   atomicWriteJson,
+  resolveInstalledAssetsDir,
   resolveSafeChild,
   withSpaceLock
 } from './paths.js';
@@ -280,7 +281,7 @@ export async function listAvailableThemesWithWarnings(
   warnings.push(...officialResult.warnings);
 
   const installedResult = await scanThemeDirectories(
-    path.join(repoRoot, 'themes', 'installed'),
+    resolveInstalledAssetsDir(repoRoot, 'themes'),
     { source: 'installed' }
   );
   for (const t of installedResult.themes) {
@@ -315,7 +316,7 @@ export async function resolveThemeManifest(
   const candidates: Array<{ dir: string; source: ThemeSource }> = [
     { dir: resolveSafeChild(repoRoot, 'themes', themeId), source: 'official' },
     {
-      dir: resolveSafeChild(repoRoot, 'themes', 'installed', themeId),
+      dir: resolveSafeChild(resolveInstalledAssetsDir(repoRoot, 'themes'), themeId),
       source: 'installed'
     }
   ];

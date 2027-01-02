@@ -45,6 +45,7 @@ export default defineConfig({
             'tests/notification-schedules.test.ts',
             'tests/updater-and-compatibility.test.ts',
             'tests/updater-mcp-resilience.test.ts',
+            'tests/desktop-runtime.test.ts',
             'tests/member-plugins-backend.test.ts',
             'tests/bookmarks-api.test.ts'
           ]

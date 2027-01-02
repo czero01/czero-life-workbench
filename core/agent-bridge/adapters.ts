@@ -61,7 +61,28 @@ export function createStreamParseState(
   };
 }
 
-export function resolveMcpEntrypoint(repoRoot: string): string {
+/**
+ * Resolves the Node executable path used in generated MCP configs.
+ * Under the Tauri desktop client (`CZERO_NODE_BIN`), points directly to the
+ * bundled Node 22 Sidecar so external AI Agents work even when the user has
+ * no system-wide Node.js installed.
+ */
+export function resolveMcpNodeCommand(env: NodeJS.ProcessEnv = process.env): string {
+  const desktopNode = env.CZERO_NODE_BIN?.trim();
+  if (desktopNode) {
+    return path.resolve(desktopNode);
+  }
+  return 'node';
+}
+
+export function resolveMcpEntrypoint(
+  repoRoot: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const desktopShim = env.CZERO_MCP_SHIM?.trim();
+  if (desktopShim) {
+    return path.resolve(desktopShim);
+  }
   return path.resolve(
     repoRoot,
     'dist',
@@ -74,13 +95,15 @@ export function resolveMcpEntrypoint(repoRoot: string): string {
 
 export function buildMcpConfigJson(
   repoRoot: string,
-  spaceDir: string
+  spaceDir: string,
+  env: NodeJS.ProcessEnv = process.env
 ): Record<string, unknown> {
-  const entrypoint = resolveMcpEntrypoint(repoRoot);
+  const nodeCommand = resolveMcpNodeCommand(env);
+  const entrypoint = resolveMcpEntrypoint(repoRoot, env);
   return {
     mcpServers: {
       'czero-workbench': {
-        command: 'node',
+        command: nodeCommand,
         args: [entrypoint],
         env: {
           CZERO_SPACE_DIR: path.resolve(spaceDir)
@@ -117,15 +140,17 @@ export function resolveEffectiveModel(
 
 export function buildOpenCodeMcpOverlay(
   repoRoot: string,
-  spaceDir: string
+  spaceDir: string,
+  env: NodeJS.ProcessEnv = process.env
 ): string {
-  const entrypoint = resolveMcpEntrypoint(repoRoot);
+  const nodeCommand = resolveMcpNodeCommand(env);
+  const entrypoint = resolveMcpEntrypoint(repoRoot, env);
   return JSON.stringify({
     mcp: {
       servers: {
         'czero-workbench': {
           type: 'local',
-          command: ['node', entrypoint],
+          command: [nodeCommand, entrypoint],
           environment: {
             CZERO_SPACE_DIR: path.resolve(spaceDir)
           },
@@ -349,9 +374,10 @@ export function buildCliInvocation(ctx: AdapterBuildContext): AdapterInvocation 
       // Verified against `codex exec --help`, `codex exec resume --help`, and live `codex-cli 0.180.0`.
       // `-c` accepts dotted TOML overrides so MCP auto-wires and pre-approves all czero_workbench
       // tools non-interactively without editing ~/.codex/config.toml.
+      const nodeCmd = resolveMcpNodeCommand(ctx.baseEnv);
       const mcpConfigOverrides = [
         '-c',
-        'mcp_servers.czero_workbench.command="node"',
+        `mcp_servers.czero_workbench.command=${JSON.stringify(nodeCmd)}`,
         '-c',
         `mcp_servers.czero_workbench.args=[${JSON.stringify(ctx.mcpEntrypoint)}]`,
         '-c',

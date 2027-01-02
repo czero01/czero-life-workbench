@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { resolvePreservedSchemaVersion } from './version.js';
 import { safeIdSchema } from './ids.js';
 import { PackManifestSchema } from './pack.js';
-import { atomicWriteJson, resolveSafeChild } from './paths.js';
+import { atomicWriteJson, resolveInstalledAssetsDir, resolveSafeChild } from './paths.js';
 import {
   type PluginLoadIssue,
   type PluginManifest,
@@ -598,9 +598,9 @@ export async function listAvailablePluginsWithWarnings(
 
   const officialIds = new Set(pluginsById.keys());
 
-  // 2. Installed directory plugins (`plugins/installed/<id>/plugin.json`)
+  // 2. Installed directory plugins (`plugins/installed/<id>/plugin.json` or shared `CZERO_INSTALLED_ROOT/plugins`)
   const installedResult = await scanPluginDirectories(
-    path.join(repoRoot, 'plugins', 'installed'),
+    resolveInstalledAssetsDir(repoRoot, 'plugins'),
     {
       source: 'installed',
       issues,

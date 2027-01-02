@@ -55,6 +55,7 @@ export class VoiceSession {
   }
 
   async start() {
+    (globalThis as unknown as { __CZERO_VOICE_ACTIVE__?: boolean }).__CZERO_VOICE_ACTIVE__ = true;
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
       return this.end('请用本机 localhost、127.0.0.1 或 HTTPS 打开工作台，才能使用麦克风。');
     if (!window.AudioContext || !window.AudioWorkletNode || !window.Worker)
@@ -88,6 +89,35 @@ export class VoiceSession {
         track.onended = () => this.end('麦克风已断开，请重新连接。');
       }
       this.display('connecting', '正在准备本地语音识别…');
+      // In slim desktop installs the 37 MB voice ASR addon is downloaded on first use.
+      const addonStatus = await fetch('/api/addons/voice-asr/status', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(4000)
+      })
+        .then((res) => (res && typeof res.json === 'function' ? res.json() : null))
+        .catch(() => null);
+      if (this.closed) return;
+      if (
+        addonStatus &&
+        typeof addonStatus === 'object' &&
+        (addonStatus as { ready?: unknown }).ready === false
+      ) {
+        const canDownload = (addonStatus as { canDownload?: unknown }).canDownload !== false;
+        if (!canDownload) {
+          return this.end('本地中文语音引擎尚未安装，请联网后重试或前往设置下载。');
+        }
+        this.display('connecting', '首次使用正在下载本地中文语音引擎（约 26 MB）…');
+        const installRes = await fetch('/api/addons/voice-asr/install', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}'
+        }).catch(() => null);
+        if (this.closed) return;
+        if (!installRes || !installRes.ok) {
+          return this.end('本地中文语音引擎下载失败，请检查网络后重试。');
+        }
+        this.display('connecting', '语音引擎已就绪，正在初始化识别…');
+      }
       this.timer = window.setTimeout(() => this.end(unavailable), 45000);
       await audio.audioWorklet.addModule(new URL('./capture.js', import.meta.url));
       if (this.closed) return;
@@ -240,6 +270,7 @@ export class VoiceSession {
   end = (reason?: string) => {
     if (this.closed) return;
     this.closed = true;
+    (globalThis as unknown as { __CZERO_VOICE_ACTIVE__?: boolean }).__CZERO_VOICE_ACTIVE__ = false;
     this.cancelTurn();
     document.removeEventListener('visibilitychange', this.visibility);
     window.removeEventListener('pagehide', this.leave);

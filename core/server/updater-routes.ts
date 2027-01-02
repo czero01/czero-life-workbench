@@ -10,6 +10,25 @@ import {
   sendJson
 } from './http-utils.js';
 
+export interface ClientActivitySnapshot {
+  hasUnsavedEdits: boolean;
+  voiceActive: boolean;
+  lastInteractionAt: number;
+  updatedAt: number;
+}
+
+export interface UpdaterIdleCheckSnapshot {
+  safeToHotSwap: boolean;
+  reasons: string[];
+  currentVersion: string;
+  pendingSlotVersion: string | null;
+  stagedReleaseVersion: string | null;
+  activeChatCount: number;
+  feishuSyncInFlight: boolean;
+  clientBusy: boolean;
+  idleMs: number;
+}
+
 export interface UpdaterRouteContext {
   req: IncomingMessage;
   res: ServerResponse;
@@ -18,7 +37,19 @@ export interface UpdaterRouteContext {
   updaterManager: UpdaterManager;
   ensureInitializedSpace: () => Promise<void>;
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
+  recordClientActivity?: (patch: {
+    hasUnsavedEdits?: boolean;
+    voiceActive?: boolean;
+    lastInteractionAt?: number;
+  }) => ClientActivitySnapshot;
+  evaluateIdleCheck?: () => Promise<UpdaterIdleCheckSnapshot>;
 }
+
+const ClientActivityPatchSchema = z.object({
+  hasUnsavedEdits: z.boolean().optional(),
+  voiceActive: z.boolean().optional(),
+  lastInteractionAt: z.number().finite().positive().optional()
+});
 
 const PreferencesPatchSchema = z.object({
   telemetryEnabled: z.boolean().optional(),
@@ -73,6 +104,52 @@ export async function handleUpdaterApiRequest(
   const loopback = assertLoopbackRequest(req, { resolveRemoteAddress });
   if (!loopback.ok) {
     sendError(res, loopback.status, loopback.code, loopback.message);
+    return true;
+  }
+
+  // POST /api/updater/client-activity (frontend heartbeat for idle-safe silent hot-swap)
+  if (method === 'POST' && pathname === '/api/updater/client-activity') {
+    const raw = await readJsonBody(req, 4096);
+    const parsed = ClientActivityPatchSchema.safeParse(raw ?? {});
+    if (!parsed.success) {
+      sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')
+      );
+      return true;
+    }
+    const activity = ctx.recordClientActivity?.(parsed.data) ?? {
+      hasUnsavedEdits: Boolean(parsed.data.hasUnsavedEdits),
+      voiceActive: Boolean(parsed.data.voiceActive),
+      lastInteractionAt: parsed.data.lastInteractionAt ?? Date.now(),
+      updatedAt: Date.now()
+    };
+    sendJson(res, 200, { ok: true, activity });
+    return true;
+  }
+
+  // GET /api/updater/idle-check (polled by Tauri Rust shell before silent A/B slot hot-swap)
+  if (method === 'GET' && pathname === '/api/updater/idle-check') {
+    if (ctx.evaluateIdleCheck) {
+      const idle = await ctx.evaluateIdleCheck();
+      sendJson(res, 200, { ok: true, ...idle });
+      return true;
+    }
+    const status = await updaterManager.getStatus();
+    sendJson(res, 200, {
+      ok: true,
+      safeToHotSwap: Boolean(status.pendingSlotVersion && !status.inFlight.applyingRelease),
+      reasons: status.pendingSlotVersion ? [] : ['no-pending-slot'],
+      currentVersion: status.currentVersion,
+      pendingSlotVersion: status.pendingSlotVersion ?? null,
+      stagedReleaseVersion: status.stagedRelease?.version ?? null,
+      activeChatCount: 0,
+      feishuSyncInFlight: false,
+      clientBusy: false,
+      idleMs: 0
+    });
     return true;
   }
 

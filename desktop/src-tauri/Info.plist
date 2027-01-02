@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>C-Zero LifeOS 需要访问麦克风以在本地离线执行实时中文语音对话（音频仅在本机处理，绝不上传）。</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>C-Zero LifeOS 需要本地网络权限以支持同一 Wi-Fi 下的手机浏览器扫码访问你的个人工作台。</string>
+</dict>
+</plist>

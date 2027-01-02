@@ -118,6 +118,60 @@ export function resolveSpaceDir(explicitSpaceDir?: string, repoRoot?: string): s
   return path.resolve(root, 'my-space');
 }
 
+export type InstalledAssetKind = 'plugins' | 'themes' | 'connectors' | 'packs';
+
+/**
+ * Resolves the writable directory for user/cloud installed extensions (`plugins`, `themes`,
+ * `connectors`, `packs`). Under the Tauri desktop A/B slot runtime (`CZERO_INSTALLED_ROOT`),
+ * installed extensions live outside versioned kernel slots so hot updates never discard
+ * installed cloud/member plugins or themes.
+ */
+export function resolveInstalledAssetsDir(
+  repoRoot: string,
+  kind: InstalledAssetKind
+): string {
+  const overrideRoot = process.env.CZERO_INSTALLED_ROOT?.trim();
+  if (overrideRoot) {
+    return path.resolve(overrideRoot, kind);
+  }
+  return path.join(path.resolve(repoRoot), kind, 'installed');
+}
+
+/**
+ * Returns the writable desktop A/B slot runtime directory when hosted by the Tauri desktop shell
+ * (`CZERO_RUNTIME_DIR`), or `null` in standard standalone/CLI mode.
+ */
+export function resolveDesktopRuntimeDir(): string | null {
+  const raw = process.env.CZERO_RUNTIME_DIR?.trim();
+  return raw ? path.resolve(raw) : null;
+}
+
+/**
+ * Returns whether the current server is running inside the desktop client shell.
+ */
+export function isDesktopShellRuntime(): boolean {
+  return process.env.CZERO_DESKTOP_SHELL === '1' || Boolean(process.env.CZERO_RUNTIME_DIR?.trim());
+}
+
+/**
+ * Resolves the directory storing on-demand heavy AI addons (`voice-asr`, `semantic-onnx`).
+ */
+export function resolveAddonsDir(spaceDir?: string, repoRoot?: string): string {
+  const explicit = process.env.CZERO_ADDONS_DIR?.trim();
+  if (explicit) {
+    return path.resolve(explicit);
+  }
+  const runtimeDir = resolveDesktopRuntimeDir();
+  if (runtimeDir) {
+    return path.join(runtimeDir, 'addons');
+  }
+  if (spaceDir && spaceDir.trim().length > 0) {
+    return path.join(path.resolve(spaceDir), '.runtime', 'addons');
+  }
+  const root = repoRoot ?? resolveRepoRoot();
+  return path.join(path.resolve(root), '.runtime', 'addons');
+}
+
 export async function atomicWriteFile(targetPath: string, content: string): Promise<void> {
   const dir = path.dirname(targetPath);
   await fs.mkdir(dir, { recursive: true });

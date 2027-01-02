@@ -9,7 +9,12 @@ import { industryRadarAdapter } from '../../connectors/industry-radar/index.js';
 import { localDocsAdapter } from '../../connectors/local-docs/index.js';
 import { workCollabAdapter } from '../../connectors/work-collab/index.js';
 import { safeIdSchema } from '../schema/ids.js';
-import { resolveRepoRoot, resolveSafeChild, SecurityError } from '../schema/paths.js';
+import {
+  resolveInstalledAssetsDir,
+  resolveRepoRoot,
+  resolveSafeChild,
+  SecurityError
+} from '../schema/paths.js';
 import {
   ConnectorManifestSchema,
   type ConnectorAdapter,
@@ -57,7 +62,7 @@ export class ConnectorRegistry {
   }
 
   getInstalledRoot(): string {
-    return path.join(this.repoRoot, 'connectors', 'installed');
+    return resolveInstalledAssetsDir(this.repoRoot, 'connectors');
   }
 
   private async loadFromDirectory(

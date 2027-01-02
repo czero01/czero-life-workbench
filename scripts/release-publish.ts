@@ -121,6 +121,8 @@ async function runPublishRelease(argv: string[]): Promise<void> {
       notes: { type: 'string' },
       'notes-file': { type: 'string' },
       'min-node': { type: 'string', default: '22.5.0' },
+      'min-shell': { type: 'string' },
+      'desktop-slim': { type: 'boolean', default: false },
       'schema-version': { type: 'string', default: '2.0.0' },
       'private-key': { type: 'string' },
       'out-dir': { type: 'string' },
@@ -157,7 +159,9 @@ async function runPublishRelease(argv: string[]): Promise<void> {
     privateKeyPem,
     versionOverride: values.version,
     minNodeVersion: values['min-node'],
-    schemaVersion: values['schema-version']
+    minShellVersion: values['min-shell'],
+    schemaVersion: values['schema-version'],
+    desktopSlim: values['desktop-slim']
   });
 
   const notesMd = values['notes-file']
@@ -178,6 +182,8 @@ async function runPublishRelease(argv: string[]): Promise<void> {
     title,
     notesMd,
     minNodeVersion: bundle.minNodeVersion,
+    ...(bundle.minShellVersion ? { minShellVersion: bundle.minShellVersion } : {}),
+    bundledRuntime: bundle.bundledRuntime,
     schemaVersion: bundle.schemaVersion,
     dependenciesHash: bundle.dependenciesHash,
     fileName: archiveName,
