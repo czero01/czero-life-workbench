@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import zlib from 'node:zlib';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -52,6 +53,65 @@ const TARGET_SPECS = {
     outSuffix: '.exe'
   }
 };
+
+function extractFileFromZipBuffer(zipBuf, wantedEntry) {
+  const target = wantedEntry.replace(/\\/g, '/');
+  // Locate End of Central Directory (EOCD) signature 0x06054b50 from the end of the buffer
+  const minOffset = Math.max(0, zipBuf.length - 65557);
+  let eocdOffset = -1;
+  for (let i = zipBuf.length - 22; i >= minOffset; i -= 1) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new Error('Invalid ZIP archive: EOCD record not found');
+  }
+
+  const totalEntries = zipBuf.readUInt16LE(eocdOffset + 10);
+  const centralDirSize = zipBuf.readUInt32LE(eocdOffset + 12);
+  const centralDirOffset = zipBuf.readUInt32LE(eocdOffset + 16);
+  const centralDirEnd = centralDirOffset + centralDirSize;
+
+  let offset = centralDirOffset;
+  for (let idx = 0; idx < totalEntries && offset < centralDirEnd; idx += 1) {
+    if (zipBuf.readUInt32LE(offset) !== 0x02014b50) {
+      throw new Error(`Invalid ZIP central directory header at offset ${offset}`);
+    }
+    const method = zipBuf.readUInt16LE(offset + 10);
+    const compressedSize = zipBuf.readUInt32LE(offset + 20);
+    const fileNameLen = zipBuf.readUInt16LE(offset + 28);
+    const extraLen = zipBuf.readUInt16LE(offset + 30);
+    const commentLen = zipBuf.readUInt16LE(offset + 32);
+    const localHeaderOffset = zipBuf.readUInt32LE(offset + 42);
+    const entryName = zipBuf
+      .subarray(offset + 46, offset + 46 + fileNameLen)
+      .toString('utf8')
+      .replace(/\\/g, '/');
+
+    if (entryName === target) {
+      if (zipBuf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+        throw new Error(`Invalid ZIP local file header for ${target}`);
+      }
+      const localNameLen = zipBuf.readUInt16LE(localHeaderOffset + 26);
+      const localExtraLen = zipBuf.readUInt16LE(localHeaderOffset + 28);
+      const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const compressedData = zipBuf.subarray(dataStart, dataStart + compressedSize);
+      if (method === 0) {
+        return Buffer.from(compressedData);
+      }
+      if (method === 8) {
+        return zlib.inflateRawSync(compressedData);
+      }
+      throw new Error(`Unsupported ZIP compression method ${method} for ${target}`);
+    }
+
+    offset += 46 + fileNameLen + extraLen + commentLen;
+  }
+
+  throw new Error(`Entry "${target}" not found inside ZIP archive`);
+}
 
 function detectHostTargetTriple() {
   if (process.platform === 'darwin' && process.arch === 'arm64') return 'aarch64-apple-darwin';
@@ -162,21 +222,15 @@ async function downloadAndVerifyNodeBinary(targetTriple, nodeVersion) {
     await fs.writeFile(archivePath, archiveBuf);
     const extractedFolder = `node-v${nodeVersion}-${spec.nodeDistSlug}`;
 
+    const extractedBin = path.join(tmpDir, extractedFolder, spec.binInsideArchive);
     if (spec.ext === 'tar.gz') {
       execFileSync('tar', ['-xzf', archivePath, '-C', tmpDir, `${extractedFolder}/${spec.binInsideArchive}`]);
     } else {
-      if (process.platform === 'win32') {
-        execFileSync('powershell', [
-          '-NoProfile',
-          '-Command',
-          `Expand-Archive -Path '${archivePath}' -DestinationPath '${tmpDir}' -Force`
-        ]);
-      } else {
-        execFileSync('unzip', ['-q', archivePath, `${extractedFolder}/${spec.binInsideArchive}`, '-d', tmpDir]);
-      }
+      const binBuffer = extractFileFromZipBuffer(archiveBuf, `${extractedFolder}/${spec.binInsideArchive}`);
+      await fs.mkdir(path.dirname(extractedBin), { recursive: true });
+      await fs.writeFile(extractedBin, binBuffer);
     }
 
-    const extractedBin = path.join(tmpDir, extractedFolder, spec.binInsideArchive);
     if (!fsSync.existsSync(extractedBin)) {
       throw new Error(`Extracted Node binary not found at ${extractedBin}`);
     }
