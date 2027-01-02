@@ -3143,6 +3143,7 @@ details.obs-callout > summary.obs-callout-head {
   }
 
   .obs-shell {
+    --obs-tabbar-height: 50px;
     height: calc(100dvh - 64px - var(--dock-clearance, 92px) - env(safe-area-inset-top));
     min-height: 380px;
     border-radius: 18px;
@@ -3151,12 +3152,12 @@ details.obs-callout > summary.obs-callout-head {
   }
 
   .obs-drawer-scrim {
-    inset: 44px 0 0 0;
+    inset: var(--obs-tabbar-height) 0 0 0;
   }
 
   .obs-sidebar-left {
     position: absolute;
-    inset: 44px auto 0 0;
+    inset: var(--obs-tabbar-height) auto 0 0;
     width: min(312px, 84vw);
     z-index: 30;
     border-right: 1px solid var(--cz-border-subtle);
@@ -3167,20 +3168,40 @@ details.obs-callout > summary.obs-callout-head {
   }
 
   .obs-sidebar-right {
-    inset: 44px 0 0 auto;
+    inset: var(--obs-tabbar-height) 0 0 auto;
     width: min(312px, 84vw);
     border-radius: 0 0 0 16px;
     overscroll-behavior: contain;
   }
 
+  .obs-left-tabs button,
+  .obs-right-tabs button {
+    min-height: 38px;
+    font-size: 13px;
+  }
+
   .obs-left-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr 40px 40px;
+    gap: 4px;
     padding: 6px 8px;
   }
 
   .obs-left-actions button {
-    width: 38px;
-    height: 36px;
+    display: flex;
+    justify-content: center;
+    gap: 5px;
+    width: 100%;
+    height: 40px;
+    padding: 0;
     border-radius: 9px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .obs-left-actions button:has(span) {
+    color: var(--obs-accent);
+    background: var(--obs-pane-bg);
   }
 
   .obs-tree-scroll {
@@ -3233,49 +3254,164 @@ details.obs-callout > summary.obs-callout-head {
     padding: 10px 12px;
   }
 
-  /* Tab Bar */
   .obs-tabbar {
-    height: 44px;
+    height: var(--obs-tabbar-height);
     padding: 0 6px;
-    gap: 4px;
   }
 
   .obs-tabs-strip {
-    padding-right: 16px;
-    scroll-padding-inline: 18px;
     overscroll-behavior-x: contain;
-    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 12px), transparent 100%);
-    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 12px), transparent 100%);
+    scroll-padding-inline: 4px;
   }
 
   .obs-tab {
-    height: 32px;
-    max-width: 152px;
-    padding: 0 6px 0 9px;
-    font-size: 12.5px;
-    border-radius: 9px;
+    height: 36px;
+    max-width: min(196px, 100%);
+    padding: 0 1px 0 10px;
+    gap: 5px;
+    font-size: 13px;
+    border-radius: 10px;
+  }
+
+  .obs-tab > svg {
+    flex: none;
   }
 
   .obs-tab-close {
-    width: 22px;
-    height: 22px;
-    opacity: 0.78;
+    flex: none;
+    width: 32px;
+    height: 34px;
+    opacity: 0.85;
+  }
+
+  .obs-tab:not(.is-active) .obs-tab-close {
+    display: none;
+  }
+
+  .obs-tab-close svg {
+    width: 15px;
+    height: 15px;
   }
 
   .obs-icon-btn,
   .obs-tab-new {
-    width: 34px;
-    height: 34px;
-    border-radius: 9px;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
   }
 
-  /* Compact 2-Row Note Header */
-  .obs-note-header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+  .obs-tabbar :is(.obs-icon-btn, .obs-tab-new) svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .obs-icon-btn[aria-expanded="true"] {
+    background: var(--obs-accent-soft);
+    color: var(--obs-accent);
+  }
+
+  .obs-mobile-more {
+    position: absolute;
+    z-index: 32;
+    top: var(--obs-tabbar-height);
+    right: 8px;
+    width: min(248px, calc(100% - 16px));
+    max-height: calc(100% - var(--obs-tabbar-height) - 8px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 6px;
+    background: var(--obs-pane-bg);
+    border: 1px solid var(--cz-border-subtle);
+    border-radius: 15px;
+    box-shadow: 0 8px 28px rgba(20, 18, 16, 0.16);
+  }
+
+  .obs-mobile-more > button {
+    display: flex;
     align-items: center;
-    gap: 7px 6px;
-    padding: 8px 10px 9px;
+    justify-content: flex-start;
+    width: 100%;
+    height: 44px;
+    gap: 12px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--cz-text-primary);
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  .obs-mobile-more > button:is(:hover, :focus-visible, :active) {
+    background: var(--cz-bg-surface-muted);
+  }
+
+  .obs-mobile-more > button svg {
+    width: 17px;
+    height: 17px;
+    color: var(--obs-accent);
+  }
+
+  .obs-mobile-more .cz-ai-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 4px 0 0;
+    padding: 10px 4px 4px;
+    border-top: 1px solid var(--cz-border-subtle);
+  }
+
+  .obs-mobile-more .cz-ai-actions .cz-ai-btn {
+    flex: 1;
+    height: 40px;
+    padding: 0 8px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+
+  .obs-mobile-more .cz-ai-copy-fallback {
+    position: static;
+    width: 100%;
+    min-width: 0;
+    box-shadow: none;
+  }
+
+  .obs-document-header {
+    flex: none;
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 8px 10px 8px 16px;
+  }
+
+  .obs-document-header .obs-note-controls {
+    flex: none;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .obs-mobile-mode {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .obs-mobile-mode select {
+    appearance: none;
+    height: 40px;
+    padding: 0 28px 0 12px;
+    border: none;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--obs-accent);
+    background: var(--obs-accent-soft);
+  }
+
+  .obs-mobile-mode svg {
+    position: absolute;
+    right: 9px;
+    color: var(--obs-accent);
+    pointer-events: none;
   }
 
   .obs-note-header.obs-file-header {
@@ -3298,6 +3434,11 @@ details.obs-callout > summary.obs-callout-head {
     gap: 6px;
   }
 
+  .obs-file-subbar .obs-fmt-btn {
+    width: 34px;
+    height: 34px;
+  }
+
   .obs-file-action-btn {
     height: 32px;
     padding: 0 9px;
@@ -3308,13 +3449,7 @@ details.obs-callout > summary.obs-callout-head {
     padding: 12px;
   }
 
-  .obs-note-controls {
-    display: contents;
-  }
-
   .obs-note-breadcrumb {
-    grid-row: 1;
-    grid-column: 1;
     flex-direction: column;
     align-items: flex-start;
     gap: 0;
@@ -3323,9 +3458,8 @@ details.obs-callout > summary.obs-callout-head {
 
   .obs-breadcrumb-folder {
     max-width: 100%;
-    font-size: 10.5px;
-    line-height: 1.2;
-    opacity: 0.85;
+    font-size: 11.5px;
+    line-height: 1.4;
   }
 
   .obs-note-title-btn {
@@ -3342,33 +3476,36 @@ details.obs-callout > summary.obs-callout-head {
     min-height: 34px;
   }
 
-  .obs-save-btn,
-  .obs-jarvis-btn {
-    grid-row: 1;
-    height: 34px;
-    border-radius: 10px;
+  .obs-shell .obs-document-status {
+    height: 44px;
+    padding: 0 8px 0 16px;
     font-size: 12px;
   }
 
-  /* Save button stays compact checkmark badge when already saved, expands with label when dirty */
-  .obs-save-btn:not(.is-dirty) {
-    width: 34px;
-    padding: 0;
-    justify-content: center;
-    color: #16a34a;
-    border-color: color-mix(in srgb, #16a34a 28%, var(--cz-border-subtle));
-    background: color-mix(in srgb, #16a34a 7%, var(--cz-bg-surface));
+  .obs-document-status .obs-status-left {
+    min-width: 0;
+    white-space: nowrap;
   }
 
-  .obs-save-btn:not(.is-dirty) span {
-    display: none;
+  .obs-document-status .obs-status-link {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-height: 40px;
   }
 
-  .obs-save-btn.is-dirty {
-    padding: 0 10px;
+  .obs-save-btn {
+    height: 38px;
+    padding: 0 9px;
+    font-size: 12px;
+    white-space: nowrap;
+    background: transparent;
+    border-color: transparent;
   }
 
   .obs-jarvis-btn {
+    height: 34px;
+    border-radius: 10px;
+    font-size: 12px;
     padding: 0 10px;
     background: color-mix(in srgb, var(--cz-accent-primary) 8%, var(--cz-bg-surface));
     border-color: color-mix(in srgb, var(--cz-accent-primary) 26%, var(--cz-border-subtle));
@@ -3396,7 +3533,8 @@ details.obs-callout > summary.obs-callout-head {
 
   /* Touch Format Bar with Right Scroll Fade */
   .obs-format-bar {
-    height: 40px;
+    flex: none;
+    height: 48px;
     padding: 3px 22px 3px 8px;
     gap: 3px;
     overscroll-behavior-x: contain;
@@ -3405,10 +3543,15 @@ details.obs-callout > summary.obs-callout-head {
     mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
   }
 
-  .obs-fmt-btn {
-    width: 34px;
-    height: 32px;
-    border-radius: 8px;
+  .obs-format-bar .obs-fmt-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 9px;
+  }
+
+  .obs-format-bar .obs-fmt-btn svg {
+    width: 17px;
+    height: 17px;
   }
 
   /* Reading & Editor Content Area */
@@ -3619,6 +3762,13 @@ details.obs-callout > summary.obs-callout-head {
     width: 100%;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 389px) {
+  .obs-tab > svg,
+  .obs-document-status .obs-status-left > :nth-child(-n + 2) {
+    display: none;
   }
 }
 

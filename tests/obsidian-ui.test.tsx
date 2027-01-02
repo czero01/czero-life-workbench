@@ -26,6 +26,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const SAMPLE_OBSIDIAN_PLUGIN: ResolvedPlugin = {
@@ -200,10 +201,8 @@ describe('ObsidianMarkdownRenderer full-spec rendering & security', () => {
 });
 
 describe('ObsidianWorkspace 3-pane integration & Jarvis handoff', () => {
-  it('loads vault tree, renders reading/split/graph views, and sends active note to Jarvis chat', async () => {
-    const onAskInChat = vi.fn();
-
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  function mockNoteVault() {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.startsWith('/api/obsidian/vaults')) {
         return new Response(
@@ -325,6 +324,50 @@ describe('ObsidianWorkspace 3-pane integration & Jarvis handoff', () => {
       }
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     });
+  }
+
+  it('keeps mobile note actions accessible without showing all toolbars at once', async () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    }));
+    mockNoteVault();
+    const onAskInChat = vi.fn();
+    render(<ObsidianWorkspace plugin={SAMPLE_OBSIDIAN_PLUGIN} onAskInChat={onAskInChat} />);
+
+    const mode = await screen.findByRole('combobox', { name: '编辑与阅读视图切换' });
+    expect(screen.getAllByRole('option')).toHaveLength(4);
+    expect(screen.getByRole('button', { name: '新建笔记' })).toBeInTheDocument();
+    expect(screen.getByText('已保存').closest('footer')).not.toBeNull();
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '格式工具' }));
+    expect(screen.getByRole('toolbar', { name: 'Markdown 格式工具栏' })).toBeInTheDocument();
+    fireEvent.change(mode, { target: { value: 'reading' } });
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    expect(screen.queryByRole('button', { name: '格式工具' })).toBeNull();
+    expect(screen.getByText('完成 Obsidian 核心插件研发。')).toBeInTheDocument();
+
+    const more = screen.getByRole('button', { name: '更多操作' });
+    expect(screen.queryByText('带入对话')).toBeNull();
+    fireEvent.click(more);
+    expect(screen.getByText('关系图谱')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(more);
+    fireEvent.click(screen.getByText('大纲与反向链接'));
+    expect(screen.getByLabelText('笔记大纲与双链侧栏')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('收起右侧大纲栏'));
+    fireEvent.click(more);
+    fireEvent.click(screen.getByText('带入对话'));
+    expect(onAskInChat).toHaveBeenCalledTimes(1);
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('loads vault tree, renders reading/split/graph views, and sends active note to Jarvis chat', async () => {
+    const onAskInChat = vi.fn();
+
+    const fetchMock = mockNoteVault();
 
     render(
       <ObsidianWorkspace

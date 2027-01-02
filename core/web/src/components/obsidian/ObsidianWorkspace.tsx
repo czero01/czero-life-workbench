@@ -56,6 +56,7 @@ import {
   Table2,
   Tag,
   Trash2,
+  Type,
   Workflow,
   X
 } from 'lucide-react';
@@ -120,7 +121,13 @@ export interface ObsidianWorkspaceProps {
   onDataMutated?: () => void;
 }
 
-type ViewMode = 'live-preview' | 'source' | 'reading' | 'split';
+const NOTE_MODES = [
+  { id: 'live-preview', label: '实时预览', icon: BookOpen, title: '实时预览（Live Preview）' },
+  { id: 'source', label: '源码', icon: FileCode2, title: 'Markdown 源码模式' },
+  { id: 'reading', label: '阅读', icon: Eye, title: '全量美化阅读模式 (⌘E)' },
+  { id: 'split', label: '分屏', icon: Columns2, title: '左右分屏编辑 + 实时全量预览' }
+] as const;
+type ViewMode = (typeof NOTE_MODES)[number]['id'];
 type LeftPanelTab = 'files' | 'search' | 'tags';
 type RightPanelTab = 'outline' | 'links' | 'local-graph';
 
@@ -437,6 +444,9 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   const [desktopRight, setDesktopRight] = useState(true);
   const [narrowRight, setNarrowRight] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<'left' | 'right' | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [formatOpen, setFormatOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
   const [touchActionPath, setTouchActionPath] = useState<string | null>(null);
 
   const leftOpen = mobile ? mobilePanel === 'left' : desktopLeft;
@@ -537,6 +547,24 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     }
     return s;
   }, [allNotes]);
+
+  useEffect(() => {
+    setMoreOpen(false);
+    setFormatOpen(false);
+  }, [mobile, activeTabId]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const dismiss = (event: Event) => {
+      if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [moreOpen]);
 
   // Close vault popover on outside click
   useEffect(() => {
@@ -1154,12 +1182,15 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
         if (lightbox) setLightbox(null);
         else if (switcherOpen) setSwitcherOpen(false);
         else if (dialog) setDialog(null);
-        else setMobilePanel(null);
+        else if (moreOpen) {
+          setMoreOpen(false);
+          moreRef.current?.querySelector('button')?.focus();
+        } else setMobilePanel(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightbox, switcherOpen, dialog, setLeftOpen]);
+  }, [lightbox, switcherOpen, dialog, moreOpen, setLeftOpen]);
 
   // Quick Switcher filtered candidates (Markdown notes + other vault files)
   const switcherMatches = useMemo(() => {
@@ -1665,19 +1696,75 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     });
   };
 
+  const newNoteButton = (
+    <button
+      type="button"
+      className="obs-tab-new"
+      title="新建笔记"
+      onClick={() =>
+        setDialog({
+          kind: 'new-note',
+          folder: activeDraft?.detail.folder ?? '',
+          value: ''
+        })
+      }
+    >
+      <Plus size={14} />
+    </button>
+  );
+
+  const saveButton = activeDraft && (
+    <button
+      type="button"
+      className={`obs-save-btn${activeDraft.dirty ? ' is-dirty' : ''}`}
+      disabled={activeDraft.saving}
+      title="保存回本机 Vault (⌘S)"
+      onClick={handleManualSave}
+    >
+      {activeDraft.saving ? (
+        <Loader2 size={13} className="cz-spin" />
+      ) : activeDraft.dirty ? (
+        <Save size={13} />
+      ) : (
+        <Check size={13} />
+      )}
+      <span>
+        {activeDraft.saving ? '保存中' : activeDraft.dirty ? '保存' : '已保存'}
+      </span>
+    </button>
+  );
+
+  const askButton = activeDraft && onAskInChat && (
+    <button
+      type="button"
+      className={mobile ? undefined : 'obs-jarvis-btn'}
+      title="将当前笔记（或选中段落）带入贾维斯对话"
+      onClick={() => {
+        setMoreOpen(false);
+        handleAskJarvis();
+      }}
+    >
+      <Sparkles size={13} />
+      <span>带入对话</span>
+    </button>
+  );
+
+  const aiActions = variant !== 'drawer' && (
+    <PluginAiActionBar
+      plugin={plugin}
+      variant="toolbar"
+      onTriggerQuickPrompt={onTriggerQuickPrompt && ((payload) => {
+        setMoreOpen(false);
+        onTriggerQuickPrompt(payload);
+      })}
+    />
+  );
+
   // Empty Vault Onboarding View
   if (!vaultLoading && vaults.length === 0) {
     return (
       <section className="obs-empty-onboarding" aria-label="接入 Obsidian 知识库">
-        {variant !== 'drawer' && (
-          <div className="obs-empty-topbar">
-            <PluginAiActionBar
-              plugin={plugin}
-              variant="toolbar"
-              onTriggerQuickPrompt={onTriggerQuickPrompt}
-            />
-          </div>
-        )}
+        {aiActions && <div className="obs-empty-topbar">{aiActions}</div>}
         <div className="obs-empty-stage">
         <div className="obs-empty-card">
           <div className="obs-empty-icon">
@@ -1962,33 +2049,40 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                   onClick={() => setDialog({ kind: 'new-note', folder: '', value: '' })}
                 >
                   <FilePlus2 size={14} />
+                  {mobile && <span>新建笔记</span>}
                 </button>
                 <button
                   type="button"
                   title="新建文件夹"
+                  aria-label="新建文件夹"
                   onClick={() => setDialog({ kind: 'new-folder', folder: '', value: '' })}
                 >
                   <FolderPlus size={14} />
+                  {mobile && <span>文件夹</span>}
                 </button>
-                <button
-                  type="button"
-                  title="快速切换笔记 (⌘O)"
-                  onClick={() => {
-                    setSwitcherQuery('');
-                    setSwitcherIndex(0);
-                    setSwitcherOpen(true);
-                  }}
-                >
-                  <Search size={14} />
-                </button>
-                <button
-                  type="button"
-                  title="打开全局关系图谱"
-                  className={activeTab?.kind === 'graph' ? 'is-active' : ''}
-                  onClick={openGlobalGraphTab}
-                >
-                  <Network size={14} />
-                </button>
+                {!mobile && (
+                  <>
+                    <button
+                      type="button"
+                      title="快速切换笔记 (⌘O)"
+                      onClick={() => {
+                        setSwitcherQuery('');
+                        setSwitcherIndex(0);
+                        setSwitcherOpen(true);
+                      }}
+                    >
+                      <Search size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      title="打开全局关系图谱"
+                      className={activeTab?.kind === 'graph' ? 'is-active' : ''}
+                      onClick={openGlobalGraphTab}
+                    >
+                      <Network size={14} />
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   title={expandedFolders.size > 0 ? '全部折叠' : '全部展开'}
@@ -2183,38 +2277,24 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
               );
             })}
 
-            <button
-              type="button"
-              className="obs-tab-new"
-              title="新建笔记"
-              onClick={() =>
-                setDialog({
-                  kind: 'new-note',
-                  folder: activeDraft?.detail.folder ?? '',
-                  value: ''
-                })
-              }
-            >
-              <Plus size={14} />
-            </button>
+            {!mobile && newNoteButton}
           </div>
 
           <div className="obs-tabbar-right">
-            {variant !== 'drawer' && (
-              <PluginAiActionBar
-                plugin={plugin}
-                variant="toolbar"
-                onTriggerQuickPrompt={onTriggerQuickPrompt}
-              />
+            {mobile && newNoteButton}
+            {!mobile && (
+              <>
+                {aiActions}
+                <button
+                  type="button"
+                  className={`obs-icon-btn${activeTab?.kind === 'graph' ? ' is-active' : ''}`}
+                  title="关系图谱（Graph View）"
+                  onClick={openGlobalGraphTab}
+                >
+                  <Network size={15} />
+                </button>
+              </>
             )}
-            <button
-              type="button"
-              className={`obs-icon-btn${activeTab?.kind === 'graph' ? ' is-active' : ''}`}
-              title="关系图谱（Graph View）"
-              onClick={openGlobalGraphTab}
-            >
-              <Network size={15} />
-            </button>
             <button
               type="button"
               className="obs-icon-btn"
@@ -2227,14 +2307,55 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
             >
               <Search size={15} />
             </button>
-            <button
-              type="button"
-              className={`obs-icon-btn${rightOpen ? ' is-active' : ''}`}
-              title={rightOpen ? '收起右侧大纲与反链栏' : '展开右侧大纲与反链栏'}
-              onClick={() => setRightOpen(!rightOpen)}
-            >
-              <PanelRight size={15} />
-            </button>
+            {mobile ? (
+              <div ref={moreRef}>
+                <button
+                  type="button"
+                  className="obs-icon-btn"
+                  aria-label="更多操作"
+                  aria-expanded={moreOpen}
+                  onClick={() => {
+                    closeOverlayDrawers();
+                    setMoreOpen((open) => !open);
+                  }}
+                >
+                  <MoreHorizontal size={20} />
+                </button>
+                {moreOpen && (
+                  <div className="obs-mobile-more" role="group" aria-label="更多操作">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setRightOpen(true);
+                      }}
+                    >
+                      <PanelRight size={17} />大纲与反向链接
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        openGlobalGraphTab();
+                      }}
+                    >
+                      <Network size={17} />关系图谱
+                    </button>
+                    {askButton}
+                    {aiActions}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                className={`obs-icon-btn${rightOpen ? ' is-active' : ''}`}
+                title={rightOpen ? '收起右侧大纲与反链栏' : '展开右侧大纲与反链栏'}
+                onClick={() => setRightOpen(!rightOpen)}
+              >
+                <PanelRight size={15} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -2262,7 +2383,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
         ) : activeNotePath && activeDraft ? (
           <>
             {/* Note View Header */}
-            <div className="obs-note-header">
+            <div className="obs-note-header obs-document-header">
               <div className="obs-note-breadcrumb">
                 {activeDraft.detail.folder && (
                   <span className="obs-breadcrumb-folder">{activeDraft.detail.folder} /</span>
@@ -2293,85 +2414,53 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
               </div>
 
               <div className="obs-note-controls">
-                {/* 4-way Obsidian Mode Switcher */}
-                <div className="obs-mode-switch" role="tablist" aria-label="编辑与阅读视图切换">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === 'live-preview'}
-                    className={viewMode === 'live-preview' ? 'is-active' : ''}
-                    title="实时预览（Live Preview）"
-                    onClick={() => setViewMode('live-preview')}
-                  >
-                    <BookOpen size={13} />
-                    <span>实时预览</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === 'source'}
-                    className={viewMode === 'source' ? 'is-active' : ''}
-                    title="Markdown 源码模式"
-                    onClick={() => setViewMode('source')}
-                  >
-                    <FileCode2 size={13} />
-                    <span>源码</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === 'reading'}
-                    className={viewMode === 'reading' ? 'is-active' : ''}
-                    title="全量美化阅读模式 (⌘E)"
-                    onClick={() => setViewMode('reading')}
-                  >
-                    <Eye size={13} />
-                    <span>阅读</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === 'split'}
-                    className={viewMode === 'split' ? 'is-active' : ''}
-                    title={mobile ? '上下分屏编辑 + 实时全量预览' : '左右分屏编辑 + 实时全量预览'}
-                    onClick={() => setViewMode('split')}
-                  >
-                    <Columns2 size={13} />
-                    <span>分屏</span>
-                  </button>
-                </div>
-
-                {/* Save Button */}
-                <button
-                  type="button"
-                  className={`obs-save-btn${activeDraft.dirty ? ' is-dirty' : ''}`}
-                  disabled={activeDraft.saving}
-                  title="保存回本机 Vault (⌘S)"
-                  onClick={handleManualSave}
-                >
-                  {activeDraft.saving ? (
-                    <Loader2 size={13} className="cz-spin" />
-                  ) : activeDraft.dirty ? (
-                    <Save size={13} />
-                  ) : (
-                    <Check size={13} />
-                  )}
-                  <span>
-                    {activeDraft.saving ? '保存中' : activeDraft.dirty ? '保存' : '已保存'}
-                  </span>
-                </button>
-
-                {/* Ask Jarvis Button */}
-                {onAskInChat && (
-                  <button
-                    type="button"
-                    className="obs-jarvis-btn"
-                    title="将当前笔记（或选中段落）带入贾维斯对话"
-                    onClick={handleAskJarvis}
-                  >
-                    <Sparkles size={13} />
-                    <span>带入对话</span>
-                  </button>
+                {mobile ? (
+                  <>
+                    <div className="obs-mobile-mode">
+                      <select
+                        aria-label="编辑与阅读视图切换"
+                        value={viewMode}
+                        onChange={(e) => setViewMode(e.target.value as ViewMode)}
+                      >
+                        {NOTE_MODES.map(({ id, label }) => (
+                          <option key={id} value={id}>{label}</option>
+                        ))}
+                      </select>
+                      <ChevronDown size={14} aria-hidden="true" />
+                    </div>
+                    {viewMode !== 'reading' && (
+                      <button
+                        type="button"
+                        className="obs-icon-btn"
+                        aria-label="格式工具"
+                        aria-expanded={formatOpen}
+                        onClick={() => setFormatOpen((open) => !open)}
+                      >
+                        <Type size={18} />
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="obs-mode-switch" role="tablist" aria-label="编辑与阅读视图切换">
+                      {NOTE_MODES.map(({ id, label, icon: Icon, title }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={viewMode === id}
+                          className={viewMode === id ? 'is-active' : ''}
+                          title={title}
+                          onClick={() => setViewMode(id)}
+                        >
+                          <Icon size={13} />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {saveButton}
+                    {askButton}
+                  </>
                 )}
               </div>
             </div>
@@ -2408,7 +2497,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
             )}
 
             {/* Formatting Toolbar (shown in Live Preview, Source & Split modes) */}
-            {viewMode !== 'reading' && (
+            {viewMode !== 'reading' && (!mobile || formatOpen) && (
               <div className="obs-format-bar" role="toolbar" aria-label="Markdown 格式工具栏">
                 {(
                   [
@@ -2622,7 +2711,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
             </div>
 
             {/* Bottom Obsidian Status Bar */}
-            <footer className="obs-statusbar">
+            <footer className="obs-statusbar obs-document-status">
               <div className="obs-status-left">
                 <span className="cz-mono-num">{activeDraft.detail.wordCount} 词</span>
                 <span className="obs-status-sep">·</span>
@@ -2640,7 +2729,9 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                 </button>
               </div>
               <div className="obs-status-right">
-                <span className="obs-shortcut-hint">⌘O 快切 · ⌘E 阅读/编辑 · ⌘S 保存</span>
+                {mobile ? saveButton : (
+                  <span className="obs-shortcut-hint">⌘O 快切 · ⌘E 阅读/编辑 · ⌘S 保存</span>
+                )}
               </div>
             </footer>
           </>
