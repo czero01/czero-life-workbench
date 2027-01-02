@@ -14,6 +14,14 @@ pub struct DesktopConfig {
     pub tray_notice_shown: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevRuntimeMeta {
+    pub repo_root: PathBuf,
+    #[serde(default)]
+    pub default_space_dir: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone)]
 pub struct DesktopPaths {
     pub config_dir: PathBuf,
@@ -23,8 +31,18 @@ pub struct DesktopPaths {
 }
 
 impl DesktopPaths {
+    #[allow(dead_code)]
     pub fn resolve() -> Result<Self, String> {
-        let proj = ProjectDirs::from("site", "czero", "CZeroLifeOS")
+        Self::resolve_for_flavor(false)
+    }
+
+    pub fn resolve_for_flavor(is_dev: bool) -> Result<Self, String> {
+        let app_name = if is_dev {
+            "CZeroLifeOSDev"
+        } else {
+            "CZeroLifeOS"
+        };
+        let proj = ProjectDirs::from("site", "czero", app_name)
             .ok_or_else(|| "无法解析系统标准应用数据目录".to_string())?;
 
         // Layer 1 (writable A/B kernel runtime slots & addons) lives in AppLocalData
@@ -43,17 +61,77 @@ impl DesktopPaths {
     }
 }
 
+/// Resolves the local repository root for `C-Zero LifeOS Dev.app`, preferring the
+/// `CZERO_DEV_REPO_ROOT` environment variable (set by `npm run dev:app`) and falling
+/// back to the bundled `resources/dev-runtime.json` metadata for standalone double-click launch.
+pub fn load_dev_runtime_meta(resource_dir: &Path) -> Option<DevRuntimeMeta> {
+    if let Ok(env_root) = std::env::var("CZERO_DEV_REPO_ROOT") {
+        let trimmed = env_root.trim();
+        if !trimmed.is_empty() {
+            let repo_root = PathBuf::from(trimmed);
+            let default_space_dir = std::env::var("CZERO_DEV_SPACE_DIR")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| Some(repo_root.join("my-space")));
+            return Some(DevRuntimeMeta {
+                repo_root,
+                default_space_dir,
+            });
+        }
+    }
+
+    let candidates = [
+        resource_dir.join("resources").join("dev-runtime.json"),
+        resource_dir.join("dev-runtime.json"),
+    ];
+    for candidate in candidates {
+        if let Ok(raw) = fs::read_to_string(&candidate) {
+            if let Ok(mut meta) = serde_json::from_str::<DevRuntimeMeta>(&raw) {
+                if meta.default_space_dir.is_none() {
+                    meta.default_space_dir = Some(meta.repo_root.join("my-space"));
+                }
+                return Some(meta);
+            }
+        }
+    }
+
+    None
+}
+
+#[allow(dead_code)]
 pub fn load_or_init_config(paths: &DesktopPaths) -> DesktopConfig {
+    load_or_init_config_for_flavor(paths, false, None)
+}
+
+pub fn load_or_init_config_for_flavor(
+    paths: &DesktopPaths,
+    is_dev: bool,
+    default_space_override: Option<PathBuf>,
+) -> DesktopConfig {
     if let Ok(raw) = fs::read_to_string(&paths.config_file) {
-        if let Ok(cfg) = serde_json::from_str::<DesktopConfig>(&raw) {
+        if let Ok(mut cfg) = serde_json::from_str::<DesktopConfig>(&raw) {
+            if is_dev {
+                if let Ok(env_space) = std::env::var("CZERO_DEV_SPACE_DIR") {
+                    let trimmed = env_space.trim();
+                    if !trimmed.is_empty() {
+                        cfg.space_dir = PathBuf::from(trimmed);
+                    }
+                } else if !cfg.space_dir.exists() {
+                    if let Some(fallback) = default_space_override {
+                        cfg.space_dir = fallback;
+                    }
+                }
+            }
             return cfg;
         }
     }
     let cfg = DesktopConfig {
         schema_version: "1.0.0".to_string(),
-        space_dir: paths.default_space_dir.clone(),
+        space_dir: default_space_override.unwrap_or_else(|| paths.default_space_dir.clone()),
         close_to_tray: true,
-        autostart_enabled: true,
+        autostart_enabled: !is_dev,
         preferred_port: 4310,
         tray_notice_shown: false,
     };

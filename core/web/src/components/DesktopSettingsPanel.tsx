@@ -191,52 +191,85 @@ export const DesktopSettingsPanel: React.FC<DesktopSettingsPanelProps> = ({
           <h3 className="cz-v2-panel-title cz-panel-title-inline">
             <Laptop size={17} aria-hidden="true" />
             <span>桌面客户端</span>
+            {status.isDevShell && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  letterSpacing: '0.04em',
+                  background: '#ff4f1f',
+                  color: '#ffffff',
+                  marginLeft: 6
+                }}
+              >
+                DEV 本地开发版
+              </span>
+            )}
           </h3>
           <p className="cz-muted-text">
             客户端壳 <code className="cz-mono-num">v{status.shellVersion}</code>
-            {status.activeKernelVersion && (
+            {status.isDevShell && status.devRepoRoot ? (
               <>
                 {' '}
-                · 内核槽位 <code className="cz-mono-num">v{status.activeKernelVersion}</code>
+                · 直连仓库 <code className="cz-mono-num">{status.devRepoRoot}</code>
+                {status.devFrontendUrl && (
+                  <>
+                    {' '}
+                    · 热更新 <code className="cz-mono-num">{status.devFrontendUrl}</code>
+                  </>
+                )}
               </>
+            ) : (
+              status.activeKernelVersion && (
+                <>
+                  {' '}
+                  · 内核槽位 <code className="cz-mono-num">v{status.activeKernelVersion}</code>
+                </>
+              )
             )}
             {' '}· 空间目录 <code className="cz-mono-num">{status.spaceDir}</code>
           </p>
         </div>
 
-        <div className="cz-updater-banner-actions">
-          <button
-            type="button"
-            className="cz-btn cz-btn-compact"
-            disabled={checkingUpdate || installingUpdate}
-            onClick={() => void handleCheckShellUpdate()}
-          >
-            <RefreshCw
-              size={13}
-              className={checkingUpdate ? 'cz-spin' : undefined}
-              aria-hidden="true"
-            />
-            <span>{checkingUpdate ? '正在检查…' : '检查客户端更新'}</span>
-          </button>
-
-          {status.updateReady && status.pendingVersion && (
+        {!status.isDevShell && (
+          <div className="cz-updater-banner-actions">
             <button
               type="button"
-              className="cz-btn cz-btn-compact is-primary"
-              disabled={installingUpdate}
-              onClick={() => void handleInstallShellUpdate()}
+              className="cz-btn cz-btn-compact"
+              disabled={checkingUpdate || installingUpdate}
+              onClick={() => void handleCheckShellUpdate()}
             >
-              {installingUpdate && (
-                <Loader2 size={13} className="cz-spin" aria-hidden="true" />
-              )}
-              <span>
-                {installingUpdate
-                  ? '正在安装并重启…'
-                  : `安装客户端 v${status.pendingVersion}`}
-              </span>
+              <RefreshCw
+                size={13}
+                className={checkingUpdate ? 'cz-spin' : undefined}
+                aria-hidden="true"
+              />
+              <span>{checkingUpdate ? '正在检查…' : '检查客户端更新'}</span>
             </button>
-          )}
-        </div>
+
+            {status.updateReady && status.pendingVersion && (
+              <button
+                type="button"
+                className="cz-btn cz-btn-compact is-primary"
+                disabled={installingUpdate}
+                onClick={() => void handleInstallShellUpdate()}
+              >
+                {installingUpdate && (
+                  <Loader2 size={13} className="cz-spin" aria-hidden="true" />
+                )}
+                <span>
+                  {installingUpdate
+                    ? '正在安装并重启…'
+                    : `安装客户端 v${status.pendingVersion}`}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {feedback && (

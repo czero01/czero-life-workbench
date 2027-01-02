@@ -66,16 +66,25 @@ pub fn notify_webview_event(app: &AppHandle, event_name: &str) {
     }
 }
 
-pub fn navigate_main_window_to_port(app: &AppHandle, port: u16) {
+pub fn navigate_main_window(app: &AppHandle, port: u16, dev_frontend_url: Option<&str>) {
     if let Some(window) = app.get_webview_window("main") {
+        let base = dev_frontend_url
+            .map(|u| u.trim_end_matches('/').to_string())
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
         let target = match crate::notifications::take_pending_deep_link_hash() {
-            Some(hash) => format!("http://127.0.0.1:{port}/{hash}"),
-            None => format!("http://127.0.0.1:{port}"),
+            Some(hash) => format!("{base}/{hash}"),
+            None => base,
         };
         if let Ok(url) = Url::parse(&target) {
             let _ = window.navigate(url);
         }
     }
+}
+
+#[allow(dead_code)]
+pub fn navigate_main_window_to_port(app: &AppHandle, port: u16) {
+    navigate_main_window(app, port, None);
 }
 
 /// Checks for a newer Tauri shell installer and silently pre-downloads + verifies
@@ -165,6 +174,7 @@ pub fn spawn_background_supervisors(
     config: Arc<Mutex<DesktopConfig>>,
     sidecar: SidecarSupervisor,
     shell_store: Arc<Mutex<ShellUpdateStore>>,
+    is_dev: bool,
 ) {
     // 1. Sidecar process exit & hot-restart supervisor (every 500ms)
     {
@@ -181,7 +191,7 @@ pub fn spawn_background_supervisors(
                     let cfg = config.lock().unwrap();
                     (cfg.space_dir.clone(), cfg.preferred_port)
                 };
-                let promote = code == CZERO_RESTART_EXIT_CODE;
+                let promote = !is_dev && code == CZERO_RESTART_EXIT_CODE;
                 log::info!(
                     "[czero-supervisor] Node sidecar exited (code={code}); restarting (promote_pending={promote})..."
                 );
@@ -191,7 +201,7 @@ pub fn spawn_background_supervisors(
                             "[czero-supervisor] kernel v{} ready on port {port}",
                             slot.version
                         );
-                        navigate_main_window_to_port(&app, port);
+                        navigate_main_window(&app, port, sidecar.dev_frontend_url().as_deref());
                         notify_webview_event(&app, "czero:desktop-status-changed");
                     }
                     Err(err) => {
@@ -201,6 +211,11 @@ pub fn spawn_background_supervisors(
                 }
             }
         });
+    }
+
+    // In local Dev Shell mode, never auto-swap A/B slots or download production shell installers.
+    if is_dev {
+        return;
     }
 
     // 2. Smart zero-interruption A/B kernel hot-swap watcher (every 30s)

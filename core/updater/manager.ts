@@ -683,6 +683,9 @@ export class UpdaterManager {
   async triggerBackgroundStageIfEligible(
     preloadedStatus?: UpdaterStatusSnapshot
   ): Promise<void> {
+    if (process.env.CZERO_DEV_MODE === '1') {
+      return;
+    }
     try {
       const status = preloadedStatus ?? (await this.getStatus());
       // Chrome / VS Code non-disruptive auto-update model:

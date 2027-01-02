@@ -17,6 +17,9 @@ export interface DesktopShellUpdateState {
   runtimeDir: string;
   activeKernelVersion: string | null;
   pendingKernelVersion: string | null;
+  isDevShell?: boolean;
+  devRepoRoot?: string | null;
+  devFrontendUrl?: string | null;
 }
 
 interface TauriInternalsLike {

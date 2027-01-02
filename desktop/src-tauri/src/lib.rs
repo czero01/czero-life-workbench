@@ -6,21 +6,25 @@ mod tray;
 mod updater_loop;
 
 use config::{
-    import_legacy_space_dir, load_or_init_config, save_config, DesktopConfig, DesktopPaths,
+    import_legacy_space_dir, load_dev_runtime_meta, load_or_init_config_for_flavor, save_config,
+    DesktopConfig, DesktopPaths,
 };
 use serde::{Deserialize, Serialize};
 use sidecar::{resolve_bundled_node_binary, SidecarSupervisor};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::menu::{Menu, Submenu};
+#[cfg(target_os = "macos")]
+use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use updater_loop::{
-    check_and_predownload_shell_update, navigate_main_window_to_port, notify_webview_event,
+    check_and_predownload_shell_update, navigate_main_window, notify_webview_event,
     spawn_background_supervisors, ShellUpdateStore,
 };
+
+const MENU_ID_DEV_RELOAD: &str = "menu_dev_reload";
 
 struct DesktopAppState {
     paths: DesktopPaths,
@@ -28,6 +32,7 @@ struct DesktopAppState {
     sidecar: SidecarSupervisor,
     shell_store: Arc<Mutex<ShellUpdateStore>>,
     shell_version: String,
+    is_dev: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -44,6 +49,9 @@ struct DesktopStatusPayload {
     runtime_dir: String,
     active_kernel_version: Option<String>,
     pending_kernel_version: Option<String>,
+    is_dev_shell: bool,
+    dev_repo_root: Option<String>,
+    dev_frontend_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,21 +72,35 @@ struct ImportSpaceResponse {
 fn build_status_payload(state: &DesktopAppState) -> DesktopStatusPayload {
     let cfg = state.config.lock().unwrap().clone();
     let shell_snap = state.shell_store.lock().unwrap().snapshot();
-    let active_kernel = slots::read_active_slot(&state.paths.runtime_dir).map(|s| s.version);
-    let pending_kernel = slots::read_pending_slot(&state.paths.runtime_dir).map(|s| s.version);
+    let active_kernel = if state.is_dev {
+        state.sidecar.current_version()
+    } else {
+        slots::read_active_slot(&state.paths.runtime_dir).map(|s| s.version)
+    };
+    let pending_kernel = if state.is_dev {
+        None
+    } else {
+        slots::read_pending_slot(&state.paths.runtime_dir).map(|s| s.version)
+    };
 
     DesktopStatusPayload {
         shell_version: state.shell_version.clone(),
-        update_ready: shell_snap.update_ready,
-        downloading: shell_snap.downloading,
-        pending_version: shell_snap.pending_version,
-        pending_notes: shell_snap.pending_notes,
+        update_ready: if state.is_dev { false } else { shell_snap.update_ready },
+        downloading: if state.is_dev { false } else { shell_snap.downloading },
+        pending_version: if state.is_dev { None } else { shell_snap.pending_version },
+        pending_notes: if state.is_dev { None } else { shell_snap.pending_notes },
         autostart_enabled: cfg.autostart_enabled,
         close_to_tray: cfg.close_to_tray,
         space_dir: cfg.space_dir.to_string_lossy().to_string(),
         runtime_dir: state.paths.runtime_dir.to_string_lossy().to_string(),
         active_kernel_version: active_kernel,
         pending_kernel_version: pending_kernel,
+        is_dev_shell: state.is_dev,
+        dev_repo_root: state
+            .sidecar
+            .dev_repo_root()
+            .map(|p| p.to_string_lossy().to_string()),
+        dev_frontend_url: state.sidecar.dev_frontend_url(),
     }
 }
 
@@ -92,6 +114,9 @@ async fn check_shell_update(
     app: AppHandle,
     state: State<'_, DesktopAppState>,
 ) -> Result<DesktopStatusPayload, String> {
+    if state.is_dev {
+        return Ok(build_status_payload(&state));
+    }
     let _ = check_and_predownload_shell_update(&app, &state.shell_store).await;
     Ok(build_status_payload(&state))
 }
@@ -101,6 +126,12 @@ async fn install_shell_update(
     app: AppHandle,
     state: State<'_, DesktopAppState>,
 ) -> Result<(), String> {
+    if state.is_dev {
+        return Err(
+            "本地 DEV 开发版不执行线上整包更新；请直接 git pull / npm run build 或重新运行 npm run desktop:dev:install。"
+                .to_string(),
+        );
+    }
     let prepared = {
         let mut guard = state.shell_store.lock().map_err(|_| "更新锁异常".to_string())?;
         guard.prepared.take()
@@ -127,9 +158,9 @@ async fn apply_pending_kernel(
     };
     let (port, _) = state
         .sidecar
-        .start_or_restart(&space_dir, preferred_port, true)
+        .start_or_restart(&space_dir, preferred_port, !state.is_dev)
         .await?;
-    navigate_main_window_to_port(&app, port);
+    navigate_main_window(&app, port, state.sidecar.dev_frontend_url().as_deref());
     notify_webview_event(&app, "czero:desktop-status-changed");
     Ok(build_status_payload(&state))
 }
@@ -186,7 +217,7 @@ async fn import_legacy_space(
         .sidecar
         .start_or_restart(&next_space, preferred_port, false)
         .await?;
-    navigate_main_window_to_port(&app, port);
+    navigate_main_window(&app, port, state.sidecar.dev_frontend_url().as_deref());
     Ok(ImportSpaceResponse {
         ok: true,
         space_dir: next_space.to_string_lossy().to_string(),
@@ -204,24 +235,33 @@ fn open_space_dir(app: AppHandle, state: State<'_, DesktopAppState>) -> Result<(
 }
 
 #[cfg(target_os = "macos")]
-fn install_macos_edit_menu(app: &AppHandle) -> Result<(), String> {
+fn install_macos_edit_menu(app: &AppHandle, is_dev: bool) -> Result<(), String> {
+    let app_name = if is_dev {
+        "C-Zero LifeOS Dev"
+    } else {
+        "C-Zero LifeOS"
+    };
+    let about_label = format!("关于 {app_name}");
+    let hide_label = format!("隐藏 {app_name}");
+    let quit_label = format!("完全退出 {app_name}");
+
     // WKWebView requires standard Edit menu roles so Cmd+C / Cmd+V / Cmd+A / Cmd+Z work properly.
     let app_menu = Submenu::with_items(
         app,
-        "C-Zero LifeOS",
+        app_name,
         true,
         &[
-            &tauri::menu::PredefinedMenuItem::about(app, Some("关于 C-Zero LifeOS"), None)
+            &tauri::menu::PredefinedMenuItem::about(app, Some(&about_label), None)
                 .map_err(|e| e.to_string())?,
             &tauri::menu::PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?,
-            &tauri::menu::PredefinedMenuItem::hide(app, Some("隐藏 C-Zero LifeOS"))
+            &tauri::menu::PredefinedMenuItem::hide(app, Some(&hide_label))
                 .map_err(|e| e.to_string())?,
             &tauri::menu::PredefinedMenuItem::hide_others(app, Some("隐藏其他"))
                 .map_err(|e| e.to_string())?,
             &tauri::menu::PredefinedMenuItem::show_all(app, Some("全部显示"))
                 .map_err(|e| e.to_string())?,
             &tauri::menu::PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?,
-            &tauri::menu::PredefinedMenuItem::quit(app, Some("完全退出 C-Zero LifeOS"))
+            &tauri::menu::PredefinedMenuItem::quit(app, Some(&quit_label))
                 .map_err(|e| e.to_string())?,
         ],
     )
@@ -244,7 +284,22 @@ fn install_macos_edit_menu(app: &AppHandle) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
 
-    let menu = Menu::with_items(app, &[&app_menu, &edit_menu]).map_err(|e| e.to_string())?;
+    let menu = if is_dev {
+        let reload_item = MenuItem::with_id(
+            app,
+            MENU_ID_DEV_RELOAD,
+            "重新加载页面",
+            true,
+            Some("CmdOrCtrl+R"),
+        )
+        .map_err(|e| e.to_string())?;
+        let view_menu =
+            Submenu::with_items(app, "视图", true, &[&reload_item]).map_err(|e| e.to_string())?;
+        Menu::with_items(app, &[&app_menu, &edit_menu, &view_menu]).map_err(|e| e.to_string())?
+    } else {
+        Menu::with_items(app, &[&app_menu, &edit_menu]).map_err(|e| e.to_string())?
+    };
+
     app.set_menu(menu).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -269,6 +324,13 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build());
 
     builder
+        .on_menu_event(|app, event| {
+            if event.id.as_ref() == MENU_ID_DEV_RELOAD {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.eval("window.location.reload();");
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_desktop_status,
             check_shell_update,
@@ -282,39 +344,78 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let shell_version = app.package_info().version.to_string();
+            let is_dev = handle.config().identifier.ends_with(".dev");
 
             // Initialize native OS notification delegates early so click-to-open works even on cold launch
             notifications::init(&handle);
             let desktop_bridge = notifications::start_desktop_bridge(handle.clone())?;
 
             #[cfg(target_os = "macos")]
-            let _ = install_macos_edit_menu(&handle);
+            let _ = install_macos_edit_menu(&handle, is_dev);
 
-            let paths = DesktopPaths::resolve()?;
-            let cfg = load_or_init_config(&paths);
-            let config = Arc::new(Mutex::new(cfg.clone()));
-
-            // Sync autostart preference on first launch
-            if cfg.autostart_enabled {
-                let _ = handle.autolaunch().enable();
-            }
-
-            // Initialize Layer 1 A/B kernel slot from bundled seed (never downgrading hot-updated slots)
+            let paths = DesktopPaths::resolve_for_flavor(is_dev)?;
             let resource_dir = handle
                 .path()
                 .resource_dir()
                 .unwrap_or_else(|_| PathBuf::from("."));
-            let seed_archive = resource_dir.join("resources").join("seed-kernel.tar.gz");
-            let seed_meta = resource_dir.join("resources").join("seed-meta.json");
-            slots::ensure_seed_or_active_slot(&paths.runtime_dir, &seed_archive, &seed_meta)?;
+
+            let dev_meta = if is_dev {
+                load_dev_runtime_meta(&resource_dir)
+            } else {
+                None
+            };
+            let dev_default_space = dev_meta.as_ref().and_then(|m| m.default_space_dir.clone());
+
+            let cfg = load_or_init_config_for_flavor(&paths, is_dev, dev_default_space);
+            let config = Arc::new(Mutex::new(cfg.clone()));
+
+            // Sync autostart preference (disabled by default in Dev Shell so login items stay clean)
+            if cfg.autostart_enabled {
+                let _ = handle.autolaunch().enable();
+            }
 
             let node_bin = resolve_bundled_node_binary()?;
-            let sidecar = SidecarSupervisor::new(
-                node_bin,
-                paths.runtime_dir.clone(),
-                shell_version.clone(),
-                Some(desktop_bridge),
-            );
+            let sidecar = if is_dev {
+                let meta = dev_meta.ok_or_else(|| {
+                    "缺少本地开发仓库配置（dev-runtime.json / CZERO_DEV_REPO_ROOT），请重新运行 npm run desktop:dev:install。"
+                        .to_string()
+                })?;
+                let use_tsx = std::env::var("CZERO_DEV_BACKEND_MODE")
+                    .ok()
+                    .map(|v| v.trim().eq_ignore_ascii_case("tsx"))
+                    .unwrap_or(false);
+                let forced_port = std::env::var("CZERO_DEV_BACKEND_PORT")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<u16>().ok())
+                    .filter(|p| *p > 0);
+                let frontend_url = std::env::var("CZERO_DEV_FRONTEND_URL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty());
+
+                SidecarSupervisor::new_dev(
+                    node_bin,
+                    meta.repo_root,
+                    use_tsx,
+                    forced_port,
+                    frontend_url,
+                    shell_version.clone(),
+                    Some(desktop_bridge),
+                )
+            } else {
+                // Initialize Layer 1 A/B kernel slot from bundled seed (never downgrading hot-updated slots)
+                let seed_archive = resource_dir.join("resources").join("seed-kernel.tar.gz");
+                let seed_meta = resource_dir.join("resources").join("seed-meta.json");
+                slots::ensure_seed_or_active_slot(&paths.runtime_dir, &seed_archive, &seed_meta)?;
+
+                SidecarSupervisor::new(
+                    node_bin,
+                    paths.runtime_dir.clone(),
+                    shell_version.clone(),
+                    Some(desktop_bridge),
+                )
+            };
+
             let shell_store = Arc::new(Mutex::new(ShellUpdateStore::default()));
 
             // Build tray / menu bar icon
@@ -324,6 +425,7 @@ pub fn run() {
                 config.clone(),
                 sidecar.clone(),
                 shell_store.clone(),
+                is_dev,
             )?;
 
             app.manage(DesktopAppState {
@@ -332,6 +434,7 @@ pub fn run() {
                 sidecar: sidecar.clone(),
                 shell_store: shell_store.clone(),
                 shell_version: shell_version.clone(),
+                is_dev,
             });
 
             // Intercept close button -> minimize to tray by default
@@ -347,6 +450,7 @@ pub fn run() {
                             &paths_close,
                             &config_close,
                             &sidecar_close,
+                            is_dev,
                         );
                         if prevent {
                             api.prevent_close();
@@ -367,21 +471,24 @@ pub fn run() {
                     (c.space_dir.clone(), c.preferred_port)
                 };
                 match boot_sidecar
-                    .start_or_restart(&space_dir, preferred_port, true)
+                    .start_or_restart(&space_dir, preferred_port, !is_dev)
                     .await
                 {
                     Ok((port, slot)) => {
+                        let dev_url = boot_sidecar.dev_frontend_url();
                         log::info!(
-                            "[czero-desktop] booted kernel v{} on http://127.0.0.1:{port}",
-                            slot.version
+                            "[czero-desktop] booted kernel v{} on http://127.0.0.1:{port} (dev_shell={is_dev}, frontend={:?})",
+                            slot.version,
+                            dev_url
                         );
-                        navigate_main_window_to_port(&boot_app, port);
+                        navigate_main_window(&boot_app, port, dev_url.as_deref());
                         spawn_background_supervisors(
                             boot_app,
                             boot_paths,
                             boot_config,
                             boot_sidecar,
                             boot_store,
+                            is_dev,
                         );
                     }
                     Err(err) => {

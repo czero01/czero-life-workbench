@@ -240,7 +240,8 @@ async function main() {
     options: {
       target: { type: 'string' },
       'node-version': { type: 'string', default: DEFAULT_NODE_VERSION },
-      'skip-node': { type: 'boolean', default: false }
+      'skip-node': { type: 'boolean', default: false },
+      'only-node': { type: 'boolean', default: false }
     }
   });
 
@@ -248,7 +249,9 @@ async function main() {
   if (!values['skip-node']) {
     await downloadAndVerifyNodeBinary(targetTriple, values['node-version']);
   }
-  await stageSeedKernelResource();
+  if (!values['only-node']) {
+    await stageSeedKernelResource();
+  }
 }
 
 main().catch((err) => {
