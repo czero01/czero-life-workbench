@@ -239,6 +239,11 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   );
   const hasDedicatedWorkspace = isBuiltinWorkspace || hasExternalWorkspace;
   const hasCards = Boolean(pack && pack.cards.length > 0);
+  const hideSummaryCardsView = Boolean(
+    isBuiltinWorkspace &&
+      plugin.effectiveWorkspace?.builtinKey === 'obsidian-notes'
+  );
+  const canShowSummaryCards = hasDedicatedWorkspace && hasCards && !hideSummaryCardsView;
   const sandboxAttr = useMemo(() => {
     if (localProxyActive && plugin.effectiveWorkspace?.kind === 'remote-url') {
       return buildSandboxAttribute({
@@ -609,7 +614,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         } else if (event.actionId === 'workspace:restart') {
           setActiveTab('workspace');
           void handleRestartService();
-        } else if (event.actionId === 'workspace:toggle-cards' && hasDedicatedWorkspace && hasCards) {
+        } else if (event.actionId === 'workspace:toggle-cards' && canShowSummaryCards) {
           setActiveTab((prev) => (prev === 'cards' ? 'workspace' : 'cards'));
         } else if (event.actionId === 'workspace:show-workspace') {
           setActiveTab('workspace');
@@ -620,8 +625,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   }, [
     variant,
     plugin.id,
-    hasDedicatedWorkspace,
-    hasCards,
+    canShowSummaryCards,
     handleReloadFrame,
     handleRestartService
   ]);
@@ -761,7 +765,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
               {restartFeedback.text}
             </span>
           )}
-          {variant === 'cabin' && hasDedicatedWorkspace && hasCards && (
+          {variant === 'cabin' && canShowSummaryCards && (
             <div className="cz-plugin-view-switch" role="tablist" aria-label="板块视图切换">
               <button
                 type="button"
@@ -924,7 +928,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         </div>
       )}
 
-      {activeTab === 'cards' && pack ? (
+      {activeTab === 'cards' && pack && !hideSummaryCardsView ? (
         <div className="cz-plugin-cards-view">
           {pack.cards.map((card) => (
             <section key={card.id} className="cz-plugin-summary-card">

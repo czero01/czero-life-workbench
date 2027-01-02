@@ -4,9 +4,12 @@ import React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ObsidianMarkdownRenderer } from '../core/web/src/components/obsidian/ObsidianMarkdownRenderer.js';
 import { ObsidianWorkspace } from '../core/web/src/components/obsidian/ObsidianWorkspace.js';
+import { DeepCabinDrawer } from '../core/web/src/components/DeepCabinDrawer.js';
+import { PluginWorkspaceHost } from '../core/web/src/components/PluginWorkspaceHost.js';
 import { MoldRenderer, ObsidianNotesCardMold } from '../core/molds/index.js';
 import type { GalleryShelfPayload } from '../core/schema/molds.js';
 import type { ResolvedPlugin } from '../core/schema/plugin.js';
+import type { ResolvedPack } from '../core/schema/workbench.js';
 
 beforeAll(() => {
   if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
@@ -739,5 +742,109 @@ describe('ObsidianNotesCardMold homepage recent-notes list', () => {
 
     expect(screen.getByText('进入 Obsidian 笔记工作区')).toBeInTheDocument();
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+  });
+
+  it('hides redundant summary card section in DeepCabinDrawer and full-screen cabin tab switcher for core-obsidian while keeping homepage card data intact', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/obsidian/vaults')) {
+        return new Response(JSON.stringify({ vaults: [], activeVaultId: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    });
+
+    const obsidianCard = {
+      id: 'recent-notes',
+      title: 'Obsidian 笔记',
+      subtitle: '最近编辑 · 点击直达笔记库',
+      mold: 'gallery-shelf' as const,
+      dataFile: 'recent-notes.json',
+      defaultSize: '2x1' as const,
+      homeFeatured: true,
+      description: '展示最近修改的 Obsidian 本地笔记，点击直达完整笔记工作区。',
+      data: sampleRecentNotes
+    };
+
+    const obsidianPack: ResolvedPack = {
+      source: 'official',
+      manifest: {
+        schemaVersion: '2.0.0',
+        id: 'core-obsidian',
+        name: 'Obsidian 笔记',
+        version: '1.0.0',
+        category: 'core',
+        icon: 'reading',
+        accentToken: 'plum',
+        description: 'Obsidian 本地知识库管理与编辑',
+        crossPackLinks: [],
+        cards: [
+          {
+            id: 'recent-notes',
+            title: 'Obsidian 笔记',
+            subtitle: '最近编辑 · 点击直达笔记库',
+            mold: 'gallery-shelf',
+            dataFile: 'recent-notes.json',
+            defaultSize: '2x1',
+            homeFeatured: true,
+            description: '展示最近修改的 Obsidian 本地笔记，点击直达完整笔记工作区。'
+          }
+        ]
+      },
+      cards: [obsidianCard]
+    };
+
+    const obsidianPluginWithCard: ResolvedPlugin = {
+      ...SAMPLE_OBSIDIAN_PLUGIN,
+      cardCount: 1,
+      manifest: {
+        ...SAMPLE_OBSIDIAN_PLUGIN.manifest,
+        slots: {
+          ...SAMPLE_OBSIDIAN_PLUGIN.manifest.slots,
+          bentoCards: obsidianPack.manifest.cards
+        }
+      }
+    };
+
+    const { container } = render(
+      <DeepCabinDrawer
+        pack={obsidianPack}
+        plugin={obsidianPluginWithCard}
+        allPacks={[obsidianPack]}
+        onClose={vi.fn()}
+        onSwitchPack={vi.fn()}
+        onToggleItem={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.cabin-workspace-frame')).not.toBeNull();
+    });
+    expect(container.querySelector('.cabin-summary-link')).toBeNull();
+    expect(container.querySelector('.cabin-cards')).toBeNull();
+    expect(screen.queryByText(/摘要卡片/)).toBeNull();
+    expect(screen.queryByText('点击进入笔记库')).toBeNull();
+
+    cleanup();
+
+    const fullScreen = render(
+      <PluginWorkspaceHost
+        plugin={obsidianPluginWithCard}
+        pack={obsidianPack}
+        variant="cabin"
+        toolsPopoverId="obs-tools"
+      />
+    );
+
+    await waitFor(() => {
+      expect(fullScreen.container.querySelector('#obs-tools')).not.toBeNull();
+    });
+    expect(screen.queryByRole('tab', { name: /摘要卡片/ })).toBeNull();
+    expect(fullScreen.container.querySelector('.cz-plugin-cards-view')).toBeNull();
   });
 });

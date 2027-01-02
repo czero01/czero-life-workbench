@@ -32,7 +32,8 @@
   position: relative;
 }
 
-.cz-plugin-host.is-embedded.is-full-height .obs-shell {
+.cz-plugin-host.is-embedded.is-full-height .obs-shell,
+.cz-plugin-host.is-drawer .obs-shell {
   flex: 1;
   height: 100%;
   min-height: 0;

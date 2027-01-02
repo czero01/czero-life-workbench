@@ -94,6 +94,12 @@ function getCardIcon(card: ResolvedCard) {
   return cardIcons[card.mold];
 }
 
+const HIDE_DRAWER_SUMMARY_BUILTIN_KEYS = new Set([
+  'memo-board',
+  'local-ledger',
+  'obsidian-notes'
+]);
+
 const portraits = new Map([
   ['core-focus', '/cabin/focus.webp'],
   ['core-inbox', '/cabin/inbox.webp'],
@@ -299,6 +305,10 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   const workspace = hasDedicatedPluginWorkspace(plugin)
     ? plugin ?? null
     : null;
+  const hideDrawerSummaryCards = Boolean(
+    workspace?.effectiveWorkspace?.builtinKey &&
+      HIDE_DRAWER_SUMMARY_BUILTIN_KEYS.has(workspace.effectiveWorkspace.builtinKey)
+  );
   const workspaceTitle = workspace && (
     <>
       {renderCabinPackMark(pack)}
@@ -536,8 +546,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
           {workspace &&
             !query &&
             pack.cards.length > 0 &&
-            workspace.effectiveWorkspace?.builtinKey !== 'memo-board' &&
-            workspace.effectiveWorkspace?.builtinKey !== 'local-ledger' && (
+            !hideDrawerSummaryCards && (
               <button
                 type="button"
                 className="cabin-summary-link"
@@ -554,10 +563,7 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
               <button type="button" onClick={clearSearch}>查看全部卡片</button>
             </div>
           )}
-          {(!workspace ||
-            Boolean(query) ||
-            (workspace.effectiveWorkspace?.builtinKey !== 'memo-board' &&
-              workspace.effectiveWorkspace?.builtinKey !== 'local-ledger')) && (
+          {(!workspace || Boolean(query) || !hideDrawerSummaryCards) && (
           <div className="cabin-cards">
             {filteredCards.map(card => {
               const Icon = getCardIcon(card);
