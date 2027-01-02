@@ -373,6 +373,81 @@ describe('Member Plugin Manager UI, Login/Trial QR Modal & Expired Read-Only Wor
     expect(screen.getByText('手冲咖啡日记')).toBeVisible();
   });
 
+  it('keeps contacts and resend timers separate, and clears stale codes when switching methods', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({ ok: true, channel: 'EMAIL' })
+    );
+    render(
+      <MemberAccessModal open initialMode="login" memberStatus={guestMemberStatus}
+        onClose={vi.fn()} onMemberStatusChange={vi.fn()} />
+    );
+
+    const email = screen.getByLabelText('邮箱地址');
+    const code = screen.getByLabelText('验证码');
+    const send = screen.getByRole('button', { name: '获取验证码' });
+    expect(send).toBeDisabled();
+    fireEvent.change(email, { target: { value: 'invalid-email' } });
+    fireEvent.click(send);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('请输入有效的邮箱地址');
+
+    fireEvent.change(email, { target: { value: 'member@example.com' } });
+    fireEvent.click(send);
+    // Autofill may arrive before the send-code request resolves.
+    fireEvent.change(code, { target: { value: '123456' } });
+    expect(await screen.findByRole('status')).toHaveTextContent('邮箱验证码已发送');
+    expect(code).toHaveValue('123456');
+    expect(code).toHaveFocus();
+    expect(code).toHaveAttribute('autocomplete', 'one-time-code');
+    expect(send).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: '手机登录' }));
+    const phone = screen.getByLabelText('手机号');
+    expect(phone).toHaveValue('');
+    expect(code).toHaveValue('');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    fireEvent.change(phone, { target: { value: '123' } });
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    expect(screen.getByRole('alert')).toHaveTextContent('请输入 11 位中国大陆手机号');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '邮箱登录' }));
+    expect(screen.getByLabelText('邮箱地址')).toHaveValue('member@example.com');
+    expect(send).toBeDisabled();
+    expect(send).toHaveTextContent('后重发');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('accepts a six-digit SMS code and continues to the requested plugin after login', async () => {
+    const onEntitledReady = vi.fn();
+    const onClose = vi.fn();
+    const plugin = { id: 'member-cloud-pulse', name: '云端专注脉搏', accessTier: 'trial_or_paid' } as const;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({ ok: true, status: trialMemberStatus })
+    );
+    render(
+      <MemberAccessModal open initialMode="login" memberStatus={guestMemberStatus}
+        targetPlugin={plugin} onClose={onClose} onMemberStatusChange={vi.fn()}
+        onEntitledReady={onEntitledReady} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '手机登录' }));
+    fireEvent.change(screen.getByLabelText('手机号'), { target: { value: '13800000000' } });
+    const code = screen.getByLabelText('验证码');
+    const login = screen.getByRole('button', { name: '验证并登录' });
+    fireEvent.change(code, { target: { value: '12a345' } });
+    expect(code).toHaveValue('12345');
+    expect(login).toBeDisabled();
+    fireEvent.change(code, { target: { value: '123456' } });
+    fireEvent.click(login);
+    await waitFor(() => expect(onEntitledReady).toHaveBeenCalledWith(plugin));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(fetchSpy).toHaveBeenCalledWith('/api/member/auth/verify', expect.objectContaining({
+      body: JSON.stringify({ target: '13800000000', code: '123456', channel: 'SMS' })
+    }));
+  });
+
   it('shows 3-day trial group QR + code redemption in MemberAccessModal for trial_or_paid, and formal upgrade for paid_only', async () => {
     const onEntitledReady = vi.fn();
     const onMemberStatusChange = vi.fn();

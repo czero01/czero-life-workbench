@@ -1,13 +1,15 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Crown,
   ExternalLink,
   Gift,
-  KeyRound,
   Loader2,
   LogOut,
+  Mail,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   X
 } from 'lucide-react';
 import {
@@ -64,9 +66,14 @@ export const MemberAccessModal: React.FC<MemberAccessModalProps> = ({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [mode, setMode] = useState<MemberModalMode>(initialMode);
   const [channel, setChannel] = useState<MemberAuthChannel>('EMAIL');
-  const [targetInput, setTargetInput] = useState('');
+  const targetRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+  const [targets, setTargets] = useState({ EMAIL: '', SMS: '' });
+  const targetInput = targets[channel];
   const [codeInput, setCodeInput] = useState('');
-  const [countdown, setCountdown] = useState(0);
+  const [cooldowns, setCooldowns] = useState({ EMAIL: 0, SMS: 0 });
+  const countdown = cooldowns[channel];
+  const coolingDown = cooldowns.EMAIL > 0 || cooldowns.SMS > 0;
   const [sendingCode, setSendingCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -93,12 +100,15 @@ export const MemberAccessModal: React.FC<MemberAccessModalProps> = ({
   }, [open, initialMode, targetPlugin?.id]);
 
   useEffect(() => {
-    if (countdown <= 0) return;
+    if (!coolingDown) return;
     const timer = window.setInterval(() => {
-      setCountdown((prev) => (prev <= 1 ? 0 : prev - 1));
+      setCooldowns((prev) => ({
+        EMAIL: Math.max(0, prev.EMAIL - 1),
+        SMS: Math.max(0, prev.SMS - 1)
+      }));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [countdown]);
+  }, [coolingDown]);
 
   if (!open) return null;
 
@@ -124,20 +134,26 @@ export const MemberAccessModal: React.FC<MemberAccessModalProps> = ({
     return false;
   };
 
-  const handleSendCode = async () => {
-    if (sendingCode || countdown > 0) return;
+  const resetLoginFeedback = () => {
+    setCodeInput('');
     setErrorMsg(null);
     setSuccessMsg(null);
+  };
+
+  const handleSendCode = async () => {
+    if (sendingCode || submitting || countdown > 0 || !targetRef.current?.reportValidity()) return;
+    resetLoginFeedback();
     setSendingCode(true);
     try {
       const res = await sendMemberCodeApi(targetInput, channel);
-      setCountdown(60);
+      setCooldowns((prev) => ({ ...prev, [channel]: 60 }));
+      codeRef.current?.focus();
       setSuccessMsg(
         res.devCode
           ? `开发模式验证码：${res.devCode}`
           : channel === 'SMS'
             ? '短信验证码已发送，5 分钟内有效'
-            : '邮箱验证码已发送，请查收邮件（5 分钟内有效）'
+            : '邮箱验证码已发送，5 分钟内有效'
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '发送验证码失败');
@@ -148,7 +164,7 @@ export const MemberAccessModal: React.FC<MemberAccessModalProps> = ({
 
   const handleSubmitLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || sendingCode || codeInput.length !== 6) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     setSubmitting(true);
@@ -235,7 +251,7 @@ export const MemberAccessModal: React.FC<MemberAccessModalProps> = ({
 
   const headerTitle =
     mode === 'login'
-      ? '登录 C-Zero 会员账号'
+      ? 'C-Zero 会员登录'
       : mode === 'upgrade'
         ? targetPlugin
           ? `解锁会员插件「${targetPlugin.name}」`
@@ -244,17 +260,24 @@ export const MemberAccessModal: React.FC<MemberAccessModalProps> = ({
 
   const headerDesc =
     mode === 'login'
-      ? '复用 C-Zero 知识库同一账号；开源核心与自建插件无需登录即可永久免费使用。'
+      ? '与 C-Zero 知识库共用账号'
       : mode === 'upgrade'
         ? targetPlugin
           ? `当前插件权限要求：${memberAccessTierLabel(requiredTier)}`
           : '体验会员与正式会员权益与 C-Zero 知识库实时互通。'
         : '你的会员凭据仅保存在本机 .secrets 隔离目录，绝不上传或进入开源同步。';
 
+  const feedback = errorMsg ? (
+    <div className="cz-member-alert is-error" role="alert">{errorMsg}</div>
+  ) : successMsg ? (
+    <div className="cz-member-alert is-success" role="status">{successMsg}</div>
+  ) : null;
+
   return (
     <dialog
       ref={dialogRef}
       className="cz-member-modal-dialog"
+      data-mode={mode}
       role="dialog"
       aria-modal="true"
       aria-label={headerTitle}
@@ -270,7 +293,7 @@ export const MemberAccessModal: React.FC<MemberAccessModalProps> = ({
         <header className="cz-member-modal-header">
           <div>
             <h3>
-              <Crown size={18} aria-hidden="true" />
+              {mode !== 'login' && <Crown size={18} aria-hidden="true" />}
               <span>{headerTitle}</span>
             </h3>
             <p>{headerDesc}</p>
@@ -286,105 +309,107 @@ export const MemberAccessModal: React.FC<MemberAccessModalProps> = ({
         </header>
 
         <div className="cz-member-modal-body">
-          {errorMsg && (
-            <div className="cz-member-alert is-error" role="alert">
-              {errorMsg}
-            </div>
-          )}
-          {successMsg && (
-            <div className="cz-member-alert is-success" role="status">
-              {successMsg}
-            </div>
-          )}
+          {mode !== 'login' && feedback}
 
           {mode === 'login' && (
-            <form onSubmit={(e) => void handleSubmitLogin(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div className="cz-member-mode-switch" role="tablist" aria-label="登录方式">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={channel === 'EMAIL'}
-                  className={channel === 'EMAIL' ? 'is-active' : ''}
-                  onClick={() => {
-                    setChannel('EMAIL');
-                    setErrorMsg(null);
-                  }}
-                >
-                  邮箱验证码登录
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={channel === 'SMS'}
-                  className={channel === 'SMS' ? 'is-active' : ''}
-                  onClick={() => {
-                    setChannel('SMS');
-                    setErrorMsg(null);
-                  }}
-                >
-                  手机号验证码登录
-                </button>
+            <form className="cz-member-login" onSubmit={(e) => void handleSubmitLogin(e)}>
+              <div className="cz-member-mode-switch" role="group" aria-label="登录方式">
+                {(['EMAIL', 'SMS'] as const).map((method) => {
+                  const Icon = method === 'EMAIL' ? Mail : Smartphone;
+                  return (
+                    <button
+                      key={method}
+                      type="button"
+                      aria-pressed={channel === method}
+                      disabled={sendingCode || submitting}
+                      onClick={() => {
+                        if (method === channel) return;
+                        setChannel(method);
+                        resetLoginFeedback();
+                      }}
+                    >
+                      <Icon size={16} aria-hidden="true" />
+                      {method === 'EMAIL' ? '邮箱登录' : '手机登录'}
+                    </button>
+                  );
+                })}
               </div>
 
               <label className="cz-member-field">
-                <span>{channel === 'SMS' ? '11 位中国大陆手机号' : '邮箱地址'}</span>
+                <span>{channel === 'SMS' ? '手机号' : '邮箱地址'}</span>
                 <input
+                  ref={targetRef}
                   type={channel === 'SMS' ? 'tel' : 'email'}
+                  pattern={channel === 'SMS' ? '1[0-9]{10}' : undefined}
+                  onInvalid={(e) => {
+                    e.preventDefault();
+                    setSuccessMsg(null);
+                    setErrorMsg(channel === 'SMS' ? '请输入 11 位中国大陆手机号' : '请输入有效的邮箱地址');
+                    e.currentTarget.focus();
+                  }}
                   required
+                  readOnly={sendingCode || submitting}
                   value={targetInput}
-                  onChange={(e) => setTargetInput(e.target.value)}
-                  placeholder={channel === 'SMS' ? '请输入手机号' : 'name@example.com'}
+                  onChange={(e) => {
+                    setTargets({ ...targets, [channel]: e.target.value });
+                    resetLoginFeedback();
+                  }}
+                  placeholder={channel === 'SMS' ? '请输入 11 位中国大陆手机号' : '请输入邮箱地址'}
                   autoComplete={channel === 'SMS' ? 'tel' : 'email'}
                 />
               </label>
 
               <div className="cz-member-field">
-                <label htmlFor="cz-member-code-input">6 位验证码</label>
-                <div className="cz-member-code-row">
+                <label htmlFor="cz-member-code-input">验证码</label>
+                <div className="cz-member-login-code">
                   <input
+                    ref={codeRef}
                     id="cz-member-code-input"
                     type="text"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     maxLength={6}
                     required
+                    readOnly={submitting}
                     value={codeInput}
-                    onChange={(e) => setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="输入 6 位数字验证码"
+                    onChange={(e) => {
+                      setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      setErrorMsg(null);
+                    }}
+                    placeholder="输入 6 位验证码"
                   />
                   <button
                     type="button"
-                    className="cz-btn"
-                    disabled={sendingCode || countdown > 0 || !targetInput.trim()}
+                    disabled={sendingCode || submitting || countdown > 0 || !targetInput.trim()}
                     onClick={() => void handleSendCode()}
                   >
-                    {sendingCode ? (
-                      <Loader2 size={14} className="cz-spin" />
-                    ) : countdown > 0 ? (
-                      `${countdown}s 后重试`
-                    ) : (
-                      '获取验证码'
-                    )}
+                    {sendingCode ? '发送中…' : countdown > 0 ? `${countdown}s 后重发` : '获取验证码'}
                   </button>
                 </div>
               </div>
 
+              {feedback}
               <button
                 type="submit"
-                className="cz-btn is-primary"
-                disabled={submitting || !targetInput.trim() || codeInput.length < 6}
+                className="cz-member-login-submit"
+                disabled={submitting || sendingCode || !targetInput.trim() || codeInput.length < 6}
               >
                 {submitting ? (
                   <>
-                    <Loader2 size={14} className="cz-spin" />
-                    <span>验证登录中…</span>
+                    <Loader2 size={16} className="cz-spin" aria-hidden="true" />
+                    正在登录…
                   </>
                 ) : (
                   <>
-                    <KeyRound size={14} />
-                    <span>验证并登录</span>
+                    验证并登录
+                    <ArrowRight size={16} aria-hidden="true" />
                   </>
                 )}
               </button>
+              <p className="cz-member-login-note">
+                <ShieldCheck size={14} aria-hidden="true" />
+                开源核心与自建插件永久免费，无需登录
+              </p>
             </form>
           )}
 

@@ -350,49 +350,213 @@
   overflow-y: auto;
 }
 
+/* Login shares the membership artwork with the plugin manager. */
+.cz-member-modal-dialog[data-mode="login"] {
+  --login-gutter: clamp(18px, 6vw, 28px);
+  --login-accent: color-mix(in srgb, var(--cz-accent-primary) 74%, var(--cz-text-primary));
+  width: min(440px, 100vw - 24px);
+  max-height: calc(100dvh - 24px);
+}
+
+.cz-member-modal-dialog[data-mode="login"]::backdrop {
+  background: rgb(19 20 25 / 38%);
+  backdrop-filter: blur(5px);
+}
+
+[data-mode="login"] .cz-member-modal-card {
+  max-height: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--cz-text-primary);
+  background: var(--cz-bg-surface);
+  border-color: var(--cz-border-subtle);
+  box-shadow: 0 20px 64px #15120c30, 0 4px 12px #15120c0d;
+}
+
+[data-mode="login"] .cz-member-modal-header {
+  position: relative;
+  padding: 28px var(--login-gutter) 22px;
+  border: 0;
+  background:
+    url('./member-tiles.svg') right 52px center / 128px auto no-repeat,
+    radial-gradient(ellipse 65% 120% at 80% 0%, #ffa23633, transparent),
+    linear-gradient(#ffaf4412, transparent);
+}
+
+[data-mode="login"] .cz-member-modal-header h3 {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -.025em;
+}
+
+[data-mode="login"] .cz-member-modal-header p {
+  color: var(--cz-text-secondary);
+  font-size: 13px;
+}
+
+.cz-member-modal-dialog[data-mode="login"] .pm-icon {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  color: var(--cz-text-secondary);
+}
+
+[data-mode="login"] .cz-member-modal-body {
+  max-height: none;
+  overflow: visible;
+  padding: 0 var(--login-gutter) 22px;
+}
+
+.cz-member-login {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
 .cz-member-mode-switch {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: 4px;
   padding: 4px;
   border-radius: 12px;
-  background: var(--cz-surface-subtle, rgba(128, 128, 128, 0.1));
+  background: var(--cz-bg-surface-muted);
 }
 
-.cz-member-mode-switch button {
+.cz-member-mode-switch button, .cz-member-login-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   border: none;
-  border-radius: 9px;
-  padding: 8px 10px;
-  font-size: 13px;
-  font-weight: 700;
-  background: transparent;
-  color: var(--cz-ink-muted, #6b7280);
+  font-size: 14px;
+  font-weight: 600;
   cursor: pointer;
 }
 
-.cz-member-mode-switch button.is-active {
-  background: var(--cz-surface, #ffffff);
-  color: var(--cz-ink, #141210);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+.cz-member-mode-switch button {
+  min-height: 36px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--cz-text-secondary);
 }
+
+.cz-member-mode-switch button:hover { color: var(--cz-text-primary); }
+.cz-member-mode-switch button[aria-pressed="true"] {
+  background: var(--cz-bg-surface);
+  color: var(--cz-text-primary);
+  box-shadow: 0 1px 4px #14121017, 0 0 0 1px #14121006;
+}
+.cz-member-mode-switch button[aria-pressed="true"] svg { color: var(--cz-accent-primary); }
 
 .cz-member-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 7px;
+  font-size: 13px;
   font-weight: 600;
 }
 
+.cz-member-field > input, .cz-member-login-code {
+  min-height: 44px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--cz-border-subtle) 92%, var(--cz-text-primary));
+  background: var(--cz-bg-surface);
+  transition: border-color var(--cz-transition), box-shadow var(--cz-transition);
+}
+
 .cz-member-field input {
+  min-width: 0;
   width: 100%;
-  box-sizing: border-box;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--cz-border, rgba(128, 128, 128, 0.28));
-  background: var(--cz-surface, #ffffff);
-  color: var(--cz-ink, #141210);
+  padding: 0 13px;
   font-size: 14px;
+  font-weight: 400;
+}
+
+.cz-member-field > input:focus, .cz-member-login-code:focus-within {
+  border-color: var(--cz-accent-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cz-accent-primary) 13%, transparent);
+}
+
+.cz-member-field input:focus { outline: none; }
+.cz-member-field input::placeholder { color: var(--cz-text-muted); }
+.cz-member-login-code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.cz-member-login-code input {
+  height: 100%;
+  border: 0;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.cz-member-login-code input:not(:placeholder-shown) { letter-spacing: .18em; }
+.cz-member-login-code button {
+  min-width: 102px;
+  min-height: 36px;
+  margin-right: 3px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--login-accent);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cz-member-login-code button:enabled {
+  background: color-mix(in srgb, var(--cz-accent-primary) 9%, transparent);
+}
+.cz-member-login-code button:enabled:hover {
+  background: color-mix(in srgb, var(--cz-accent-primary) 16%, transparent);
+}
+.cz-member-login-code button:disabled {
+  color: var(--cz-text-muted);
+  cursor: not-allowed;
+}
+.cz-member-login-submit {
+  margin-top: 4px;
+  min-height: 44px;
+  border-radius: 11px;
+  background: var(--cz-text-primary);
+  color: var(--cz-bg-surface);
+  font-size: 15px;
+  transition: background-color var(--cz-transition);
+}
+.cz-member-login-submit:enabled:hover { background: var(--cz-text-secondary); }
+.cz-member-login-submit:disabled {
+  cursor: not-allowed;
+  background: var(--cz-bg-surface-muted);
+  color: var(--cz-text-muted);
+}
+.cz-member-login-note {
+  margin: -2px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--cz-text-secondary);
+}
+.cz-member-login-note svg { flex: none; }
+.cz-member-login .cz-member-alert { margin-block: -6px; overflow-wrap: anywhere; }
+
+@media (max-width: 410px) {
+  [data-mode="login"] .cz-member-modal-header {
+    background-size: 100px auto, auto, auto;
+    background-position: right 42px center, center, center;
+  }
+  [data-mode="login"] .cz-member-modal-header h3 { font-size: 20px; }
+  .cz-member-login-code button { min-width: 90px; padding-inline: 6px; }
+  .cz-member-field input { padding-inline: 10px; }
+}
+@media (max-width: 360px) {
+  [data-mode="login"] .cz-member-modal-header { background-size: 0, auto, auto; }
+  .cz-member-login-note { font-size: 11px; }
 }
 
 .cz-member-code-row {
