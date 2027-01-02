@@ -55,6 +55,9 @@ description: 发布 C-Zero LifeOS 工作台新版本或上架/更新官方插件
    - `npm run build` 后必须产出 `dist/server/core/mcp-server/index.js`（由打包器强制校验），且 11 个标准 MCP 工具名称、4 个原生 Prompt 名称与已有参数保持向后兼容，避免用户外部挂载的 Antigravity / Claude Code / Codex / Cursor MCP 失效。
 7. **老用户桌面零打扰与旧版永久可用**
    - 新增非核心官方板块对老用户默认不自动开启（通过更新横幅「一键开启」或「插件管理」按需启用）；非底层刚需不抬高 `minNodeVersion`（默认 `22.5.0`）；独立云端插件若未依赖新内核 API，其 `minWorkbenchVersion` 应保持 `"0.1.0"`，让未更新主程序的老用户也能直接安装使用。
+8. **仅发布正式版本号（严禁将 `-dev` 开发版推向线上）**
+   - 日常在本地开发尚未发布的改动时，允许将 `package.json` 标记为 `x.y.z-dev`（如 `0.1.3-dev`）以便本机界面清晰区分未同步版本；
+   - **正式发版前必须剥离 `-dev` 后缀**（如 `0.1.3-dev` → `0.1.3`），严禁向 GitHub / Gitee 推送 `-dev` Tag 或向知识库后台上传 `-dev` 更新包（`scripts/release-publish.ts` 已内置硬拦截）。
 
 ---
 
@@ -78,7 +81,7 @@ description: 发布 C-Zero LifeOS 工作台新版本或上架/更新官方插件
    git describe --tags --abbrev=0 2>/dev/null || git log -n 10 --oneline
    ```
 2. 按 SemVer 规范更新版本号：
-   - **主程序发版**：编辑 `package.json` 中的 `"version"`（例如 `2.0.0` -> `2.0.1` 修复补丁，或 `2.1.0` 新增板块/功能）。
+   - **主程序发版**：编辑 `package.json` 中的 `"version"`，确保为**无 `-dev` 等预发布后缀的正式版本号 `x.y.z`**（若当前本地为 `0.1.3-dev`，直接去掉 `-dev` 变为 `0.1.3`；若仍为上一个正式版则按补丁/次版本递增）。
    - **云端官方插件发版**：编辑对应插件目录 `plugin.json` 中的 `"version"` 与 `"minWorkbenchVersion"`。
 3. 用平实易懂的中文提炼 2~5 条更新亮点（面向零基础终端用户说明“新增了什么板块/修复了什么体验”，并注明“自动备份 `my-space/`，个人数据 100% 无损保留”）。
 

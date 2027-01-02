@@ -126,9 +126,30 @@ async function runPublishRelease(argv: string[]): Promise<void> {
       'out-dir': { type: 'string' },
       'api-url': { type: 'string' },
       token: { type: 'string' },
-      draft: { type: 'boolean', default: false }
+      draft: { type: 'boolean', default: false },
+      'allow-prerelease': { type: 'boolean', default: false }
     }
   });
+
+  const pkgJson = JSON.parse(
+    await fs.readFile(path.join(repoRoot, 'package.json'), 'utf-8')
+  ) as { version?: string };
+  const pkgVersion = (pkgJson.version ?? '').trim();
+  const targetVersion = (values.version ?? pkgVersion).trim();
+  const apiUrl = values['api-url']?.trim() || process.env.CZERO_RELEASE_API_URL?.trim();
+
+  if (!values['allow-prerelease']) {
+    if (!/^\d+\.\d+\.\d+$/.test(targetVersion)) {
+      throw new Error(
+        `拒绝发布开发/预发布版本号「${targetVersion}」：正式发布前请先将 package.json 去掉 -dev 等后缀改为正式版本号（如 0.1.3），重新运行 npm run build 后再发布。`
+      );
+    }
+    if (apiUrl && !/^\d+\.\d+\.\d+$/.test(pkgVersion)) {
+      throw new Error(
+        `当前 package.json 版本仍为开发版「${pkgVersion}」，已拦截远端发布：请先将 package.json 改为正式版本号「${targetVersion}」并重新构建提交，确保开源仓与线上更新包版本一致。`
+      );
+    }
+  }
 
   const privateKeyPem = await loadPrivateKeyPem(values['private-key']);
   const bundle = await buildSignedWorkbenchReleaseBundle({
@@ -172,7 +193,6 @@ async function runPublishRelease(argv: string[]): Promise<void> {
   await fs.writeFile(archivePath, bundle.archiveBuffer);
   await fs.writeFile(manifestPath, `${JSON.stringify(releaseManifest, null, 2)}\n`, 'utf-8');
 
-  const apiUrl = values['api-url']?.trim() || process.env.CZERO_RELEASE_API_URL?.trim();
   const apiToken = values.token?.trim() || process.env.WORKBENCH_RELEASE_API_TOKEN?.trim();
 
   if (apiUrl) {
