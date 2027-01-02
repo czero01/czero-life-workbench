@@ -1,5 +1,6 @@
 import type {
   ObsidianConflictDetail,
+  ObsidianFileDetail,
   ObsidianGraphData,
   ObsidianNoteDetail,
   ObsidianResolveLinkResult,
@@ -69,6 +70,31 @@ export async function fetchObsidianNote(
   if (!res.ok) throw new Error(await parseErrorMessage(res, '读取笔记失败'));
   const data = (await res.json()) as { note: ObsidianNoteDetail };
   return data.note;
+}
+
+export async function fetchObsidianFile(
+  vaultId: string,
+  filePath: string
+): Promise<ObsidianFileDetail> {
+  const qs = new URLSearchParams({ vaultId, path: filePath });
+  const res = await fetch(`/api/obsidian/file?${qs.toString()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, '读取文件信息失败'));
+  const data = (await res.json()) as { file: ObsidianFileDetail };
+  return data.file;
+}
+
+export async function openObsidianEntryExternally(params: {
+  vaultId: string;
+  path: string;
+  mode?: 'open' | 'reveal';
+}): Promise<{ ok: true; path: string; mode: 'open' | 'reveal' }> {
+  const res = await fetch('/api/obsidian/open-external', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params)
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, '调用系统应用打开失败'));
+  return (await res.json()) as { ok: true; path: string; mode: 'open' | 'reveal' };
 }
 
 export type SaveObsidianNoteResult =
@@ -224,11 +250,13 @@ export async function uploadObsidianAsset(params: {
 
 export function buildObsidianAssetUrl(
   vaultId: string,
-  params: { path?: string; target?: string; fromPath?: string }
+  params: { path?: string; target?: string; fromPath?: string; download?: boolean; transcode?: 'jpeg' }
 ): string {
   const qs = new URLSearchParams({ vaultId });
   if (params.path) qs.set('path', params.path);
   if (params.target) qs.set('target', params.target);
   if (params.fromPath) qs.set('fromPath', params.fromPath);
+  if (params.download) qs.set('download', '1');
+  if (params.transcode) qs.set('transcode', params.transcode);
   return `/api/obsidian/asset?${qs.toString()}`;
 }

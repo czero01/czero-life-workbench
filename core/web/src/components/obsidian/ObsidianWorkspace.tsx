@@ -11,9 +11,15 @@ import {
   Code,
   Columns2,
   Eye,
+  File,
+  FileArchive,
+  FileAudio,
   FileCode2,
+  FileImage,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
+  FileVideo,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -26,6 +32,7 @@ import {
   Highlighter,
   ImagePlus,
   Italic,
+  LayoutGrid,
   Link2,
   List,
   ListChecks,
@@ -52,8 +59,15 @@ import {
   Workflow,
   X
 } from 'lucide-react';
+import {
+  classifyObsidianFile,
+  getObsidianExtensionBadge,
+  isObsidianMarkdownPath
+} from '../../../../obsidian/file-types.js';
 import type {
   ObsidianConflictDetail,
+  ObsidianFileDetail,
+  ObsidianFileKind,
   ObsidianFrontmatterProperty,
   ObsidianGraphData,
   ObsidianGraphNode,
@@ -69,10 +83,12 @@ import {
   createObsidianFolder,
   createObsidianNote,
   deleteObsidianEntry,
+  fetchObsidianFile,
   fetchObsidianGraph,
   fetchObsidianNote,
   fetchObsidianTree,
   fetchObsidianVaults,
+  openObsidianEntryExternally,
   renameObsidianEntry,
   resolveObsidianLink,
   saveObsidianNote,
@@ -88,6 +104,7 @@ import {
   type ObsidianEditorHandle,
   type ObsidianFormatAction
 } from './ObsidianEditor.js';
+import { ObsidianFileViewer } from './ObsidianFileViewer.js';
 import { ObsidianGraphView } from './ObsidianGraphView.js';
 import { ObsidianMarkdownRenderer } from './ObsidianMarkdownRenderer.js';
 import '../../styles/obsidian.css';
@@ -108,10 +125,23 @@ type LeftPanelTab = 'files' | 'search' | 'tags';
 type RightPanelTab = 'outline' | 'links' | 'local-graph';
 
 interface OpenTab {
-  id: string; // note path or '__graph__'
-  kind: 'note' | 'graph';
+  id: string; // file/note path or '__graph__'
+  kind: 'note' | 'file' | 'graph';
   title: string;
   path?: string;
+  fileKind?: ObsidianFileKind;
+  extension?: string;
+}
+
+interface FlatVaultFileItem {
+  path: string;
+  name: string;
+  title: string;
+  folder: string;
+  fileKind: ObsidianFileKind;
+  extension: string;
+  mtimeMs: number;
+  isMarkdown: boolean;
 }
 
 interface NoteDraftState {
@@ -281,6 +311,75 @@ function collectAllFolderPaths(nodes: readonly ObsidianTreeNode[]): string[] {
   return result;
 }
 
+function collectAllVaultFiles(nodes: readonly ObsidianTreeNode[]): FlatVaultFileItem[] {
+  const result: FlatVaultFileItem[] = [];
+  for (const node of nodes) {
+    if (node.type === 'folder') {
+      if (node.children) result.push(...collectAllVaultFiles(node.children));
+      continue;
+    }
+    const info = classifyObsidianFile(node.path);
+    const kind = node.fileKind ?? info.kind;
+    const isMarkdown = kind === 'markdown';
+    const slashIdx = node.path.lastIndexOf('/');
+    const folder = slashIdx >= 0 ? node.path.slice(0, slashIdx) : '';
+    result.push({
+      path: node.path,
+      name: node.name,
+      title: isMarkdown ? node.name.replace(/\.(?:md|markdown)$/i, '') : node.name,
+      folder,
+      fileKind: kind,
+      extension: node.extension ?? info.ext,
+      mtimeMs: node.mtimeMs ?? 0,
+      isMarkdown
+    });
+  }
+  return result;
+}
+
+function renderObsidianFileIcon(
+  fileKind: ObsidianFileKind | undefined,
+  extension: string | undefined,
+  size = 13.5,
+  className = 'obs-tree-icon'
+): React.ReactNode {
+  const ext = (extension ?? '').toLowerCase();
+  if (fileKind === 'image') {
+    return <FileImage size={size} className={`${className} is-image`} aria-hidden="true" />;
+  }
+  if (fileKind === 'video') {
+    return <FileVideo size={size} className={`${className} is-video`} aria-hidden="true" />;
+  }
+  if (fileKind === 'audio') {
+    return <FileAudio size={size} className={`${className} is-audio`} aria-hidden="true" />;
+  }
+  if (fileKind === 'pdf') {
+    return <FileText size={size} className={`${className} is-pdf`} aria-hidden="true" />;
+  }
+  if (fileKind === 'document') {
+    if (ext === '.xlsx' || ext === '.csv' || ext === '.tsv') {
+      return <FileSpreadsheet size={size} className={`${className} is-document`} aria-hidden="true" />;
+    }
+    if (ext === '.canvas') {
+      return <LayoutGrid size={size} className={`${className} is-document`} aria-hidden="true" />;
+    }
+    if (ext === '.html' || ext === '.htm') {
+      return <FileCode2 size={size} className={`${className} is-document`} aria-hidden="true" />;
+    }
+    return <FileText size={size} className={`${className} is-document`} aria-hidden="true" />;
+  }
+  if (fileKind === 'text') {
+    return <FileCode2 size={size} className={`${className} is-text`} aria-hidden="true" />;
+  }
+  if (fileKind === 'binary') {
+    if (['.zip', '.rar', '.7z', '.tar', '.gz', '.dmg'].includes(ext)) {
+      return <FileArchive size={size} className={className} aria-hidden="true" />;
+    }
+    return <File size={size} className={className} aria-hidden="true" />;
+  }
+  return <FileText size={size} className={className} aria-hidden="true" />;
+}
+
 export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   plugin,
   variant = 'cabin',
@@ -317,15 +416,18 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   const [tree, setTree] = useState<ObsidianTreeNode[]>([]);
   const [recentNotes, setRecentNotes] = useState<ObsidianNoteSummary[]>([]);
   const [allNotes, setAllNotes] = useState<ObsidianNoteSummary[]>([]);
+  const [totalVaultFiles, setTotalVaultFiles] = useState<number>(0);
   const [tags, setTags] = useState<Array<{ tag: string; count: number }>>([]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [treeLoading, setTreeLoading] = useState(false);
 
-  // Tabs & active note drafts
+  // Tabs & active note/file states
   const [tabs, setTabs] = useState<OpenTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, NoteDraftState>>({});
+  const [fileDetails, setFileDetails] = useState<Record<string, ObsidianFileDetail>>({});
   const [noteLoading, setNoteLoading] = useState(false);
+  const [fileLoading, setFileLoading] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(defaultEditorMode);
 
   // Panels & overlays (responsive: mobile drawers <=720px, narrow tablet right drawer <=1099px)
@@ -417,6 +519,14 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
 
   const activeNotePath = activeTab?.kind === 'note' ? activeTab.path ?? null : null;
   const activeDraft = activeNotePath ? drafts[activeNotePath] ?? null : null;
+  const activeFilePath = activeTab?.kind === 'file' ? activeTab.path ?? null : null;
+  const activeFileDetail = activeFilePath ? fileDetails[activeFilePath] ?? null : null;
+
+  const allVaultFiles = useMemo(() => collectAllVaultFiles(tree), [tree]);
+  const nonMarkdownCount = useMemo(
+    () => Math.max(0, totalVaultFiles - allNotes.length),
+    [totalVaultFiles, allNotes.length]
+  );
 
   const existingNoteSet = useMemo(() => {
     const s = new Set<string>();
@@ -540,6 +650,69 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     [activeVault?.id, drafts, showToast]
   );
 
+  // Open a non-Markdown file (image, video, audio, PDF, Office doc, code/text, binary) into tabs
+  const openFile = useCallback(
+    async (
+      filePath: string,
+      options?: { vaultIdOverride?: string; forceReload?: boolean }
+    ) => {
+      const vid = options?.vaultIdOverride ?? activeVault?.id;
+      if (!vid) return;
+
+      const info = classifyObsidianFile(filePath);
+      const fileName = filePath.split('/').pop() || filePath;
+
+      setTabs((prev) => {
+        if (prev.some((t) => t.id === filePath)) return prev;
+        return [
+          ...prev,
+          {
+            id: filePath,
+            kind: 'file',
+            title: fileName,
+            path: filePath,
+            fileKind: info.kind,
+            extension: info.ext
+          }
+        ];
+      });
+      setMobilePanel(null);
+      setActiveTabId(filePath);
+      setEditingTitle(null);
+
+      // Expand parent folders in sidebar tree
+      const parts = filePath.split('/').slice(0, -1);
+      if (parts.length > 0) {
+        setExpandedFolders((prev) => {
+          const next = new Set(prev);
+          let acc = '';
+          for (const seg of parts) {
+            acc = acc ? `${acc}/${seg}` : seg;
+            next.add(acc);
+          }
+          return next;
+        });
+      }
+
+      const existing = fileDetails[filePath];
+      if (!existing || options?.forceReload) {
+        setFileLoading(true);
+        try {
+          const detail = await fetchObsidianFile(vid, filePath);
+          setFileDetails((prev) => ({
+            ...prev,
+            [filePath]: detail
+          }));
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : '读取文件失败', 'error');
+        } finally {
+          setFileLoading(false);
+        }
+      }
+    },
+    [activeVault?.id, fileDetails, showToast]
+  );
+
   // Load vault tree when active vault changes
   const loadVaultTree = useCallback(
     async (vid: string, refresh = false) => {
@@ -550,6 +723,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
         setTree(res.tree);
         setRecentNotes(res.recentNotes);
         setAllNotes(res.allNotes);
+        setTotalVaultFiles(res.totalFiles ?? res.allNotes.length);
         setTags(res.tags);
         setVaults((prev) => prev.map((v) => (v.id === vid ? res.vault : v)));
 
@@ -560,22 +734,40 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
           return new Set(topFolders.map((f) => f.path));
         });
 
+        const flatFiles = collectAllVaultFiles(res.tree);
+        const fileByPath = new Map(flatFiles.map((f) => [f.path, f]));
+
         // Restore previously open tabs or auto-open the most recent note
         setTabs((currentTabs) => {
           if (currentTabs.length > 0) return currentTabs;
           const savedPaths = readJsonStorage<string[]>(`${RECENT_TABS_STORAGE_PREFIX}${vid}`);
-          const validSaved = (savedPaths ?? []).filter((p) =>
-            res.allNotes.some((n) => n.path === p)
-          );
+          const validSaved = (savedPaths ?? []).filter((p) => fileByPath.has(p));
           if (validSaved.length > 0) {
-            const restored: OpenTab[] = validSaved.map((p) => ({
-              id: p,
-              kind: 'note',
-              title: p.split('/').pop()?.replace(/\.(?:md|markdown)$/i, '') || p,
-              path: p
-            }));
+            const restored: OpenTab[] = validSaved.map((p) => {
+              const matched = fileByPath.get(p)!;
+              if (matched.isMarkdown) {
+                return {
+                  id: p,
+                  kind: 'note',
+                  title: matched.title,
+                  path: p
+                };
+              }
+              return {
+                id: p,
+                kind: 'file',
+                title: matched.name,
+                path: p,
+                fileKind: matched.fileKind,
+                extension: matched.extension
+              };
+            });
             setActiveTabId(restored[0].id);
-            void openNote(restored[0].path!, { vaultIdOverride: vid });
+            if (restored[0].kind === 'file') {
+              void openFile(restored[0].path!, { vaultIdOverride: vid });
+            } else {
+              void openNote(restored[0].path!, { vaultIdOverride: vid });
+            }
             return restored;
           }
           if (res.recentNotes.length > 0) {
@@ -602,16 +794,19 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     setTabs([]);
     setActiveTabId(null);
     setDrafts({});
+    setFileDetails({});
     setGlobalGraph(null);
     setLocalGraph(null);
     void loadVaultTree(activeVault.id);
   }, [activeVault?.id, loadVaultTree]);
 
-  // Persist open note tabs per vault & keep active tab scrolled into view on narrow screens
+  // Persist open note & file tabs per vault & keep active tab scrolled into view on narrow screens
   useEffect(() => {
     if (!activeVault?.id) return;
-    const notePaths = tabs.filter((t) => t.kind === 'note' && t.path).map((t) => t.path!);
-    writeJsonStorage(`${RECENT_TABS_STORAGE_PREFIX}${activeVault.id}`, notePaths.slice(0, 12));
+    const tabPaths = tabs
+      .filter((t) => (t.kind === 'note' || t.kind === 'file') && t.path)
+      .map((t) => t.path!);
+    writeJsonStorage(`${RECENT_TABS_STORAGE_PREFIX}${activeVault.id}`, tabPaths.slice(0, 12));
   }, [tabs, activeVault?.id]);
 
   useEffect(() => {
@@ -795,12 +990,10 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
           if (res.isMarkdown) {
             await openNote(res.path, { heading: res.heading });
           } else {
-            window.open(
-              `/api/obsidian/asset?vaultId=${encodeURIComponent(activeVault.id)}&path=${encodeURIComponent(res.path)}`,
-              '_blank',
-              'noopener,noreferrer'
-            );
+            await openFile(res.path);
           }
+        } else if (!res.isMarkdown) {
+          showToast(`找不到附件或文件「${rawTarget}」`, 'error');
         } else {
           // Obsidian-style instant note creation for unresolved [[WikiLink]]
           const created = await createObsidianNote({
@@ -815,7 +1008,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
         showToast(err instanceof Error ? err.message : '跳转双链失败', 'error');
       }
     },
-    [activeVault?.id, activeNotePath, openNote, loadVaultTree, showToast]
+    [activeVault?.id, activeNotePath, openNote, openFile, loadVaultTree, showToast]
   );
 
   // Upload / paste image into Vault
@@ -968,25 +1161,62 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lightbox, switcherOpen, dialog, setLeftOpen]);
 
-  // Quick Switcher filtered candidates
+  // Quick Switcher filtered candidates (Markdown notes + other vault files)
   const switcherMatches = useMemo(() => {
     const q = switcherQuery.trim().toLowerCase();
-    if (!q) return recentNotes.slice(0, 14);
-    return allNotes
+    if (!q) {
+      return recentNotes.slice(0, 14).map((n) => ({
+        path: n.path,
+        title: n.title,
+        folder: n.folder,
+        mtimeMs: n.mtimeMs,
+        isMarkdown: true,
+        fileKind: 'markdown' as ObsidianFileKind,
+        extension: '.md'
+      }));
+    }
+    const matchedNotes = allNotes
       .filter(
         (n) =>
           n.title.toLowerCase().includes(q) ||
           n.path.toLowerCase().includes(q) ||
           n.tags.some((t) => t.toLowerCase().includes(q))
       )
+      .map((n) => ({
+        path: n.path,
+        title: n.title,
+        folder: n.folder,
+        mtimeMs: n.mtimeMs,
+        isMarkdown: true,
+        fileKind: 'markdown' as ObsidianFileKind,
+        extension: '.md'
+      }));
+    const matchedOtherFiles = allVaultFiles
+      .filter(
+        (f) =>
+          !f.isMarkdown &&
+          (f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q))
+      )
+      .map((f) => ({
+        path: f.path,
+        title: f.name,
+        folder: f.folder,
+        mtimeMs: f.mtimeMs,
+        isMarkdown: false,
+        fileKind: f.fileKind,
+        extension: f.extension
+      }));
+
+    return [...matchedNotes, ...matchedOtherFiles]
       .sort((a, b) => {
+        if (a.isMarkdown !== b.isMarkdown) return a.isMarkdown ? -1 : 1;
         const aStarts = a.title.toLowerCase().startsWith(q) ? 0 : 1;
         const bStarts = b.title.toLowerCase().startsWith(q) ? 0 : 1;
         if (aStarts !== bStarts) return aStarts - bStarts;
         return b.mtimeMs - a.mtimeMs;
       })
-      .slice(0, 18);
-  }, [switcherQuery, allNotes, recentNotes]);
+      .slice(0, 20);
+  }, [switcherQuery, allNotes, recentNotes, allVaultFiles]);
 
   // Handle CRUD Dialog Submit
   const handleDialogSubmit = async (e: React.FormEvent) => {
@@ -1039,12 +1269,23 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
         const linkNote = res.updatedLinksCount > 0 ? `（同步更新 ${res.updatedLinksCount} 篇双链）` : '';
         showToast(`已重命名为 ${res.newPath}${linkNote}`);
 
-        // Update open tabs & drafts seamlessly
+        // Update open tabs, drafts & file cache seamlessly
+        const renamedIsMd = isObsidianMarkdownPath(res.newPath);
+        const renamedInfo = classifyObsidianFile(res.newPath);
         setTabs((prev) =>
           prev.map((t) => {
             if (t.path === res.oldPath) {
-              const title = res.newPath.split('/').pop()?.replace(/\.(?:md|markdown)$/i, '') || res.newPath;
-              return { ...t, id: res.newPath, path: res.newPath, title };
+              const base = res.newPath.split('/').pop() || res.newPath;
+              const title = renamedIsMd ? base.replace(/\.(?:md|markdown)$/i, '') : base;
+              return {
+                ...t,
+                id: res.newPath,
+                kind: renamedIsMd ? 'note' : 'file',
+                path: res.newPath,
+                title,
+                fileKind: renamedIsMd ? undefined : renamedInfo.kind,
+                extension: renamedIsMd ? undefined : renamedInfo.ext
+              };
             }
             return t;
           })
@@ -1056,10 +1297,20 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
           delete next[res.oldPath];
           return next;
         });
+        setFileDetails((prev) => {
+          if (!prev[res.oldPath]) return prev;
+          const next = { ...prev };
+          delete next[res.oldPath];
+          return next;
+        });
 
         await loadVaultTree(activeVault.id, true);
         if (!dialog.isFolder) {
-          await openNote(res.newPath, { forceReload: true });
+          if (renamedIsMd) {
+            await openNote(res.newPath, { forceReload: true });
+          } else {
+            await openFile(res.newPath, { forceReload: true });
+          }
         }
         onDataMutated?.();
       } else if (dialog.kind === 'delete') {
@@ -1068,6 +1319,11 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
         showToast(res.trashedTo ? `已移入废纸篓（${res.trashedTo}）` : '已永久删除');
         closeTab(dialog.targetPath);
         setDrafts((prev) => {
+          const next = { ...prev };
+          delete next[dialog.targetPath];
+          return next;
+        });
+        setFileDetails((prev) => {
           const next = { ...prev };
           delete next[dialog.targetPath];
           return next;
@@ -1139,6 +1395,49 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
       occurredAt: new Date(activeDraft.detail.mtimeMs).toISOString()
     });
   };
+
+  // Send active non-Markdown file preview text to Jarvis Chat
+  const handleAskJarvisForFile = () => {
+    if (!onAskInChat || !activeFileDetail || !activeVault) return;
+    let snippetText = activeFileDetail.textContent ?? '';
+    if (!snippetText && activeFileDetail.sheets?.length) {
+      snippetText = activeFileDetail.sheets
+        .slice(0, 2)
+        .map((s) => `[${s.name}]\n${s.rows.slice(0, 30).map((r) => r.join('\t')).join('\n')}`)
+        .join('\n\n');
+    } else if (!snippetText && activeFileDetail.slides?.length) {
+      snippetText = activeFileDetail.slides
+        .slice(0, 12)
+        .map((s) => `[幻灯片 ${s.index}]\n${s.text}`)
+        .join('\n\n');
+    }
+    if (!snippetText.trim()) return;
+    onAskInChat({
+      docId: `obsidian:${activeVault.id}:${activeFileDetail.path}`,
+      title: activeFileDetail.name,
+      snippet: snippetText.slice(0, 1800),
+      sourceLabel: `Obsidian · ${activeVault.name}`,
+      connectorId: 'local-docs',
+      occurredAt: new Date(activeFileDetail.mtimeMs).toISOString()
+    });
+  };
+
+  const handleOpenEntryExternally = useCallback(
+    async (entryPath: string, mode: 'open' | 'reveal') => {
+      if (!activeVault?.id) return;
+      try {
+        await openObsidianEntryExternally({
+          vaultId: activeVault.id,
+          path: entryPath,
+          mode
+        });
+        showToast(mode === 'reveal' ? '已在系统文件夹中定位该文件' : '已调用系统默认应用打开');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '打开失败', 'error');
+      }
+    },
+    [activeVault?.id, showToast]
+  );
 
   // Properties panel: add/remove YAML frontmatter property
   const handleAddProperty = (e: React.FormEvent) => {
@@ -1290,9 +1589,11 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
         );
       }
 
-      const isActive = activeNotePath === node.path;
-      const isDirty = Boolean(drafts[node.path]?.dirty);
-      const displayName = node.name.replace(/\.(?:md|markdown)$/i, '');
+      const effectiveKind = node.fileKind ?? classifyObsidianFile(node.path).kind;
+      const isMd = effectiveKind === 'markdown';
+      const isActive = isMd ? activeNotePath === node.path : activeFilePath === node.path;
+      const isDirty = isMd ? Boolean(drafts[node.path]?.dirty) : false;
+      const displayName = isMd ? node.name.replace(/\.(?:md|markdown)$/i, '') : node.name;
       const actionsOpen = mobile && touchActionPath === node.path;
 
       return (
@@ -1300,17 +1601,20 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
           key={node.path}
           className={`obs-tree-row is-file${isActive ? ' is-active' : ''}${actionsOpen ? ' has-touch-actions' : ''}`}
           style={{ paddingLeft: `${24 + depth * 14}px` }}
-          onClick={() => void openNote(node.path)}
+          onClick={() => (isMd ? void openNote(node.path) : void openFile(node.path))}
           title={node.path}
         >
-          <FileText size={13.5} className="obs-tree-icon" aria-hidden="true" />
+          {renderObsidianFileIcon(effectiveKind, node.extension, 13.5, 'obs-tree-icon')}
           <span className="obs-tree-label">{displayName}</span>
+          {!isMd && (
+            <span className="obs-tree-ext-badge">{getObsidianExtensionBadge(node.name)}</span>
+          )}
           {isDirty && <span className="obs-dirty-dot" title="未保存更改" />}
           {mobile && (
             <button
               type="button"
               className={`obs-tree-touch-more${actionsOpen ? ' is-open' : ''}`}
-              aria-label={`操作笔记 ${displayName}`}
+              aria-label={`操作${isMd ? '笔记' : '文件'} ${displayName}`}
               onClick={(e) => {
                 e.stopPropagation();
                 setTouchActionPath((prev) => (prev === node.path ? null : node.path));
@@ -1325,7 +1629,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
           >
             <button
               type="button"
-              title="重命名笔记"
+              title={isMd ? '重命名笔记' : '重命名文件'}
               onClick={() => {
                 setTouchActionPath(null);
                 setDialog({
@@ -1341,7 +1645,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
             </button>
             <button
               type="button"
-              title="删除笔记"
+              title={isMd ? '删除笔记' : '删除文件'}
               onClick={() => {
                 setTouchActionPath(null);
                 setDialog({
@@ -1509,7 +1813,11 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                 <span className="obs-vault-name-wrap">
                   <strong>{activeVault?.name ?? '加载中…'}</strong>
                   <small className="cz-mono-num">
-                    {activeVault ? `${activeVault.noteCount} 篇笔记` : ''}
+                    {activeVault
+                      ? nonMarkdownCount > 0
+                        ? `${activeVault.noteCount} 篇笔记 · ${nonMarkdownCount} 个文件`
+                        : `${activeVault.noteCount} 篇笔记`
+                      : ''}
                   </small>
                 </span>
                 <ChevronDown size={14} />
@@ -1832,7 +2140,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
           <div ref={tabsStripRef} className="obs-tabs-strip" role="tablist" aria-label="已打开的笔记标签页">
             {tabs.map((tab) => {
               const isActive = tab.id === activeTabId;
-              const isDirty = tab.path ? Boolean(drafts[tab.path]?.dirty) : false;
+              const isDirty = tab.kind === 'note' && tab.path ? Boolean(drafts[tab.path]?.dirty) : false;
               return (
                 <div
                   key={tab.id}
@@ -1843,6 +2151,8 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                     setActiveTabId(tab.id);
                     if (tab.kind === 'note' && tab.path && !drafts[tab.path]) {
                       void openNote(tab.path);
+                    } else if (tab.kind === 'file' && tab.path && !fileDetails[tab.path]) {
+                      void openFile(tab.path);
                     }
                   }}
                   onAuxClick={(e) => {
@@ -1851,6 +2161,8 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                 >
                   {tab.kind === 'graph' ? (
                     <Network size={13} aria-hidden="true" />
+                  ) : tab.kind === 'file' ? (
+                    renderObsidianFileIcon(tab.fileKind, tab.extension, 13, 'obs-tab-file-icon')
                   ) : (
                     <FileText size={13} aria-hidden="true" />
                   )}
@@ -2332,12 +2644,25 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
               </div>
             </footer>
           </>
+        ) : activeFilePath && activeFileDetail ? (
+          <ObsidianFileViewer
+            detail={activeFileDetail}
+            onPreviewImage={(src, alt) => setLightbox({ src, alt })}
+            onOpenExternally={handleOpenEntryExternally}
+            onCopyEmbed={(syntax) => showToast(`已复制引用语法 ${syntax}`)}
+            onAskInChat={onAskInChat ? handleAskJarvisForFile : undefined}
+            onOpenBacklinks={() => {
+              setRightOpen(true);
+              setRightTab('links');
+            }}
+            onNavigateVaultFile={(fileTarget) => void handleNavigateWikiLink(fileTarget)}
+          />
         ) : (
           <div className="obs-stage-empty">
-            {noteLoading ? (
+            {noteLoading || fileLoading ? (
               <>
                 <Loader2 size={20} className="cz-spin" />
-                <span>正在加载笔记…</span>
+                <span>{fileLoading ? '正在加载文件预览…' : '正在加载笔记…'}</span>
               </>
             ) : (
               <>
@@ -2408,8 +2733,13 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
               >
                 <GitBranch size={13.5} />
                 <span>双链</span>
-                {activeDraft && activeDraft.detail.backlinks.length > 0 && (
-                  <small className="cz-mono-num">{activeDraft.detail.backlinks.length}</small>
+                {((activeDraft?.detail.backlinks.length ?? 0) > 0 ||
+                  (activeFileDetail?.backlinks.length ?? 0) > 0) && (
+                  <small className="cz-mono-num">
+                    {activeDraft
+                      ? activeDraft.detail.backlinks.length
+                      : (activeFileDetail?.backlinks.length ?? 0)}
+                  </small>
                 )}
               </button>
               <button
@@ -2438,7 +2768,11 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
           <div className="obs-right-body">
             {rightTab === 'outline' && (
               <div className="obs-outline-list">
-                {!activeDraft || activeDraft.detail.headings.length === 0 ? (
+                {activeFileDetail ? (
+                  <div className="obs-sidebar-empty">
+                    当前正在预览「{activeFileDetail.typeLabel}」，非 Markdown 文档无标题大纲
+                  </div>
+                ) : !activeDraft || activeDraft.detail.headings.length === 0 ? (
                   <div className="obs-sidebar-empty">当前笔记暂无标题大纲（使用 # 创建标题）</div>
                 ) : (
                   activeDraft.detail.headings.map((h, idx) => (
@@ -2456,51 +2790,60 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
               </div>
             )}
 
-            {rightTab === 'links' && (
-              <div className="obs-links-pane">
-                <section className="obs-links-group">
-                  <h4>反向链接 ({activeDraft?.detail.backlinks.length ?? 0})</h4>
-                  {!activeDraft || activeDraft.detail.backlinks.length === 0 ? (
-                    <p className="obs-links-empty">暂无其他笔记链接到此文档</p>
-                  ) : (
-                    activeDraft.detail.backlinks.map((bl, idx) => (
-                      <button
-                        key={`${bl.sourcePath}-${bl.line}-${idx}`}
-                        type="button"
-                        className="obs-backlink-card"
-                        onClick={() => void openNote(bl.sourcePath, { line: bl.line })}
-                      >
-                        <strong>{bl.sourceTitle}</strong>
-                        <span>{bl.excerpt}</span>
-                      </button>
-                    ))
-                  )}
-                </section>
-
-                <section className="obs-links-group">
-                  <h4>出链 ({activeDraft?.detail.outgoingLinks.filter((l) => !l.isEmbed).length ?? 0})</h4>
-                  {!activeDraft ||
-                  activeDraft.detail.outgoingLinks.filter((l) => !l.isEmbed).length === 0 ? (
-                    <p className="obs-links-empty">当前笔记尚未引用其他双链笔记</p>
-                  ) : (
-                    activeDraft.detail.outgoingLinks
-                      .filter((l) => !l.isEmbed)
-                      .map((lnk, idx) => (
+            {rightTab === 'links' && (() => {
+              const activeBacklinks = activeDraft
+                ? activeDraft.detail.backlinks
+                : (activeFileDetail?.backlinks ?? []);
+              return (
+                <div className="obs-links-pane">
+                  <section className="obs-links-group">
+                    <h4>反向链接 ({activeBacklinks.length})</h4>
+                    {activeBacklinks.length === 0 ? (
+                      <p className="obs-links-empty">
+                        {activeFileDetail ? '暂无笔记引用或嵌入此文件' : '暂无其他笔记链接到此文档'}
+                      </p>
+                    ) : (
+                      activeBacklinks.map((bl, idx) => (
                         <button
-                          key={`${lnk.target}-${lnk.line}-${idx}`}
+                          key={`${bl.sourcePath}-${bl.line}-${idx}`}
                           type="button"
-                          className={`obs-outlink-row${lnk.exists ? '' : ' is-unresolved'}`}
-                          onClick={() => void handleNavigateWikiLink(lnk.target, lnk.heading)}
+                          className="obs-backlink-card"
+                          onClick={() => void openNote(bl.sourcePath, { line: bl.line })}
                         >
-                          <Link2 size={12.5} />
-                          <span>{lnk.alias || lnk.target}</span>
-                          {!lnk.exists && <small>待创建</small>}
+                          <strong>{bl.sourceTitle}</strong>
+                          <span>{bl.excerpt}</span>
                         </button>
                       ))
+                    )}
+                  </section>
+
+                  {!activeFileDetail && (
+                    <section className="obs-links-group">
+                      <h4>出链 ({activeDraft?.detail.outgoingLinks.filter((l) => !l.isEmbed).length ?? 0})</h4>
+                      {!activeDraft ||
+                      activeDraft.detail.outgoingLinks.filter((l) => !l.isEmbed).length === 0 ? (
+                        <p className="obs-links-empty">当前笔记尚未引用其他双链笔记</p>
+                      ) : (
+                        activeDraft.detail.outgoingLinks
+                          .filter((l) => !l.isEmbed)
+                          .map((lnk, idx) => (
+                            <button
+                              key={`${lnk.target}-${lnk.line}-${idx}`}
+                              type="button"
+                              className={`obs-outlink-row${lnk.exists ? '' : ' is-unresolved'}`}
+                              onClick={() => void handleNavigateWikiLink(lnk.target, lnk.heading)}
+                            >
+                              <Link2 size={12.5} />
+                              <span>{lnk.alias || lnk.target}</span>
+                              {!lnk.exists && <small>待创建</small>}
+                            </button>
+                          ))
+                      )}
+                    </section>
                   )}
-                </section>
-              </div>
-            )}
+                </div>
+              );
+            })()}
 
             {rightTab === 'local-graph' && (
               <div className="obs-local-graph-wrap">
@@ -2558,7 +2901,8 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                     const picked = switcherMatches[switcherIndex];
                     if (picked) {
                       setSwitcherOpen(false);
-                      void openNote(picked.path);
+                      if (picked.isMarkdown) void openNote(picked.path);
+                      else void openFile(picked.path);
                     } else if (switcherQuery.trim() && activeVault?.id) {
                       const title = switcherQuery.trim();
                       setSwitcherOpen(false);
@@ -2591,22 +2935,32 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
             </div>
 
             <div className="obs-switcher-list">
-              {switcherMatches.map((note, idx) => (
+              {switcherMatches.map((item, idx) => (
                 <button
-                  key={note.path}
+                  key={item.path}
                   type="button"
                   className={`obs-switcher-item${idx === switcherIndex ? ' is-selected' : ''}`}
                   onMouseEnter={() => setSwitcherIndex(idx)}
                   onClick={() => {
                     setSwitcherOpen(false);
-                    void openNote(note.path);
+                    if (item.isMarkdown) void openNote(item.path);
+                    else void openFile(item.path);
                   }}
                 >
-                  <FileText size={14} />
+                  {item.isMarkdown ? (
+                    <FileText size={14} />
+                  ) : (
+                    renderObsidianFileIcon(item.fileKind, item.extension, 14, 'obs-switcher-file-icon')
+                  )}
                   <div className="obs-switcher-item-text">
-                    <strong>{note.title}</strong>
-                    <small>{note.folder || '根目录'}</small>
+                    <strong>{item.title}</strong>
+                    <small>{item.folder || '根目录'}</small>
                   </div>
+                  {!item.isMarkdown && (
+                    <span className="obs-tree-ext-badge" style={{ marginLeft: 'auto' }}>
+                      {getObsidianExtensionBadge(item.title)}
+                    </span>
+                  )}
                 </button>
               ))}
               {switcherQuery.trim() &&
@@ -2694,7 +3048,14 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
 
             {dialog.kind === 'rename' && (
               <>
-                <h3>重命名{dialog.isFolder ? '文件夹' : '笔记'}</h3>
+                <h3>
+                  重命名
+                  {dialog.isFolder
+                    ? '文件夹'
+                    : isObsidianMarkdownPath(dialog.oldPath)
+                      ? '笔记'
+                      : '文件'}
+                </h3>
                 <p className="cz-muted-text">原路径：{dialog.oldPath}</p>
                 <input
                   type="text"
@@ -2710,7 +3071,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                       checked={dialog.updateLinks}
                       onChange={(e) => setDialog({ ...dialog, updateLinks: e.target.checked })}
                     />
-                    <span>自动更新仓库内其他笔记指向此文档的 [[双链]]</span>
+                    <span>自动更新仓库内其他笔记指向此文件的 [[双链]] / ![[嵌入]]</span>
                   </label>
                 )}
                 <div className="obs-modal-actions">

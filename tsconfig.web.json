@@ -19,6 +19,8 @@
     "core/energy/types.ts",
     "core/energy/analytics.ts",
     "core/ledger/types.ts",
+    "core/obsidian/file-types.ts",
+    "core/obsidian/types.ts",
     "core/schema/**/*.ts"
   ]
 }

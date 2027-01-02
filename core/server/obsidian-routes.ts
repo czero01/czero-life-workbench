@@ -1,3 +1,4 @@
+import fsSync from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import {
@@ -7,11 +8,78 @@ import {
 import {
   MAX_IMPORT_BODY_BYTES,
   assertLocalOrLanRequest,
+  assertLoopbackRequest,
   parseOptionalIntQueryParam,
   readJsonBody,
   sendError,
   sendJson
 } from './http-utils.js';
+
+function buildSafeContentDisposition(disposition: 'inline' | 'attachment', fileName: string): string {
+  const ascii = fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\;\r\n]/g, '_') || 'file';
+  const encoded = encodeURIComponent(fileName);
+  return `${disposition}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+function parseSingleByteRange(
+  rangeHeader: string,
+  totalSize: number
+): { ok: true; start: number; end: number } | { ok: false } {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+  if (!match || totalSize <= 0) return { ok: false };
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return { ok: false };
+
+  let start: number;
+  let end: number;
+  if (!rawStart && rawEnd) {
+    // Suffix byte range: bytes=-500 -> last 500 bytes
+    const suffix = Number(rawEnd);
+    if (!Number.isFinite(suffix) || suffix <= 0) return { ok: false };
+    start = Math.max(0, totalSize - suffix);
+    end = totalSize - 1;
+  } else {
+    start = Number(rawStart);
+    end = rawEnd ? Math.min(totalSize - 1, Number(rawEnd)) : totalSize - 1;
+  }
+
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || start >= totalSize) {
+    return { ok: false };
+  }
+  return { ok: true, start, end };
+}
+
+async function pipeObsidianFileStream(
+  res: ServerResponse,
+  filePath: string,
+  range?: { start: number; end: number }
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const stream = range
+      ? fsSync.createReadStream(filePath, { start: range.start, end: range.end })
+      : fsSync.createReadStream(filePath);
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (err) {
+        stream.destroy();
+        reject(err);
+      } else {
+        resolve();
+      }
+    };
+    stream.on('error', (err) => finish(err instanceof Error ? err : new Error(String(err))));
+    res.on('finish', () => finish());
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        stream.destroy();
+      }
+      finish();
+    });
+    stream.pipe(res);
+  });
+}
 
 export interface ObsidianRouteContext {
   req: IncomingMessage;
@@ -60,6 +128,12 @@ const UploadAssetBodySchema = z.object({
   fileName: z.string().trim().min(1).max(240),
   base64Data: z.string().min(1),
   fromPath: z.string().trim().max(1024).optional()
+});
+
+const OpenExternalBodySchema = z.object({
+  vaultId: z.string().trim().min(1).max(64).optional(),
+  path: z.string().trim().min(1).max(1024),
+  mode: z.enum(['open', 'reveal']).optional()
 });
 
 export async function handleObsidianApiRequest(
@@ -318,34 +392,126 @@ export async function handleObsidianApiRequest(
       return true;
     }
 
-    // GET /api/obsidian/asset
+    // GET /api/obsidian/file
+    if (method === 'GET' && pathname === '/api/obsidian/file') {
+      const vaultId = searchParams.get('vaultId') ?? undefined;
+      const filePath = searchParams.get('path') ?? '';
+      if (!filePath) {
+        sendError(res, 400, 'VALIDATION_ERROR', 'Missing required query parameter "path".');
+        return true;
+      }
+      const file = await obsidianService.readFileDetail(vaultId, filePath);
+      sendJson(res, 200, { ok: true, file });
+      return true;
+    }
+
+    // POST /api/obsidian/open-external (loopback only!)
+    if (method === 'POST' && pathname === '/api/obsidian/open-external') {
+      const access = assertLoopbackRequest(req, { resolveRemoteAddress });
+      if (!access.ok) {
+        sendError(res, access.status, access.code, access.message);
+        return true;
+      }
+      const body = await readJsonBody(req);
+      const parsed = OpenExternalBodySchema.safeParse(body);
+      if (!parsed.success) {
+        sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message);
+        return true;
+      }
+      const result = await obsidianService.openEntryExternally(parsed.data);
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    // GET /api/obsidian/asset (supports streaming + HTTP Byte-Range 206 for video/audio + ?download=1 + ?transcode=jpeg)
     if ((method === 'GET' || method === 'HEAD') && pathname === '/api/obsidian/asset') {
       const vaultId = searchParams.get('vaultId') ?? undefined;
       const assetPath = searchParams.get('path') ?? undefined;
       const target = searchParams.get('target') ?? undefined;
       const fromPath = searchParams.get('fromPath') ?? undefined;
+      const forceDownload =
+        searchParams.get('download') === '1' || searchParams.get('download') === 'true';
+      const transcode = searchParams.get('transcode')?.trim().toLowerCase();
+
       if (!assetPath && !target) {
         sendError(res, 400, 'VALIDATION_ERROR', 'Missing "path" or "target" query parameter.');
         return true;
       }
-      const asset = await obsidianService.readAsset({
+
+      const asset = await obsidianService.resolveAssetFile({
         vaultId,
         path: assetPath,
         target,
         fromPath
       });
-      res.writeHead(200, {
+
+      // Optional macOS sips JPEG preview fallback for HEIC/HEIF/TIFF in Chromium browsers
+      if (transcode === 'jpeg' && asset.canTranscodeImageOnDarwin) {
+        const jpegBuffer = await obsidianService.transcodeImageToJpegOnDarwin(asset);
+        res.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'Content-Length': String(jpegBuffer.byteLength),
+          'Cache-Control': 'private, max-age=60',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Disposition': buildSafeContentDisposition('inline', `${asset.fileName}.jpg`)
+        });
+        if (method === 'HEAD') {
+          res.end();
+        } else {
+          res.end(jpegBuffer);
+        }
+        return true;
+      }
+
+      const commonHeaders: Record<string, string | number> = {
         'Content-Type': asset.contentType,
-        'Content-Length': String(asset.buffer.byteLength),
+        'Accept-Ranges': 'bytes',
         'Cache-Control': 'private, max-age=60',
         'X-Content-Type-Options': 'nosniff',
-        ...(asset.isSvg ? { 'Content-Security-Policy': 'sandbox' } : {})
+        'Content-Disposition': buildSafeContentDisposition(
+          forceDownload ? 'attachment' : 'inline',
+          asset.fileName
+        ),
+        ...(asset.isSandboxAsset ? { 'Content-Security-Policy': 'sandbox' } : {})
+      };
+
+      const rangeHeader = req.headers.range;
+      if (typeof rangeHeader === 'string' && rangeHeader.trim().toLowerCase().startsWith('bytes=')) {
+        const parsedRange = parseSingleByteRange(rangeHeader, asset.size);
+        if (!parsedRange.ok) {
+          res.writeHead(416, {
+            ...commonHeaders,
+            'Content-Range': `bytes */${asset.size}`
+          });
+          res.end();
+          return true;
+        }
+        const chunkLen = parsedRange.end - parsedRange.start + 1;
+        res.writeHead(206, {
+          ...commonHeaders,
+          'Content-Range': `bytes ${parsedRange.start}-${parsedRange.end}/${asset.size}`,
+          'Content-Length': chunkLen
+        });
+        if (method === 'HEAD') {
+          res.end();
+          return true;
+        }
+        await pipeObsidianFileStream(res, asset.absPath, {
+          start: parsedRange.start,
+          end: parsedRange.end
+        });
+        return true;
+      }
+
+      res.writeHead(200, {
+        ...commonHeaders,
+        'Content-Length': asset.size
       });
       if (method === 'HEAD') {
         res.end();
-      } else {
-        res.end(asset.buffer);
+        return true;
       }
+      await pipeObsidianFileStream(res, asset.absPath);
       return true;
     }
 
@@ -356,7 +522,7 @@ export async function handleObsidianApiRequest(
         sendError(res, access.status, access.code, access.message);
         return true;
       }
-      const body = await readJsonBody(req, 45 * 1024 * 1024);
+      const body = await readJsonBody(req, 90 * 1024 * 1024);
       const parsed = UploadAssetBodySchema.safeParse(body);
       if (!parsed.success) {
         sendError(res, 400, 'VALIDATION_ERROR', parsed.error.message);

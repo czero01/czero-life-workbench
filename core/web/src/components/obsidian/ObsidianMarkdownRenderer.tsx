@@ -4,6 +4,12 @@ import hljs from 'highlight.js/lib/common';
 import katex from 'katex';
 import { Marked } from 'marked';
 import 'katex/dist/katex.min.css';
+import {
+  isObsidianAudioPath,
+  isObsidianImagePath,
+  isObsidianPdfPath,
+  isObsidianVideoPath
+} from '../../../../obsidian/file-types.js';
 import { buildObsidianAssetUrl, fetchObsidianNote, resolveObsidianLink } from '../../hooks/useObsidianApi.js';
 import { copyTextToClipboard } from '../../hooks/useV2Api.js';
 
@@ -18,11 +24,6 @@ export interface ObsidianMarkdownRendererProps {
   onToggleTaskCheckbox?: (taskIndex: number, nextChecked: boolean) => void;
   onPreviewImage?: (src: string, alt: string) => void;
 }
-
-const IMAGE_EXT_REGEX = /\.(?:png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i;
-const AUDIO_EXT_REGEX = /\.(?:mp3|wav|m4a|ogg)$/i;
-const VIDEO_EXT_REGEX = /\.(?:mp4|webm|mov)$/i;
-const PDF_EXT_REGEX = /\.pdf$/i;
 
 const CALLOUT_TONES: Readonly<Record<string, { tone: string; label: string; icon: string }>> = {
   note: { tone: 'info', label: 'Note', icon: '✎' },
@@ -253,7 +254,7 @@ function preprocessObsidianMarkdown(
     const target = (hashIdx >= 0 ? targetPart.slice(0, hashIdx) : targetPart).trim();
     const heading = hashIdx >= 0 ? targetPart.slice(hashIdx + 1).trim() : undefined;
 
-    if (IMAGE_EXT_REGEX.test(target)) {
+    if (isObsidianImagePath(target)) {
       const src = buildObsidianAssetUrl(vaultId, { target, fromPath: notePath });
       const dim = parseEmbedDimension(alias);
       const styleParts = [];
@@ -265,21 +266,21 @@ function preprocessObsidianMarkdown(
       return createPlaceholder(store, html, 'EMBED');
     }
 
-    if (AUDIO_EXT_REGEX.test(target)) {
+    if (isObsidianAudioPath(target)) {
       const src = buildObsidianAssetUrl(vaultId, { target, fromPath: notePath });
-      const html = `<div class="obs-embed-media"><audio controls src="${escapeHtml(src)}"></audio><span class="obs-embed-caption">${escapeHtml(target)}</span></div>`;
+      const html = `<div class="obs-embed-media"><audio controls preload="metadata" src="${escapeHtml(src)}"></audio><span class="obs-embed-caption">${escapeHtml(target)}</span></div>`;
       return createPlaceholder(store, html, 'EMBED');
     }
 
-    if (VIDEO_EXT_REGEX.test(target)) {
+    if (isObsidianVideoPath(target)) {
       const src = buildObsidianAssetUrl(vaultId, { target, fromPath: notePath });
-      const html = `<div class="obs-embed-media"><video controls src="${escapeHtml(src)}"></video></div>`;
+      const html = `<div class="obs-embed-media"><video controls playsinline preload="metadata" src="${escapeHtml(src)}"></video><span class="obs-embed-caption">${escapeHtml(alias || target)}</span></div>`;
       return createPlaceholder(store, html, 'EMBED');
     }
 
-    if (PDF_EXT_REGEX.test(target)) {
+    if (isObsidianPdfPath(target)) {
       const src = buildObsidianAssetUrl(vaultId, { target, fromPath: notePath });
-      const html = `<div class="obs-embed-pdf"><a href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer">📄 打开 PDF 附件：${escapeHtml(alias || target)}</a></div>`;
+      const html = `<div class="obs-embed-pdf"><button type="button" class="obs-embed-pdf-btn" data-obs-wikilink="${escapeHtml(target)}" data-obs-heading="">📄 预览 PDF 附件：${escapeHtml(alias || target)}</button><a class="obs-embed-pdf-ext" href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer">新窗口打开 ↗</a></div>`;
       return createPlaceholder(store, html, 'EMBED');
     }
 
@@ -470,17 +471,32 @@ function renderObsidianMarkdownToHtml(
 
       image({ href, title, text }) {
         const rawHref = (href ?? '').trim();
+        let decodedTarget = rawHref;
+        try {
+          decodedTarget = decodeURIComponent(rawHref);
+        } catch {
+          // Keep rawHref if malformed
+        }
         let finalSrc = '';
         if (isSafeExternalUrl(rawHref)) {
           finalSrc = rawHref;
         } else if (isRelativeAssetHref(rawHref)) {
           finalSrc = buildObsidianAssetUrl(vaultId, {
-            target: decodeURIComponent(rawHref),
+            target: decodedTarget,
             fromPath: notePath
           });
         }
         if (!finalSrc) {
           return `<span class="obs-broken-img">${escapeHtml(text || rawHref)}</span>`;
+        }
+        if (isObsidianVideoPath(decodedTarget)) {
+          return `<div class="obs-embed-media"><video controls playsinline preload="metadata" src="${escapeHtml(finalSrc)}"></video><span class="obs-embed-caption">${escapeHtml(text || decodedTarget)}</span></div>`;
+        }
+        if (isObsidianAudioPath(decodedTarget)) {
+          return `<div class="obs-embed-media"><audio controls preload="metadata" src="${escapeHtml(finalSrc)}"></audio><span class="obs-embed-caption">${escapeHtml(text || decodedTarget)}</span></div>`;
+        }
+        if (isObsidianPdfPath(decodedTarget) && isRelativeAssetHref(rawHref)) {
+          return `<div class="obs-embed-pdf"><button type="button" class="obs-embed-pdf-btn" data-obs-wikilink="${escapeHtml(decodedTarget)}" data-obs-heading="">📄 预览 PDF 附件：${escapeHtml(text || decodedTarget)}</button><a class="obs-embed-pdf-ext" href="${escapeHtml(finalSrc)}" target="_blank" rel="noopener noreferrer">新窗口打开 ↗</a></div>`;
         }
         const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
         return `<img class="obs-embed-img" src="${escapeHtml(finalSrc)}" alt="${escapeHtml(text || '')}"${titleAttr} loading="lazy" data-obs-zoomable="true" />`;
@@ -496,8 +512,13 @@ function renderObsidianMarkdownToHtml(
           const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
           return `<a class="obs-md-link" href="${escapeHtml(rawHref)}"${titleAttr}${targetAttrs}>${label}</a>`;
         }
-        if (isRelativeAssetHref(rawHref) && /\.md$/i.test(rawHref)) {
-          const target = decodeURIComponent(rawHref);
+        if (isRelativeAssetHref(rawHref)) {
+          let target = rawHref;
+          try {
+            target = decodeURIComponent(rawHref);
+          } catch {
+            // Keep raw href if malformed percent encoding
+          }
           return `<button type="button" class="obs-wikilink" data-obs-wikilink="${escapeHtml(target)}" data-obs-heading="">${label}</button>`;
         }
         return `<span class="obs-blocked-link">${label}</span>`;
@@ -539,6 +560,8 @@ function renderObsidianMarkdownToHtml(
     ADD_ATTR: [
       'open',
       'controls',
+      'playsinline',
+      'preload',
       'type',
       'checked',
       'target',

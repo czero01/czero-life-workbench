@@ -110,6 +110,12 @@ describe('ObsidianMarkdownRenderer full-spec rendering & security', () => {
       '',
       '![[diagram.png|320]]',
       '',
+      '![[demo-clip.mov]]',
+      '',
+      '![[voice-memo.flac]]',
+      '',
+      '[查看附件视频](附件/intro.mp4)',
+      '',
       '<script>window.__xss=true</script>[危险链接](javascript:alert(1))',
       '',
       '[^1]: 这是底部脚注内容'
@@ -148,6 +154,18 @@ describe('ObsidianMarkdownRenderer full-spec rendering & security', () => {
     expect(img).not.toBeNull();
     expect(img?.getAttribute('src')).toContain('/api/obsidian/asset?vaultId=v1&target=diagram.png');
     expect(img?.style.width).toBe('320px');
+
+    // Local Obsidian video & audio embeds + clickable relative file link
+    const video = container.querySelector<HTMLVideoElement>('video');
+    expect(video).not.toBeNull();
+    expect(video?.getAttribute('src')).toContain('/api/obsidian/asset?vaultId=v1&target=demo-clip.mov');
+    const audio = container.querySelector<HTMLAudioElement>('audio');
+    expect(audio).not.toBeNull();
+    expect(audio?.getAttribute('src')).toContain('/api/obsidian/asset?vaultId=v1&target=voice-memo.flac');
+
+    const videoLinkBtn = screen.getByRole('button', { name: '查看附件视频' });
+    fireEvent.click(videoLinkBtn);
+    expect(onWiki).toHaveBeenCalledWith('附件/intro.mp4', undefined);
 
     // WikiLink click & unresolved styling
     const resolvedBtn = screen.getByRole('button', { name: '自定义别名' });
@@ -332,6 +350,277 @@ describe('ObsidianWorkspace 3-pane integration & Jarvis handoff', () => {
     });
 
     expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it('displays non-markdown attachments in the folder tree and opens image, video, and CSV previews in workspace tabs', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/obsidian/vaults')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            vaults: [
+              {
+                id: 'v-media',
+                name: 'personal-notes',
+                displayPath: '~/code/personal-notes',
+                absPath: '/Users/demo/personal-notes',
+                isObsidian: true,
+                connected: true,
+                noteCount: 1,
+                folderCount: 1
+              }
+            ],
+            candidates: []
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.startsWith('/api/obsidian/tree')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            vault: {
+              id: 'v-media',
+              name: 'personal-notes',
+              displayPath: '~/code/personal-notes',
+              absPath: '/Users/demo/personal-notes',
+              isObsidian: true,
+              connected: true,
+              noteCount: 1,
+              folderCount: 1
+            },
+            tree: [
+              {
+                type: 'folder',
+                name: '附件',
+                path: '附件',
+                children: [
+                  {
+                    type: 'file',
+                    name: 'demo.png',
+                    path: '附件/demo.png',
+                    extension: '.png',
+                    fileKind: 'image',
+                    mtimeMs: 1700000000000,
+                    size: 2048
+                  },
+                  {
+                    type: 'file',
+                    name: 'intro.mp4',
+                    path: '附件/intro.mp4',
+                    extension: '.mp4',
+                    fileKind: 'video',
+                    mtimeMs: 1700000000000,
+                    size: 1048576
+                  },
+                  {
+                    type: 'file',
+                    name: 'budget.csv',
+                    path: '附件/budget.csv',
+                    extension: '.csv',
+                    fileKind: 'document',
+                    mtimeMs: 1700000000000,
+                    size: 128
+                  }
+                ]
+              },
+              {
+                type: 'file',
+                name: '目标任务.md',
+                path: '目标任务.md',
+                extension: '.md',
+                fileKind: 'markdown',
+                mtimeMs: 1700000000000,
+                size: 120
+              }
+            ],
+            recentNotes: [
+              {
+                path: '目标任务.md',
+                title: '目标任务',
+                folder: '',
+                mtimeMs: 1700000000000,
+                size: 120,
+                tags: []
+              }
+            ],
+            allNotes: [
+              {
+                path: '目标任务.md',
+                title: '目标任务',
+                folder: '',
+                mtimeMs: 1700000000000,
+                size: 120,
+                tags: []
+              }
+            ],
+            tags: [],
+            totalNotes: 1,
+            totalFolders: 1,
+            totalFiles: 4
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.startsWith('/api/obsidian/note')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            note: {
+              vaultId: 'v-media',
+              path: '目标任务.md',
+              title: '目标任务',
+              folder: '',
+              content: '# 目标任务\n\n![[demo.png]]',
+              mtimeMs: 1700000000000,
+              size: 120,
+              sha256: 'abc123',
+              headings: [],
+              frontmatter: [],
+              tags: [],
+              outgoingLinks: [],
+              backlinks: [],
+              wordCount: 5,
+              charCount: 10
+            }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.startsWith('/api/obsidian/file')) {
+        const parsedUrl = new URL(`http://localhost${url}`);
+        const p = parsedUrl.searchParams.get('path') ?? '';
+        if (p === '附件/demo.png') {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              file: {
+                vaultId: 'v-media',
+                path: '附件/demo.png',
+                name: 'demo.png',
+                folder: '附件',
+                extension: '.png',
+                fileKind: 'image',
+                mimeType: 'image/png',
+                typeLabel: 'PNG 图片',
+                mtimeMs: 1700000000000,
+                size: 2048,
+                assetUrl: '/api/obsidian/asset?vaultId=v-media&path=%E9%99%84%E4%BB%B6%2Fdemo.png',
+                downloadUrl: '/api/obsidian/asset?vaultId=v-media&path=%E9%99%84%E4%BB%B6%2Fdemo.png&download=1',
+                backlinks: [
+                  {
+                    sourcePath: '目标任务.md',
+                    sourceTitle: '目标任务',
+                    line: 3,
+                    excerpt: '![[demo.png]]'
+                  }
+                ],
+                canOpenExternally: true
+              }
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (p === '附件/intro.mp4') {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              file: {
+                vaultId: 'v-media',
+                path: '附件/intro.mp4',
+                name: 'intro.mp4',
+                folder: '附件',
+                extension: '.mp4',
+                fileKind: 'video',
+                mimeType: 'video/mp4',
+                typeLabel: 'MP4 视频',
+                mtimeMs: 1700000000000,
+                size: 1048576,
+                assetUrl: '/api/obsidian/asset?vaultId=v-media&path=%E9%99%84%E4%BB%B6%2Fintro.mp4',
+                downloadUrl: '/api/obsidian/asset?vaultId=v-media&path=%E9%99%84%E4%BB%B6%2Fintro.mp4&download=1',
+                backlinks: [],
+                canOpenExternally: true
+              }
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (p === '附件/budget.csv') {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              file: {
+                vaultId: 'v-media',
+                path: '附件/budget.csv',
+                name: 'budget.csv',
+                folder: '附件',
+                extension: '.csv',
+                fileKind: 'document',
+                mimeType: 'text/csv; charset=utf-8',
+                typeLabel: 'CSV 表格',
+                mtimeMs: 1700000000000,
+                size: 128,
+                assetUrl: '/api/obsidian/asset?vaultId=v-media&path=%E9%99%84%E4%BB%B6%2Fbudget.csv',
+                downloadUrl: '/api/obsidian/asset?vaultId=v-media&path=%E9%99%84%E4%BB%B6%2Fbudget.csv&download=1',
+                textContent: '条目,金额\n设计,4900\n',
+                sheets: [
+                  {
+                    name: 'budget.csv',
+                    rows: [
+                      ['条目', '金额'],
+                      ['设计', '4900']
+                    ]
+                  }
+                ],
+                backlinks: [],
+                canOpenExternally: true
+              }
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const { container } = render(<ObsidianWorkspace plugin={SAMPLE_OBSIDIAN_PLUGIN} />);
+
+    // First-level folder 附件 auto-expands and lists all 3 non-markdown files
+    await waitFor(() => {
+      expect(screen.getByText('demo.png')).toBeInTheDocument();
+      expect(screen.getByText('intro.mp4')).toBeInTheDocument();
+      expect(screen.getByText('budget.csv')).toBeInTheDocument();
+    });
+
+    // Click image file -> opens Image Viewer with zoom controls & backlink count
+    fireEvent.click(screen.getByText('demo.png'));
+    await waitFor(() => {
+      const img = container.querySelector<HTMLImageElement>('img.obs-file-image-el');
+      expect(img).not.toBeNull();
+      expect(img?.getAttribute('src')).toContain('demo.png');
+      expect(screen.getByText('1 篇笔记引用')).toBeInTheDocument();
+    });
+
+    // Click video file -> opens Video Player with playback controls
+    fireEvent.click(screen.getByText('intro.mp4'));
+    await waitFor(() => {
+      const video = container.querySelector<HTMLVideoElement>('video.obs-file-video-el');
+      expect(video).not.toBeNull();
+      expect(video?.getAttribute('src')).toContain('intro.mp4');
+      expect(screen.getByRole('button', { name: '1.5x' })).toBeInTheDocument();
+    });
+
+    // Click CSV file -> opens Table Preview & switches to raw source
+    fireEvent.click(screen.getByText('budget.csv'));
+    await waitFor(() => {
+      expect(screen.getByText('4900')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: '表格视图' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('tab', { name: '源码' }));
+    await waitFor(() => {
+      expect(container.querySelector('.obs-file-code-pre')?.textContent).toContain('条目,金额');
+    });
   });
 });
 

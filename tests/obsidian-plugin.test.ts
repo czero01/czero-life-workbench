@@ -296,4 +296,216 @@ describe('core-obsidian core plugin & Vault API end-to-end', () => {
     expect(delJson.trashedTo).toBe('.trash/个人工作流.md');
     await expect(fs.access(path.join(vaultDir, '.trash', '个人工作流.md'))).resolves.toBeUndefined();
   });
+
+  it('lists and previews non-markdown files (images, videos, audio, pdf, csv, canvas, code, binary) with HTTP Range streaming & security guards', async () => {
+    const spaceDir = await makeTempDir('czero-obs-media-space-');
+    const vaultDir = await makeTempDir('czero-obs-media-vault-');
+
+    await fs.mkdir(path.join(vaultDir, '.obsidian'), { recursive: true });
+    await fs.mkdir(path.join(vaultDir, '附件'), { recursive: true });
+
+    await fs.writeFile(
+      path.join(vaultDir, '索引.md'),
+      '# 附件索引\n\n![[photo.jpg]]\n![[demo.mp4]]\n[[spec.pdf]]\n',
+      'utf-8'
+    );
+
+    const sampleVideoBytes = Buffer.from('0123456789ABCDEF0123456789abcdef');
+    await fs.writeFile(path.join(vaultDir, '附件', 'photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    await fs.writeFile(path.join(vaultDir, '附件', 'shot.heic'), Buffer.from('heic-stub'));
+    await fs.writeFile(path.join(vaultDir, '附件', 'vector.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf-8');
+    await fs.writeFile(path.join(vaultDir, '附件', 'demo.mp4'), sampleVideoBytes);
+    await fs.writeFile(path.join(vaultDir, '附件', 'screen.mov'), sampleVideoBytes);
+    await fs.writeFile(path.join(vaultDir, '附件', 'clip.mkv'), sampleVideoBytes);
+    await fs.writeFile(path.join(vaultDir, '附件', 'voice.flac'), Buffer.from('fLaC-stub'));
+    await fs.writeFile(path.join(vaultDir, '附件', 'spec.pdf'), Buffer.from('%PDF-1.4\n%%EOF\n'));
+    await fs.writeFile(path.join(vaultDir, '附件', 'data.csv'), '名称,金额\n项目A,4900\n项目B,2100\n', 'utf-8');
+    await fs.writeFile(
+      path.join(vaultDir, '附件', 'board.canvas'),
+      JSON.stringify({
+        nodes: [
+          { id: 'n1', type: 'text', text: '白板节点内容' },
+          { id: 'n2', type: 'file', file: '索引.md' }
+        ],
+        edges: [{ id: 'e1', fromNode: 'n1', toNode: 'n2' }]
+      }),
+      'utf-8'
+    );
+    await fs.writeFile(path.join(vaultDir, '附件', 'page.html'), '<h1>Hello</h1><script>alert(1)</script>', 'utf-8');
+    await fs.writeFile(path.join(vaultDir, '附件', 'helper.ts'), 'export const answer: number = 42;\n', 'utf-8');
+    await fs.writeFile(path.join(vaultDir, '附件', 'archive.zip'), Buffer.from([0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0]));
+    await fs.writeFile(path.join(vaultDir, '附件', 'run.sh'), '#!/bin/sh\necho hi\n', 'utf-8');
+
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: REPO_ROOT,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 20
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const base = `http://127.0.0.1:${port}`;
+
+    const connectRes = await fetch(`${base}/api/obsidian/vaults`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: vaultDir })
+    });
+    expect(connectRes.status).toBe(201);
+    const { vault } = (await connectRes.json()) as { vault: { id: string } };
+
+    // 1. Tree includes all non-markdown files inside 附件/ while totalNotes remains markdown-only
+    const treeRes = await fetch(`${base}/api/obsidian/tree?vaultId=${vault.id}`);
+    expect(treeRes.status).toBe(200);
+    const treeData = (await treeRes.json()) as {
+      totalNotes: number;
+      totalFiles: number;
+      tree: Array<{
+        type: string;
+        name: string;
+        children?: Array<{ name: string; fileKind?: string; extension?: string }>;
+      }>;
+    };
+    expect(treeData.totalNotes).toBe(1);
+    expect(treeData.totalFiles).toBe(15);
+
+    const attachFolder = treeData.tree.find((n) => n.type === 'folder' && n.name === '附件');
+    expect(attachFolder).toBeDefined();
+    const byName = new Map((attachFolder?.children ?? []).map((c) => [c.name, c]));
+    expect(byName.get('photo.jpg')?.fileKind).toBe('image');
+    expect(byName.get('shot.heic')?.fileKind).toBe('image');
+    expect(byName.get('demo.mp4')?.fileKind).toBe('video');
+    expect(byName.get('screen.mov')?.fileKind).toBe('video');
+    expect(byName.get('clip.mkv')?.fileKind).toBe('video');
+    expect(byName.get('voice.flac')?.fileKind).toBe('audio');
+    expect(byName.get('spec.pdf')?.fileKind).toBe('pdf');
+    expect(byName.get('data.csv')?.fileKind).toBe('document');
+    expect(byName.get('board.canvas')?.fileKind).toBe('document');
+    expect(byName.get('helper.ts')?.fileKind).toBe('text');
+    expect(byName.get('archive.zip')?.fileKind).toBe('binary');
+
+    // 2. GET /api/obsidian/file metadata, backlinks & rich previews
+    const imgFileRes = await fetch(
+      `${base}/api/obsidian/file?vaultId=${vault.id}&path=${encodeURIComponent('附件/photo.jpg')}`
+    );
+    expect(imgFileRes.status).toBe(200);
+    const { file: imgFile } = (await imgFileRes.json()) as {
+      file: { fileKind: string; mimeType: string; backlinks: Array<{ sourceTitle: string }> };
+    };
+    expect(imgFile.fileKind).toBe('image');
+    expect(imgFile.mimeType).toBe('image/jpeg');
+    expect(imgFile.backlinks.map((b) => b.sourceTitle)).toContain('索引');
+
+    const videoFileRes = await fetch(
+      `${base}/api/obsidian/file?vaultId=${vault.id}&path=${encodeURIComponent('附件/screen.mov')}`
+    );
+    expect(videoFileRes.status).toBe(200);
+    const { file: videoFile } = (await videoFileRes.json()) as {
+      file: { fileKind: string; mimeType: string; canOpenExternally: boolean };
+    };
+    expect(videoFile.fileKind).toBe('video');
+    expect(videoFile.mimeType).toBe('video/quicktime');
+    expect(videoFile.canOpenExternally).toBe(true);
+
+    const csvFileRes = await fetch(
+      `${base}/api/obsidian/file?vaultId=${vault.id}&path=${encodeURIComponent('附件/data.csv')}`
+    );
+    expect(csvFileRes.status).toBe(200);
+    const { file: csvFile } = (await csvFileRes.json()) as {
+      file: { sheets?: Array<{ rows: string[][] }>; textContent?: string };
+    };
+    expect(csvFile.sheets?.[0]?.rows).toEqual([
+      ['名称', '金额'],
+      ['项目A', '4900'],
+      ['项目B', '2100']
+    ]);
+
+    const canvasRes = await fetch(
+      `${base}/api/obsidian/file?vaultId=${vault.id}&path=${encodeURIComponent('附件/board.canvas')}`
+    );
+    expect(canvasRes.status).toBe(200);
+    const { file: canvasFile } = (await canvasRes.json()) as {
+      file: { canvasNodes?: Array<{ label: string }>; canvasEdgeCount?: number };
+    };
+    expect(canvasFile.canvasNodes?.map((n) => n.label)).toEqual(['白板节点内容', '索引.md']);
+    expect(canvasFile.canvasEdgeCount).toBe(1);
+
+    const tsRes = await fetch(
+      `${base}/api/obsidian/file?vaultId=${vault.id}&path=${encodeURIComponent('附件/helper.ts')}`
+    );
+    expect(tsRes.status).toBe(200);
+    const { file: tsFile } = (await tsRes.json()) as {
+      file: { fileKind: string; highlightLang?: string; textContent?: string };
+    };
+    expect(tsFile.fileKind).toBe('text');
+    expect(tsFile.highlightLang).toBe('typescript');
+    expect(tsFile.textContent).toContain('answer: number = 42');
+
+    const shRes = await fetch(
+      `${base}/api/obsidian/file?vaultId=${vault.id}&path=${encodeURIComponent('附件/run.sh')}`
+    );
+    expect(shRes.status).toBe(200);
+    const { file: shFile } = (await shRes.json()) as { file: { canOpenExternally: boolean } };
+    expect(shFile.canOpenExternally).toBe(false);
+
+    // 3. HTTP Byte-Range (206 Partial Content) for video streaming & safari 0-1 probe
+    const probeRes = await fetch(
+      `${base}/api/obsidian/asset?vaultId=${vault.id}&path=${encodeURIComponent('附件/demo.mp4')}`,
+      { headers: { Range: 'bytes=0-1' } }
+    );
+    expect(probeRes.status).toBe(206);
+    expect(probeRes.headers.get('accept-ranges')).toBe('bytes');
+    expect(probeRes.headers.get('content-type')).toBe('video/mp4');
+    expect(probeRes.headers.get('content-range')).toBe(`bytes 0-1/${sampleVideoBytes.length}`);
+    expect(Buffer.from(await probeRes.arrayBuffer()).toString('utf-8')).toBe('01');
+
+    const midRangeRes = await fetch(
+      `${base}/api/obsidian/asset?vaultId=${vault.id}&path=${encodeURIComponent('附件/demo.mp4')}`,
+      { headers: { Range: 'bytes=10-15' } }
+    );
+    expect(midRangeRes.status).toBe(206);
+    expect(Buffer.from(await midRangeRes.arrayBuffer()).toString('utf-8')).toBe('ABCDEF');
+
+    const suffixRes = await fetch(
+      `${base}/api/obsidian/asset?vaultId=${vault.id}&path=${encodeURIComponent('附件/demo.mp4')}`,
+      { headers: { Range: 'bytes=-4' } }
+    );
+    expect(suffixRes.status).toBe(206);
+    expect(Buffer.from(await suffixRes.arrayBuffer()).toString('utf-8')).toBe('cdef');
+
+    const badRangeRes = await fetch(
+      `${base}/api/obsidian/asset?vaultId=${vault.id}&path=${encodeURIComponent('附件/demo.mp4')}`,
+      { headers: { Range: 'bytes=9999-10000' } }
+    );
+    expect(badRangeRes.status).toBe(416);
+
+    // 4. Download disposition & Sandbox CSP for SVG / HTML
+    const dlRes = await fetch(
+      `${base}/api/obsidian/asset?vaultId=${vault.id}&path=${encodeURIComponent('附件/spec.pdf')}&download=1`
+    );
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get('content-disposition')).toContain('attachment;');
+
+    const htmlAssetRes = await fetch(
+      `${base}/api/obsidian/asset?vaultId=${vault.id}&path=${encodeURIComponent('附件/page.html')}`
+    );
+    expect(htmlAssetRes.status).toBe(200);
+    expect(htmlAssetRes.headers.get('content-security-policy')).toBe('sandbox');
+
+    const svgAssetRes = await fetch(
+      `${base}/api/obsidian/asset?vaultId=${vault.id}&path=${encodeURIComponent('附件/vector.svg')}`
+    );
+    expect(svgAssetRes.status).toBe(200);
+    expect(svgAssetRes.headers.get('content-security-policy')).toBe('sandbox');
+
+    // 5. Security: block executing shell scripts via open-external
+    const execBlockRes = await fetch(`${base}/api/obsidian/open-external`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vaultId: vault.id, path: '附件/run.sh', mode: 'open' })
+    });
+    expect(execBlockRes.status).toBe(403);
+  });
 });

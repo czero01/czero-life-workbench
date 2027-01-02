@@ -39,6 +39,10 @@ import {
 import { tags as lezerTags } from '@lezer/highlight';
 import DOMPurify from 'dompurify';
 import katex from 'katex';
+import {
+  isObsidianImagePath,
+  isObsidianVideoPath
+} from '../../../../obsidian/file-types.js';
 import type { ObsidianNoteSummary } from '../../../../obsidian/types.js';
 import { buildObsidianAssetUrl } from '../../hooks/useObsidianApi.js';
 
@@ -87,8 +91,6 @@ export interface ObsidianEditorProps {
   onOpenWikiLink?: (target: string, heading?: string) => void;
   onUploadImageFile?: (file: File) => Promise<string | null>;
 }
-
-const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i;
 
 const obsidianHighlightStyle = HighlightStyle.define([
   { tag: lezerTags.heading1, fontWeight: '800', color: 'var(--cz-text-primary)' },
@@ -252,6 +254,32 @@ class ImagePreviewWidget extends WidgetType {
     img.loading = 'lazy';
     if (this.widthPx) img.style.width = this.widthPx;
     wrap.appendChild(img);
+    return wrap;
+  }
+}
+
+class VideoPreviewWidget extends WidgetType {
+  constructor(
+    readonly src: string,
+    readonly title: string
+  ) {
+    super();
+  }
+
+  eq(other: VideoPreviewWidget): boolean {
+    return other.src === this.src && other.title === this.title;
+  }
+
+  toDOM(): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'obs-cm-video-preview';
+    const video = document.createElement('video');
+    video.src = this.src;
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    video.title = this.title;
+    wrap.appendChild(video);
     return wrap;
   }
 }
@@ -421,44 +449,69 @@ function buildLivePreviewBlockDecorations(
       continue;
     }
 
-    // Inline image preview block directly below ![[image.png]] or ![alt](path) lines
+    // Inline image or video preview block directly below ![[media]] or ![alt](path) lines
     const { vaultId, notePath } = refs.current;
-    const wikiImg = /!\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/.exec(line.text);
-    if (wikiImg && IMAGE_EXT_RE.test(wikiImg[1].trim())) {
-      const target = wikiImg[1].trim();
-      const alias = wikiImg[2]?.trim();
-      const dim = alias && /^\d{2,4}(?:x\d{2,4})?$/.test(alias) ? `${alias.split('x')[0]}px` : undefined;
-      const src = buildObsidianAssetUrl(vaultId, { target, fromPath: notePath });
-      builder.add(
-        line.to,
-        line.to,
-        Decoration.widget({
-          widget: new ImagePreviewWidget(src, alias || target, dim),
-          block: true,
-          side: 1
-        })
-      );
-      continue;
-    }
-
-    const mdImg = /!\[([^\]]*)\]\(([^)\n]+)\)/.exec(line.text);
-    if (mdImg) {
-      const alt = mdImg[1] || 'image';
-      const rawUrl = mdImg[2].trim();
-      const isHttp = /^https?:\/\//i.test(rawUrl);
-      const isLocal = !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrl);
-      if (isHttp || isLocal) {
-        const src = isHttp
-          ? rawUrl
-          : buildObsidianAssetUrl(vaultId, {
-              target: decodeURIComponent(rawUrl),
-              fromPath: notePath
-            });
+    const wikiEmbed = /!\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/.exec(line.text);
+    if (wikiEmbed) {
+      const target = wikiEmbed[1].trim();
+      const alias = wikiEmbed[2]?.trim();
+      if (isObsidianImagePath(target)) {
+        const dim =
+          alias && /^\d{2,4}(?:x\d{2,4})?$/.test(alias) ? `${alias.split('x')[0]}px` : undefined;
+        const src = buildObsidianAssetUrl(vaultId, { target, fromPath: notePath });
         builder.add(
           line.to,
           line.to,
           Decoration.widget({
-            widget: new ImagePreviewWidget(src, alt),
+            widget: new ImagePreviewWidget(src, alias || target, dim),
+            block: true,
+            side: 1
+          })
+        );
+        continue;
+      }
+      if (isObsidianVideoPath(target)) {
+        const src = buildObsidianAssetUrl(vaultId, { target, fromPath: notePath });
+        builder.add(
+          line.to,
+          line.to,
+          Decoration.widget({
+            widget: new VideoPreviewWidget(src, alias || target),
+            block: true,
+            side: 1
+          })
+        );
+        continue;
+      }
+    }
+
+    const mdImg = /!\[([^\]]*)\]\(([^)\n]+)\)/.exec(line.text);
+    if (mdImg) {
+      const alt = mdImg[1] || 'media';
+      const rawUrl = mdImg[2].trim();
+      const isHttp = /^https?:\/\//i.test(rawUrl);
+      const isLocal = !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrl);
+      if (isHttp || isLocal) {
+        let decoded = rawUrl;
+        try {
+          decoded = decodeURIComponent(rawUrl);
+        } catch {
+          // Keep rawUrl
+        }
+        const src = isHttp
+          ? rawUrl
+          : buildObsidianAssetUrl(vaultId, {
+              target: decoded,
+              fromPath: notePath
+            });
+        const widget = isObsidianVideoPath(decoded)
+          ? new VideoPreviewWidget(src, alt)
+          : new ImagePreviewWidget(src, alt);
+        builder.add(
+          line.to,
+          line.to,
+          Decoration.widget({
+            widget,
             block: true,
             side: 1
           })

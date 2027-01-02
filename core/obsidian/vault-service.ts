@@ -1,8 +1,10 @@
+import { execFile as execFileCb } from 'node:child_process';
 import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { ConnectorManager, IngestDocumentsFn } from '../connectors/index.js';
 import {
   discoverLocalKnowledgeSources,
@@ -12,7 +14,11 @@ import {
   isPrivatePath,
   isReadableFolder
 } from '../connectors/local-files.js';
-import { parseLocalFileBuffer } from '../../connectors/local-docs/parsers.js';
+import {
+  decodeBufferSmart,
+  extractDocxText,
+  parseLocalFileBuffer
+} from '../../connectors/local-docs/parsers.js';
 import {
   type GalleryShelfPayload,
   GalleryShelfPayloadSchema,
@@ -21,9 +27,24 @@ import {
   atomicWriteJson,
   resolveSafeChild
 } from '../schema/index.js';
+import {
+  MARKDOWN_EXTENSIONS,
+  classifyObsidianFile,
+  isKnownNonMarkdownExtension,
+  isUploadableObsidianAssetExt
+} from './file-types.js';
+import {
+  extractPptxSlides,
+  extractXlsxSheets,
+  looksLikeBinaryBuffer,
+  parseDelimitedTable,
+  parseObsidianCanvasPreview
+} from './preview-parsers.js';
 import type {
   ObsidianBacklink,
   ObsidianConflictDetail,
+  ObsidianFileDetail,
+  ObsidianFileKind,
   ObsidianFrontmatterProperty,
   ObsidianGraphData,
   ObsidianGraphEdge,
@@ -38,6 +59,8 @@ import type {
   ObsidianVaultInfo,
   ObsidianVaultTreeResponse
 } from './types.js';
+
+const execFileAsync = promisify(execFileCb);
 
 const FORBIDDEN_SEGMENTS = new Set([
   '.git',
@@ -55,32 +78,28 @@ const FORBIDDEN_SEGMENTS = new Set([
   'node_modules'
 ]);
 
-const MARKDOWN_EXTENSIONS = new Set(['.md', '.markdown']);
-
-const ASSET_MIME_TYPES: Readonly<Record<string, string>> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.avif': 'image/avif',
-  '.bmp': 'image/bmp',
-  '.ico': 'image/x-icon',
-  '.pdf': 'application/pdf',
-  '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav',
-  '.m4a': 'audio/mp4',
-  '.ogg': 'audio/ogg',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mov': 'video/quicktime'
-};
-
 const MAX_NOTE_BYTES = 10 * 1024 * 1024; // 10 MiB per markdown file
-const MAX_ASSET_BYTES = 32 * 1024 * 1024; // 32 MiB per binary asset
+const MAX_UPLOAD_ASSET_BYTES = 64 * 1024 * 1024; // 64 MiB per base64 upload
+const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024; // 1 MiB text/code preview read cap
+const MAX_OFFICE_PREVIEW_BYTES = 20 * 1024 * 1024; // 20 MiB docx/xlsx/pptx preview read cap
+const MAX_TRANSCODE_IMAGE_BYTES = 50 * 1024 * 1024; // 50 MiB macOS sips fallback cap
 const MAX_SCAN_DEPTH = 16;
 const MAX_SCAN_FILES = 15_000;
+
+export interface ResolvedObsidianAssetFile {
+  vaultId: string;
+  absPath: string;
+  relPath: string;
+  fileName: string;
+  ext: string;
+  fileKind: ObsidianFileKind;
+  contentType: string;
+  size: number;
+  mtimeMs: number;
+  isSvg: boolean;
+  isSandboxAsset: boolean;
+  canTranscodeImageOnDarwin: boolean;
+}
 
 export class ObsidianConflictError extends SpaceOperationError {
   readonly conflict: ObsidianConflictDetail;
@@ -880,11 +899,29 @@ export class ObsidianVaultService {
               name: entry.name,
               path: childRel,
               extension: ext,
+              fileKind: 'markdown',
               mtimeMs,
               size: stat.size
             });
-          } else if (ASSET_MIME_TYPES[ext]) {
+          } else {
+            totalFiles += 1;
+            let stat;
+            try {
+              stat = await fs.stat(childAbs);
+            } catch {
+              continue;
+            }
+            const info = classifyObsidianFile(entry.name);
             assetPaths.push(childRel);
+            files.push({
+              type: 'file',
+              name: entry.name,
+              path: childRel,
+              extension: ext,
+              fileKind: info.kind,
+              mtimeMs: Math.floor(stat.mtimeMs),
+              size: stat.size
+            });
           }
         }
       }
@@ -986,7 +1023,7 @@ export class ObsidianVaultService {
       return { path: assetMatches[0], isMarkdown: false };
     }
 
-    return { path: null, isMarkdown: !ASSET_MIME_TYPES[path.posix.extname(lowerTarget)] };
+    return { path: null, isMarkdown: !isKnownNonMarkdownExtension(path.posix.extname(lowerTarget)) };
   }
 
   private async syncRecentNotesBentoCard(
@@ -1120,7 +1157,8 @@ export class ObsidianVaultService {
       allNotes,
       tags: sortedTags,
       totalNotes: allNotes.length,
-      totalFolders
+      totalFolders,
+      totalFiles: allNotes.length + cache.assetPaths.length
     };
   }
 
@@ -1385,21 +1423,25 @@ export class ObsidianVaultService {
     await fs.rename(src.absPath, dest.absPath);
 
     let updatedLinksCount = 0;
-    const shouldUpdateLinks =
-      params.updateLinks !== false &&
-      srcStat.isFile() &&
-      MARKDOWN_EXTENSIONS.has(path.posix.extname(src.relPath).toLowerCase());
+    const isMarkdownFile =
+      srcStat.isFile() && MARKDOWN_EXTENSIONS.has(path.posix.extname(src.relPath).toLowerCase());
+    const shouldUpdateLinks = params.updateLinks !== false && srcStat.isFile();
 
     if (shouldUpdateLinks) {
       const { cache } = await this.ensureVaultIndex(vault, { forceRefresh: true });
-      const oldTitle = stripMdExt(path.posix.basename(src.relPath));
-      const newTitle = stripMdExt(path.posix.basename(dest.relPath));
-      const oldNoExt = stripMdExt(src.relPath);
-      const newNoExt = stripMdExt(dest.relPath);
+      const oldBase = path.posix.basename(src.relPath);
+      const newBase = path.posix.basename(dest.relPath);
+      const oldTitle = isMarkdownFile ? stripMdExt(oldBase) : oldBase;
+      const newTitle = isMarkdownFile ? stripMdExt(newBase) : newBase;
+      const oldNoExt = isMarkdownFile ? stripMdExt(src.relPath) : src.relPath;
+      const newNoExt = isMarkdownFile ? stripMdExt(dest.relPath) : dest.relPath;
 
       if (oldTitle !== newTitle || oldNoExt !== newNoExt) {
+        const candidates = Array.from(new Set([oldNoExt, src.relPath, oldTitle])).sort(
+          (a, b) => b.length - a.length
+        );
         const pattern = new RegExp(
-          `(!?\\[\\[)(${escapeRegExp(oldNoExt)}|${escapeRegExp(oldTitle)})((?:#[^\\]|]+)?(?:\\|[^\\]]+)?\\]\\])`,
+          `(!?\\[\\[)(${candidates.map(escapeRegExp).join('|')})((?:#[^\\]|]+)?(?:\\|[^\\]]+)?\\]\\])`,
           'g'
         );
 
@@ -1415,7 +1457,12 @@ export class ObsidianVaultService {
           try {
             const raw = await fs.readFile(entry.absPath, 'utf-8');
             const replaced = raw.replace(pattern, (_m, open: string, matched: string, tail: string) => {
-              const replacementTarget = matched === oldNoExt ? newNoExt : newTitle;
+              const replacementTarget =
+                matched === src.relPath
+                  ? dest.relPath
+                  : matched === oldNoExt
+                    ? newNoExt
+                    : newTitle;
               return `${open}${replacementTarget}${tail}`;
             });
             if (replaced !== raw) {
@@ -1739,12 +1786,12 @@ export class ObsidianVaultService {
     };
   }
 
-  async readAsset(params: {
+  async resolveAssetFile(params: {
     vaultId?: string;
     path?: string;
     target?: string;
     fromPath?: string;
-  }): Promise<{ buffer: Buffer; contentType: string; relPath: string; isSvg: boolean }> {
+  }): Promise<ResolvedObsidianAssetFile> {
     const vault = await this.resolveAuthorizedVault(params.vaultId);
     let relPathToRead = params.path?.trim() ?? '';
 
@@ -1753,7 +1800,12 @@ export class ObsidianVaultService {
       if (!cache) {
         cache = (await this.ensureVaultIndex(vault)).cache;
       }
-      const resolved = this.resolveTargetInCache(cache, params.target, params.fromPath);
+      let resolved = this.resolveTargetInCache(cache, params.target, params.fromPath);
+      if (!resolved.path) {
+        // Retry once after refreshing index in case user added the file externally
+        cache = (await this.ensureVaultIndex(vault, { forceRefresh: true })).cache;
+        resolved = this.resolveTargetInCache(cache, params.target, params.fromPath);
+      }
       if (!resolved.path) {
         throw new SpaceOperationError('NOT_FOUND', `找不到附件：${params.target}`, {
           statusCode: 404
@@ -1763,31 +1815,269 @@ export class ObsidianVaultService {
     }
 
     const target = await resolveSafeVaultTarget(vault.absPath, relPathToRead, { mustExist: true });
-    const ext = path.posix.extname(target.relPath).toLowerCase();
-    const contentType = ASSET_MIME_TYPES[ext];
-    if (!contentType) {
-      throw new SpaceOperationError('UNSUPPORTED_ASSET', `不支持预览该类型附件：${ext || '(无扩展名)'}`, {
-        statusCode: 415
-      });
-    }
-
     const stat = await fs.stat(target.absPath);
     if (!stat.isFile()) {
       throw new SpaceOperationError('VALIDATION_ERROR', '目标不是文件。', { statusCode: 400 });
     }
-    if (stat.size > MAX_ASSET_BYTES) {
-      throw new SpaceOperationError('PAYLOAD_TOO_LARGE', '附件超过 32MB 限制。', {
+
+    const info = classifyObsidianFile(target.relPath);
+    return {
+      vaultId: vault.id,
+      absPath: target.absPath,
+      relPath: target.relPath,
+      fileName: path.posix.basename(target.relPath),
+      ext: info.ext,
+      fileKind: info.kind,
+      contentType: info.mimeType,
+      size: stat.size,
+      mtimeMs: Math.floor(stat.mtimeMs),
+      isSvg: info.ext === '.svg',
+      isSandboxAsset: info.isSandboxAsset,
+      canTranscodeImageOnDarwin: info.canTranscodeImageOnDarwin
+    };
+  }
+
+  async readAsset(params: {
+    vaultId?: string;
+    path?: string;
+    target?: string;
+    fromPath?: string;
+  }): Promise<{ buffer: Buffer; contentType: string; relPath: string; isSvg: boolean }> {
+    const resolved = await this.resolveAssetFile(params);
+    if (resolved.size > MAX_UPLOAD_ASSET_BYTES) {
+      throw new SpaceOperationError('PAYLOAD_TOO_LARGE', '附件超过 64MB 缓冲读取限制，请使用流式接口读取。', {
         statusCode: 413
       });
     }
-
-    const buffer = await fs.readFile(target.absPath);
+    const buffer = await fs.readFile(resolved.absPath);
     return {
       buffer,
-      contentType,
-      relPath: target.relPath,
-      isSvg: ext === '.svg'
+      contentType: resolved.contentType,
+      relPath: resolved.relPath,
+      isSvg: resolved.isSvg
     };
+  }
+
+  async transcodeImageToJpegOnDarwin(resolved: ResolvedObsidianAssetFile): Promise<Buffer> {
+    if (process.platform !== 'darwin' || !resolved.canTranscodeImageOnDarwin) {
+      throw new SpaceOperationError('UNSUPPORTED_ASSET', '当前环境不支持实时图片转码。', {
+        statusCode: 415
+      });
+    }
+    if (resolved.size > MAX_TRANSCODE_IMAGE_BYTES) {
+      throw new SpaceOperationError('PAYLOAD_TOO_LARGE', '图片体积过大，暂不支持实时转码预览。', {
+        statusCode: 413
+      });
+    }
+    const tmpOut = path.join(os.tmpdir(), `czero-obs-preview-${crypto.randomUUID()}.jpg`);
+    try {
+      await execFileAsync(
+        '/usr/bin/sips',
+        ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', resolved.absPath, '--out', tmpOut],
+        { timeout: 15_000 }
+      );
+      return await fs.readFile(tmpOut);
+    } catch {
+      throw new SpaceOperationError('UNSUPPORTED_ASSET', '图片转码失败，请尝试下载或用系统默认应用打开。', {
+        statusCode: 415
+      });
+    } finally {
+      await fs.rm(tmpOut, { force: true }).catch(() => undefined);
+    }
+  }
+
+  async readFileDetail(
+    vaultId: string | undefined,
+    rawRelPath: string
+  ): Promise<ObsidianFileDetail> {
+    const vault = await this.resolveAuthorizedVault(vaultId);
+    const { relPath, absPath } = await resolveSafeVaultTarget(vault.absPath, rawRelPath, {
+      mustExist: true
+    });
+
+    const stat = await fs.stat(absPath);
+    if (!stat.isFile()) {
+      throw new SpaceOperationError('VALIDATION_ERROR', `目标不是文件：${relPath}`, {
+        statusCode: 400
+      });
+    }
+
+    let cache = this.cache.get(vault.id);
+    if (!cache) {
+      cache = (await this.ensureVaultIndex(vault)).cache;
+    }
+
+    const info = classifyObsidianFile(relPath);
+    const fileName = path.posix.basename(relPath);
+    const folderRaw = path.posix.dirname(relPath);
+    const folder = folderRaw === '.' ? '' : folderRaw;
+    const mtimeMs = Math.floor(stat.mtimeMs);
+    const assetUrl = `/api/obsidian/asset?vaultId=${encodeURIComponent(vault.id)}&path=${encodeURIComponent(relPath)}`;
+    const downloadUrl = `${assetUrl}&download=1`;
+
+    // Find all Markdown notes referencing or embedding this file
+    const backlinks: ObsidianBacklink[] = [];
+    for (const [otherPath, otherEntry] of cache.entries.entries()) {
+      if (otherPath === relPath) continue;
+      for (const lnk of otherEntry.rawLinks) {
+        const resolved = this.resolveTargetInCache(cache, lnk.target, otherPath);
+        if (resolved.path === relPath) {
+          backlinks.push({
+            sourcePath: otherPath,
+            sourceTitle: otherEntry.title,
+            line: lnk.line,
+            excerpt: lnk.lineText
+          });
+        }
+      }
+    }
+    backlinks.sort((a, b) => a.sourceTitle.localeCompare(b.sourceTitle, 'zh-CN'));
+
+    const detail: ObsidianFileDetail = {
+      vaultId: vault.id,
+      path: relPath,
+      name: fileName,
+      folder,
+      extension: info.ext,
+      fileKind: info.kind,
+      mimeType: info.mimeType,
+      typeLabel: info.label,
+      mtimeMs,
+      size: stat.size,
+      assetUrl,
+      downloadUrl,
+      highlightLang: info.highlightLang,
+      backlinks,
+      canOpenExternally: !info.isDangerousExecutable
+    };
+
+    const readLeadingSlice = async (
+      maxBytes: number
+    ): Promise<{ buffer: Buffer; truncated: boolean }> => {
+      const fh = await fs.open(absPath, 'r');
+      try {
+        const toRead = Math.min(stat.size, maxBytes);
+        const buf = Buffer.allocUnsafe(toRead);
+        let offset = 0;
+        while (offset < toRead) {
+          const { bytesRead } = await fh.read(buf, offset, toRead - offset, offset);
+          if (bytesRead === 0) break;
+          offset += bytesRead;
+        }
+        return {
+          buffer: offset === toRead ? buf : buf.subarray(0, offset),
+          truncated: stat.size > maxBytes
+        };
+      } finally {
+        await fh.close();
+      }
+    };
+
+    const isTextLikeDoc =
+      info.kind === 'text' ||
+      info.kind === 'markdown' ||
+      info.ext === '.html' ||
+      info.ext === '.htm' ||
+      info.ext === '.csv' ||
+      info.ext === '.tsv' ||
+      info.ext === '.canvas';
+
+    if (isTextLikeDoc) {
+      const { buffer, truncated } = await readLeadingSlice(MAX_TEXT_PREVIEW_BYTES);
+      if (looksLikeBinaryBuffer(buffer)) {
+        detail.fileKind = 'binary';
+      } else {
+        let decoded = decodeBufferSmart(buffer);
+        if (info.ext === '.csv' || info.ext === '.tsv') {
+          const parsedTable = parseDelimitedTable(decoded, info.ext === '.tsv' ? '\t' : ',');
+          detail.sheets = [
+            {
+              name: fileName,
+              rows: parsedTable.rows,
+              truncated: truncated || parsedTable.truncated
+            }
+          ];
+        } else if (info.ext === '.canvas') {
+          const canvas = parseObsidianCanvasPreview(decoded);
+          detail.canvasNodes = canvas.nodes;
+          detail.canvasEdgeCount = canvas.edgeCount;
+          decoded = canvas.formattedJson;
+        } else if ((info.ext === '.json' || info.ext === '.excalidraw') && !truncated) {
+          try {
+            decoded = JSON.stringify(JSON.parse(decoded), null, 2);
+          } catch {
+            // Keep raw JSON text if invalid
+          }
+        }
+        detail.textContent = decoded;
+        detail.textTruncated = truncated;
+      }
+    } else if (info.ext === '.docx' && stat.size <= MAX_OFFICE_PREVIEW_BYTES) {
+      try {
+        const buffer = await fs.readFile(absPath);
+        detail.textContent = extractDocxText(buffer);
+      } catch {
+        // Non-fatal: fall back to download / external open
+      }
+    } else if (info.ext === '.xlsx' && stat.size <= MAX_OFFICE_PREVIEW_BYTES) {
+      try {
+        const buffer = await fs.readFile(absPath);
+        detail.sheets = extractXlsxSheets(buffer);
+      } catch {
+        // Non-fatal
+      }
+    } else if (info.ext === '.pptx' && stat.size <= MAX_OFFICE_PREVIEW_BYTES) {
+      try {
+        const buffer = await fs.readFile(absPath);
+        detail.slides = extractPptxSlides(buffer);
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return detail;
+  }
+
+  async openEntryExternally(params: {
+    vaultId?: string;
+    path: string;
+    mode?: 'open' | 'reveal';
+  }): Promise<{ ok: true; path: string; mode: 'open' | 'reveal' }> {
+    const vault = await this.resolveAuthorizedVault(params.vaultId);
+    const target = await resolveSafeVaultTarget(vault.absPath, params.path, { mustExist: true });
+    const mode = params.mode ?? 'open';
+    const info = classifyObsidianFile(target.relPath);
+
+    if (mode === 'open' && info.isDangerousExecutable) {
+      throw new SpaceOperationError(
+        'EXECUTABLE_OPEN_FORBIDDEN',
+        '出于安全考虑，不允许直接执行脚本或可执行文件，请改用「在文件夹中显示」。',
+        { statusCode: 403 }
+      );
+    }
+
+    const platform = process.platform;
+    try {
+      if (platform === 'darwin') {
+        await execFileAsync('open', mode === 'reveal' ? ['-R', target.absPath] : [target.absPath], {
+          timeout: 10_000
+        });
+      } else if (platform === 'win32') {
+        const args = mode === 'reveal' ? [`/select,${target.absPath}`] : [target.absPath];
+        await execFileAsync('explorer.exe', args, { timeout: 10_000 });
+      } else {
+        const dest = mode === 'reveal' ? path.dirname(target.absPath) : target.absPath;
+        await execFileAsync('xdg-open', [dest], { timeout: 10_000 });
+      }
+    } catch (err) {
+      throw new SpaceOperationError(
+        'OPEN_EXTERNAL_FAILED',
+        `调用系统应用打开失败：${err instanceof Error ? err.message : String(err)}`,
+        { statusCode: 500 }
+      );
+    }
+
+    return { ok: true, path: target.relPath, mode };
   }
 
   async uploadAsset(params: {
@@ -1801,10 +2091,10 @@ export class ObsidianVaultService {
       .basename(params.fileName.trim())
       .replace(/[^\p{L}\p{N}._-]/gu, '_');
     const ext = path.extname(cleanedName).toLowerCase();
-    if (!ASSET_MIME_TYPES[ext] || ext === '.svg') {
+    if (!isUploadableObsidianAssetExt(ext)) {
       throw new SpaceOperationError(
         'UNSUPPORTED_ASSET',
-        `暂仅支持上传常见图片/媒体格式（png/jpg/webp/gif/pdf 等），不支持 "${ext || '未知'}"。`,
+        `暂仅支持上传常见图片/视频/音频/PDF 附件（png/jpg/webp/gif/heic/mp4/mov/webm/mp3/pdf 等），不支持 "${ext || '未知'}"。`,
         { statusCode: 400 }
       );
     }
@@ -1812,8 +2102,8 @@ export class ObsidianVaultService {
     // Strip optional data URL prefix
     const rawBase64 = params.base64Data.replace(/^data:[^;]+;base64,/, '');
     const buffer = Buffer.from(rawBase64, 'base64');
-    if (buffer.length === 0 || buffer.length > MAX_ASSET_BYTES) {
-      throw new SpaceOperationError('PAYLOAD_TOO_LARGE', '附件大小无效或超过 32MB 限制。', {
+    if (buffer.length === 0 || buffer.length > MAX_UPLOAD_ASSET_BYTES) {
+      throw new SpaceOperationError('PAYLOAD_TOO_LARGE', '附件大小无效或超过 64MB 限制。', {
         statusCode: 413
       });
     }

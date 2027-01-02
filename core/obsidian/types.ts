@@ -1,3 +1,7 @@
+import type { ObsidianFileKind } from './file-types.js';
+
+export type { ObsidianFileKind } from './file-types.js';
+
 export interface ObsidianVaultInfo {
   id: string;
   name: string;
@@ -17,9 +21,10 @@ export interface ObsidianVaultInfo {
 export interface ObsidianTreeNode {
   type: 'folder' | 'file';
   name: string;
-  /** Posix relative path from vault root (e.g. "01-项目/规划.md") */
+  /** Posix relative path from vault root (e.g. "01-项目/规划.md" or "附件/demo.png") */
   path: string;
   extension?: string;
+  fileKind?: ObsidianFileKind;
   mtimeMs?: number;
   size?: number;
   children?: ObsidianTreeNode[];
@@ -83,6 +88,48 @@ export interface ObsidianNoteDetail {
   charCount: number;
 }
 
+export interface ObsidianFilePreviewSheet {
+  name: string;
+  rows: string[][];
+  truncated?: boolean;
+}
+
+export interface ObsidianFilePreviewSlide {
+  index: number;
+  text: string;
+}
+
+export interface ObsidianCanvasPreviewNode {
+  id: string;
+  type: string;
+  label: string;
+  sublabel?: string;
+}
+
+export interface ObsidianFileDetail {
+  vaultId: string;
+  path: string;
+  name: string;
+  folder: string;
+  extension: string;
+  fileKind: ObsidianFileKind;
+  mimeType: string;
+  typeLabel: string;
+  mtimeMs: number;
+  size: number;
+  assetUrl: string;
+  downloadUrl: string;
+  textContent?: string;
+  textTruncated?: boolean;
+  highlightLang?: string;
+  sheets?: ObsidianFilePreviewSheet[];
+  slides?: ObsidianFilePreviewSlide[];
+  canvasNodes?: ObsidianCanvasPreviewNode[];
+  canvasEdgeCount?: number;
+  backlinks: ObsidianBacklink[];
+  canOpenExternally: boolean;
+}
+
 export interface ObsidianVaultTreeResponse {
   ok: true;
   vault: ObsidianVaultInfo;
@@ -92,6 +139,7 @@ export interface ObsidianVaultTreeResponse {
   tags: Array<{ tag: string; count: number }>;
   totalNotes: number;
   totalFolders: number;
+  totalFiles?: number;
 }
 
 export interface ObsidianSearchMatchLine {
