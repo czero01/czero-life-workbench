@@ -37,7 +37,11 @@
       "resources/seed-meta.json"
     ],
     "icon": [
-      "icons/icon.png"
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
     ],
     "macOS": {
       "minimumSystemVersion": "12.0",
@@ -61,7 +65,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_TAURI_MINISIGN_PUBLIC_KEY_IN_CI",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZFMTFEQkY3OTMwQTI4NzAKUldSd0tBcVQ5OXNSYmdaMkRmQlVTTjZqK1REcU9ydVBwbGRoOXQweHVsY1hTTHFsbVdJMTdWcjgK",
       "endpoints": [
         "https://api.c-zero.site/workbench/v1/desktop/update/{{target}}/{{arch}}/{{current_version}}"
       ],

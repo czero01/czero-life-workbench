@@ -129,7 +129,9 @@ export async function runAutoUpdateCli(
 }
 
 const isDirectExecution =
-  process.argv[1] &&
+  !process.env.CZERO_ESBUILD_ENTRY &&
+  Boolean(process.argv[1]) &&
+  path.basename(fileURLToPath(import.meta.url)).startsWith('auto-update.') &&
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isDirectExecution) {

@@ -50,14 +50,17 @@ const EXTERNAL_RUNTIME_DEPS = [
 
 const ENTRYPOINTS = [
   {
+    id: 'server',
     src: 'core/server/index.ts',
     out: 'dist/server/core/server/index.js'
   },
   {
+    id: 'mcp',
     src: 'core/mcp-server/index.ts',
     out: 'dist/server/core/mcp-server/index.js'
   },
   {
+    id: 'upgrade-probe',
     src: 'core/plugins/upgrade-probe.ts',
     out: 'dist/server/core/plugins/upgrade-probe.js'
   }
@@ -130,6 +133,9 @@ async function buildBundledServerEntries() {
       minify: true,
       sourcemap: false,
       treeShaking: true,
+      define: {
+        'process.env.CZERO_ESBUILD_ENTRY': JSON.stringify(entry.id)
+      },
       external: EXTERNAL_RUNTIME_DEPS,
       banner: { js: ESM_CJS_SHIM_BANNER },
       logLevel: 'warning'

@@ -72,7 +72,9 @@ export async function runMigratorCli(argv: string[] = process.argv.slice(2)): Pr
 }
 
 const isDirectExecution =
-  process.argv[1] &&
+  !process.env.CZERO_ESBUILD_ENTRY &&
+  Boolean(process.argv[1]) &&
+  path.basename(fileURLToPath(import.meta.url)).startsWith('cli.') &&
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isDirectExecution) {

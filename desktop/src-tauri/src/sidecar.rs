@@ -17,6 +17,7 @@ pub const CZERO_RESTART_EXIT_CODE: i32 = 75;
 struct RunningChild {
     child: Child,
     port: u16,
+    #[allow(dead_code)]
     slot: ActiveSlotRecord,
 }
 
@@ -42,6 +43,7 @@ impl SidecarSupervisor {
         self.inner.lock().ok().and_then(|g| g.as_ref().map(|r| r.port))
     }
 
+    #[allow(dead_code)]
     pub fn current_version(&self) -> Option<String> {
         self.inner
             .lock()
@@ -184,7 +186,9 @@ impl SidecarSupervisor {
         }
 
         // Wait up to 15 seconds for `/api/health` to return HTTP 200 OK
+        // Always disable system/env proxy for loopback 127.0.0.1 probes so local VPNs never intercept health checks.
         let client = reqwest::Client::builder()
+            .no_proxy()
             .timeout(Duration::from_millis(1200))
             .build()
             .map_err(|e| format!("创建健康检查 HTTP 客户端失败: {e}"))?;

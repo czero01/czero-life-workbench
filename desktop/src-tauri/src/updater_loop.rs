@@ -129,14 +129,18 @@ pub async fn check_and_predownload_shell_update(
     .await;
 
     let mut notify_ready = false;
-    let snapshot = {
+    let outcome = {
         let mut guard = store.lock().map_err(|_| "更新锁异常".to_string())?;
         guard.downloading = false;
-        if let Ok(Some(prepared)) = result {
-            guard.prepared = Some(prepared);
-            notify_ready = true;
+        match result {
+            Ok(Some(prepared)) => {
+                guard.prepared = Some(prepared);
+                notify_ready = true;
+                Ok(guard.snapshot())
+            }
+            Ok(None) => Ok(guard.snapshot()),
+            Err(err) => Err(err),
         }
-        guard.snapshot()
     };
 
     if notify_ready {
@@ -144,10 +148,7 @@ pub async fn check_and_predownload_shell_update(
         notify_webview_event(app, "czero:desktop-status-changed");
     }
 
-    match result {
-        Ok(_) => Ok(snapshot),
-        Err(err) => Err(err),
-    }
+    outcome
 }
 
 /// Spawns three lightweight background tasks:
@@ -206,6 +207,7 @@ pub fn spawn_background_supervisors(
         let sidecar = sidecar.clone();
         tauri::async_runtime::spawn(async move {
             let client = reqwest::Client::builder()
+                .no_proxy()
                 .timeout(Duration::from_secs(3))
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new());

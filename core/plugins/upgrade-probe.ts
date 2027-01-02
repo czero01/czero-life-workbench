@@ -70,6 +70,7 @@ function safeRealpath(targetPath: string): string {
 // The updater launches the verified replacement build in a fresh process so the old
 // Node module cache cannot inadvertently validate the new release with old schemas.
 if (
+  (!process.env.CZERO_ESBUILD_ENTRY || process.env.CZERO_ESBUILD_ENTRY === 'upgrade-probe') &&
   process.argv[1] &&
   safeRealpath(process.argv[1]) === safeRealpath(fileURLToPath(import.meta.url))
 ) {
