@@ -21,6 +21,15 @@ For beginner 3-minute setup and double-click OS launchers, see [GETTING-STARTED.
 - **NEVER** commit `my-space/`, `member-plugins/`, `plugins/installed/`, `themes/installed/`, or `connectors/installed/` to the open-source Git repo (all protected by `.gitignore`), and **NEVER** run `git push` unless explicitly instructed by the repository owner.
 - **Closed-Source Member Plugins (`member-plugins/`)**: Paid/trial member plugins (`member-*`) live inside the gitignored nested independent private Git repo `member-plugins/`. When modifying files under `member-plugins/`, ALWAYS commit inside `member-plugins/` (`git -C member-plugins add/commit`) so they go strictly to the owner's private GitHub repository and NEVER enter the open-source repository or release bundle. Independent member-plugin publishing follows [`.agents/skills/publish-member-plugin/SKILL.md`](.agents/skills/publish-member-plugin/SKILL.md) (mirrored at [`.codex/skills/publish-member-plugin/SKILL.md`](.codex/skills/publish-member-plugin/SKILL.md)).
 
+### Mandatory Rebuild After Feature / Code Changes (Dev Preview Sync)
+
+Because `C-Zero LifeOS Dev.app` and the local workbench server run compiled output from `dist/server/` and serve static frontend bundles from `dist/web/` (rather than Vite HMR), **every AI session that modifies functional code MUST rebuild the corresponding artifacts before finishing the turn** so the user can immediately verify the live result:
+
+1. **Frontend / UI / CSS / Mold changes** (`core/web/`, `core/molds/`, `core/theme-runtime/`, etc.): Run `npm run build:web` (or full `npm run build`), and tell the user they can press `Cmd + R` in `C-Zero LifeOS Dev.app` to see the updated UI immediately.
+2. **Backend / Shared / Schema / MCP / Plugin-SDK / Mixed changes** (`core/server/`, `core/obsidian/`, `core/kb/`, `core/connectors/`, `core/plugins/`, `core/schema/`, `core/prompts/`, `core/mcp-server/`, `scripts/`, etc.): Run full `npm run build` (`build:server` + `build:web` + `build:plugin-sdk`). Since an already-running `dist/server` process caches Node modules in memory, also remind the user to restart `C-Zero LifeOS Dev.app` (or restart the local server) for backend changes to take effect.
+3. **Desktop Tauri native shell changes** (`desktop/src-tauri/`): Rebuild the dev desktop app via `npm run desktop:dev:install`.
+4. **Exception**: Skip rebuilding only for pure documentation-only or test-only edits that do not change runtime code or assets.
+
 ### Git Auto-Commit After Code Changes (Mandatory Workflow)
 
 Every time an AI session modifies repository code, scripts, tests, or tracked documentation, **automatically create one local `git commit` before finishing the turn**:

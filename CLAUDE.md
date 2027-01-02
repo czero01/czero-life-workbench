@@ -30,6 +30,15 @@ npm run mcp:config -- --client claude
 | **Layer 2 · Assets** | `plugins/`, `themes/`, `connectors/` (plus gitignored `*/installed/`) | **Unified Plugin Spec v2 (`docs/PLUGIN-SPEC.md`)**: Built-in core board plugins (`core-focus`, `core-inbox`), official themes, and **6 official read-only KB connectors** live here. Third-party assets go ONLY into `plugins/installed/<id>/`, `themes/installed/<id>/`, or `connectors/installed/<id>/`. |
 | **Layer 3 · User Space** | `my-space/` (gitignored; seeded from `my-space.example/`) | Personal profile, layout, user/Agent board plugins (`my-space/plugins/<id>/plugin.json` + `my-space/plugins/state.json`), card data (`my-space/data/<id>/`), `kb/`, `connectors/`, `.secrets/` (`0700`/`0600`), `.vault/`, and `.backups/` live here. NEVER leak `.secrets/` plaintext, NEVER overwrite `my-space/` without a snapshot, NEVER commit `my-space/` to Git, and NEVER run `git push` unless explicitly asked. |
 
+### Mandatory Rebuild After Feature / Code Changes (Dev Preview Sync)
+
+`C-Zero LifeOS Dev.app` and the local workbench server run compiled `dist/server/` and serve static `dist/web/` (not Vite HMR). After **every** session that modifies functional code, **always rebuild before ending the response** so the user can see the live result immediately:
+
+- **Frontend / UI / CSS / Mold changes** (`core/web/`, `core/molds/`, `core/theme-runtime/`): run `npm run build:web` (or `npm run build`) and remind the user to press `Cmd + R` in `C-Zero LifeOS Dev.app`.
+- **Backend / Shared / Schema / MCP / Mixed changes** (`core/server/`, `core/obsidian/`, `core/kb/`, `core/connectors/`, `core/plugins/`, `core/schema/`, `core/mcp-server/`, `scripts/`): run full `npm run build` and remind the user to restart `C-Zero LifeOS Dev.app` / local server so the new backend bundle loads.
+- **Desktop Tauri native shell changes** (`desktop/src-tauri/`): run `npm run desktop:dev:install`.
+- Skip rebuilding only for pure docs-only or test-only changes.
+
 ### Git Auto-Commit Rule (Mandatory)
 
 After **every** Claude Code session that modifies repository code, tests, scripts, or tracked documentation, **automatically run a local `git commit`** before ending the response:
