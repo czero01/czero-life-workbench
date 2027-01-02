@@ -5,7 +5,20 @@ description: Perform a 4-step lossless upgrade of czero-life-workbench by snapsh
 
 # Upgrade Workbench Skill
 
-Use this skill whenever the user asks to check for updates or upgrade `czero-life-workbench` to a newer version without losing any personal data, layout choices, or custom hobby packs in `my-space/`.
+Use this skill whenever the user asks to check for updates, upgrade `czero-life-workbench` to a newer version, or **start the workbench from an AI Agent with automatic latest-version check** without losing any personal data, layout choices, or custom hobby packs in `my-space/`.
+
+## Fast Path: Signed Release Auto-Update (Recommended for Daily & AI Agent Startup)
+
+For ZIP installs and clean `git clone` installs, prefer the built-in Ed25519-signed release updater:
+
+```bash
+npm run update   # Checks api.c-zero.site, verifies signature, creates fast upgrade snapshot in my-space/.backups/, applies & migrates
+npm start        # Production startup also runs startup auto-update automatically before binding port 4310
+```
+
+- Pass `npm run update -- --force` if the user explicitly asks to update even when `autoUpdateEnabled` is disabled in Settings.
+- Startup/CLI auto-update automatically skips when local Git source edits exist (`git-worktree-dirty`) and fails silently when offline.
+- Pre-upgrade snapshots use lightweight `scope: 'upgrade'` mode (backing up `profile.json`, `layout.json`, `plugins/`, `custom-packs/`, `data/`, and core configs while leaving `my-space/kb/sources/`, `assets/`, `sync/`, and `chat-sessions.json` untouched in place), preventing slowdowns and AI Agent security-broker sensitive-read blocks.
 
 ## Core Safety Guarantee
 

@@ -136,17 +136,31 @@ Always inspect `crossPackConstraints`, enabled packs, and KB freshness (via `wor
 
 ---
 
-## 6. Essential CLI Commands & Zero-Barrier Launchers
+## 6. Essential CLI Commands, AI Agent Startup Auto-Update & Zero-Barrier Launchers
+
+### Mandatory AI Agent Startup Protocol (Auto-Update Before Launch)
+
+Whenever the user asks an AI Agent (Antigravity, Codex, Claude Code, OpenCode, Cursor, WorkBuddy, Gemini CLI, DeepSeek Harness, etc.) to **start, launch, or restart** `czero-life-workbench`:
+
+1. **Pull & Apply Latest Release First**:
+   - Prefer `npm start` (or `./start.command` on macOS/Linux, `start.bat` on Windows). The production server (`core/server/index.ts`) now **automatically checks, pulls, Ed25519-verifies, fast-snapshots, and applies the latest compatible release before binding port `4310`** (fail-silent when offline; skips cleanly if the user disabled auto-update or has dirty local Git source edits).
+   - You can also run `npm run update` (`node dist/server/scripts/auto-update.js`, supports `--json` / `--force`) explicitly before launching to verify and apply updates first.
+   - **Do NOT use `npm run dev` for normal user launches** (it sets `CZERO_DEV_MODE=1` and disables startup auto-update); reserve `npm run dev` strictly for kernel development.
+   - If an older instance is **already running** on port `4310`, check `GET /api/updater/status`; if a newer compatible version is available and safe to apply, update or restart via `npm start` so the user gets the latest release.
+   - For legacy installs that predate `npm run update` (clean Git clones only): safely pull with `git pull --ff-only && npm install && npm run build` (NEVER overwrite dirty working trees and NEVER touch `my-space/` or `.secrets/`).
+2. **Fast, Broker-Safe Pre-Upgrade Snapshot**:
+   - Kernel updates use lightweight `scope: 'upgrade'` snapshots (`core/migrator/snapshot.ts`) that back up `profile.json`, `layout.json`, `plugins/`, `custom-packs/`, `data/`, and core configs while leaving `my-space/kb/sources/`, `assets/`, `sync/`, and `chat-sessions.json` untouched in place — avoiding multi-minute hangs and AI Agent security-broker sensitive-read blocks.
 
 - **One-click OS launchers**: `./install.sh` + `./start.command` (macOS/Linux), `install.bat` + `start.bat` (Windows)
+- `npm run update` — Check, download, verify Ed25519 signature, fast-snapshot, and apply the latest signed release before starting (`--force` / `--json` / `--offline` supported)
 - `npm run setup` — Beginner 5-step guided setup (Node >= 22.5 check, `my-space/` v2 dirs, build check, local CLI detection)
 - `npm run doctor` — Live environment & workbench health diagnostics (`--json` supported)
 - `npm run init:space` — Seed `my-space/` from `my-space.example/` (non-destructive unless `-- --force`)
 - `npm run migrate` — Snapshot `my-space/.backups/` (excluding `.secrets` & SQLite WAL) and losslessly migrate schemas (`1.0.0 -> 1.1.0 -> 2.0.0`)
 - `npm run kb:reindex` — Rebuild `my-space/kb/index.sqlite` FTS5 index from canonical Markdown files
 - `npm run build` — Build server (`dist/server/`) and frontend (`dist/web/`)
-- `npm run dev` — Run live backend (`core/server/index.ts`) + Vite dev server concurrently
-- `npm start` — Run production server (`dist/server/core/server/index.js`)
+- `npm run dev` — Run live backend (`core/server/index.ts`) + Vite dev server concurrently (kernel dev mode; startup auto-update disabled)
+- `npm start` — Run supervised production server (auto-checks & applies latest release on startup before listening on `127.0.0.1:4310`)
 - `npm run mcp:config` — Print copy-pasteable MCP configs for Antigravity, Codex, Claude Code, Cursor, WorkBuddy, OpenCode, and DeepSeek Harness
 - **Zero-Barrier Onboarding Studio (`#onboarding` in Web UI)**: Auto-detects local CLI + GUI Agents, one-click links MCP + default model, and drives conversational KB onboarding & live custom-module crafting without manual config files.
 - `npm run typecheck` & `npm test` — Verify TypeScript and full Vitest suite

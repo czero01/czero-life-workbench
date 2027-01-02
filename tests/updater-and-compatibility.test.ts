@@ -1394,4 +1394,236 @@ describe('UpdaterManager end-to-end check, privacy isolation, hot update, auto-r
     expect(statusAfterManualEdit.gitProtection.blocked).toBe(true);
     expect(statusAfterManualEdit.gitProtection.dirtyFiles).toContain('package.json');
   });
+
+  it('automatically checks, pulls, fast-snapshots (skipping kb/sources), and applies latest release on startup — and resets inFlight status cleanly on failures', async () => {
+    const keys = generateReleaseSigningKeyPair();
+
+    const releaseRepo = await seedMockRepoRoot('2.1.0');
+    const bundle210 = await buildSignedWorkbenchReleaseBundle({
+      repoRoot: releaseRepo,
+      privateKeyPem: keys.privateKeyPem
+    });
+
+    // --- Part A: Startup live pull without any pre-staged archive + upgrade-scoped backup ---
+    const repoA = await seedMockRepoRoot('2.0.0');
+    const spaceA = path.join(repoA, 'my-space');
+    await ensureMinimalSpace(repoA, spaceA);
+    await fs.mkdir(path.join(spaceA, 'kb', 'sources', 'agent-logs', '2027-01'), {
+      recursive: true
+    });
+    await fs.writeFile(
+      path.join(spaceA, 'kb', 'sources', 'agent-logs', '2027-01', 'session.md'),
+      '# Must remain untouched in place and not duplicated into upgrade snapshot\n',
+      'utf-8'
+    );
+
+    let downloadsA = 0;
+    const logsA: string[] = [];
+    const updaterA = createUpdaterManager({
+      repoRoot: repoA,
+      spaceDir: spaceA,
+      pluginManager: createPluginManager({ repoRoot: repoA, spaceDir: spaceA }),
+      apiBaseUrl: 'https://api.c-zero.test/workbench/v1',
+      publicKeyPem: keys.publicKeyPem,
+      nodeVersion: '22.14.0',
+      inspectGitWorktree: async () => ({ isGitRepo: false, blocked: false, dirtyFiles: [] }),
+      fetchFn: async (input) => {
+        const url = String(input);
+        if (url.endsWith('/check')) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              checkedAt: new Date().toISOString(),
+              latestRelease: {
+                version: '2.1.0',
+                title: 'C-Zero v2.1.0',
+                notesMd: '- 启动自动拉取更新测试',
+                publishedAt: new Date().toISOString(),
+                minNodeVersion: '22.5.0',
+                schemaVersion: '2.0.0',
+                dependenciesHash: bundle210.dependenciesHash,
+                fileSize: bundle210.fileSize,
+                sha256: bundle210.sha256,
+                signatureBase64: bundle210.signatureBase64,
+                downloadUrl: 'https://cos.c-zero.test/release-2.1.0.tar.gz'
+              },
+              officialPlugins: [],
+              announcement: null
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url === 'https://cos.c-zero.test/release-2.1.0.tar.gz') {
+          downloadsA += 1;
+          return new Response(new Uint8Array(bundle210.archiveBuffer), {
+            status: 200,
+            headers: { 'Content-Type': 'application/gzip' }
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+    });
+
+    const outcomeA = await updaterA.syncAndApplyUpdateOnStartup({
+      onLog: (msg) => logsA.push(msg)
+    });
+    expect(outcomeA.applied).toBe(true);
+    expect(outcomeA.fromVersion).toBe('2.0.0');
+    expect(outcomeA.toVersion).toBe('2.1.0');
+    expect(downloadsA).toBe(1);
+    expect(logsA.some((line) => line.includes('v2.1.0'))).toBe(true);
+    expect(updaterA.getCurrentVersion()).toBe('2.1.0');
+    expect(outcomeA.backupDir).toBeTruthy();
+
+    // Upgrade backup MUST have profile/layout and MUST NOT duplicate kb/sources
+    const backupEntries = await fs.readdir(outcomeA.backupDir!);
+    expect(backupEntries).toContain('profile.json');
+    expect(backupEntries).toContain('layout.json');
+    expect(backupEntries).not.toContain('kb');
+    // Original kb/sources file stays 100% intact in place
+    expect(
+      await fs.readFile(
+        path.join(spaceA, 'kb', 'sources', 'agent-logs', '2027-01', 'session.md'),
+        'utf-8'
+      )
+    ).toContain('Must remain untouched');
+
+    // --- Part B: Uninitialized space updates cleanly on startup with ZERO pollution of my-space/ ---
+    const repoB = await seedMockRepoRoot('2.0.0');
+    const spaceB = path.join(repoB, 'my-space');
+    const updaterB = createUpdaterManager({
+      repoRoot: repoB,
+      spaceDir: spaceB,
+      pluginManager: createPluginManager({ repoRoot: repoB, spaceDir: spaceB }),
+      apiBaseUrl: 'https://api.c-zero.test/workbench/v1',
+      publicKeyPem: keys.publicKeyPem,
+      nodeVersion: '22.14.0',
+      inspectGitWorktree: async () => ({ isGitRepo: false, blocked: false, dirtyFiles: [] }),
+      fetchFn: async (input) => {
+        const url = String(input);
+        if (url.endsWith('/check')) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              checkedAt: new Date().toISOString(),
+              latestRelease: {
+                version: '2.1.0',
+                title: 'C-Zero v2.1.0',
+                notesMd: '',
+                publishedAt: new Date().toISOString(),
+                minNodeVersion: '22.5.0',
+                schemaVersion: '2.0.0',
+                dependenciesHash: bundle210.dependenciesHash,
+                fileSize: bundle210.fileSize,
+                sha256: bundle210.sha256,
+                signatureBase64: bundle210.signatureBase64,
+                downloadUrl: 'https://cos.c-zero.test/release-2.1.0.tar.gz'
+              },
+              officialPlugins: [],
+              announcement: null
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(new Uint8Array(bundle210.archiveBuffer), {
+          status: 200,
+          headers: { 'Content-Type': 'application/gzip' }
+        });
+      }
+    });
+
+    const outcomeB = await updaterB.syncAndApplyUpdateOnStartup();
+    expect(outcomeB.applied).toBe(true);
+    expect(updaterB.getCurrentVersion()).toBe('2.1.0');
+    await expect(fs.access(spaceB)).rejects.toThrow();
+
+    // --- Part C: Failed interactive apply MUST emit reset inFlight status so UI never stays stuck ---
+    const depRepo = await seedMockRepoRoot('2.2.0');
+    await fs.writeFile(
+      path.join(depRepo, 'package.json'),
+      JSON.stringify(
+        {
+          name: 'czero-life-workbench',
+          version: '2.2.0',
+          engines: { node: '>=22.5.0' },
+          dependencies: { zod: '^3.24.2', 'trigger-fail': '1.0.0' }
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+    const depBundle = await buildSignedWorkbenchReleaseBundle({
+      repoRoot: depRepo,
+      privateKeyPem: keys.privateKeyPem
+    });
+
+    const repoC = await seedMockRepoRoot('2.0.0');
+    const spaceC = path.join(repoC, 'my-space');
+    await ensureMinimalSpace(repoC, spaceC);
+    const emitted: Array<{ action: string; applyingRelease: boolean; stage: string | null }> = [];
+    const updaterC = createUpdaterManager({
+      repoRoot: repoC,
+      spaceDir: spaceC,
+      pluginManager: createPluginManager({ repoRoot: repoC, spaceDir: spaceC }),
+      apiBaseUrl: 'https://api.c-zero.test/workbench/v1',
+      publicKeyPem: keys.publicKeyPem,
+      nodeVersion: '22.14.0',
+      inspectGitWorktree: async () => ({ isGitRepo: false, blocked: false, dirtyFiles: [] }),
+      runDependencyInstall: async () => {
+        throw new Error('模拟依赖安装失败');
+      },
+      onStatusChanged: ({ action, status }) => {
+        emitted.push({
+          action,
+          applyingRelease: status.inFlight.applyingRelease,
+          stage: status.inFlight.stage
+        });
+      },
+      fetchFn: async (input) => {
+        if (String(input).endsWith('/check')) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              checkedAt: new Date().toISOString(),
+              latestRelease: {
+                version: '2.2.0',
+                title: 'v2.2.0',
+                notesMd: '',
+                publishedAt: new Date().toISOString(),
+                minNodeVersion: '22.5.0',
+                schemaVersion: '2.0.0',
+                dependenciesHash: depBundle.dependenciesHash,
+                fileSize: depBundle.fileSize,
+                sha256: depBundle.sha256,
+                signatureBase64: depBundle.signatureBase64,
+                downloadUrl: 'https://cos.c-zero.test/release-2.2.0.tar.gz'
+              },
+              officialPlugins: [],
+              announcement: null
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(new Uint8Array(depBundle.archiveBuffer), {
+          status: 200,
+          headers: { 'Content-Type': 'application/gzip' }
+        });
+      }
+    });
+
+    await updaterC.checkForUpdates();
+    await expect(updaterC.applyWorkbenchUpdate()).rejects.toThrow('模拟依赖安装失败');
+    const lastEvent = emitted[emitted.length - 1];
+    expect(lastEvent).toEqual({
+      action: 'apply-finished',
+      applyingRelease: false,
+      stage: null
+    });
+
+    // Startup auto-update must skip automatic retry for the exact version that just rolled back
+    const skippedAfterRollback = await updaterC.syncAndApplyUpdateOnStartup();
+    expect(skippedAfterRollback.applied).toBe(false);
+    expect(skippedAfterRollback.reason).toBe('previously-rolled-back');
+  });
 });

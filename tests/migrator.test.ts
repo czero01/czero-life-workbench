@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   initSpace,
   migrateSpace,
@@ -87,6 +87,123 @@ describe('core/migrator snapshotSpace', () => {
     await expect(
       snapshotSpace(path.join(os.tmpdir(), 'does-not-exist-czero-12345'))
     ).rejects.toThrow();
+  });
+
+  it('supports fast upgrade scope (excluding kb/sources, assets, sync, chat-sessions, cursors, and credential files) while preserving core data', async () => {
+    const spaceDir = await makeTempDir('czero-snap-upgrade-');
+    await fs.mkdir(path.join(spaceDir, 'data', 'core-focus'), { recursive: true });
+    await fs.mkdir(path.join(spaceDir, 'plugins', 'hobby-tea'), { recursive: true });
+    await fs.mkdir(path.join(spaceDir, 'kb', 'sources', 'agent-logs', '2027-01'), {
+      recursive: true
+    });
+    await fs.mkdir(path.join(spaceDir, 'assets', 'card-assets'), { recursive: true });
+    await fs.mkdir(path.join(spaceDir, 'sync'), { recursive: true });
+    await fs.mkdir(path.join(spaceDir, 'connectors'), { recursive: true });
+
+    await fs.writeFile(path.join(spaceDir, 'profile.json'), '{"nickname":"Alex"}');
+    await fs.writeFile(path.join(spaceDir, 'layout.json'), '{"enabledPacks":["core-focus"]}');
+    await fs.writeFile(path.join(spaceDir, 'plugins', 'state.json'), '{"states":{}}');
+    await fs.writeFile(path.join(spaceDir, 'plugins', 'hobby-tea', 'plugin.json'), '{"id":"hobby-tea"}');
+    await fs.writeFile(path.join(spaceDir, 'data', 'core-focus', 'today.json'), '{"ok":true}');
+    await fs.writeFile(path.join(spaceDir, 'connectors', 'configs.json'), '{"connectors":{}}');
+    await fs.writeFile(path.join(spaceDir, 'connectors', 'cursors.json'), '{"huge":true}');
+    await fs.writeFile(path.join(spaceDir, 'chat-sessions.json'), '[{"secret":"skip"}]');
+    await fs.writeFile(path.join(spaceDir, 'sync', 'feishu-config.json'), '{"appId":"cli_x"}');
+    await fs.writeFile(path.join(spaceDir, 'assets', 'card-assets', 'pic.jpg'), 'img');
+    await fs.writeFile(
+      path.join(spaceDir, 'kb', 'sources', 'agent-logs', '2027-01', 'log-1.md'),
+      '# Agent log kept in place\n'
+    );
+    await fs.writeFile(path.join(spaceDir, '.env'), 'API_KEY=never-backup');
+    await fs.writeFile(path.join(spaceDir, 'private.pem'), 'PRIVATE-KEY');
+
+    const snap = await snapshotSpace(spaceDir, {
+      scope: 'upgrade',
+      skipUnreadableNonCritical: true
+    });
+
+    expect(snap.fileCount).toBe(6);
+    const backedEntries = await fs.readdir(snap.backupDir);
+    expect(backedEntries).toContain('profile.json');
+    expect(backedEntries).toContain('layout.json');
+    expect(backedEntries).toContain('plugins');
+    expect(backedEntries).toContain('data');
+    expect(backedEntries).toContain('connectors');
+    expect(backedEntries).not.toContain('kb');
+    expect(backedEntries).not.toContain('assets');
+    expect(backedEntries).not.toContain('sync');
+    expect(backedEntries).not.toContain('chat-sessions.json');
+    expect(backedEntries).not.toContain('.env');
+    expect(backedEntries).not.toContain('private.pem');
+
+    const backedConnectors = await fs.readdir(path.join(snap.backupDir, 'connectors'));
+    expect(backedConnectors).toEqual(['configs.json']);
+
+    // Original kb/sources file remains 100% intact in place
+    expect(
+      await fs.readFile(
+        path.join(spaceDir, 'kb', 'sources', 'agent-logs', '2027-01', 'log-1.md'),
+        'utf-8'
+      )
+    ).toContain('Agent log kept in place');
+  });
+
+  it('skips host-security-broker blocked non-critical files when skipUnreadableNonCritical is enabled, while still failing on critical files with relative path', async () => {
+    const spaceDir = await makeTempDir('czero-snap-broker-');
+    await fs.mkdir(path.join(spaceDir, 'data', 'core-context-vault'), { recursive: true });
+    await fs.writeFile(path.join(spaceDir, 'profile.json'), '{"nickname":"Alex"}');
+    await fs.writeFile(path.join(spaceDir, 'layout.json'), '{"enabledPacks":["core-focus"]}');
+    await fs.writeFile(
+      path.join(spaceDir, 'data', 'core-context-vault', 'persona.md'),
+      '# Sensitive note\n'
+    );
+
+    const realCopyFile = fs.copyFile.bind(fs);
+    const copySpy = vi.spyOn(fs, 'copyFile').mockImplementation(async (src, dest, mode) => {
+      if (String(src).endsWith('persona.md')) {
+        throw new Error('Broker 文件操作被敏感读裁决阻止');
+      }
+      return realCopyFile(src, dest, mode);
+    });
+
+    try {
+      const snap = await snapshotSpace(spaceDir, {
+        scope: 'upgrade',
+        skipUnreadableNonCritical: true
+      });
+      expect(snap.fileCount).toBe(2);
+      expect(snap.skippedFiles).toEqual([
+        {
+          relPath: 'data/core-context-vault/persona.md',
+          reason: 'Broker 文件操作被敏感读裁决阻止'
+        }
+      ]);
+      // Critical files were backed up cleanly
+      expect(await fs.readFile(path.join(snap.backupDir, 'profile.json'), 'utf-8')).toContain(
+        'Alex'
+      );
+    } finally {
+      copySpy.mockRestore();
+    }
+
+    // Blocking a critical file (`profile.json`) MUST still fail with actionable path info
+    const criticalSpy = vi.spyOn(fs, 'copyFile').mockImplementation(async (src, dest, mode) => {
+      if (String(src).endsWith('profile.json')) {
+        throw new Error('Broker 文件操作被敏感读裁决阻止');
+      }
+      return realCopyFile(src, dest, mode);
+    });
+
+    try {
+      await expect(
+        snapshotSpace(spaceDir, {
+          scope: 'upgrade',
+          skipUnreadableNonCritical: true
+        })
+      ).rejects.toThrow(/profile\.json.*Broker 文件操作被敏感读裁决阻止/);
+    } finally {
+      criticalSpy.mockRestore();
+    }
   });
 });
 

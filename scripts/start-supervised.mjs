@@ -17,6 +17,7 @@ const forwardedArgs = process.argv.slice(2);
 
 let activeChild = null;
 let stopping = false;
+let skipNextStartupAutoUpdate = false;
 
 function forwardSignal(signal) {
   stopping = true;
@@ -33,12 +34,16 @@ process.on('SIGINT', () => forwardSignal('SIGINT'));
 process.on('SIGTERM', () => forwardSignal('SIGTERM'));
 
 function launch() {
+  const childEnv = {
+    ...process.env,
+    CZERO_SUPERVISED: '1',
+    ...(skipNextStartupAutoUpdate ? { CZERO_DISABLE_STARTUP_AUTO_UPDATE: '1' } : {})
+  };
+  skipNextStartupAutoUpdate = false;
+
   const child = spawn(process.execPath, [serverEntry, ...forwardedArgs], {
     cwd: repoRoot,
-    env: {
-      ...process.env,
-      CZERO_SUPERVISED: '1'
-    },
+    env: childEnv,
     stdio: 'inherit'
   });
   activeChild = child;
@@ -47,6 +52,7 @@ function launch() {
     activeChild = null;
     if (!stopping && code === RESTART_EXIT_CODE) {
       console.log('[czero-supervisor] 正在拉起新版工作台服务...');
+      skipNextStartupAutoUpdate = true;
       setTimeout(launch, 200);
       return;
     }

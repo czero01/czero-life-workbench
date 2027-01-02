@@ -16,6 +16,7 @@
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "start": "node scripts/start-supervised.mjs",
     "start:direct": "node dist/server/core/server/index.js",
+    "update": "node dist/server/scripts/auto-update.js",
     "mcp": "node dist/server/core/mcp-server/index.js",
     "mcp:dev": "tsx core/mcp-server/index.ts",
     "migrate": "tsx core/migrator/cli.ts migrate",

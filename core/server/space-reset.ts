@@ -188,7 +188,9 @@ export async function resetWorkbenchSpace(
 
     // Ensure spaceDir exists and ALWAYS snapshot safely first
     await fs.mkdir(spaceDir, { recursive: true });
-    const snapshot = await snapshotSpace(spaceDir);
+    const snapshot = await snapshotSpace(spaceDir, {
+      skipUnreadableNonCritical: true
+    });
 
     const nowIso = new Date().toISOString();
     const shouldClearKb =

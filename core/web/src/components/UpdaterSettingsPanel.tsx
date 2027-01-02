@@ -126,7 +126,7 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
           type: 'ok',
           text: `已升级至 v${targetVer}，正在热重启工作台服务...`
         });
-        const ready = await waitForServerRestartVersion(targetVer, 22_000);
+        const ready = await waitForServerRestartVersion(targetVer, 35_000);
         if (ready) {
           window.location.reload();
           return;
@@ -138,6 +138,11 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
         type: 'error',
         text: err instanceof Error ? err.message : '更新失败，已自动保护回滚'
       });
+      const latest = await fetchUpdaterStatus().catch(() => null);
+      if (latest) {
+        setStatus(latest.status);
+        setCanMutate(latest.canMutate);
+      }
     } finally {
       setApplying(false);
     }
@@ -197,14 +202,20 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
               <button
                 type="button"
                 className="cz-btn cz-btn-compact is-primary"
-                disabled={applying || status.inFlight.stagingRelease}
+                disabled={
+                  applying ||
+                  status.inFlight.applyingRelease ||
+                  status.inFlight.stagingRelease
+                }
                 onClick={() => void handleApplyUpdate()}
               >
-                {(applying || status.inFlight.stagingRelease) && (
+                {(applying ||
+                  status.inFlight.applyingRelease ||
+                  status.inFlight.stagingRelease) && (
                   <Loader2 size={13} className="cz-spin" aria-hidden="true" />
                 )}
                 <span>
-                  {applying
+                  {applying || status.inFlight.applyingRelease
                     ? '正在备份并升级...'
                     : status.inFlight.stagingRelease
                       ? '后台静默下载验签中...'
@@ -255,8 +266,8 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
           <div>
             <strong>自动无损更新</strong>
             <p>
-              开启时（默认）发现新版本会在后台静默下载并完成官方签名校验，绝不中途打断当前操作；你可随时点击「立即重启更新」，或在下次重新启动工作台时自动创建{' '}
-              <code>my-space/.backups/</code> 快照并完成无损切换。关闭后仅在顶栏提醒，完全由你手动确认升级（不更新也可永久正常使用旧版）。
+              开启时（默认）每次启动工作台（含双击启动或在 AI Agent 中启动）会自动检查并拉取最新官方签名版本完成无损升级；运行期间发现新版本也会在后台静默下载验签，绝不中途打断当前操作，并在你点击「立即重启更新」或下次启动时自动创建{' '}
+              <code>my-space/.backups/</code> 核心配置快照并切换新版。关闭后仅在顶栏提醒，完全由你手动确认升级（不更新也可永久正常使用旧版）。
             </p>
           </div>
           <label className="cz-wiz-checkbox-row" style={{ flexShrink: 0 }}>

@@ -73,6 +73,7 @@ npm run setup -- --build   # 校验 Node >= 22.5、初始化 my-space/ v2 目录
 npm start                  # 启动生产服务：http://127.0.0.1:4310
 ```
 
+- 随时拉取并应用最新官方签名版本：`npm run update`（`npm start` / `start.command` / `start.bat` 启动前也会自动检查并无损更新，离线自动静默跳过）
 - 随时体检排障：`npm run doctor`
 - 本地开发热更新：`npm run dev`
 - 无损迁移升级（含自动快照）：`npm run migrate`（支持 `-- --dry-run`）

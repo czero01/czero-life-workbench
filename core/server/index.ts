@@ -97,15 +97,18 @@ export async function startWorkbenchServerCli(
     }
   });
 
-  // Chrome / VS Code auto-update model: if a verified release archive was silently
-  // staged during a prior session and auto-update is enabled, apply it cleanly BEFORE
-  // binding the HTTP port or opening watchers, then immediately boot the new kernel.
+  // Startup live auto-update: before binding the HTTP port or opening watchers,
+  // check for the latest signed release (fail-silent when offline, reusing any already-staged
+  // archive on disk) and apply it losslessly so every launch — including from AI Agents —
+  // automatically boots on the newest version.
   if (
     process.env.CZERO_DEV_MODE !== '1' &&
     process.env.CZERO_DISABLE_STARTUP_AUTO_UPDATE !== '1'
   ) {
     try {
-      const startupApplied = await server.updaterManager.applyPendingStagedUpdateOnStartup();
+      const startupApplied = await server.updaterManager.syncAndApplyUpdateOnStartup({
+        onLog: (msg) => console.log(`[czero-server] ${msg}`)
+      });
       if (startupApplied.applied) {
         console.log(
           `[czero-server] startup auto-update applied (v${startupApplied.fromVersion} -> v${startupApplied.toVersion}); booting updated kernel...`
@@ -136,7 +139,7 @@ export async function startWorkbenchServerCli(
       }
     } catch (err) {
       console.warn(
-        `[czero-server] startup staged update skipped (${err instanceof Error ? err.message : String(err)}); continuing with current version.`
+        `[czero-server] startup auto-update skipped (${err instanceof Error ? err.message : String(err)}); continuing with current version.`
       );
     }
   }

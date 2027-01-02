@@ -291,7 +291,9 @@ export async function migrateSpace(
     let backupDir: string | null = null;
     let backupFileCount = 0;
     if (!options.dryRun && !options.skipBackup) {
-      const snap = await snapshotSpace(resolvedSpaceDir);
+      const snap = await snapshotSpace(resolvedSpaceDir, {
+        skipUnreadableNonCritical: true
+      });
       backupDir = snap.backupDir;
       backupFileCount = snap.fileCount;
     }
@@ -425,7 +427,9 @@ export async function migrateSpace(
   let backupDir: string | null = null;
   let backupFileCount = 0;
   if (!options.skipBackup) {
-    const snap = await snapshotSpace(resolvedSpaceDir);
+    const snap = await snapshotSpace(resolvedSpaceDir, {
+      skipUnreadableNonCritical: true
+    });
     backupDir = snap.backupDir;
     backupFileCount = snap.fileCount;
   }

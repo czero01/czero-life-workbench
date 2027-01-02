@@ -14,6 +14,7 @@ import { updatePluginApi } from '../hooks/usePluginApi.js';
 import {
   applyWorkbenchUpdateApi,
   dismissUpdaterNoticeApi,
+  fetchUpdaterStatus,
   waitForServerRestartVersion
 } from '../hooks/useUpdaterApi.js';
 import '../styles/updater.css';
@@ -102,7 +103,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
       onStatusUpdated(res.status);
       if (res.restarting) {
         setRestartingTo(targetVer);
-        const ready = await waitForServerRestartVersion(targetVer, 22_000);
+        const ready = await waitForServerRestartVersion(targetVer, 35_000);
         if (ready) {
           window.location.reload();
           return;
@@ -112,6 +113,10 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
       setRestartingTo(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '更新未完成，当前版本不受影响');
+      const latest = await fetchUpdaterStatus().catch(() => null);
+      if (latest) {
+        onStatusUpdated(latest.status);
+      }
     } finally {
       setApplying(false);
     }

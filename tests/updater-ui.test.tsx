@@ -312,4 +312,99 @@ describe('Updater & Cloud Official Plugin UI', () => {
     const actionBtn = screen.getByRole('button', { name: /正在后台静默下载新版本/ });
     expect(actionBtn).toBeDisabled();
   });
+
+  it('refreshes updater status and resets button state when apply fails instead of staying stuck on backing-up', async () => {
+    const idleStatus = buildSampleStatus({
+      autoUpdateEnabled: false,
+      stagedRelease: null,
+      inFlight: {
+        checking: false,
+        stagingRelease: false,
+        applyingRelease: false,
+        installingPluginId: null,
+        stage: null
+      }
+    });
+    const backingUpStatus = buildSampleStatus({
+      autoUpdateEnabled: false,
+      stagedRelease: null,
+      inFlight: {
+        checking: false,
+        stagingRelease: false,
+        applyingRelease: true,
+        installingPluginId: null,
+        stage: 'backing-up'
+      }
+    });
+
+    let currentStatus = idleStatus;
+    const onStatusUpdated = vi.fn((next: UpdaterStatusSnapshot) => {
+      currentStatus = next;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/updater/apply')) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: {
+              code: 'INTERNAL_ERROR',
+              message: 'Backup snapshot failed before migration: Broker 文件操作被敏感读裁决阻止'
+            }
+          }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/api/updater/status')) {
+        return new Response(
+          JSON.stringify({ ok: true, canMutate: true, status: idleStatus }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const { rerender } = render(
+      <UpdateNoticeBanner
+        status={currentStatus}
+        canMutate={true}
+        onStatusUpdated={onStatusUpdated}
+        onRefreshWorkbench={vi.fn()}
+        onOpenPluginManager={vi.fn()}
+      />
+    );
+
+    // Simulate stale backing-up status pushed via SSE right before apply rejects
+    fireEvent.click(screen.getByRole('button', { name: '立即一键更新' }));
+    rerender(
+      <UpdateNoticeBanner
+        status={backingUpStatus}
+        canMutate={true}
+        onStatusUpdated={onStatusUpdated}
+        onRefreshWorkbench={vi.fn()}
+        onOpenPluginManager={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Backup snapshot failed before migration: Broker 文件操作被敏感读裁决阻止/)
+      ).toBeInTheDocument();
+      expect(onStatusUpdated).toHaveBeenCalledWith(idleStatus);
+    });
+
+    rerender(
+      <UpdateNoticeBanner
+        status={currentStatus}
+        canMutate={true}
+        onStatusUpdated={onStatusUpdated}
+        onRefreshWorkbench={vi.fn()}
+        onOpenPluginManager={vi.fn()}
+      />
+    );
+
+    const retryBtn = screen.getByRole('button', { name: '立即一键更新' });
+    expect(retryBtn).not.toBeDisabled();
+  });
 });

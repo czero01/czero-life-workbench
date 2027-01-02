@@ -137,7 +137,7 @@ cleanup() {
 trap 'cleanup; exit 0' INT TERM
 
 OPENED=0
-for _ in $(seq 1 60); do
+for _ in $(seq 1 180); do
   if ! kill -0 "$SERVER_PID" >/dev/null 2>&1; then
     break
   fi

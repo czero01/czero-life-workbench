@@ -52,8 +52,8 @@ echo 正在启动工作台服务（%URL%）...
 echo 提示：请保持此窗口开启；关闭此窗口或按 Ctrl+C 将安全停止工作台服务。
 echo.
 
-REM 后台等待 /api/health 响应后自动拉起系统默认浏览器
-start /b "" node -e "const {exec}=require('node:child_process');const h=process.argv[1],u=process.argv[2];(async()=>{for(let i=0;i<60;i++){try{const r=await fetch(h);if(r.ok){console.log('\n[OK] 工作台已就绪，正在自动打开浏览器：'+u);exec('cmd /c start \"\" \"'+u+'\"');return;}}catch{}await new Promise(r=>setTimeout(r,500));}})();" "%HEALTH_URL%" "%URL%"
+REM 后台等待 /api/health 响应后自动拉起系统默认浏览器（预留启动自动拉取更新耗时）
+start /b "" node -e "const {exec}=require('node:child_process');const h=process.argv[1],u=process.argv[2];(async()=>{for(let i=0;i<180;i++){try{const r=await fetch(h);if(r.ok){console.log('\n[OK] 工作台已就绪，正在自动打开浏览器：'+u);exec('cmd /c start \"\" \"'+u+'\"');return;}}catch{}await new Promise(r=>setTimeout(r,500));}})();" "%HEALTH_URL%" "%URL%"
 
 node "%~dp0scripts\start-supervised.mjs"
 set "SERVER_EXIT=%errorlevel%"

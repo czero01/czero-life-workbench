@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { MCP_STABLE_ENTRYPOINT_SEGMENTS } from '../mcp-server/contract.js';
@@ -323,12 +324,35 @@ function resolveArtifactDownloadUrl(
   return `${cleanBase}/download?${fallbackQuery}`;
 }
 
+async function copyFilesBounded(
+  pairs: ReadonlyArray<{ src: string; dest: string }>,
+  concurrency = 16
+): Promise<void> {
+  if (pairs.length === 0) return;
+  const workerCount = Math.min(Math.max(1, concurrency), pairs.length);
+  let index = 0;
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const current = index;
+        index += 1;
+        if (current >= pairs.length) {
+          return;
+        }
+        const pair = pairs[current];
+        await fs.copyFile(pair.src, pair.dest);
+      }
+    })
+  );
+}
+
 async function copyKernelForRollback(repoRoot: string, backupRoot: string): Promise<void> {
   await fs.mkdir(backupRoot, { recursive: true });
 
   for (const rootFile of RELEASE_INCLUDED_ROOT_FILES) {
     const src = path.join(repoRoot, rootFile);
-    if (fsSync.existsSync(src)) {
+    if (fsSync.existsSync(src) && isAllowedWorkbenchReleasePath(rootFile)) {
       const dest = path.join(backupRoot, rootFile);
       await fs.mkdir(path.dirname(dest), { recursive: true });
       await fs.copyFile(src, dest);
@@ -341,7 +365,11 @@ async function copyKernelForRollback(repoRoot: string, backupRoot: string): Prom
     const destDir = path.join(backupRoot, relDir);
     await fs.mkdir(destDir, { recursive: true });
     const entries = await fs.readdir(srcDir, { withFileTypes: true });
+    const filePairs: Array<{ src: string; dest: string }> = [];
+    const subDirs: string[] = [];
+
     for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
       const childRel = `${relDir}/${entry.name}`;
       if (
         (relDir === 'plugins' ||
@@ -353,10 +381,33 @@ async function copyKernelForRollback(repoRoot: string, backupRoot: string): Prom
         continue;
       }
       if (entry.isDirectory()) {
-        await copyTreeSkippingInstalled(childRel);
+        if (
+          entry.name === 'node_modules' ||
+          entry.name === '.git' ||
+          entry.name === '.secrets' ||
+          entry.name === '.vault' ||
+          entry.name === '.backups' ||
+          entry.name === '.runtime' ||
+          entry.name.startsWith('.tmp-') ||
+          entry.name.startsWith('.removed-')
+        ) {
+          continue;
+        }
+        subDirs.push(childRel);
       } else if (entry.isFile()) {
-        await fs.copyFile(path.join(srcDir, entry.name), path.join(destDir, entry.name));
+        if (!isAllowedWorkbenchReleasePath(childRel)) {
+          continue;
+        }
+        filePairs.push({
+          src: path.join(srcDir, entry.name),
+          dest: path.join(destDir, entry.name)
+        });
       }
+    }
+
+    await copyFilesBounded(filePairs, 16);
+    for (const subDir of subDirs) {
+      await copyTreeSkippingInstalled(subDir);
     }
   };
 
@@ -1267,6 +1318,7 @@ export class UpdaterManager {
 
       this.stagingRelease = true;
       this.stage = 'staging-downloading';
+      let stageFinishedAction = 'stage-finished';
       await this.emitStatus('stage-downloading');
 
       const verifyDir = path.join(
@@ -1357,7 +1409,7 @@ export class UpdaterManager {
           return { staged: false, reason: 'auto-update-disabled' };
         }
 
-        await this.emitStatus('staged');
+        stageFinishedAction = 'staged';
         return { staged: true, version: release.version };
       } finally {
         await fs.rm(verifyDir, { recursive: true, force: true }).catch(() => undefined);
@@ -1365,6 +1417,7 @@ export class UpdaterManager {
         if (this.stage === 'staging-downloading' || this.stage === 'staging-verifying') {
           this.stage = null;
         }
+        await this.emitStatus(stageFinishedAction).catch(() => undefined);
       }
     };
 
@@ -1459,6 +1512,143 @@ export class UpdaterManager {
       };
     } catch (err) {
       // Prevent startup retry loops if a staged package cannot be applied cleanly
+      await this.clearStagedReleaseStateAndDisk().catch(() => undefined);
+      throw err;
+    }
+  }
+
+  /**
+   * Called BEFORE the HTTP server binds on startup (`startWorkbenchServerCli`) or via
+   * `npm run update`. Checks the remote release manifest (fail-silent when offline),
+   * reuses a matching verified staged archive if already on disk, or downloads, verifies,
+   * snapshots, and applies the newest compatible release before booting.
+   *
+   * Safeguards:
+   * - Respects explicit user opt-out (`autoUpdateEnabled: false`) unless `ignoreAutoUpdatePreference` is set.
+   * - Respects local Git dirty-worktree protection (never clobbers developer source edits).
+   * - Skips automatic startup retries if the exact target version already rolled back previously.
+   * - Falls back seamlessly to an offline staged archive if the network is unreachable.
+   * - Never pollutes an uninitialized `my-space/` directory.
+   */
+  async syncAndApplyUpdateOnStartup(options?: {
+    checkRemote?: boolean;
+    ignoreAutoUpdatePreference?: boolean;
+    onLog?: (message: string) => void;
+  }): Promise<{
+    applied: boolean;
+    fromVersion?: string;
+    toVersion?: string;
+    backupDir?: string | null;
+    newPluginIds?: string[];
+    reason?: string;
+    message?: string;
+  }> {
+    if (options?.checkRemote === false) {
+      return this.applyPendingStagedUpdateOnStartup();
+    }
+
+    const initialState = await this.loadState();
+    const currentVersion = this.getCurrentVersion();
+    if (!options?.ignoreAutoUpdatePreference && !initialState.autoUpdateEnabled) {
+      return { applied: false, reason: 'auto-update-disabled' };
+    }
+
+    const gitProtection = await this.inspectGitWorktreeWithOverlay(
+      initialState,
+      currentVersion
+    );
+    if (gitProtection.blocked) {
+      return {
+        applied: false,
+        reason: 'git-worktree-dirty',
+        message: gitProtection.reason
+      };
+    }
+
+    // Best-effort live check against the official update API (fast 4.5s timeout, fail-silent offline)
+    await this.checkForUpdates().catch(() => undefined);
+
+    const state = await this.loadState();
+    const remoteLatest = state.lastCheckCache?.latestRelease ?? null;
+    const validStaged = this.resolveValidStagedRecord(state, currentVersion);
+
+    let targetRelease: RemoteReleaseManifest | null = null;
+    let stagedArchiveAbsPath: string | undefined;
+
+    if (remoteLatest && compareSemver(remoteLatest.version, currentVersion) > 0) {
+      targetRelease = remoteLatest;
+      if (
+        validStaged &&
+        validStaged.record.version === remoteLatest.version &&
+        validStaged.record.sha256.toLowerCase() === remoteLatest.sha256.toLowerCase()
+      ) {
+        stagedArchiveAbsPath = validStaged.absPath;
+      }
+    } else if (validStaged) {
+      // Offline or remote check unavailable -> fall back to previously staged verified archive
+      targetRelease = {
+        version: validStaged.record.version,
+        title: validStaged.record.title,
+        notesMd: validStaged.record.notesMd,
+        publishedAt: validStaged.record.publishedAt || validStaged.record.stagedAt,
+        minNodeVersion: validStaged.record.minNodeVersion,
+        schemaVersion: validStaged.record.schemaVersion,
+        dependenciesHash: validStaged.record.dependenciesHash,
+        fileSize: validStaged.record.fileSize,
+        sha256: validStaged.record.sha256,
+        signatureBase64: validStaged.record.signatureBase64,
+        newBuiltinPlugins: []
+      };
+      stagedArchiveAbsPath = validStaged.absPath;
+    }
+
+    if (!targetRelease) {
+      if (state.stagedRelease && compareSemver(state.stagedRelease.version, currentVersion) <= 0) {
+        await this.clearStagedReleaseStateAndDisk(state).catch(() => undefined);
+      }
+      return { applied: false, reason: 'already-current' };
+    }
+
+    if (compareSemver(this.nodeVersion, targetRelease.minNodeVersion) < 0) {
+      return {
+        applied: false,
+        reason: 'node-version-too-low',
+        message: `新版本 v${targetRelease.version} 需要 Node.js >= ${targetRelease.minNodeVersion}（当前为 v${this.nodeVersion}）。`
+      };
+    }
+
+    // Prevent startup retry loops if this exact release previously failed & rolled back
+    if (
+      !options?.ignoreAutoUpdatePreference &&
+      state.lastUpdateRecord?.status === 'rolled_back' &&
+      state.lastUpdateRecord.toVersion === targetRelease.version
+    ) {
+      return {
+        applied: false,
+        reason: 'previously-rolled-back',
+        message: `跳过启动自动重试 v${targetRelease.version}（上次升级曾自动回滚，可在界面中手动重试）。`
+      };
+    }
+
+    options?.onLog?.(
+      stagedArchiveAbsPath
+        ? `发现已缓存新版本 v${targetRelease.version}（当前 v${currentVersion}），正在启动前应用无损更新...`
+        : `发现新版本 v${targetRelease.version}（当前 v${currentVersion}），正在启动前自动拉取验签并无损更新...`
+    );
+
+    try {
+      const outcome = await this.applyReleaseInternal(targetRelease, {
+        mode: 'startup',
+        stagedArchiveAbsPath
+      });
+      return {
+        applied: true,
+        fromVersion: outcome.fromVersion,
+        toVersion: outcome.toVersion,
+        backupDir: outcome.backupDir,
+        newPluginIds: outcome.newPluginIds
+      };
+    } catch (err) {
       await this.clearStagedReleaseStateAndDisk().catch(() => undefined);
       throw err;
     }
@@ -1575,9 +1765,11 @@ export class UpdaterManager {
       const preBuiltins = await this.listBuiltinPluginSummaries();
       const preBuiltinIdSet = new Set(preBuiltins.map((p) => p.id));
 
+      const stagingBaseDir = isSpaceInitializedOnDisk(this.spaceDir)
+        ? path.join(resolveUpdaterRuntimeDir(this.spaceDir), 'staging')
+        : path.join(os.tmpdir(), 'czero-updater-staging');
       const stagingRoot = path.join(
-        resolveUpdaterRuntimeDir(this.spaceDir),
-        'staging',
+        stagingBaseDir,
         `release-${release.version}-${Date.now()}`
       );
       const extractedDir = path.join(stagingRoot, 'extracted');
@@ -1630,11 +1822,17 @@ export class UpdaterManager {
           this.repoRoot, this.spaceDir, extractedDir, release.version
         );
 
-        // Step 3: Snapshot `my-space/.backups/` + backup current kernel for instant auto-rollback
+        // Step 3: Fast upgrade-scoped snapshot in `my-space/.backups/` + kernel rollback backup
+        // Kernel upgrades never mutate `kb/sources/`, `assets/`, `chat-sessions.json`, or `sync/`;
+        // skipping those bulky/mirror directories keeps backup sub-second and avoids false-positive
+        // sensitive-read blocks under AI Agent / endpoint security brokers.
         this.stage = 'backing-up';
         await this.emitStatus('stage-backing-up');
         if (fsSync.existsSync(path.join(this.spaceDir, 'profile.json'))) {
-          const snap = await snapshotSpace(this.spaceDir);
+          const snap = await snapshotSpace(this.spaceDir, {
+            scope: 'upgrade',
+            skipUnreadableNonCritical: true
+          });
           spaceBackupDir = snap.backupDir;
         }
         await copyKernelForRollback(this.repoRoot, rollbackDir);
@@ -1790,9 +1988,11 @@ export class UpdaterManager {
         throw err;
       }
     } finally {
+      const wasRestarting = this.stage === 'restarting';
       this.applyingRelease = false;
-      if (this.stage !== 'restarting') {
+      if (!wasRestarting) {
         this.stage = null;
+        await this.emitStatus('apply-finished').catch(() => undefined);
       }
     }
   }

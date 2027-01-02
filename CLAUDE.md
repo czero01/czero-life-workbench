@@ -18,6 +18,7 @@ npm run mcp:config -- --client claude
 - Project-local mount: copy the generated JSON into `.mcp.json` at the repo root.
 - Global cross-folder mount: run the emitted `claude mcp add --scope user czero-workbench ...` command so the user can query their local KB, sync connectors, or log life updates from any directory.
 - Run `npm run doctor` anytime to verify Node, `node:sqlite` FTS5, build artifacts, `.secrets` permissions, and local CLIs.
+- **Starting the workbench for the user (Auto-Update First)**: Whenever the user asks Claude Code to start/launch the workbench, run `npm run update` (if available) and start via `npm start` (or `./start.command` / `start.bat`) rather than `npm run dev` — production startup automatically checks, pulls, verifies, and applies the latest signed release before listening on `127.0.0.1:4310` (while safely skipping dirty Git worktrees and never touching `my-space/.secrets/`). If port `4310` is already running an older version, check `/api/updater/status` and update/restart when safe.
 
 ---
 
