@@ -97,7 +97,7 @@ jobs:
             exit 1
           fi
           echo "SHELL_VERSION=$SHELL_VER" >> "$GITHUB_ENV"
-          node -e '
+          SHELL_VER="$SHELL_VER" node -e '
             const fs = require("node:fs");
             const ver = process.env.SHELL_VER;
             const pubkey = (process.env.TAURI_UPDATER_PUBKEY || "").trim();
@@ -125,7 +125,7 @@ jobs:
               console.log("::notice::APPLE_SIGNING_IDENTITY secret not set; falling back to ad-hoc signing (\"-\") for macOS bundle.");
             }
             fs.writeFileSync(confPath, JSON.stringify(conf, null, 2) + "\n");
-          ' SHELL_VER="$SHELL_VER"
+          '
 
       - name: Build & sign Tauri v2 desktop bundle
         uses: tauri-apps/tauri-action@v0

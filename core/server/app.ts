@@ -1787,13 +1787,19 @@ export function createWorkbenchServer(
 
     if (httpServer.listening) {
       await new Promise<void>((resolve, reject) => {
+        const forceCloseTimer = setTimeout(() => {
+          httpServer.closeAllConnections?.();
+        }, 500);
+        forceCloseTimer.unref?.();
         httpServer.close((err) => {
+          clearTimeout(forceCloseTimer);
           if (err) {
             reject(err);
           } else {
             resolve();
           }
         });
+        httpServer.closeIdleConnections?.();
       });
     }
 
