@@ -20,7 +20,7 @@ import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -193,7 +193,7 @@ async function packDesktopArtifacts() {
   if (!fsSync.existsSync(tarModulePath)) {
     throw new Error('Missing dist/server/core/updater/tar.js. Run "npm run build:server" first.');
   }
-  const { packTarGzEntries } = await import(tarModulePath);
+  const { packTarGzEntries } = await import(pathToFileURL(tarModulePath).href);
 
   await fs.mkdir(artifactsOutRoot, { recursive: true });
 
