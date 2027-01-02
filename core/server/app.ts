@@ -304,11 +304,10 @@ export function createWorkbenchServer(
     fetchFn: options.notificationFetch,
     execFileFn: options.notificationExecFile,
     getLocalWorkbenchUrl: () => `http://127.0.0.1:${boundPort}/#notifications`,
-    hasBrowserClient: () => sseClients.size > 0,
     onSchedulesChanged: () => broadcastEvent('notifications-updated', {
       reason: 'schedules-changed', timestamp: new Date().toISOString()
     }),
-    onBrowserNotification: (alert) => {
+    onInAppNotification: (alert) => {
       broadcastEvent('notification-alert', alert);
       let activeCount = 0;
       for (const client of sseClients) {
@@ -924,7 +923,6 @@ export function createWorkbenchServer(
       res.flushHeaders?.();
       res.write(': connected\n\n');
       sseClients.add(res);
-      notificationHub.browserConnected();
 
       const cleanup = () => {
         sseClients.delete(res);

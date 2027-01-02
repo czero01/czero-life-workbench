@@ -117,7 +117,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
   syncTick = 0,
   settingsAnchor,
   onSelectSection,
-  liveConnected,
   vaultTick = 0,
   agentTick = 0,
   updaterTick = 0,
@@ -621,7 +620,6 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
               <NotificationsSettingsPanel
                 notificationTick={notificationTick}
                 syncTick={syncTick}
-                liveConnected={liveConnected}
               />
             </section>
           </div>

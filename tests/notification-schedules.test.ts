@@ -15,7 +15,7 @@ const DAY = 86_400_000;
 const task = {
   scheduleId: 'renewal',
   delayMs: 30 * DAY,
-  input: { title: '续费提醒', body: '合成测试内容', channels: ['browser' as const] }
+  input: { title: '续费提醒', body: '合成测试内容', channels: ['desktop' as const] }
 };
 const repoRoot = process.cwd();
 const hubs = new Set<NotificationHub>();
@@ -23,7 +23,14 @@ let spaceDir: string;
 let now: number;
 
 function makeHub(options: Partial<NotificationHubOptions> = {}) {
-  const hub = createNotificationHub({ repoRoot, spaceDir, now: () => new Date(now), ...options });
+  const hub = createNotificationHub({
+    repoRoot,
+    spaceDir,
+    platform: 'darwin',
+    execFileFn: async () => ({ stdout: '', stderr: '' }),
+    now: () => new Date(now),
+    ...options
+  });
   hubs.add(hub);
   return hub;
 }
@@ -42,7 +49,7 @@ afterEach(async () => {
 describe('Durable notification deadlines', () => {
   it('persists 30 days across restarts, never fires early, and only one worker claims a due row', async () => {
     const delivered = vi.fn(() => 1);
-    const first = makeHub({ onBrowserNotification: delivered });
+    const first = makeHub({ onInAppNotification: delivered });
     const meta = first.scheduleNotification(task);
     expect(meta.deliverAt).toBe('2027-01-30T12:00:00.000Z');
     expect(meta).not.toHaveProperty('body');
@@ -51,8 +58,8 @@ describe('Durable notification deadlines', () => {
     if (process.platform !== 'win32') expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
     await first.dispose();
 
-    const a = makeHub({ onBrowserNotification: delivered });
-    const b = makeHub({ onBrowserNotification: delivered });
+    const a = makeHub({ onInAppNotification: delivered });
+    const b = makeHub({ onInAppNotification: delivered });
     expect(a.listScheduledNotifications()).toEqual([meta]);
     now += 30 * DAY - 1;
     await a.runDueNotifications();
@@ -75,7 +82,7 @@ describe('Durable notification deadlines', () => {
     expect(vi.getTimerCount()).toBe(1);
     await first.dispose();
     now += 31 * DAY;
-    const second = makeHub({ onBrowserNotification: delivered });
+    const second = makeHub({ onInAppNotification: delivered });
     second.restoreScheduledNotifications();
     await vi.advanceTimersByTimeAsync(0);
     await vi.waitFor(() => expect(delivered).toHaveBeenCalledOnce());
@@ -99,38 +106,53 @@ describe('Durable notification deadlines', () => {
     expect(makeHub().listScheduledNotifications()).toEqual([]);
   });
 
-  it('waits for browser connection and quiet hours, then retries total delivery failure without losing the job', async () => {
+  it('respects quiet hours and retries total delivery failure without losing the job, while retiring legacy browser-only jobs', async () => {
     now = new Date(2026, 10, 10, 23, 30).getTime();
-    let online = false;
-    const delivered = vi.fn().mockReturnValueOnce(0).mockReturnValue(1);
-    const hub = makeHub({ onBrowserNotification: delivered, hasBrowserClient: () => online });
+    let failDesktop = true;
+    const execMock = vi.fn(async () => {
+      if (failDesktop) throw new Error('desktop temporarily unavailable');
+      return { stdout: '', stderr: '' };
+    });
+    const hub = makeHub({ execFileFn: execMock });
     await hub.updateConfig({ quietHours: { enabled: true, start: '23:00', end: '08:00' } });
     hub.scheduleNotification({ ...task, delayMs: 1000 });
     now += 1000;
     await hub.runDueNotifications();
-    expect(delivered).not.toHaveBeenCalled();
+    expect(execMock).not.toHaveBeenCalled();
+    expect((await hub.getStatus()).recentHistory).toHaveLength(0);
+
+    // After quiet hours, first delivery attempt fails -> job stays queued for backoff retry
     now += 10 * 60 * 60 * 1000;
     await hub.runDueNotifications();
-    expect(delivered).not.toHaveBeenCalled();
-    expect((await hub.getStatus()).recentHistory).toHaveLength(0);
-    online = true;
-    hub.browserConnected();
-    await hub.runDueNotifications();
-    expect(delivered).toHaveBeenCalledTimes(1);
+    expect(execMock).toHaveBeenCalled();
     expect(hub.listScheduledNotifications()).toHaveLength(1);
     await hub.dispose();
+
+    // After backoff window, desktop recovers and job completes cleanly
+    failDesktop = false;
     now += 60_000;
-    const next = makeHub({ onBrowserNotification: delivered });
+    const next = makeHub({ execFileFn: execMock });
     await next.runDueNotifications();
-    expect(delivered).toHaveBeenCalledTimes(2);
+    expect(next.listScheduledNotifications()).toHaveLength(0);
+
+    // Legacy schedule targeting only removed 'browser' channel is retired cleanly
+    next.scheduleNotification({
+      scheduleId: 'legacy-browser',
+      delayMs: 1000,
+      input: { title: '旧版任务', body: '仅浏览器通道', channels: ['browser'] }
+    });
+    now += 1000;
+    await next.runDueNotifications();
     expect(next.listScheduledNotifications()).toHaveLength(0);
   });
 
   it('does not delete a replacement when the prior send completes and reclaims expired crash leases', async () => {
-    const hub = makeHub({ onBrowserNotification: () => {
-      hub.scheduleNotification({ ...task, delayMs: 45 * DAY });
-      return 1;
-    } });
+    const hub = makeHub({
+      execFileFn: async () => {
+        hub.scheduleNotification({ ...task, delayMs: 45 * DAY });
+        return { stdout: '', stderr: '' };
+      }
+    });
     hub.scheduleNotification(task);
     now += task.delayMs;
     await hub.runDueNotifications();
@@ -141,7 +163,7 @@ describe('Durable notification deadlines', () => {
     db.prepare('UPDATE schedules SET lease = ?, wake_ms = ?').run('old-owner', now + 1000);
     db.close();
     const delivered = vi.fn(() => 1);
-    const next = makeHub({ onBrowserNotification: delivered });
+    const next = makeHub({ onInAppNotification: delivered });
     await next.runDueNotifications();
     expect(delivered).not.toHaveBeenCalled();
     now += 1000;
@@ -151,7 +173,7 @@ describe('Durable notification deadlines', () => {
 
   it('uses the persisted receipt if the process exited between successful delivery and queue cleanup', async () => {
     const delivered = vi.fn(() => 1);
-    const hub = makeHub({ onBrowserNotification: delivered });
+    const hub = makeHub({ onInAppNotification: delivered });
     hub.scheduleNotification(task);
     const db = new DatabaseSync(path.join(spaceDir, 'notifications', 'scheduled.sqlite'));
     const row = db.prepare('SELECT * FROM schedules').get()!;
@@ -163,7 +185,7 @@ describe('Durable notification deadlines', () => {
     db.prepare('INSERT INTO schedules (id, delivery_id, created_ms, due_ms, wake_ms, payload) VALUES (?, ?, ?, ?, ?, ?)')
       .run(row.id, row.delivery_id, row.created_ms, row.due_ms, row.wake_ms, row.payload);
     db.close();
-    const restarted = makeHub({ onBrowserNotification: delivered });
+    const restarted = makeHub({ onInAppNotification: delivered });
     await restarted.runDueNotifications();
     expect(delivered).toHaveBeenCalledOnce();
     expect(restarted.listScheduledNotifications()).toEqual([]);
@@ -171,16 +193,16 @@ describe('Durable notification deadlines', () => {
 
   it('does not send to a disabled channel and does not clear future reminders with delivery history', async () => {
     const delivered = vi.fn(() => 1);
-    const hub = makeHub({ onBrowserNotification: delivered });
+    const hub = makeHub({ onInAppNotification: delivered });
     hub.scheduleNotification(task);
     await hub.clearHistory();
     expect(hub.listScheduledNotifications()).toHaveLength(1);
-    await hub.updateConfig({ channels: { browser: { enabled: false } } });
+    await hub.updateConfig({ channels: { desktop: { enabled: false } } });
     now += task.delayMs;
     await hub.runDueNotifications();
     expect(delivered).not.toHaveBeenCalled();
     expect(hub.listScheduledNotifications()).toHaveLength(1);
-    await hub.updateConfig({ channels: { browser: { enabled: true } } });
+    await hub.updateConfig({ channels: { desktop: { enabled: true } } });
     await hub.runDueNotifications();
     expect(delivered).toHaveBeenCalledOnce();
   });

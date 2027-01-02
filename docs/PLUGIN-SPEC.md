@@ -276,7 +276,7 @@ my-space/
 }
 ```
 
-- `level` 可选 `info`、`success`、`warning` 或 `urgent`。可用 `channels` 选取用户已配置的 browser、desktop、bark、ntfy、feishu、wecom、dingtalk。检查实际投递结果，尊重用户开关和免打扰设置。
+- `level` 可选 `info`、`success`、`warning` 或 `urgent`。可用 `channels` 选取用户已配置的 desktop、bark、ntfy、feishu、wecom、dingtalk。检查实际投递结果，尊重用户开关和免打扰设置。
 - 长期预约先检查 `GET /api/plugins/:id/capabilities` 的 `features.persistentNotifications`。旧版客户端没有该标记时，延时可能仅在当前进程内有效，最长 24 小时。
 
 #### 预约 30 天后的提醒

@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { NotificationChannelId } from '../../../notifications/types.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
 
-export type GuidedChannel = Exclude<NotificationChannelId, 'browser' | 'desktop'>;
+export type GuidedChannel = Exclude<NotificationChannelId, 'desktop'>;
 export type GuideId = GuidedChannel | 'feishu-app';
 export interface GuidePosition {
   step: number;

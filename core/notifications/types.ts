@@ -14,7 +14,6 @@ export const DEFAULT_BARK_SERVER_URL = 'https://api.day.app' as const;
 export const DEFAULT_NTFY_SERVER_URL = 'https://ntfy.sh' as const;
 
 export const NOTIFICATION_CHANNEL_IDS = [
-  'browser',
   'desktop',
   'bark',
   'ntfy',
@@ -24,6 +23,14 @@ export const NOTIFICATION_CHANNEL_IDS = [
 ] as const;
 export const NotificationChannelIdSchema = z.enum(NOTIFICATION_CHANNEL_IDS);
 export type NotificationChannelId = z.infer<typeof NotificationChannelIdSchema>;
+
+/** Legacy channel IDs kept readable for historical delivery logs and deprecated inputs. */
+export const LEGACY_NOTIFICATION_CHANNEL_IDS = ['browser'] as const;
+export const NotificationDeliveryChannelIdSchema = z.enum([
+  ...NOTIFICATION_CHANNEL_IDS,
+  ...LEGACY_NOTIFICATION_CHANNEL_IDS
+]);
+export type NotificationDeliveryChannelId = z.infer<typeof NotificationDeliveryChannelIdSchema>;
 
 export const NOTIFICATION_LEVELS = ['info', 'success', 'warning', 'urgent'] as const;
 export const NotificationLevelSchema = z.enum(NOTIFICATION_LEVELS);
@@ -86,19 +93,9 @@ const TimeHmSchema = z
   .trim()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间格式必须为 HH:MM（如 23:00）');
 
-export const BrowserChannelConfigSchema = z
-  .object({
-    enabled: z.boolean().default(true),
-    toastInForeground: z.boolean().default(true),
-    nativePopup: z.boolean().default(true)
-  })
-  .passthrough();
-
-export type BrowserChannelConfig = z.infer<typeof BrowserChannelConfigSchema>;
-
 export const DesktopChannelConfigSchema = z
   .object({
-    enabled: z.boolean().default(false),
+    enabled: z.boolean().default(true),
     sound: z.boolean().default(true)
   })
   .passthrough();
@@ -206,7 +203,6 @@ export const NotificationsConfigSchema = z
     triggers: NotificationTriggersConfigSchema.default({}),
     channels: z
       .object({
-        browser: BrowserChannelConfigSchema.default({}),
         desktop: DesktopChannelConfigSchema.default({}),
         bark: BarkChannelConfigSchema.default({}),
         ntfy: NtfyChannelConfigSchema.default({}),
@@ -244,7 +240,6 @@ export const NotificationsConfigPatchSchema = z
     triggers: NotificationTriggersConfigSchema.partial().optional(),
     channels: z
       .object({
-        browser: BrowserChannelConfigSchema.partial().optional(),
         desktop: DesktopChannelConfigSchema.partial().optional(),
         bark: BarkChannelConfigSchema.partial().optional(),
         ntfy: NtfyChannelConfigSchema.partial().optional(),
@@ -269,7 +264,7 @@ export const NotificationSendInputSchema = z.object({
   url: OptionalHttpUrlSchema.optional(),
   dedupeKey: z.string().trim().max(200).optional(),
   cooldownMs: z.number().int().min(0).max(7 * 24 * 60 * 60 * 1000).optional(),
-  channels: z.array(NotificationChannelIdSchema).min(1).optional(),
+  channels: z.array(NotificationDeliveryChannelIdSchema).min(1).optional(),
   force: z.boolean().default(false)
 });
 
@@ -287,7 +282,7 @@ export const NotificationTestInputSchema = z
 export type NotificationTestInput = z.infer<typeof NotificationTestInputSchema>;
 
 export const NotificationChannelDeliverySchema = z.object({
-  channelId: NotificationChannelIdSchema,
+  channelId: NotificationDeliveryChannelIdSchema,
   mode: z.string(),
   ok: z.boolean(),
   statusCode: z.number().int().optional(),
@@ -349,7 +344,7 @@ export interface ChannelReadinessView {
   missingFields: string[];
 }
 
-export interface BrowserNotificationAlertEvent {
+export interface WorkbenchNotificationAlertEvent {
   id: string;
   title: string;
   body: string;
@@ -357,10 +352,11 @@ export interface BrowserNotificationAlertEvent {
   category: string;
   source: string;
   url?: string;
-  toastInForeground: boolean;
-  nativePopup: boolean;
   createdAt: string;
 }
+
+/** @deprecated Use WorkbenchNotificationAlertEvent. */
+export type BrowserNotificationAlertEvent = WorkbenchNotificationAlertEvent;
 
 export interface NotificationsStatusSnapshot {
   config: NotificationsConfig;

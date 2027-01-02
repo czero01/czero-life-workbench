@@ -3,12 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
-  BrowserNotificationAlertEvent,
-  NotificationsStatusSnapshot
+  NotificationsStatusSnapshot,
+  WorkbenchNotificationAlertEvent
 } from '../core/notifications/types.js';
 import { NotificationsSettingsPanel } from '../core/web/src/components/NotificationsSettingsPanel.js';
 import { NotificationToastHost } from '../core/web/src/components/NotificationToastHost.js';
-import { notifyBrowser, waitForBrowserTest } from '../core/web/src/utils/browserNotification.js';
 import { PomodoroWorkspace } from '../core/web/src/components/pomodoro/PomodoroWorkspace.js';
 import type { ResolvedPlugin } from '../core/schema/plugin.js';
 
@@ -33,13 +32,8 @@ function makeSnapshot(
         feishuSyncAlerts: true
       },
       channels: {
-        browser: {
-          enabled: true,
-          toastInForeground: true,
-          nativePopup: true
-        },
         desktop: {
-          enabled: false,
+          enabled: true,
           sound: true
         },
         bark: {
@@ -92,8 +86,7 @@ function makeSnapshot(
       reason: '已检测到飞书云空间同步应用（测试用户），可直接复用 App 凭据与本人 open_id 私聊直发。'
     },
     readiness: {
-      browser: { enabled: true, ready: true, mode: 'sse-toast+native', missingFields: [] },
-      desktop: { enabled: false, ready: true, mode: 'darwin', missingFields: [] },
+      desktop: { enabled: true, ready: true, mode: 'darwin', missingFields: [] },
       bark: { enabled: false, ready: false, mode: 'apns-push', missingFields: ['Bark 推送地址或 Device Key'] },
       ntfy: { enabled: false, ready: false, mode: 'ntfy-json', missingFields: ['ntfy 订阅 Topic'] },
       feishu: { enabled: false, ready: false, mode: 'webhook', missingFields: ['飞书群机器人 Webhook URL'] },
@@ -136,7 +129,7 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ scheduleId: reminder.scheduleId, deliverAt: reminder.deliverAt });
   });
 
-  it('supports visible channels (browser, desktop, Bark, ntfy random topic, Feishu Sync 1-click reuse) and temporarily hides WeCom & DingTalk', async () => {
+  it('supports visible channels (desktop, Bark, ntfy random topic, Feishu Sync 1-click reuse), removes browser tab, and temporarily hides WeCom & DingTalk', async () => {
     let current = makeSnapshot();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -209,17 +202,15 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
 
     render(<NotificationsSettingsPanel />);
 
-    // 1. Default tab is Browser
+    // 1. Default tab is Desktop; removed Browser tab does not exist
     await waitFor(() => {
       expect(screen.getByText('已启用 1 个通道')).toBeInTheDocument();
     });
-    expect(screen.getByText('站内横幅')).toBeInTheDocument();
-
-    // 2. Desktop tab
-    fireEvent.click(screen.getByRole('tab', { name: /本机桌面/ }));
+    expect(screen.queryByRole('tab', { name: /浏览器/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('tabpanel', { name: '本机桌面通知配置' })).toBeInTheDocument();
     expect(screen.getByText(/macOS（原生通知中心）/)).toBeInTheDocument();
 
-    // 3. Bark tab
+    // 2. Bark tab
     fireEvent.click(screen.getByRole('tab', { name: /Bark/ }));
     expect(screen.getByLabelText(/Bark 推送地址或 Device Key/)).toBeInTheDocument();
     expect(screen.getByLabelText(/提醒强度/)).toBeInTheDocument();
@@ -579,133 +570,58 @@ describe('NotificationsSettingsPanel & ToastHost UI', () => {
     });
   });
 
-  it('renders in-app toast and invokes browser native Notification when granted', () => {
+  it('renders built-in in-app toast without invoking Web Notification popup', () => {
     const createdNative: Array<{ title: string; body?: string }> = [];
     class MockNotification {
       static permission: NotificationPermission = 'granted';
-      onclick: (() => void) | null = null;
       constructor(title: string, opts?: NotificationOptions) {
         createdNative.push({ title, body: opts?.body });
-      }
-      close() {
-        // noop
       }
     }
     vi.stubGlobal('Notification', MockNotification);
 
-    const alert: BrowserNotificationAlertEvent = {
+    const alert: WorkbenchNotificationAlertEvent = {
       id: 'ntf-toast-1',
-      title: '测试浏览器提醒',
+      title: '测试站内提醒',
       body: '倒计时将在今天到期',
       level: 'warning',
-      category: 'test',
-      source: 'test',
-      toastInForeground: true,
-      nativePopup: true,
+      category: 'general',
+      source: 'scheduler',
       createdAt: '2026-12-31T08:05:00.000Z'
     };
 
     const onOpenSettings = vi.fn();
     render(<NotificationToastHost latestAlert={alert} onOpenSettings={onOpenSettings} />);
 
-    expect(screen.getByText('测试浏览器提醒')).toBeInTheDocument();
+    expect(screen.getByText('测试站内提醒')).toBeInTheDocument();
     expect(screen.getByText('倒计时将在今天到期')).toBeInTheDocument();
-    expect(createdNative).toEqual([
-      { title: '测试浏览器提醒', body: '倒计时将在今天到期' }
-    ]);
+    expect(createdNative).toEqual([]);
 
     fireEvent.click(screen.getByRole('button', { name: /关闭通知/ }));
-    expect(screen.queryByText('测试浏览器提醒')).not.toBeInTheDocument();
+    expect(screen.queryByText('测试站内提醒')).not.toBeInTheDocument();
   });
 
-  const testAlert: BrowserNotificationAlertEvent = {
-    id: 'browser-test', title: '测试', body: '测试内容', level: 'info', category: 'test',
-    source: 'test', toastInForeground: true, nativePopup: true, createdAt: '2026-12-31T08:05:00.000Z'
-  };
-
-  it('waits for this page to receive the matching test even when HTTP returns first', async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      status: makeSnapshot(), sentCount: 1, failedCount: 0,
-      entry: { id: 'http-first', deliveries: [{ channelId: 'browser', ok: true }] }
-    })));
-    vi.stubGlobal('fetch', fetchMock);
-    vi.stubGlobal('Notification', { permission: 'denied' });
-    render(<NotificationsSettingsPanel liveConnected />);
-    fireEvent.click(await screen.findByRole('button', { name: '测试已启用通道' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    notifyBrowser({ ...testAlert, id: 'unrelated' });
-    expect(screen.queryByRole('status')).toBeNull();
-    notifyBrowser({ ...testAlert, id: 'http-first' });
-    expect(await screen.findByRole('status')).toHaveTextContent('站点通知权限已被阻止');
-  });
-
-  it('preserves browser drafts on live updates and refreshes site permission on focus', async () => {
-    const mock = { permission: 'default' };
-    vi.stubGlobal('Notification', mock);
-    const fetchMock = vi.fn(async () => Response.json({ status: makeSnapshot() }));
-    vi.stubGlobal('fetch', fetchMock);
-    const view = render(<NotificationsSettingsPanel />);
-    const banner = await screen.findByRole('checkbox', { name: /站内横幅/ });
-    fireEvent.click(banner);
-    expect(screen.getByRole('button', { name: '允许通知' })).toBeInTheDocument();
-    mock.permission = 'granted';
-    fireEvent.focus(window);
-    view.rerender(<NotificationsSettingsPanel notificationTick={1} />);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(screen.getByText('已允许')).toBeInTheDocument();
-    expect(banner).not.toBeChecked();
-    fireEvent.click(screen.getByRole('checkbox', { name: /系统通知/ }));
-    expect(screen.getByRole('button', { name: '保存并发送测试' })).toBeDisabled();
-  });
-
-  it('distinguishes native show, error, construction failure and missing receipts', async () => {
-    vi.useFakeTimers();
-    try {
-      let popup: MockNotification;
-      class MockNotification {
-        static permission = 'granted';
-        onshow?: () => void;
-        onerror?: () => void;
-        constructor() { popup = this; }
-      }
-      vi.stubGlobal('Notification', MockNotification);
-      notifyBrowser({ ...testAlert, id: 'shown' });
-      popup!.onshow?.();
-      expect(await waitForBrowserTest('shown')).toMatchObject({ type: 'ok' });
-      notifyBrowser({ ...testAlert, id: 'failed' });
-      popup!.onerror?.();
-      expect((await waitForBrowserTest('failed')).text).toContain('显示失败');
-      notifyBrowser({ ...testAlert, id: 'unknown' });
-      const unknown = waitForBrowserTest('unknown');
-      const missing = waitForBrowserTest('no-sse');
-      await vi.advanceTimersByTimeAsync(5000);
-      expect((await unknown).text).toContain('未确认');
-      expect((await missing).text).toContain('没有收到');
-      vi.stubGlobal('Notification', class {
-        static permission = 'granted';
-        constructor() { throw new Error('unsupported'); }
-      });
-      notifyBrowser(testAlert);
-      expect((await waitForBrowserTest(testAlert.id)).text).toContain('无法创建');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('uses native alerts when the window loses focus or native is the only output', () => {
-    const created = vi.fn();
-    vi.stubGlobal('Notification', class {
-      static permission = 'granted';
-      constructor() { created(); }
+  it('renders legacy browser delivery history chips gracefully after browser channel removal', async () => {
+    const snap = makeSnapshot({
+      recentHistory: [
+        {
+          id: 'hist-legacy-browser',
+          title: '历史投递记录',
+          body: '升级前发送的通知',
+          level: 'info',
+          category: 'general',
+          source: 'manual',
+          createdAt: '2026-12-30T08:00:00.000Z',
+          deliveries: [{ channelId: 'browser', mode: 'sse-toast', ok: true, durationMs: 0 }]
+        }
+      ]
     });
-    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-    const normal = { ...testAlert, category: 'general' };
-    notifyBrowser(normal);
-    expect(created).not.toHaveBeenCalled();
-    notifyBrowser({ ...normal, toastInForeground: false });
-    focus.mockReturnValue(false);
-    notifyBrowser(normal);
-    expect(created).toHaveBeenCalledTimes(2);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, status: snap })));
+
+    render(<NotificationsSettingsPanel />);
+    fireEvent.click(await screen.findByText(/最近投递记录（1）/));
+    expect(screen.getByText('历史投递记录')).toBeInTheDocument();
+    expect(screen.getByText(/浏览器（历史） · 已广播/)).toBeInTheDocument();
   });
 
   it('PomodoroWorkspace schedules & cancels kernel plugin notifications and supports 5-second quick test', async () => {

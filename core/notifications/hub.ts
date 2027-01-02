@@ -56,7 +56,7 @@ import {
   NotificationTestInputSchema,
   NotificationsConfigPatchSchema,
   NotificationsConfigSchema,
-  type BrowserNotificationAlertEvent,
+  type WorkbenchNotificationAlertEvent,
   type ChannelReadinessView,
   type CountdownCheckMatch,
   type CountdownCheckReport,
@@ -93,9 +93,8 @@ export interface NotificationHubOptions {
   execFileFn?: ExecFileFn;
   platform?: NodeJS.Platform;
   getLocalWorkbenchUrl?: () => string | undefined;
-  hasBrowserClient?: () => boolean;
   onSchedulesChanged?: () => void;
-  onBrowserNotification?: (event: BrowserNotificationAlertEvent) => number | void;
+  onInAppNotification?: (event: WorkbenchNotificationAlertEvent) => number | void;
   now?: () => Date;
   onStatusChanged?: (meta: {
     reason: string;
@@ -194,11 +193,10 @@ export class NotificationHub {
   private readonly execFileFn?: ExecFileFn;
   private readonly platform: NodeJS.Platform;
   private readonly getLocalWorkbenchUrl?: () => string | undefined;
-  private readonly onBrowserNotification?: NotificationHubOptions['onBrowserNotification'];
+  private readonly onInAppNotification?: NotificationHubOptions['onInAppNotification'];
   private readonly nowFn: () => Date;
   private readonly onStatusChanged?: NotificationHubOptions['onStatusChanged'];
   private readonly schedules: NotificationSchedules;
-  private readonly hasBrowserClient?: () => boolean;
 
   constructor(options: NotificationHubOptions) {
     this.spaceDir = options.spaceDir;
@@ -207,10 +205,9 @@ export class NotificationHub {
     this.execFileFn = options.execFileFn;
     this.platform = options.platform ?? process.platform;
     this.getLocalWorkbenchUrl = options.getLocalWorkbenchUrl;
-    this.onBrowserNotification = options.onBrowserNotification;
+    this.onInAppNotification = options.onInAppNotification;
     this.nowFn = options.now ?? (() => new Date());
     this.onStatusChanged = options.onStatusChanged;
-    this.hasBrowserClient = options.hasBrowserClient;
     this.schedules = new NotificationSchedules(this.spaceDir, () => this.now().getTime(),
       (input, deliveryId, current) => this.deliverScheduled(input, deliveryId, current), options.onSchedulesChanged);
   }
@@ -360,16 +357,7 @@ export class NotificationHub {
     secrets: Record<string, string>,
     feishuReuse: InternalFeishuSyncReuseData
   ): Record<NotificationChannelId, ChannelReadinessView> {
-    // Browser permission is per client and can only be verified by the page.
-    const browserVisible = config.channels.browser.toastInForeground || config.channels.browser.nativePopup;
-    const browserReadiness: ChannelReadinessView = {
-      enabled: config.channels.browser.enabled,
-      ready: browserVisible,
-      mode: config.channels.browser.nativePopup ? 'sse-toast+native' : 'sse-toast',
-      missingFields: browserVisible ? [] : ['站内横幅或系统通知']
-    };
-
-    // 2. Desktop OS Native (macOS / Windows / Linux, zero external credentials)
+    // 1. Desktop OS Native (macOS / Windows / Linux, zero external credentials)
     const desktopSupported =
       this.platform === 'darwin' || this.platform === 'win32' || this.platform === 'linux';
     const desktopReadiness: ChannelReadinessView = {
@@ -425,7 +413,6 @@ export class NotificationHub {
     }
 
     return {
-      browser: browserReadiness,
       desktop: desktopReadiness,
       bark: {
         enabled: config.channels.bark.enabled,
@@ -567,6 +554,10 @@ export class NotificationHub {
 
     await withSpaceLock(this.spaceDir, async () => {
       const current = await this.readConfig();
+      const { browser: _legacyBrowser, ...restChannels } = current.channels as Record<
+        string,
+        unknown
+      >;
       const next: NotificationsConfig = NotificationsConfigSchema.parse({
         ...current,
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
@@ -581,11 +572,7 @@ export class NotificationHub {
           ...(patch.triggers ?? {})
         },
         channels: {
-          ...current.channels,
-          browser: {
-            ...current.channels.browser,
-            ...(patch.channels?.browser ?? {})
-          },
+          ...restChannels,
           desktop: {
             ...current.channels.desktop,
             ...(patch.channels?.desktop ?? {})
@@ -689,36 +676,6 @@ export class NotificationHub {
       url,
       nowDate
     } = params;
-
-    if (channelId === 'browser') {
-      const startedAt = Date.now();
-      const bc = config.channels.browser;
-      const deliveredClients =
-        this.onBrowserNotification?.({
-          id: entryId,
-          title,
-          body,
-          level,
-          category,
-          source,
-          url,
-          toastInForeground: bc.toastInForeground,
-          nativePopup: bc.nativePopup,
-          createdAt: nowDate.toISOString()
-        }) ?? 0;
-      const clientCount = typeof deliveredClients === 'number' ? deliveredClients : 0;
-      return {
-        channelId: 'browser',
-        mode: bc.nativePopup ? 'sse-toast+native' : 'sse-toast',
-        ok: clientCount > 0 && (bc.toastInForeground || bc.nativePopup),
-        durationMs: Math.max(0, Date.now() - startedAt),
-        ...(clientCount === 0
-          ? { error: '没有在线的工作台页面', errorHint: '请打开工作台并检查实时连接后重试。' }
-          : !bc.toastInForeground && !bc.nativePopup
-            ? { error: '站内横幅和系统通知均已关闭' }
-            : { summary: `已向 ${clientCount} 个在线页面广播，系统通知由浏览器控制` })
-      };
-    }
 
     if (channelId === 'desktop') {
       const desktopUrl = url || this.getLocalWorkbenchUrl?.();
@@ -987,8 +944,11 @@ export class NotificationHub {
       }
     }
 
+    const activeChannelSet = new Set<string>(NOTIFICATION_CHANNEL_IDS);
     const targetChannels: NotificationChannelId[] = input.channels
-      ? [...new Set(input.channels)]
+      ? [...new Set(input.channels)].filter((id): id is NotificationChannelId =>
+          activeChannelSet.has(id)
+        )
       : NOTIFICATION_CHANNEL_IDS.filter((id) => config.channels[id].enabled);
 
     if (targetChannels.length === 0) {
@@ -1024,6 +984,24 @@ export class NotificationHub {
 
     const sentCount = deliveries.filter((d) => d.ok).length;
     const failedCount = deliveries.length - sentCount;
+
+    // Built-in workbench in-app toast & bell badge broadcast (not a configurable channel).
+    if (input.category !== 'test' || sentCount > 0) {
+      try {
+        this.onInAppNotification?.({
+          id: entryId,
+          title: input.title,
+          body: input.body,
+          level: input.level,
+          category: input.category,
+          source: input.source,
+          url: resolvedUrl,
+          createdAt: nowIso
+        });
+      } catch {
+        // Never fail notification dispatch due to in-app alert listener errors
+      }
+    }
 
     const entry: NotificationHistoryEntry = {
       id: entryId,
@@ -1145,12 +1123,16 @@ export class NotificationHub {
         NOTIFICATION_LEVEL_PRIORITY[input.level] < NOTIFICATION_LEVEL_PRIORITY[config.minLevel] ||
         (isWithinQuietHours(config.quietHours, this.now()) &&
           !(input.level === 'urgent' && config.quietHours.allowUrgent)))) return 'settings';
-    const channels = (input.channels ?? NOTIFICATION_CHANNEL_IDS).filter(id => config.channels[id].enabled);
+    const activeChannelSet = new Set<string>(NOTIFICATION_CHANNEL_IDS);
+    const requestedChannels = input.channels
+      ? [...new Set(input.channels)].filter((id): id is NotificationChannelId =>
+          activeChannelSet.has(id)
+        )
+      : [...NOTIFICATION_CHANNEL_IDS];
+    // Retire legacy schedules that targeted only removed channels (e.g. deprecated browser channel).
+    if (input.channels && requestedChannels.length === 0) return 'complete';
+    const channels = requestedChannels.filter((id) => config.channels[id].enabled);
     if (!channels.length) return 'settings';
-    // On boot, a browser-only reminder must survive until the first page connects.
-    if (channels.every(c => c === 'browser') && this.hasBrowserClient && !this.hasBrowserClient()) {
-      return 'browser';
-    }
     const result = await this.send({ ...input, channels }, { deliveryId, stillCurrent: current });
     if (result.sentCount || result.suppressedReason === 'deduped-cooldown' ||
         result.suppressedReason === 'cancelled') return 'complete';
@@ -1167,10 +1149,6 @@ export class NotificationHub {
 
   restoreScheduledNotifications() {
     this.schedules.start();
-  }
-
-  browserConnected() {
-    this.schedules.wake('browser');
   }
 
   runDueNotifications() {
@@ -1279,7 +1257,7 @@ export class NotificationHub {
       const scheduleId = `${MEMO_SCHEDULE_PREFIX}${item.id}`;
       const existing = existingMap.get(scheduleId);
 
-      // Keep an already-armed overdue reminder (e.g. waiting for browser reconnect),
+      // Keep an already-armed overdue reminder (e.g. waiting for retry or settings),
       // but never freshly schedule historical/past timestamps.
       if (dueMs <= nowMs) {
         if (existing && Math.abs(Date.parse(existing.deliverAt) - dueMs) < 1500) {

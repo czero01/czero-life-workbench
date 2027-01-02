@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Bell,
+  BellRing,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -9,8 +10,8 @@ import {
   Dices,
   Eye,
   EyeOff,
-  Globe, History, PanelsTopLeft, Radio, MessagesSquare, SendHorizontal, Feather,
-  AppWindow, BellRing, type LucideIcon,
+  History, Radio, MessagesSquare, SendHorizontal, Feather,
+  type LucideIcon,
   Loader2,
   Monitor,
   Send,
@@ -42,19 +43,23 @@ import {
   updateNotificationsConfig
 } from '../hooks/useNotificationApi.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
-import { browserPermission as getBrowserNotificationPermission, waitForBrowserTest, type TestFeedback } from '../utils/browserNotification.js';
 import { NotificationSetupGuide, type GuideId, type GuidePosition, type GuidedChannel } from './NotificationSetupGuide.js';
 import '../styles/notifications.css';
 
+interface NotificationFeedback {
+  type: 'ok' | 'warn' | 'error';
+  text: string;
+  hint?: string;
+  channelId?: NotificationChannelId;
+}
+
 export interface NotificationsSettingsPanelProps {
   notificationTick?: number;
-  liveConnected?: boolean;
   syncTick?: number;
   onStatusSummaryChange?: (summary: { enabledCount: number; readyCount: number }) => void;
 }
 
 const CHANNEL_ORDER: NotificationChannelId[] = [
-  'browser',
   'desktop',
   'bark',
   'ntfy',
@@ -74,15 +79,10 @@ const CHANNEL_META: Record<
   NotificationChannelId,
   { label: string; shortDesc: string; icon: LucideIcon }
 > = {
-  browser: {
-    icon: Globe,
-    label: '浏览器',
-    shortDesc: '工作台打开时接收站内横幅和系统通知'
-  },
   desktop: {
     icon: Monitor,
     label: '本机桌面',
-    shortDesc: '操作系统原生横幅通知（关掉浏览器也能收到）'
+    shortDesc: '操作系统原生通知（隐藏窗口或后台运行也能收到）'
   },
   bark: {
     icon: Smartphone,
@@ -253,47 +253,21 @@ function formatTimeShort(iso: string): string {
 
 export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProps> = ({
   notificationTick = 0,
-  liveConnected,
   syncTick = 0,
   onStatusSummaryChange
 }) => {
   const [status, setStatus] = useState<NotificationsStatusSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<NotificationChannelId>('browser');
+  const [activeTab, setActiveTab] = useState<NotificationChannelId>('desktop');
   const [guidePositions, setGuidePositions] = useState<Partial<Record<GuideId, GuidePosition>>>({});
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testingChannel, setTestingChannel] = useState<NotificationChannelId | 'all' | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [browserPermission, setBrowserPermission] = useState(getBrowserNotificationPermission);
-  const [feedback, setFeedback] = useState<(TestFeedback & { channelId?: NotificationChannelId }) | null>(null);
-
-  useEffect(() => {
-    const refresh = () => setBrowserPermission(getBrowserNotificationPermission());
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    let permission: PermissionStatus | undefined;
-    let disposed = false;
-    void navigator.permissions?.query({ name: 'notifications' }).then((result) => {
-      if (disposed) return;
-      permission = result;
-      permission.addEventListener('change', refresh);
-    }).catch(() => { /* Focus events cover browsers without a permission observer. */ });
-    return () => {
-      disposed = true;
-      permission?.removeEventListener('change', refresh);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []);
-
-  // Browser draft
-  const [browserEnabled, setBrowserEnabled] = useState(true);
-  const [browserToastInForeground, setBrowserToastInForeground] = useState(true);
-  const [browserNativePopup, setBrowserNativePopup] = useState(true);
+  const [feedback, setFeedback] = useState<NotificationFeedback | null>(null);
 
   // Desktop draft
-  const [desktopEnabled, setDesktopEnabled] = useState(false);
+  const [desktopEnabled, setDesktopEnabled] = useState(true);
   const [desktopSound, setDesktopSound] = useState(true);
 
   // Bark draft
@@ -390,15 +364,6 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
         id: NotificationChannelId,
         select: (channels: NotificationsStatusSnapshot['config']['channels']) => T
       ) => !prev || id === savedChannel || select(prev.channels) !== select(cfg.channels);
-      if (fieldChanged('browser', (c) => c.browser.enabled)) {
-        setBrowserEnabled(cfg.channels.browser.enabled);
-      }
-      if (fieldChanged('browser', (c) => c.browser.toastInForeground)) {
-        setBrowserToastInForeground(cfg.channels.browser.toastInForeground);
-      }
-      if (fieldChanged('browser', (c) => c.browser.nativePopup)) {
-        setBrowserNativePopup(cfg.channels.browser.nativePopup);
-      }
       if (fieldChanged('desktop', (c) => c.desktop.enabled)) {
         setDesktopEnabled(cfg.channels.desktop.enabled);
       }
@@ -506,37 +471,10 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     return () => { obsolete = true; };
   }, [hydrateFromSnapshot, notificationTick, syncTick]);
 
-  const handleRequestBrowserPermission = async () => {
-    if (typeof window === 'undefined' || !window.Notification) {
-      setBrowserPermission('unsupported');
-      return;
-    }
-    try {
-      const result = await Notification.requestPermission();
-      setBrowserPermission(result);
-      if (result === 'granted') {
-        setFeedback({
-          type: 'ok',
-          text: '已获得通知权限，可以保存并发送测试。'
-        });
-      } else if (result === 'denied') {
-        setFeedback({
-          type: 'warn',
-          text: '通知权限已被阻止，可在地址栏的站点设置中重新允许。'
-        });
-      }
-    } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : '请求浏览器通知权限失败'
-      });
-    }
-  };
-
   const handleCopy = async (key: string, value: string) => {
     const ok = await copyTextToClipboard(value);
     if (!ok) {
-      setFeedback({ type: 'warn', text: '浏览器没有允许复制，请选中内容后手动复制。' });
+      setFeedback({ type: 'warn', text: '未能自动复制，请选中内容后手动复制。' });
       return;
     }
     setCopiedKey(key);
@@ -546,18 +484,6 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
   };
 
   const buildChannelPatch = (channelId: NotificationChannelId): NotificationsConfigPatch => {
-    if (channelId === 'browser') {
-      return {
-        channels: {
-          browser: {
-            enabled: browserEnabled,
-            toastInForeground: browserToastInForeground,
-            nativePopup: browserNativePopup
-          }
-        }
-      };
-    }
-
     if (channelId === 'desktop') {
       return {
         channels: {
@@ -671,7 +597,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       const snap = await updateNotificationsConfig(buildChannelPatch(channelId));
       hydrateFromSnapshot(snap, channelId);
       if (!silentSuccess) {
-        const needsSecrets = channelId !== 'browser' && channelId !== 'desktop';
+        const needsSecrets = channelId !== 'desktop';
         setFeedback({
           channelId,
           type: 'ok',
@@ -704,10 +630,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
       const res = await testNotificationChannel({ channelId });
       hydrateFromSnapshot(res.status);
       const delivery = res.entry.deliveries[0];
-      if (delivery?.ok && channelId === 'browser') {
-        setBrowserPermission(getBrowserNotificationPermission());
-        setFeedback(await waitForBrowserTest(res.entry.id));
-      } else if (delivery?.ok) {
+      if (delivery?.ok) {
         setFeedback({
           channelId,
           type: 'ok',
@@ -820,9 +743,6 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
   const setChannelEnabledDraft = (channelId: NotificationChannelId, value: boolean) => {
     switch (channelId) {
-      case 'browser':
-        setBrowserEnabled(value);
-        break;
       case 'desktop':
         setDesktopEnabled(value);
         break;
@@ -852,7 +772,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     setChannelEnabledDraft(channelId, next);
 
     // Turning off a configured channel should not unexpectedly auto-expand its setup guide.
-    if (!next && channelId !== 'browser' && channelId !== 'desktop') {
+    if (!next && channelId !== 'desktop') {
       const targetGuideId: GuideId =
         channelId === 'feishu' && feishuMode === 'feishu-sync-app' ? 'feishu-app' : channelId;
       const reuse = status?.feishuSyncReuse;
@@ -910,18 +830,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
     try {
       const res = await testNotificationChannel({});
       hydrateFromSnapshot(res.status);
-      const browser = res.entry.deliveries.find((item) => item.channelId === 'browser');
-      if (browser?.ok) {
-        setBrowserPermission(getBrowserNotificationPermission());
-        const result = await waitForBrowserTest(res.entry.id);
-        const others = res.entry.deliveries.filter((item) => item.channelId !== 'browser');
-        const failed = others.filter((item) => !item.ok);
-        setFeedback({
-          type: failed.length ? 'warn' : result.type,
-          text: result.text + (others.length ? ` 其他通道成功 ${others.length - failed.length}，失败 ${failed.length}。` : ''),
-          hint: [result.hint, failed[0]?.error].filter(Boolean).join(' ')
-        });
-      } else if (res.failedCount === 0 && res.sentCount > 0) {
+      if (res.failedCount === 0 && res.sentCount > 0) {
         setFeedback({
           type: 'ok',
           text: `✓ 已向 ${res.sentCount} 个已启用通道成功发送测试通知！`
@@ -1019,25 +928,11 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
   const feishuReuse = status?.feishuSyncReuse;
   const secrets = status?.secrets;
-  const permissionLabel = {
-    granted: '已允许', denied: '已阻止', default: '尚未允许', unsupported: '不支持', insecure: '连接不安全'
-  }[browserPermission];
-  const permissionHelp = {
-    granted: '若未看到弹窗，请检查系统通知设置和专注模式。',
-    denied: '请在地址栏的站点设置中允许通知。',
-    default: '允许后，浏览器才能发送系统通知。',
-    unsupported: '当前浏览器仅支持站内横幅。',
-    insecure: '请通过 HTTPS 或本机地址打开工作台。'
-  }[browserPermission];
-  const noBrowserOutput = browserEnabled && !browserToastInForeground && !browserNativePopup;
-  const savedBrowser = status?.config.channels.browser;
-  const browserNeedsAttention = liveConnected === false ||
-    (!savedBrowser?.toastInForeground && (!savedBrowser?.nativePopup || browserPermission !== 'granted'));
   const ntfySubscribeUrl = ntfyTopic.trim()
     ? `${(ntfyServerUrl.trim() || 'https://ntfy.sh').replace(/\/+$/, '')}/${ntfyTopic.trim()}`
     : '';
 
-  const guidedChannel = activeTab === 'browser' || activeTab === 'desktop' ? null : activeTab;
+  const guidedChannel = activeTab === 'desktop' ? null : activeTab;
   const guideId = guidedChannel === 'feishu' && feishuMode === 'feishu-sync-app' ? 'feishu-app' : guidedChannel;
   const enabled: Record<GuidedChannel, boolean> = {
     bark: barkEnabled, ntfy: ntfyEnabled, feishu: feishuEnabled, wecom: wecomEnabled, dingtalk: dingtalkEnabled
@@ -1340,7 +1235,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
         <div className="cz-ntf-tabs" role="tablist" aria-label="通知通道">
           {VISIBLE_CHANNEL_ORDER.map((id) => {
             const r = status?.readiness[id];
-            const ready = r?.ready && (id !== 'browser' || !browserNeedsAttention);
+            const ready = Boolean(r?.ready);
             const Icon = CHANNEL_META[id].icon;
             return (
               <button
@@ -1381,91 +1276,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           })}
         </div>
 
-      {/* 1. Browser Channel */}
-      {activeTab === 'browser' && (
-        <div className="cz-ntf-card" role="tabpanel" aria-label="浏览器通知配置">
-          <div className="cz-ntf-card-head cz-ntf-browser-head">
-            <div>
-              <h4 className="cz-ntf-card-title">
-                浏览器通知
-                {liveConnected !== undefined && (
-                  <span className={`cz-ntf-connection${liveConnected ? '' : ' is-offline'}`}>
-                    {liveConnected ? '实时连接正常' : '等待重新连接'}
-                  </span>
-                )}
-              </h4>
-              <p className="cz-ntf-help">请保持工作台页面打开。</p>
-            </div>
-            <label className="cz-ntf-switch">
-              <input type="checkbox" aria-label="启用浏览器推送" checked={browserEnabled}
-                disabled={saving || testingChannel !== null}
-                onChange={(e) => void handleToggleChannelEnabled('browser', e.target.checked)} />
-            </label>
-          </div>
-
-          <div className="cz-ntf-options">
-            <label className="cz-ntf-switch">
-              <PanelsTopLeft size={18} aria-hidden="true" />
-              <span>站内横幅<small>在工作台顶部显示新消息。</small></span>
-              <input type="checkbox" checked={browserToastInForeground} disabled={!browserEnabled}
-                onChange={(e) => setBrowserToastInForeground(e.target.checked)} />
-            </label>
-            <label className="cz-ntf-switch">
-              <BellRing size={18} aria-hidden="true" />
-              <span>系统通知<small>{browserToastInForeground
-                ? '切换到其他页面或应用时提醒，测试时也会触发。'
-                : '通过系统通知中心提醒，包括工作台在前台时。'}</small></span>
-              <input type="checkbox" checked={browserNativePopup} disabled={!browserEnabled}
-                onChange={(e) => setBrowserNativePopup(e.target.checked)} />
-            </label>
-            {browserNativePopup && browserEnabled && (
-              <div className="cz-ntf-permission">
-                <AppWindow size={18} aria-hidden="true" />
-                <span>浏览器权限<small>{permissionHelp}</small></span>
-                {browserPermission === 'default' ? (
-                  <button type="button" className="cz-btn cz-btn-compact" onClick={() => void handleRequestBrowserPermission()}>
-                    允许通知
-                  </button>
-                ) : (
-                  <strong className={browserPermission === 'granted' ? 'is-granted' : ''}>
-                    {browserPermission === 'granted' && <CheckCircle2 size={14} aria-hidden="true" />}
-                    {permissionLabel}
-                  </strong>
-                )}
-              </div>
-            )}
-          </div>
-          <div className="cz-ntf-actions-row">
-            <span className="cz-ntf-help">{noBrowserOutput ? '请至少选择一种提醒方式。'
-              : !browserEnabled ? '此通道已关闭，开启后才会接收提醒。' : !masterEnabled ? '自动通知已暂停。' : ''}</span>
-            <div className="cz-ntf-btn-group">
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact"
-                disabled={saving || testingChannel !== null || noBrowserOutput}
-                onClick={() => void handleSaveChannel('browser')}
-              >
-                保存配置
-              </button>
-              <button
-                type="button"
-                className="cz-btn cz-btn-compact is-primary"
-                disabled={saving || testingChannel !== null || !browserEnabled || noBrowserOutput}
-                onClick={() => void handleSaveAndTestChannel('browser')}
-              >
-                {testingChannel === 'browser' ? (
-                  <Loader2 size={13} className="cz-spin" aria-hidden="true" />
-                ) : (
-                  <Send size={13} aria-hidden="true" />
-                )}
-                <span>保存并发送测试</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 2. Desktop Native OS Channel */}
+      {/* 1. Desktop Native OS Channel */}
       {activeTab === 'desktop' && (
         <div className="cz-ntf-card" role="tabpanel" aria-label="本机桌面通知配置">
           <div className="cz-ntf-card-head">
@@ -1486,7 +1297,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
           </div>
 
           <div className="cz-ntf-note">
-            只要工作台服务在运行，关闭浏览器后也能在这台电脑上收到通知。
+            只要工作台服务在运行，隐藏窗口或后台运行时也能在这台电脑上收到系统通知；工作台打开时也会自动显示顶部站内横幅与未读红点。
             {status?.desktopPlatform === 'darwin' && (
               <>
                 <br />
@@ -1508,7 +1319,7 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
 
           <div className="cz-ntf-actions-row">
             <span className="cz-ntf-help">
-              {status?.readiness.desktop.missingFields.length
+              {status?.readiness?.desktop?.missingFields?.length
                 ? status.readiness.desktop.missingFields.join('、')
                 : '仅在运行工作台的电脑上提醒'}
             </span>
@@ -2598,7 +2409,12 @@ export const NotificationsSettingsPanel: React.FC<NotificationsSettingsPanelProp
                               <XCircle size={12} aria-hidden="true" />
                             )}
                             <span>
-                              {CHANNEL_META[d.channelId]?.label ?? d.channelId} · {d.ok ? d.channelId === 'browser' ? '已广播' : `${d.durationMs}ms` : '失败'}
+                              {(d.channelId in CHANNEL_META
+                                ? CHANNEL_META[d.channelId as NotificationChannelId].label
+                                : d.channelId === 'browser'
+                                  ? '浏览器（历史）'
+                                  : d.channelId)}{' '}
+                              · {d.ok ? (d.channelId === 'browser' ? '已广播' : `${d.durationMs}ms`) : '失败'}
                             </span>
                           </span>
                         ))}

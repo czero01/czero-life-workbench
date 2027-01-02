@@ -1,11 +1,10 @@
 import { AlertTriangle, Bell, CheckCircle2, Info, Settings, X } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
-import type { BrowserNotificationAlertEvent } from '../../../notifications/types.js';
-import { notifyBrowser } from '../utils/browserNotification.js';
+import type { WorkbenchNotificationAlertEvent } from '../../../notifications/types.js';
 import '../styles/notifications.css';
 
 export interface NotificationToastHostProps {
-  latestAlert: BrowserNotificationAlertEvent | null;
+  latestAlert: WorkbenchNotificationAlertEvent | null;
   onOpenSettings?: () => void;
 }
 
@@ -15,7 +14,7 @@ export const NotificationToastHost: React.FC<NotificationToastHostProps> = ({
   latestAlert,
   onOpenSettings
 }) => {
-  const [toasts, setToasts] = useState<BrowserNotificationAlertEvent[]>([]);
+  const [toasts, setToasts] = useState<WorkbenchNotificationAlertEvent[]>([]);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const timersRef = useRef<Map<string, number>>(new Map());
 
@@ -38,19 +37,15 @@ export const NotificationToastHost: React.FC<NotificationToastHostProps> = ({
       if (first) seenIdsRef.current.delete(first);
     }
 
-    notifyBrowser(latestAlert, onOpenSettings);
-
-    if (latestAlert.toastInForeground) {
-      setToasts((prev) => [latestAlert, ...prev].slice(0, MAX_VISIBLE_TOASTS));
-      const ttlMs =
-        latestAlert.level === 'urgent' || latestAlert.level === 'warning' ? 11_000 : 6500;
-      const timer = window.setTimeout(() => {
-        timersRef.current.delete(latestAlert.id);
-        setToasts((prev) => prev.filter((item) => item.id !== latestAlert.id));
-      }, ttlMs);
-      timersRef.current.set(latestAlert.id, timer);
-    }
-  }, [latestAlert, onOpenSettings]);
+    setToasts((prev) => [latestAlert, ...prev].slice(0, MAX_VISIBLE_TOASTS));
+    const ttlMs =
+      latestAlert.level === 'urgent' || latestAlert.level === 'warning' ? 11_000 : 6500;
+    const timer = window.setTimeout(() => {
+      timersRef.current.delete(latestAlert.id);
+      setToasts((prev) => prev.filter((item) => item.id !== latestAlert.id));
+    }, ttlMs);
+    timersRef.current.set(latestAlert.id, timer);
+  }, [latestAlert]);
 
   useEffect(() => {
     return () => {

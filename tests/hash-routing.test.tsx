@@ -454,8 +454,7 @@ function installMockNetwork(snapshot: WorkbenchSnapshot) {
             quietHours: { enabled: false, start: '23:00', end: '08:00', allowUrgent: true },
             triggers: { countdown: true, connectorErrors: true, feishuSyncAlerts: true },
             channels: {
-              browser: { enabled: true, toastInForeground: true, nativePopup: true },
-              desktop: { enabled: false },
+              desktop: { enabled: true, sound: true },
               feishu: { enabled: false, mode: 'webhook' },
               wecom: { enabled: false },
               dingtalk: { enabled: false },
@@ -821,7 +820,7 @@ describe('App hash routing persistence across browser refresh and history naviga
     expect(nav.getAttribute('data-has-active')).toBe('false');
     expect(await screen.findByRole('heading', { name: '工作台设置' })).toBeTruthy();
     expect(window.location.hash).toBe('#notifications');
-    expect(await screen.findByRole('tabpanel', { name: '浏览器通知配置' })).toBeTruthy();
+    expect(await screen.findByRole('tabpanel', { name: '本机桌面通知配置' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: '飞书云空间同步' })).toBeNull();
 
     // Legacy #vault/bills and #ledger aliases navigate to 记账本 and normalize cleanly to #plugin/core-ledger

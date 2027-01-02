@@ -1,7 +1,7 @@
 import { studioLayout } from '../../../schema/appearance.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MoldMutationHandler, MoldOperation } from '../../../molds/types.js';
-import type { BrowserNotificationAlertEvent } from '../../../notifications/types.js';
+import type { WorkbenchNotificationAlertEvent } from '../../../notifications/types.js';
 import type { BentoCardPlacement, CardSize, ColorMode } from '../../../schema/layout.js';
 import { applyKanbanStatusToggle, type ChecklistPayload } from '../../../schema/molds.js';
 import type { WorkbenchSnapshot } from '../../../schema/workbench.js';
@@ -88,7 +88,7 @@ export interface UseWorkbenchResult {
   error: string | null;
   liveConnected: boolean;
   v2Events: V2SseCounters;
-  latestNotificationAlert: BrowserNotificationAlertEvent | null;
+  latestNotificationAlert: WorkbenchNotificationAlertEvent | null;
   refresh: () => Promise<void>;
   toggleChecklistItem: (
     packId: string,
@@ -138,7 +138,7 @@ export function useWorkbench(): UseWorkbenchResult {
   const [error, setError] = useState<string | null>(null);
   const [liveConnected, setLiveConnected] = useState<boolean>(false);
   const [latestNotificationAlert, setLatestNotificationAlert] =
-    useState<BrowserNotificationAlertEvent | null>(null);
+    useState<WorkbenchNotificationAlertEvent | null>(null);
   const [v2Events, setV2Events] = useState<V2SseCounters>({
     connectors: 0,
     kb: 0,
@@ -319,7 +319,7 @@ export function useWorkbench(): UseWorkbenchResult {
     const handleNotificationAlert = (event: MessageEvent) => {
       markActivity();
       try {
-        const parsed = JSON.parse(String(event.data ?? '')) as BrowserNotificationAlertEvent;
+        const parsed = JSON.parse(String(event.data ?? '')) as WorkbenchNotificationAlertEvent;
         if (parsed && typeof parsed.id === 'string' && typeof parsed.title === 'string') {
           setLatestNotificationAlert(parsed);
         }

@@ -656,7 +656,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
     const updated = await hub.updateConfig({
       quietHours: { enabled: true, start: '23:00', end: '08:00', allowUrgent: true },
       channels: {
-        browser: { enabled: false },
+        desktop: { enabled: false },
         wecom: { enabled: true }
       },
       secrets: {
@@ -792,13 +792,89 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
     });
   });
 
-  it('does not count history-only browser broadcasts as successful tests', async () => {
+  it('enables desktop by default, emits built-in in-app alerts, and ignores legacy browser config while keeping history readable', async () => {
+    // Seed legacy config.json & history.json that still reference the removed browser channel
+    const ntfDir = path.join(tmpDir, 'notifications');
+    await fs.mkdir(ntfDir, { recursive: true });
+    await fs.writeFile(
+      path.join(ntfDir, 'config.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        enabled: true,
+        channels: {
+          browser: { enabled: true, toastInForeground: true, nativePopup: true },
+          desktop: { enabled: true, sound: true }
+        }
+      }),
+      'utf-8'
+    );
+    await fs.writeFile(
+      path.join(ntfDir, 'history.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        updatedAt: '2026-12-30T10:00:00.000Z',
+        dedupeSentAt: {},
+        entries: [
+          {
+            id: 'legacy-1',
+            title: '旧版历史记录',
+            body: '升级前留存的浏览器广播记录',
+            level: 'info',
+            category: 'general',
+            source: 'manual',
+            createdAt: '2026-12-30T10:00:00.000Z',
+            deliveries: [{ channelId: 'browser', mode: 'sse-toast', ok: true, durationMs: 0 }]
+          }
+        ]
+      }),
+      'utf-8'
+    );
+
+    const desktopCalls: string[] = [];
+    const inAppAlerts: Array<{ id: string; title: string }> = [];
     const hub = createNotificationHub({
-      spaceDir: tmpDir, repoRoot: REPO_ROOT, onBrowserNotification: () => 0
+      spaceDir: tmpDir,
+      repoRoot: REPO_ROOT,
+      platform: 'darwin',
+      execFileFn: async (file) => {
+        desktopCalls.push(file);
+        return { stdout: '', stderr: '' };
+      },
+      onInAppNotification: (evt) => {
+        inAppAlerts.push({ id: evt.id, title: evt.title });
+        return 1;
+      }
     });
-    const result = await hub.testChannel({ channelId: 'browser' });
-    expect(result).toMatchObject({ ok: false, sentCount: 0, failedCount: 1 });
-    expect(result.entry.deliveries[0].error).toContain('没有在线');
+
+    const status = await hub.getStatus();
+    expect(status.enabledChannelCount).toBe(1);
+    expect(status.readyChannelCount).toBe(1);
+    expect(status.readiness.desktop.enabled).toBe(true);
+    expect('browser' in status.readiness).toBe(false);
+    expect(status.recentHistory).toHaveLength(1);
+    expect(status.recentHistory[0].deliveries[0].channelId).toBe('browser');
+
+    // Dispatching sends to desktop AND triggers built-in in-app alert automatically
+    const sent = await hub.send({ title: '站内内置横幅', body: '默认随通知触发' });
+    expect(sent.ok).toBe(true);
+    expect(sent.sentCount).toBe(1);
+    expect(desktopCalls.length).toBeGreaterThanOrEqual(1);
+    expect(inAppAlerts).toHaveLength(1);
+    expect(inAppAlerts[0].title).toBe('站内内置横幅');
+
+    // Legacy send input targeting only 'browser' is safely ignored instead of throwing
+    const legacyOnly = await hub.send({
+      title: '旧插件调用',
+      body: '仅指定 browser',
+      channels: ['browser']
+    });
+    expect(legacyOnly.suppressed).toBe(true);
+    expect(legacyOnly.suppressedReason).toBe('no-enabled-channels');
+
+    // Saving config strips the obsolete browser block cleanly
+    await hub.updateConfig({ channels: { desktop: { sound: false } } });
+    const rawSaved = await fs.readFile(path.join(ntfDir, 'config.json'), 'utf-8');
+    expect(rawSaved).not.toContain('"browser"');
   });
 
   it('scans countdown-alert cards and deduplicates alerts per event per day', async () => {
@@ -846,11 +922,12 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
       spaceDir: tmpDir,
       repoRoot: REPO_ROOT,
       fetchFn: fetchMock,
+      execFileFn: async () => ({ stdout: '', stderr: '' }),
       now: () => new Date(2026, 11, 31, 9, 0, 0)
     });
 
     await hub.updateConfig({
-      channels: { dingtalk: { enabled: true } },
+      channels: { desktop: { enabled: false }, dingtalk: { enabled: true } },
       secrets: {
         dingtalkWebhookUrl: 'https://oapi.dingtalk.com/robot/send?access_token=dt-countdown'
       }
@@ -909,7 +986,8 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
       disableScheduler: true,
       disableFeishuSyncBackground: true,
       disableUpdaterBackground: true,
-      notificationFetch: mockFetch
+      notificationFetch: mockFetch,
+      notificationExecFile: async () => ({ stdout: '', stderr: '' })
     });
 
     const port = await server.start();
@@ -1004,7 +1082,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
       };
       expect(allowedSendJson.ok).toBe(true);
       expect(allowedSendJson.scheduled).toBe(false);
-      expect(allowedSendJson.sentCount).toBe(2); // browser + dingtalk
+      expect(allowedSendJson.sentCount).toBe(2); // desktop (default) + dingtalk
 
       // 3. Enable official core-pomodoro plugin -> test first-party immediate + scheduled + cancel
       const enablePomo = await fetch(`${base}/api/plugins/core-pomodoro`, {
@@ -1134,7 +1212,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
     const base = `http://127.0.0.1:${port}`;
     const stream = await fetch(`${base}/api/events`);
     try {
-      // 1. Initial status: browser channel is enabled & ready by default
+      // 1. Initial status: desktop channel is enabled & ready by default
       const s0 = await fetch(`${base}/api/notifications/status`);
       expect(s0.status).toBe(200);
       const j0 = (await s0.json()) as {
@@ -1145,13 +1223,12 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
       expect(j0.status.enabledChannelCount).toBe(1);
       expect(j0.status.readyChannelCount).toBe(1);
 
-      // 2. Configure all 7 channels (browser, desktop, bark, ntfy, feishu, wecom, dingtalk)
+      // 2. Configure all 6 active channels (desktop, bark, ntfy, feishu, wecom, dingtalk)
       const putRes = await fetch(`${base}/api/notifications/config`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           channels: {
-            browser: { enabled: true },
             desktop: { enabled: true },
             bark: { enabled: true },
             ntfy: { enabled: true, topic: 'czero-e2e-topic-123' },
@@ -1172,10 +1249,10 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
         ok: boolean;
         status: { enabledChannelCount: number; readyChannelCount: number };
       };
-      expect(putJson.status.enabledChannelCount).toBe(7);
-      expect(putJson.status.readyChannelCount).toBe(7);
+      expect(putJson.status.enabledChannelCount).toBe(6);
+      expect(putJson.status.readyChannelCount).toBe(6);
 
-      // 3. Test all enabled channels (fan-out to all 7: browser + desktop + 5 HTTP channels)
+      // 3. Test all enabled channels (fan-out to all 6: desktop + 5 HTTP channels)
       const testRes = await fetch(`${base}/api/notifications/test`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1188,7 +1265,7 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
         failedCount: number;
       };
       expect(testJson.ok).toBe(true);
-      expect(testJson.sentCount).toBe(7);
+      expect(testJson.sentCount).toBe(6);
       expect(testJson.failedCount).toBe(0);
       expect(receivedUrls).toHaveLength(5); // bark, ntfy, feishu, wecom, dingtalk
       expect(desktopExecCalls.length).toBeGreaterThanOrEqual(1);

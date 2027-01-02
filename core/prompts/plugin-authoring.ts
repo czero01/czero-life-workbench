@@ -18,6 +18,6 @@ export const PLUGIN_AUTHORING_GUIDE = [
   '- delivery 可选 pull、webhook、both。推送需 webhookPath（自身同源路径或本机回环地址），用插件 Token 验证 X-CZero-Bus-Signature，保留拉取补偿。纯卡片可由 Agent 查看 workbench_get_context 的 pendingDataBusTasks，声明订阅本身不会启动后台任务。',
   '- 大文件用 media:write:self 经 POST /api/plugins/:id/media 上传，保存在 my-space/media/<id>/，文档 mediaRefs 只传 media:// 引用。飞书同步已自动排除本机媒体。跨插件读取还需 media:read 和 includeMedia:true，遇到 404 降级到文字。',
   '通知按需启用',
-  '- 主动推送需 notifications:send。外部服务用本插件 Token 调 POST /api/plugins/:id/notify，示例 {"title":"处理完成","body":"请查看结果","dedupeKey":"job-42","cooldownMs":60000}。可选 level 和 channels，遵循用户启用的 browser、desktop、bark、ntfy、feishu、wecom、dingtalk 渠道。检查投递结果，不默认强制推送。',
+  '- 主动推送需 notifications:send。外部服务用本插件 Token 调 POST /api/plugins/:id/notify，示例 {"title":"处理完成","body":"请查看结果","dedupeKey":"job-42","cooldownMs":60000}。可选 level 和 channels，遵循用户启用的 desktop、bark、ntfy、feishu、wecom、dingtalk 渠道。检查投递结果，不默认强制推送。',
   '- 先核对 capabilities 的 features.persistentNotifications。支持时用 delayMs（毫秒，1 秒到 3650 天，30 天为 2592000000）和稳定的 scheduleId 预约，同一插件同 ID 表示改期。检查响应 scheduled 和 deliverAt。计划保存在本机 my-space/notifications/scheduled.sqlite，工作台重启后自动恢复并补发到期提醒，勿在每次启动时重复预约。GET 同路径查计划，DELETE /api/plugins/:id/notify/:scheduleId 取消。旧内核缺少该能力时不能依赖长期预约，应提示升级。'
 ].join('\n');

@@ -15,7 +15,7 @@ import {
 
 const MINUTE = 60_000;
 const LEASE_MS = 5 * MINUTE;
-type WaitReason = 'browser' | 'settings' | 'plugin' | 'retry';
+type WaitReason = 'settings' | 'plugin' | 'retry';
 type Deliver = (
   input: ParsedNotificationSendInput, deliveryId: string, stillCurrent: () => boolean
 ) => Promise<WaitReason | 'complete'>;
@@ -170,7 +170,7 @@ export class NotificationSchedules {
     this.timer.unref?.();
   }
 
-  wake(reason: 'browser' | 'settings') {
+  wake(reason: 'settings') {
     if (this.stopped || !this.exists()) return;
     try {
       this.access(db => db.prepare('UPDATE schedules SET wake_ms = max(due_ms, ?) WHERE waiting = ? AND lease IS NULL')

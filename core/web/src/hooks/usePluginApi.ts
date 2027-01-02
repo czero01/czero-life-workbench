@@ -299,7 +299,7 @@ export interface PluginNotifyRequestPayload {
   url?: string;
   dedupeKey?: string;
   cooldownMs?: number;
-  channels?: Array<'browser' | 'desktop' | 'bark' | 'ntfy' | 'feishu' | 'wecom' | 'dingtalk'>;
+  channels?: Array<'desktop' | 'bark' | 'ntfy' | 'feishu' | 'wecom' | 'dingtalk'>;
   force?: boolean;
   delayMs?: number;
   scheduleId?: string;

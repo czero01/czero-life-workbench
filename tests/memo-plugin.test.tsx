@@ -10,7 +10,7 @@ import {
   upsertCardData
 } from '../core/mcp-server/store.js';
 import { createNotificationHub } from '../core/notifications/hub.js';
-import type { BrowserNotificationAlertEvent } from '../core/notifications/types.js';
+import type { WorkbenchNotificationAlertEvent } from '../core/notifications/types.js';
 import { MemoCardMold, MoldRenderer, getGalleryShelfProfile } from '../core/molds/index.js';
 import {
   PluginManifestSchema,
@@ -203,14 +203,15 @@ describe('core-memo official plugin & MCP contract', () => {
     const ctx = createMcpStoreContext({ repoRoot: REPO_ROOT, spaceDir });
 
     let clockMs = Date.parse('2026-12-31T04:00:00.000Z');
-    const deliveredAlerts: BrowserNotificationAlertEvent[] = [];
+    const deliveredAlerts: WorkbenchNotificationAlertEvent[] = [];
     const hub = createNotificationHub({
       spaceDir,
       repoRoot: REPO_ROOT,
+      platform: 'darwin',
+      execFileFn: async () => ({ stdout: '', stderr: '' }),
       now: () => new Date(clockMs),
       getLocalWorkbenchUrl: () => 'http://127.0.0.1:4310',
-      hasBrowserClient: () => true,
-      onBrowserNotification: (evt) => {
+      onInAppNotification: (evt) => {
         deliveredAlerts.push(evt);
         return 1;
       }
@@ -289,7 +290,7 @@ describe('core-memo official plugin & MCP contract', () => {
       expect(sync2.scheduled).toBe(1);
       expect(hub.listScheduledNotifications('plugin:core-memo:memo:')[0].deliverAt).toBe(remindAt2);
 
-      // Advance clock past remindAt2 -> notification delivers to browser channel with memo deep link
+      // Advance clock past remindAt2 -> notification delivers to desktop & built-in in-app alert with memo deep link
       clockMs = Date.parse('2026-12-31T06:00:05.000Z');
       await hub.runDueNotifications();
       expect(deliveredAlerts).toHaveLength(1);
