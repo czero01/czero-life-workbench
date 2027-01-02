@@ -77,7 +77,7 @@ import {
   sendJson
 } from './http-utils.js';
 import { generateLocalWeeklyReview } from './local-review.js';
-import { seedSpaceFromExampleIfNeeded } from './workbench-loader.js';
+import { ensureBlankSpaceIfNeeded } from './workbench-loader.js';
 
 export interface V2RouteContext {
   repoRoot: string;
@@ -941,7 +941,7 @@ export async function handleV2ApiRequest(
     const seeded = await ctx.connectorManager.seedDemoData(ctx.ingestDocuments);
 
     if (parsed.data.switchTheme) {
-      await seedSpaceFromExampleIfNeeded(ctx.repoRoot, ctx.spaceDir);
+      await ensureBlankSpaceIfNeeded(ctx.repoRoot, ctx.spaceDir);
       await applyLayoutUpdate(ctx.repoRoot, ctx.spaceDir, {
         activeTheme: parsed.data.switchTheme
       });
@@ -1298,7 +1298,7 @@ export async function handleV2ApiRequest(
         parsed.data.thinkingDepth !== undefined);
 
     if (shouldUpdateProfile) {
-      await seedSpaceFromExampleIfNeeded(ctx.repoRoot, ctx.spaceDir);
+      await ensureBlankSpaceIfNeeded(ctx.repoRoot, ctx.spaceDir);
       const nextLinked = linkResult.linked
         ? Array.from(new Set([...(existingPrefs?.linkedAgents ?? []), parsed.data.agentId]))
         : existingPrefs?.linkedAgents ?? [];
@@ -1360,7 +1360,7 @@ export async function handleV2ApiRequest(
       return true;
     }
 
-    await seedSpaceFromExampleIfNeeded(ctx.repoRoot, ctx.spaceDir);
+    await ensureBlankSpaceIfNeeded(ctx.repoRoot, ctx.spaceDir);
     const applied = await applyLayoutUpdate(ctx.repoRoot, ctx.spaceDir, {
       profilePatch: {
         agentPreferences: {

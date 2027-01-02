@@ -9,7 +9,7 @@
  *    inlined; `node:*` built-ins and optional `@huggingface/transformers` / `esbuild`
  *    stay external).
  * 2. Copies slim `dist/web/` (with 37 MB voice ASR decoupled), `dist/plugin-sdk/`,
- *    built-in `plugins/`, `themes/`, `connectors/`, `my-space.example/`, and a
+ *    built-in `plugins/`, `themes/`, `connectors/`, and a
  *    minimal runtime `package.json` stamped with `"czeroBundledRuntime": true`.
  * 3. Packs:
  *    - `dist/desktop-artifacts/seed-kernel.tar.gz` (embedded into Tauri installer
@@ -162,16 +162,11 @@ async function buildSlimKernelStage() {
   await copyDirFiltered(path.join(repoRoot, 'dist', 'web'), path.join(kernelOutRoot, 'dist', 'web'));
   await copyDirFiltered(distPluginSdk, path.join(kernelOutRoot, 'dist', 'plugin-sdk'));
 
-  // Copy built-in official plugins, themes, connectors, and example space (strictly excluding `installed/` & user data)
+  // Copy built-in official plugins, themes, and connectors (strictly excluding `installed/` & user data)
   const skipInstalled = new Set(['installed', '.git', '.secrets', '.vault', '.backups', '.runtime']);
   await copyDirFiltered(path.join(repoRoot, 'plugins'), path.join(kernelOutRoot, 'plugins'), skipInstalled);
   await copyDirFiltered(path.join(repoRoot, 'themes'), path.join(kernelOutRoot, 'themes'), skipInstalled);
   await copyDirFiltered(path.join(repoRoot, 'connectors'), path.join(kernelOutRoot, 'connectors'), skipInstalled);
-  await copyDirFiltered(
-    path.join(repoRoot, 'my-space.example'),
-    path.join(kernelOutRoot, 'my-space.example'),
-    skipInstalled
-  );
 
   // Write minimal desktop runtime package.json (marks bundled runtime so updater skips npm install)
   const rawPkg = JSON.parse(await fs.readFile(path.join(repoRoot, 'package.json'), 'utf-8'));

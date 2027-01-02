@@ -608,7 +608,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
       id: 'space-and-secrets',
       title: '个人空间 (my-space/) 与密钥目录权限',
       status: 'warn',
-      summary: `个人空间尚未初始化（${spaceDir}），当前启动将使用演示模式`,
+      summary: `个人空间尚未初始化（${spaceDir}），当前将以空白工作台启动并在首次保存时自动初始化`,
       details: {
         spaceDir,
         hasProfile,
@@ -618,7 +618,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
         vaultModeOctal
       },
       fixCommand: 'npx tsx scripts/setup.ts',
-      fixHint: '运行一键配置即可安全初始化 my-space/ 与 v2.0 目录（绝不覆盖已有数据）。'
+      fixHint: '运行一键配置即可安全初始化空白 my-space/ 与 v2.0 目录（绝不覆盖已有数据）。'
     });
   } else if (
     secretsPermissionInsecure ||

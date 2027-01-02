@@ -1464,9 +1464,9 @@ describe('Zero-Barrier AI Onboarding Studio & Agent Linking UI Flow', () => {
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     fireEvent.click(await screen.findByRole('button', { name: '系统与数据' }));
     const resetRegion = await screen.findByRole('region', { name: '数据空间与重置' });
-    fireEvent.click(within(resetRegion).getByRole('button', { name: '清空示例数据 · 从零开始' }));
-    fireEvent.click(within(resetRegion).getByRole('button', { name: '确认清空并从零开始' }));
-    await within(resetRegion).findByText(/已清空示例数据/);
+    fireEvent.click(within(resetRegion).getByRole('button', { name: '重置为空白空间' }));
+    fireEvent.click(within(resetRegion).getByRole('button', { name: '确认备份并重置' }));
+    await within(resetRegion).findByText(/已重置为空白空间/);
     fireEvent.click(screen.getByRole('tab', { name: '工作台' }));
 
     const reopenedModal = await screen.findByRole('dialog', { name: 'AI 零门槛开箱引导' });

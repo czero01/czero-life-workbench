@@ -493,7 +493,21 @@ describe('MCP upgrade resilience, strong JSON schemas, contract stability & drif
       });
       expect(layoutRes.isError).toBeFalsy();
 
-      // Upsert via alias `pluginId`
+      // Upsert via alias `pluginId` (append first on blank space, then toggle)
+      const appendRes = await conn.client.callTool({
+        name: 'workbench_upsert_data',
+        arguments: {
+          pluginId: 'core-focus',
+          cardId: 'today-top3',
+          operation: 'append',
+          payload: {
+            groupId: 'todo',
+            items: [{ id: 'task-1', text: '别名测试任务', checked: false, priority: 'normal' }]
+          }
+        }
+      });
+      expect(appendRes.isError).toBeFalsy();
+
       const upsertRes = await conn.client.callTool({
         name: 'workbench_upsert_data',
         arguments: {

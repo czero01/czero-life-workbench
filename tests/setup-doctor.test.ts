@@ -248,14 +248,15 @@ describe('scripts/setup.ts (beginner setup & safe v2 initialization)', () => {
     const repoRoot = await createMockRepoFixture();
     const spaceDir = path.join(repoRoot, 'my-space');
 
-    // First run: initializes from my-space.example + creates v2 dirs
+    // First run: initializes clean blank space + creates v2 dirs
     const first = await ensureV2SpaceDirs(spaceDir, { repoRoot });
     expect(first.initializedNow).toBe(true);
     expect(first.alreadyExisted).toBe(false);
     const profile = JSON.parse(await fs.readFile(path.join(spaceDir, 'profile.json'), 'utf-8'));
-    expect(profile.onboarding.autoLaunchZeroBarrier).toBe(true);
+    expect(profile.nickname).toBe('我');
+    expect(profile.onboarding.cleanStartApplied).toBe(true);
     await expect(fs.access(path.join(spaceDir, 'kb', 'semantic-config.json'))).rejects.toThrow();
-    expect(first.initializedFileCount).toBeGreaterThanOrEqual(3);
+    expect(first.initializedFileCount).toBeGreaterThanOrEqual(2);
     expect(first.createdDirs).toEqual(
       expect.arrayContaining(['kb/sources', 'connectors', '.secrets'])
     );

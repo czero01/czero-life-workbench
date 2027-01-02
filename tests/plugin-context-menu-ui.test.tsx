@@ -239,7 +239,6 @@ describe('PluginContextMenu, Sidebar Right-Click & Full-Height Embedded Host', (
       <TopBar
         profile={SAMPLE_PROFILE}
         mobile={false}
-        isDemoFallback={false}
         liveConnected={true}
         packs={[SAMPLE_PACK]}
         plugins={[vaultPlugin, studioPlugin, memoPlugin, projectPlugin]}

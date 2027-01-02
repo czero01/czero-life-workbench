@@ -380,8 +380,8 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
       setResetFeedback({
         type: 'ok',
         text: backupDir
-          ? `✓ 已清空示例数据并从零开始（已自动备份至 ${backupDir}）`
-          : '✓ 已清空示例数据并自动完成备份，工作台已焕然一新。'
+          ? `✓ 已重置为空白空间（已自动备份至 ${backupDir}）`
+          : '✓ 已自动完成备份并重置为空白空间。'
       });
       onWorkbenchMutated?.();
     } catch (err) {
@@ -710,7 +710,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                     <span>数据空间与重置</span>
                   </h3>
                   <p className="cz-muted-text">
-                    如果你刚体验完演示内容，可以一键清空内置示例，从干净的空白工作台重新开始。
+                    一键重置为干净的空白工作台，重置前会自动备份当前空间数据。
                   </p>
                 </div>
               </div>
@@ -741,12 +741,12 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                       setResetFeedback(null);
                     }}
                   >
-                    清空示例数据 · 从零开始
+                    重置为空白空间
                   </button>
                 </div>
               ) : (
-                <div className="cz-reset-confirm-box" role="group" aria-label="确认清空示例数据">
-                  <strong>确认要清空示例数据并从零开始吗？</strong>
+                <div className="cz-reset-confirm-box" role="group" aria-label="确认重置为空白空间">
+                  <strong>确认要重置为空白空间吗？</strong>
                   <p className="cz-muted-text">
                     系统会先创建安全快照备份到 <code>my-space/.backups/</code>，所有已保存的数据源凭证与 <code>.secrets/</code> 均会完整保留。
                   </p>
@@ -769,7 +769,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                         checked={resetClearKb}
                         onChange={(e) => setResetClearKb(e.target.checked)}
                       />
-                      <span className="cz-wiz-checkbox-label">同时清空演示知识库文档</span>
+                      <span className="cz-wiz-checkbox-label">同时清空知识库文档</span>
                     </label>
 
                     <label className="cz-wiz-checkbox-row">
@@ -789,7 +789,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                       disabled={resettingSpace}
                       onClick={() => void handleConfirmResetSpace()}
                     >
-                      {resettingSpace ? '正在备份并重置...' : '确认清空并从零开始'}
+                      {resettingSpace ? '正在备份并重置...' : '确认备份并重置'}
                     </button>
                     <button
                       type="button"

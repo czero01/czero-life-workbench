@@ -4,6 +4,7 @@ import {
   CURRENT_SCHEMA_VERSION,
   SUPPORTED_SCHEMA_VERSIONS,
   atomicWriteJson,
+  ensureMinimalSpace,
   resolveRepoRoot
 } from '../schema/index.js';
 import { isBackupExcludedEntry, snapshotSpace } from './snapshot.js';
@@ -53,19 +54,39 @@ async function copyExampleTree(srcDir: string, destDir: string): Promise<number>
   return count;
 }
 
+async function countFilesRecursive(dirPath: string): Promise<number> {
+  if (!(await exists(dirPath))) {
+    return 0;
+  }
+  const entries = await fs.readdir(dirPath, { withFileTypes: true });
+  let count = 0;
+  for (const entry of entries) {
+    if (isBackupExcludedEntry(entry.name)) {
+      continue;
+    }
+    const childPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      count += await countFilesRecursive(childPath);
+    } else if (entry.isFile()) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export async function initSpace(
   spaceDir: string,
   options: InitSpaceOptions = {}
 ): Promise<InitSpaceResult> {
   const resolvedSpaceDir = path.resolve(spaceDir);
   const repoRoot = options.repoRoot ?? resolveRepoRoot(import.meta.url);
-  const exampleDir = path.resolve(
-    options.exampleDir ?? path.join(repoRoot, 'my-space.example')
-  );
+  const explicitExampleDir = options.exampleDir
+    ? path.resolve(options.exampleDir)
+    : null;
 
-  if (!(await exists(exampleDir))) {
+  if (explicitExampleDir && !(await exists(explicitExampleDir))) {
     throw new Error(
-      `Seed directory my-space.example was not found at: ${exampleDir}`
+      `Seed directory my-space.example was not found at: ${explicitExampleDir}`
     );
   }
 
@@ -85,7 +106,26 @@ export async function initSpace(
     backupDir = snap.backupDir;
   }
 
-  const fileCount = await copyExampleTree(exampleDir, resolvedSpaceDir);
+  if (!explicitExampleDir) {
+    if (alreadyInitialized && options.force) {
+      await fs.rm(path.join(resolvedSpaceDir, 'profile.json'), { force: true });
+      await fs.rm(path.join(resolvedSpaceDir, 'layout.json'), { force: true });
+      await fs.rm(path.join(resolvedSpaceDir, 'data'), { recursive: true, force: true });
+    }
+    await ensureMinimalSpace(repoRoot, resolvedSpaceDir, {
+      seedDefaults: true,
+      seedMode: 'empty'
+    });
+    const fileCount = await countFilesRecursive(resolvedSpaceDir);
+    return {
+      spaceDir: resolvedSpaceDir,
+      exampleDir: '',
+      fileCount,
+      backupDir
+    };
+  }
+
+  const fileCount = await copyExampleTree(explicitExampleDir, resolvedSpaceDir);
   await fs.mkdir(path.join(resolvedSpaceDir, 'plugins'), { recursive: true });
   await fs.mkdir(path.join(resolvedSpaceDir, 'data'), { recursive: true });
 
@@ -118,7 +158,7 @@ export async function initSpace(
 
   return {
     spaceDir: resolvedSpaceDir,
-    exampleDir,
+    exampleDir: explicitExampleDir,
     fileCount,
     backupDir
   };

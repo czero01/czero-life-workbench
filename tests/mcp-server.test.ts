@@ -630,7 +630,21 @@ describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantee
         expect.arrayContaining(['core-focus', 'pack-fitness', 'pack-chef'])
       );
 
-      // 2. Toggle & append on checklist-card
+      // 2. Append & toggle on checklist-card (starts blank)
+      const seedChecklistRes = await conn.client.callTool({
+        name: 'workbench_upsert_data',
+        arguments: {
+          packId: 'core-focus',
+          cardId: 'today-top3',
+          operation: 'append',
+          payload: {
+            groupId: 'todo',
+            items: [{ id: 'task-1', text: '完成首个任务', checked: false, priority: 'high' }]
+          }
+        }
+      });
+      expect(seedChecklistRes.isError).toBeFalsy();
+
       const toggleRes = await conn.client.callTool({
         name: 'workbench_upsert_data',
         arguments: {
@@ -649,7 +663,7 @@ describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantee
           cardId: 'today-top3',
           operation: 'append',
           payload: {
-            groupId: 'main',
+            groupId: 'todo',
             items: [{ id: 'task-2', text: '补充单元测试', checked: false, priority: 'normal' }]
           }
         }
@@ -657,6 +671,21 @@ describe('core/mcp-server 11-tool & 4-prompt protocol & zero-pollution guarantee
       expect(appendChecklistRes.isError).toBeFalsy();
 
       // 3. Append on markdown-note (.md frontmatter preserved)
+      const seedMdRes = await conn.client.callTool({
+        name: 'workbench_upsert_data',
+        arguments: {
+          packId: 'core-focus',
+          cardId: 'focus-rhythm',
+          operation: 'replace',
+          payload: {
+            title: '专注节奏',
+            content: '上午深度工作',
+            tags: ['聚焦']
+          }
+        }
+      });
+      expect(seedMdRes.isError).toBeFalsy();
+
       const appendMdRes = await conn.client.callTool({
         name: 'workbench_upsert_data',
         arguments: {

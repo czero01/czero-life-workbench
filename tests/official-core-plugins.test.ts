@@ -221,7 +221,7 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
       expect(officialList.find((p) => p.id === pluginId)?.enabled).toBe(false);
     }
 
-    // 2. Enable ALL 4 official plugins via PATCH /api/plugins/:id and verify defaults/* are copied into my-space/data/<id>/
+    // 2. Enable ALL 4 official plugins via PATCH /api/plugins/:id and verify clean blank payloads are initialized
     for (const pluginId of NEW_OFFICIAL_PLUGIN_IDS) {
       const res = await fetch(`${baseUrl}/api/plugins/${pluginId}`, {
         method: 'PATCH',
@@ -237,12 +237,16 @@ describe('Official plugin lifecycle & zero-friction auto-seeding', () => {
       );
       const card = pluginManifest.slots.bentoCards[0];
       const seededPath = path.join(spaceDir, 'data', pluginId, card.dataFile);
-      const seededContent = await fs.readFile(seededPath, 'utf-8');
-      const defaultContent = await fs.readFile(
-        path.join(REPO_ROOT, 'plugins', pluginId, 'defaults', card.dataFile),
-        'utf-8'
-      );
-      expect(JSON.parse(seededContent)).toEqual(JSON.parse(defaultContent));
+      const seededContent = JSON.parse(await fs.readFile(seededPath, 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+      expect(seededContent.title).toBe(card.title);
+      for (const arrayField of ['events', 'items', 'points', 'entries', 'steps']) {
+        if (arrayField in seededContent) {
+          expect(seededContent[arrayField]).toEqual([]);
+        }
+      }
     }
 
     // 3. Verify snapshot has ZERO errors and every enabled pack has exactly 1 valid populated card + quickPrompts projected

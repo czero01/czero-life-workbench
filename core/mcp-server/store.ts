@@ -733,13 +733,13 @@ async function loadExistingPayloadReadOnly(
   targetPath: string,
   packDir: string | null,
   card: PackCardDef,
-  options?: { cleanStart?: boolean; fallbackPath?: string }
+  options?: { cleanStart?: boolean; fallbackPath?: string; packId?: string }
 ): Promise<AnyMoldPayload> {
   if (fsSync.existsSync(targetPath)) {
     return await readCardDataFile(targetPath, card);
   }
   if (options?.cleanStart) {
-    return buildEmptyMoldPayload(card);
+    return buildEmptyMoldPayload(card, options.packId);
   }
   if (options?.fallbackPath && fsSync.existsSync(options.fallbackPath)) {
     try {
@@ -809,7 +809,7 @@ export async function upsertCardData(
 
   return await withSpaceLock(ctx.spaceDir, async () => {
     const initialized = isSpaceInitialized(ctx.spaceDir);
-    const cleanStart = initialized && isCleanStartSpace(ctx.spaceDir);
+    const cleanStart = !initialized || isCleanStartSpace(ctx.spaceDir);
     const lookupSpaceDir = initialized
       ? ctx.spaceDir
       : options?.fallbackSpaceDir ?? ctx.spaceDir;
@@ -844,7 +844,7 @@ export async function upsertCardData(
       !initialized && options?.fallbackSpaceDir
         ? resolveSafeChild(options.fallbackSpaceDir, 'data', packId, card.dataFile)
         : undefined;
-    const readOptions = { cleanStart, fallbackPath };
+    const readOptions = { cleanStart, fallbackPath, packId };
     let nextPayload: AnyMoldPayload;
 
     if (operation === 'replace') {
@@ -1143,7 +1143,7 @@ export async function upsertCardData(
     }
     await ensureMinimalSpace(ctx.repoRoot, ctx.spaceDir, {
       seedDefaults: true,
-      seedMode: isCleanStartSpace(ctx.spaceDir) ? 'empty' : 'defaults'
+      seedMode: cleanStart ? 'empty' : 'defaults'
     });
     await writeCardDataFile(targetPath, card, nextPayload);
 

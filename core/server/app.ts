@@ -51,23 +51,15 @@ import {
   CORE_VAULT_PLUGIN_ID,
   type ChecklistPayload,
   ChecklistPayloadSchema,
-  type Layout,
-  LayoutSchema,
   LayoutUpdateInputSchema,
-  type Profile,
-  ProfileSchema,
   SecurityError,
   SpaceOperationError,
   applyKanbanStatusToggle,
   applyLayoutUpdate,
-  buildDefaultLayout,
   buildDefaultMoldPayload,
   buildEmptyMoldPayload,
-  createMinimalProfile,
   isCleanStartSpace,
   isMemberPluginId,
-  listAvailablePacks,
-  listAvailableThemes,
   readCardDataFile,
   resolvePackManifest,
   resolvePluginAccessTier,
@@ -130,9 +122,9 @@ import {
   createSpaceWatcher
 } from './watcher.js';
 import {
+  ensureBlankSpaceIfNeeded,
   hasInitializedSpace,
-  loadWorkbenchSnapshot,
-  seedSpaceFromExampleIfNeeded
+  loadWorkbenchSnapshot
 } from './workbench-loader.js';
 
 export interface CreateWorkbenchServerOptions {
@@ -735,7 +727,7 @@ export function createWorkbenchServer(
         desktopSlotMode: Boolean(updaterManager.getDesktopRuntimeDir()),
         port: boundPort,
         spaceDir,
-        isDemoFallback: !hasInitializedSpace(spaceDir),
+        isDemoFallback: false,
         requestAccess: access.ok
           ? { isLoopback: access.isLoopback, isLan: access.isLan }
           : { isLoopback: false, isLan: false },
@@ -1008,12 +1000,8 @@ export function createWorkbenchServer(
         }
       }
       const toggleOutcome = await withSpaceLock(spaceDir, async () => {
-        const exampleDir = path.join(repoRoot, 'my-space.example');
-        const lookupSpaceDir = hasInitializedSpace(spaceDir)
-          ? spaceDir
-          : hasInitializedSpace(exampleDir)
-            ? exampleDir
-            : undefined;
+        const initialized = hasInitializedSpace(spaceDir);
+        const lookupSpaceDir = initialized ? spaceDir : undefined;
 
         const lookup = await resolvePackManifest(repoRoot, lookupSpaceDir, packId);
         if (!lookup) {
@@ -1038,8 +1026,8 @@ export function createWorkbenchServer(
           );
         }
 
-        // Pre-validate item presence before seeding spaceDir
-        const cleanStart = hasInitializedSpace(spaceDir) && isCleanStartSpace(spaceDir);
+        // Pre-validate item presence before initializing spaceDir
+        const cleanStart = !initialized || isCleanStartSpace(spaceDir);
         let previewPayload: ChecklistPayload | null = null;
         if (lookupSpaceDir) {
           const previewPath = resolveSafeChild(lookupSpaceDir, 'data', packId, card.dataFile);
@@ -1071,7 +1059,7 @@ export function createWorkbenchServer(
           );
         }
 
-        await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+        await ensureBlankSpaceIfNeeded(repoRoot, spaceDir);
 
         const targetPath = resolveSafeChild(spaceDir, 'data', packId, card.dataFile);
         let current: ChecklistPayload;
@@ -1135,182 +1123,6 @@ export function createWorkbenchServer(
       }
 
       const layoutOutcome = await withSpaceLock(spaceDir, async () => {
-        if (!hasInitializedSpace(spaceDir)) {
-          // Pre-validate against fallback example space before seeding spaceDir
-          const exampleDir = path.join(repoRoot, 'my-space.example');
-          const hasExample = hasInitializedSpace(exampleDir);
-          const previewSpaceDir = hasExample ? exampleDir : undefined;
-
-          let fallbackLayout: Layout;
-          if (hasExample) {
-            const rawLayout = await fs.readFile(path.join(exampleDir, 'layout.json'), 'utf-8');
-            fallbackLayout = LayoutSchema.parse(JSON.parse(rawLayout));
-          } else {
-            fallbackLayout = await buildDefaultLayout(repoRoot, spaceDir);
-          }
-
-          let fallbackProfile: Profile;
-          if (hasExample) {
-            const rawProfile = await fs.readFile(path.join(exampleDir, 'profile.json'), 'utf-8');
-            fallbackProfile = ProfileSchema.parse(JSON.parse(rawProfile));
-          } else {
-            fallbackProfile = createMinimalProfile();
-          }
-
-          const update = parsed.data;
-
-          if (update.activeTheme !== undefined) {
-            const themeLookup = await resolveThemeManifest(repoRoot, update.activeTheme);
-            if (!themeLookup) {
-              const themes = await listAvailableThemes(repoRoot);
-              throw new SpaceOperationError(
-                'UNKNOWN_THEME',
-                `Theme "${update.activeTheme}" was not found.`,
-                {
-                  statusCode: 404,
-                  correctionHint: `Available themes: ${themes.map((t) => t.manifest.id).join(', ')}`
-                }
-              );
-            }
-          }
-
-          const deduplicate = (vals: readonly string[]) => Array.from(new Set(vals));
-          let nextEnabledPacks = update.enabledPacks
-            ? deduplicate(update.enabledPacks)
-            : [...fallbackLayout.enabledPacks];
-          if (update.enablePacks && update.enablePacks.length > 0) {
-            nextEnabledPacks = deduplicate([...nextEnabledPacks, ...update.enablePacks]);
-          }
-          if (update.disablePacks && update.disablePacks.length > 0) {
-            const disableSet = new Set(update.disablePacks);
-            nextEnabledPacks = nextEnabledPacks.filter((id) => !disableSet.has(id));
-          }
-          const referencedPacks = deduplicate([
-            ...nextEnabledPacks,
-            ...(update.enablePacks ?? []),
-            ...(update.disablePacks ?? []),
-            ...(update.bentoCards?.map((c) => c.packId) ?? []),
-            ...(update.updateCard ? [update.updateCard.packId] : []),
-            ...Object.keys(update.packOverrides ?? {})
-          ]);
-
-          const packMap = new Map<string, NonNullable<Awaited<ReturnType<typeof resolvePackManifest>>>>();
-          for (const packId of referencedPacks) {
-            const packLookup = await resolvePackManifest(repoRoot, previewSpaceDir, packId);
-            if (!packLookup) {
-              const available = await listAvailablePacks(repoRoot, previewSpaceDir);
-              throw new SpaceOperationError('UNKNOWN_PACK', `Pack "${packId}" was not found.`, {
-                statusCode: 404,
-                correctionHint: `Available packs: ${available.map((p) => p.manifest.id).join(', ')}`
-              });
-            }
-            packMap.set(packId, packLookup);
-          }
-
-          const assertCardExists = (pId: string, cId: string): void => {
-            const pack = packMap.get(pId);
-            if (!pack || !pack.manifest.cards.some((c) => c.id === cId)) {
-              const validCards = pack?.manifest.cards.map((c) => c.id).join(', ') || '(none)';
-              throw new SpaceOperationError(
-                'UNKNOWN_CARD',
-                `Card "${cId}" does not exist in pack "${pId}".`,
-                {
-                  statusCode: 404,
-                  correctionHint: `Valid cards for "${pId}": ${validCards}`
-                }
-              );
-            }
-          };
-
-          if (update.bentoCards) {
-            for (const c of update.bentoCards) {
-              assertCardExists(c.packId, c.cardId);
-            }
-          }
-          if (update.updateCard) {
-            assertCardExists(update.updateCard.packId, update.updateCard.cardId);
-          }
-
-          if (update.profilePatch) {
-            const mergedConstraints = update.profilePatch.crossPackConstraints
-              ? {
-                  ...fallbackProfile.crossPackConstraints,
-                  ...update.profilePatch.crossPackConstraints
-                }
-              : fallbackProfile.crossPackConstraints;
-            let mergedOnboarding = fallbackProfile.onboarding;
-            if (update.profilePatch.onboarding) {
-              const patchOnb = update.profilePatch.onboarding;
-              const baseOnb = fallbackProfile.onboarding ?? {
-                completed: false,
-                completedSteps: []
-              };
-              const nextOnb: Record<string, unknown> = {
-                ...baseOnb,
-                ...(patchOnb.completed !== undefined ? { completed: patchOnb.completed } : {}),
-                ...(patchOnb.cleanStartApplied !== undefined
-                  ? { cleanStartApplied: patchOnb.cleanStartApplied }
-                  : {}),
-                ...(patchOnb.autoLaunchZeroBarrier !== undefined
-                  ? { autoLaunchZeroBarrier: patchOnb.autoLaunchZeroBarrier }
-                  : {}),
-                ...(patchOnb.zeroBarrierCompleted !== undefined
-                  ? { zeroBarrierCompleted: patchOnb.zeroBarrierCompleted }
-                  : {}),
-                ...(patchOnb.completedSteps !== undefined
-                  ? { completedSteps: deduplicate(patchOnb.completedSteps) }
-                  : {})
-              };
-              if (patchOnb.dismissedAt === null) {
-                delete nextOnb.dismissedAt;
-              } else if (patchOnb.dismissedAt !== undefined) {
-                nextOnb.dismissedAt = patchOnb.dismissedAt;
-              }
-              if (patchOnb.zeroBarrierDismissedAt === null) {
-                delete nextOnb.zeroBarrierDismissedAt;
-              } else if (patchOnb.zeroBarrierDismissedAt !== undefined) {
-                nextOnb.zeroBarrierDismissedAt = patchOnb.zeroBarrierDismissedAt;
-              }
-              mergedOnboarding = nextOnb as Profile['onboarding'];
-            }
-            const profileCandidate = {
-              ...fallbackProfile,
-              ...(update.profilePatch.nickname !== undefined
-                ? { nickname: update.profilePatch.nickname }
-                : {}),
-              ...(update.profilePatch.greeting !== undefined
-                ? { greeting: update.profilePatch.greeting }
-                : {}),
-              ...(update.profilePatch.todayInsight !== undefined
-                ? { todayInsight: update.profilePatch.todayInsight }
-                : {}),
-              ...(update.profilePatch.bio !== undefined
-                ? { bio: update.profilePatch.bio }
-                : {}),
-              ...(update.profilePatch.lifeTags !== undefined
-                ? { lifeTags: update.profilePatch.lifeTags }
-                : {}),
-              ...(mergedOnboarding !== undefined ? { onboarding: mergedOnboarding } : {}),
-              crossPackConstraints: mergedConstraints
-            };
-            const profileCheck = ProfileSchema.safeParse(profileCandidate);
-            if (!profileCheck.success) {
-              throw new SpaceOperationError('VALIDATION_ERROR', profileCheck.error.message, {
-                statusCode: 400,
-                issues: profileCheck.error.issues,
-                correctionHint: 'Check profilePatch field types and length constraints.'
-              });
-            }
-          }
-
-          const wantsCleanInit =
-            update.seedMode === 'empty' ||
-            update.profilePatch?.onboarding?.cleanStartApplied === true;
-          if (!wantsCleanInit) {
-            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
-          }
-        }
-
         const result = await applyLayoutUpdate(repoRoot, spaceDir, parsed.data);
         await reconcileEncryptedPluginsSession();
         watcher?.scheduleBroadcast('layout-update', 'layout.json');
@@ -1354,14 +1166,10 @@ export function createWorkbenchServer(
           return;
         }
       }
-      const exampleDir = path.join(repoRoot, 'my-space.example');
-      const fallbackSpaceDir = hasInitializedSpace(exampleDir) ? exampleDir : undefined;
-
       const outcome = await upsertCardData({ repoRoot, spaceDir }, body, {
-        fallbackSpaceDir,
         beforeInitSpace: async () => {
           if (!hasInitializedSpace(spaceDir)) {
-            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+            await ensureBlankSpaceIfNeeded(repoRoot, spaceDir);
           }
         }
       });
@@ -1416,7 +1224,7 @@ export function createWorkbenchServer(
       const outcome = await createCustomPack({ repoRoot, spaceDir }, body, {
         beforeInitSpace: async () => {
           if (!hasInitializedSpace(spaceDir)) {
-            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+            await ensureBlankSpaceIfNeeded(repoRoot, spaceDir);
           }
         }
       });
@@ -1527,7 +1335,7 @@ export function createWorkbenchServer(
         updaterManager,
         ensureInitializedSpace: async () => {
           if (!hasInitializedSpace(spaceDir)) {
-            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+            await ensureBlankSpaceIfNeeded(repoRoot, spaceDir);
           }
         },
         resolveRemoteAddress: options.resolveRemoteAddress
@@ -1543,7 +1351,7 @@ export function createWorkbenchServer(
         updaterManager,
         ensureInitializedSpace: async () => {
           if (!hasInitializedSpace(spaceDir)) {
-            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+            await ensureBlankSpaceIfNeeded(repoRoot, spaceDir);
           }
         },
         resolveRemoteAddress: options.resolveRemoteAddress,
@@ -1558,7 +1366,6 @@ export function createWorkbenchServer(
         res,
         pathname,
         spaceDir,
-        exampleSpaceDir: path.join(repoRoot, 'my-space.example'),
         hasInitializedSpace: hasInitializedSpace(spaceDir),
         resolveRemoteAddress: options.resolveRemoteAddress,
         onPackIconUpdated: (_packId, relPath) => {
@@ -1575,7 +1382,7 @@ export function createWorkbenchServer(
         spaceDir,
         ensureInitializedSpace: async () => {
           if (!hasInitializedSpace(spaceDir)) {
-            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+            await ensureBlankSpaceIfNeeded(repoRoot, spaceDir);
             await syncServerRuntimeInfo();
           }
         },
@@ -1610,7 +1417,7 @@ export function createWorkbenchServer(
         spaceDir,
         ensureInitializedSpace: async () => {
           if (!hasInitializedSpace(spaceDir)) {
-            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+            await ensureBlankSpaceIfNeeded(repoRoot, spaceDir);
           }
         },
         broadcastEvent,
@@ -1636,7 +1443,7 @@ export function createWorkbenchServer(
         updaterManager,
         ensureInitializedSpace: async () => {
           if (!hasInitializedSpace(spaceDir)) {
-            await seedSpaceFromExampleIfNeeded(repoRoot, spaceDir);
+            await ensureBlankSpaceIfNeeded(repoRoot, spaceDir);
             await syncServerRuntimeInfo();
           }
         },

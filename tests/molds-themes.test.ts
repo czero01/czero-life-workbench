@@ -503,7 +503,6 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
     render(
       React.createElement(TopBar, {
         profile,
-        isDemoFallback: true,
         liveConnected: true,
         onOpenLanQr,
         onOpenPackManager
@@ -511,7 +510,7 @@ describe('Web UI TopBar, LanQrModal, and PackManagerDrawer', () => {
     );
 
     expect(screen.getByRole('heading', { name: /阿泽/ })).toBeTruthy();
-    expect(screen.getByText(/my-space\.example/)).toBeTruthy();
+    expect(screen.queryByText(/my-space\.example/)).toBeNull();
 
     expect(screen.queryByLabelText('切换视觉主题')).toBeNull();
     expect(screen.queryByText('深色')).toBeNull();

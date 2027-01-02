@@ -241,7 +241,6 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     render(
       <TopBar
         profile={SAMPLE_PROFILE}
-        isDemoFallback={false}
         liveConnected={true}
         packs={[SAMPLE_PACK, primaryPack]}
         plugins={[primaryPlugin, packPlugin]}
@@ -1422,7 +1421,6 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     const { rerender } = render(
       <TopBar
         profile={profile}
-        isDemoFallback={false}
         liveConnected={true}
         packs={[]}
         plugins={[vaultPlugin]}
@@ -1441,7 +1439,6 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     rerender(
       <TopBar
         profile={profile}
-        isDemoFallback={false}
         liveConnected={true}
         packs={[]}
         plugins={[{ ...vaultPlugin, enabled: false }]}
@@ -1458,7 +1455,6 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     rerender(
       <TopBar
         profile={profile}
-        isDemoFallback={false}
         liveConnected={true}
         packs={[]}
         plugins={[{ ...vaultPlugin, enabled: true, effectiveNav: 'pack' }]}

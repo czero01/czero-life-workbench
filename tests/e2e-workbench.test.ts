@@ -287,7 +287,7 @@ async function connectMcp(repoRoot: string, spaceDir: string) {
 }
 
 describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
-  it('E2E 1: loads my-space.example (demo fallback & seeded), renders the 3 core packs and DeepCabinDrawer', async () => {
+  it('E2E 1: loads a clean blank space directly (no my-space.example fallback), renders the core packs and DeepCabinDrawer', async () => {
     const repoRoot = resolveRepoRoot();
     const spaceDir = await makeTempSpaceDir('czero-e2e-1-');
 
@@ -303,32 +303,33 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     const port = await srv.start();
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    // 1A. Demo fallback mode (empty spaceDir -> reads my-space.example without mutating disk)
-    const appDemo = await mountLiveApp(baseUrl);
+    // 1A. Fresh blank space (empty spaceDir -> serves blank space directly without demo banner or mutating disk)
+    const appBlank = await mountLiveApp(baseUrl);
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /阿泽/ })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: /你好，今天想推进什么？/ })).toBeTruthy();
     });
-    expect(screen.getByText(/my-space\.example/)).toBeTruthy();
+    expect(screen.queryByText(/my-space\.example/)).toBeNull();
+    expect(screen.queryByText(/当前正在预览内置示例空间/)).toBeNull();
 
     // Confirm core molds render on Bento home
-    expect(appDemo.container.querySelector('[data-mold="checklist-card"]')).not.toBeNull();
-    expect(appDemo.container.querySelector('[data-mold="markdown-note"]')).not.toBeNull();
+    expect(appBlank.container.querySelector('[data-mold="checklist-card"]')).not.toBeNull();
+    expect(appBlank.container.querySelector('[data-mold="markdown-note"]')).not.toBeNull();
     expect(MOLD_IDS.length).toBe(8);
 
-    // Confirm all 3 core packs are present via /api/workbench & represented on Bento home
+    // Confirm core packs are present via /api/workbench & represented on Bento home with isDemoFallback=false
     const wbRes = await fetch(`${baseUrl}/api/workbench`);
     expect(wbRes.status).toBe(200);
     const wb = (await wbRes.json()) as {
       isDemoFallback: boolean;
       packs: Array<{ manifest: { id: string; name: string } }>;
     };
-    expect(wb.isDemoFallback).toBe(true);
+    expect(wb.isDemoFallback).toBe(false);
     expect(wb.packs.map((p) => p.manifest.id)).toEqual(
       expect.arrayContaining([...EXPECTED_PACK_IDS])
     );
 
     const renderedCards = Array.from(
-      appDemo.container.querySelectorAll('.bento-card')
+      appBlank.container.querySelectorAll('.bento-card')
     ).map((el) => el.getAttribute('aria-label') ?? '');
     expect(renderedCards.length).toBe(4);
     expect(renderedCards.some((l) => l.includes('待办 - 待办'))).toBe(true);
@@ -350,9 +351,9 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     expect(within(dialog).getByRole('region', { name: '进行中分栏' })).toBeTruthy();
     expect(within(dialog).getByRole('region', { name: '已完成分栏' })).toBeTruthy();
     expect(within(dialog).queryByText('跨板块联动')).toBeNull();
-    expect(within(dialog).getByRole('progressbar', { name: '完成进度' }).getAttribute('aria-valuenow')).toBe('25');
+    expect(within(dialog).getByRole('progressbar', { name: '完成进度' }).getAttribute('aria-valuenow')).toBe('0');
 
-    // Switch pack inside drawer to 灵感记录 -> 贾维斯情报舱 -> 待办
+    // Switch pack inside drawer to 灵感记录 -> 待办
     const switcher = within(dialog).getByRole('button', { name: '切换板块' });
     fireEvent.click(switcher);
     const firstMenu = within(dialog).getByRole('navigation', { name: '切换分舱' });
@@ -378,10 +379,10 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     expect(within(dialog).queryByRole('navigation')).toBeNull();
     expect((search as HTMLInputElement).value).toBe('');
 
-    expect(appDemo.consoleErrors).toHaveLength(0);
-    appDemo.restore();
+    expect(appBlank.consoleErrors).toHaveLength(0);
+    appBlank.restore();
 
-    // 1B. Seeded space mode via real initSpace + migrateSpace
+    // 1B. Initialized blank space via real initSpace + migrateSpace
     const initRes = await initSpace(spaceDir, { repoRoot });
     expect(initRes.fileCount).toBeGreaterThanOrEqual(5);
     const migrateRes = await migrateSpace(spaceDir);
@@ -390,7 +391,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
 
     await mountLiveApp(baseUrl);
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /阿泽/ })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: /你好，今天想推进什么？/ })).toBeTruthy();
     });
     expect(screen.queryByText(/当前正在预览内置示例空间/)).toBeNull();
   });
@@ -415,7 +416,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     const app = await mountLiveApp(baseUrl);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /阿泽/ })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: /你好，今天想推进什么？/ })).toBeTruthy();
     });
 
     const createRes = await mcp.client.callTool({
@@ -576,9 +577,13 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
 
     await waitFor(() => {
       expect(screen.getByText('本地在线')).toBeTruthy();
-      expectSidebarProgress(1, 4);
-      expect(screen.getByRole('checkbox', { name: /晚间力量训练 \+ 拉伸 30 分钟/ })).toBeTruthy();
     });
+    // Blank space has 0 tasks initially so sidebar checklist progress widget is hidden
+    expect(
+      within(screen.getByRole('complementary', { name: '工作台侧边栏' })).queryByRole('button', {
+        name: /待办，已完成/
+      })
+    ).toBeNull();
 
     // (a) MCP upsert triggers SSE workbench-update -> live DOM update without manual reload
     const mcpUpsertRes = await mcp.client.callTool({
@@ -604,8 +609,8 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     await sse.waitForEventCount(1);
     expect(sse.events[0].event).toBe('workbench-update');
     await waitFor(() => {
-      expect(screen.getByText('MCP 实时推送验证任务')).toBeTruthy();
-      expectSidebarProgress(1, 5);
+      expect(screen.getByRole('checkbox', { name: /MCP 实时推送验证任务/ })).toBeTruthy();
+      expectSidebarProgress(0, 1);
     });
 
     // (b) Direct file edit inside spaceDir triggers chokidar -> SSE -> live DOM update
@@ -632,7 +637,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     expect(sse.events[1].event).toBe('workbench-update');
     await waitFor(() => {
       expect(screen.getByText('直接改文件热更新任务')).toBeTruthy();
-      expectSidebarProgress(1, 6);
+      expectSidebarProgress(0, 2);
     });
 
     // (c) Simulate mobile viewport (390px) checklist toggle -> POST /api/checklist/toggle -> disk persistence -> fresh desktop load
@@ -661,7 +666,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
 
     const mobileApp = await mountLiveApp(baseUrl);
     const targetCheckbox = await screen.findByRole('checkbox', {
-      name: /晚间力量训练 \+ 拉伸 30 分钟/
+      name: /MCP 实时推送验证任务/
     });
     expect(targetCheckbox.getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByRole('complementary', { name: '工作台侧边栏' })).toBeNull();
@@ -672,7 +677,7 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
       const saved = JSON.parse(await fs.readFile(focusFilePath, 'utf-8')) as {
         groups: Array<{ items: Array<{ id: string; checked: boolean }> }>;
       };
-      const item = saved.groups.flatMap((g) => g.items).find((i) => i.id === 'focus-2');
+      const item = saved.groups.flatMap((g) => g.items).find((i) => i.id === 'mcp-sync-task');
       expect(item?.checked).toBe(true);
     });
 
@@ -689,10 +694,10 @@ describe('C-Zero LifeOS Workbench E2E Acceptance Suite', () => {
     await mountLiveApp(baseUrl);
     await waitFor(() => {
       const freshCheckbox = screen.getByRole('checkbox', {
-        name: /晚间力量训练 \+ 拉伸 30 分钟/
+        name: /MCP 实时推送验证任务/
       });
       expect(freshCheckbox.getAttribute('aria-checked')).toBe('true');
-      expectSidebarProgress(2, 6);
+      expectSidebarProgress(1, 2);
     });
   });
 

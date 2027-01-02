@@ -255,6 +255,23 @@ describe('Live Server LAN/Loopback Boundary, Vault Isolation & Pack Icons', () =
     }
 
     // 4. Mobile LAN desk routes MUST continue working seamlessly!
+    // First create a real checklist item on the blank space so LAN toggle has a valid target
+    simulatedRemoteIp = '127.0.0.1';
+    const seedTaskRes = await fetch(`${baseUrl}/api/cards/upsert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        packId: 'core-focus',
+        cardId: 'today-top3',
+        operation: 'append',
+        payload: {
+          groupId: 'todo',
+          items: [{ id: 'focus-1', text: '局域网勾选验证项', checked: false, priority: 'normal' }]
+        }
+      })
+    });
+    expect(seedTaskRes.status).toBe(200);
+
     simulatedRemoteIp = '192.168.1.99';
     const lanHealth = await fetch(`${baseUrl}/api/health`);
     expect(lanHealth.status).toBe(200);

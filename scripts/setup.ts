@@ -276,17 +276,25 @@ export async function ensureV2SpaceDirs(
 
   if (!alreadyExisted && options.initializeIfMissing !== false) {
     const repoRoot = options.repoRoot ?? resolveRepoRoot(import.meta.url);
-    const exampleDir = options.exampleDir ?? path.join(repoRoot, 'my-space.example');
-    if (await pathExists(exampleDir)) {
+    if (options.exampleDir) {
+      if (await pathExists(options.exampleDir)) {
+        const initResult = await initSpace(resolvedSpaceDir, {
+          force: false,
+          repoRoot,
+          exampleDir: options.exampleDir
+        });
+        initializedNow = true;
+        initializedFileCount = initResult.fileCount;
+      } else {
+        await fs.mkdir(resolvedSpaceDir, { recursive: true });
+      }
+    } else {
       const initResult = await initSpace(resolvedSpaceDir, {
         force: false,
-        repoRoot,
-        exampleDir
+        repoRoot
       });
       initializedNow = true;
       initializedFileCount = initResult.fileCount;
-    } else {
-      await fs.mkdir(resolvedSpaceDir, { recursive: true });
     }
   } else {
     await fs.mkdir(resolvedSpaceDir, { recursive: true });

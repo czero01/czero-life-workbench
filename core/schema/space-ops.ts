@@ -824,20 +824,38 @@ export async function seedPackDefaultsIfMissing(
 const DEFAULT_CORE_PACKS = ['core-focus', 'core-inbox', 'core-obsidian', 'core-ledger'] as const;
 
 export function createMinimalProfile(overrides?: Partial<Profile>): Profile {
-  const nickname = overrides?.nickname?.trim() || '工作台主人';
+  const nickname = overrides?.nickname?.trim() || '我';
   return ProfileSchema.parse({
     schemaVersion: CURRENT_SCHEMA_VERSION,
     nickname,
     greeting:
-      overrides?.greeting !== undefined ? overrides.greeting : `你好，${nickname}`,
+      overrides?.greeting !== undefined
+        ? overrides.greeting
+        : '你好，今天想推进什么？',
     todayInsight: overrides?.todayInsight ?? '',
     bio: overrides?.bio ?? '',
     lifeTags: overrides?.lifeTags ?? [],
-    preferences: overrides?.preferences,
-    crossPackConstraints: overrides?.crossPackConstraints,
-    ...(overrides?.onboarding !== undefined
-      ? { onboarding: overrides.onboarding }
-      : {}),
+    preferences: overrides?.preferences ?? {
+      currency: 'CNY',
+      currencySymbol: '¥',
+      weekStartsOn: 'monday',
+      locale: 'zh-CN'
+    },
+    crossPackConstraints: overrides?.crossPackConstraints ?? {
+      dailyCaloriesTarget: null,
+      dailyProteinGramsTarget: null,
+      weeklyGroceryBudget: null,
+      monthlyLivingBudget: null,
+      dietaryRestrictions: [],
+      hasPets: false,
+      petNames: [],
+      notes: ''
+    },
+    onboarding: overrides?.onboarding ?? {
+      completed: false,
+      cleanStartApplied: true,
+      completedSteps: []
+    },
     updatedAt: new Date().toISOString()
   });
 }
@@ -893,7 +911,11 @@ export async function buildDefaultLayout(
 export async function ensureMinimalSpace(
   repoRoot: string,
   spaceDir: string,
-  options?: { seedDefaults?: boolean; seedMode?: PackSeedMode }
+  options?: {
+    seedDefaults?: boolean;
+    seedMode?: PackSeedMode;
+    profileOverrides?: Partial<Profile>;
+  }
 ): Promise<{ created: boolean; profile: Profile; layout: Layout }> {
   return withSpaceLock(spaceDir, async () => {
     await fs.mkdir(spaceDir, { recursive: true });
@@ -912,7 +934,7 @@ export async function ensureMinimalSpace(
       const raw = await fs.readFile(profilePath, 'utf-8');
       profile = ProfileSchema.parse(JSON.parse(raw));
     } else {
-      profile = createMinimalProfile();
+      profile = createMinimalProfile(options?.profileOverrides);
       await atomicWriteJson(profilePath, profile);
       created = true;
     }

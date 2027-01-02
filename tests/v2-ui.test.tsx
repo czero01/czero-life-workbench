@@ -1122,7 +1122,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
       await screen.findByRole('region', { name: '飞书云空间同步' });
       fireEvent.click(screen.getByRole('button', { name: '系统与数据' }));
       const reset = screen.getByRole('region', { name: '数据空间与重置' });
-      fireEvent.click(within(reset).getByRole('button', { name: /清空示例数据/ }));
+      fireEvent.click(within(reset).getByRole('button', { name: /重置为空白空间/ }));
       const nickname = within(reset).getByRole('textbox');
       fireEvent.change(nickname, { target: { value: '小泽' } });
       fireEvent.click(sync);
@@ -2532,8 +2532,8 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     // Two-step clean-start workspace reset
     const resetRegion = screen.getByRole('region', { name: '数据空间与重置' });
     expect(within(resetRegion).getByText(/自动备份到 my-space\/\.backups\//)).toBeTruthy();
-    fireEvent.click(within(resetRegion).getByRole('button', { name: '清空示例数据 · 从零开始' }));
-    fireEvent.click(within(resetRegion).getByRole('button', { name: '确认清空并从零开始' }));
+    fireEvent.click(within(resetRegion).getByRole('button', { name: '重置为空白空间' }));
+    fireEvent.click(within(resetRegion).getByRole('button', { name: '确认备份并重置' }));
     await waitFor(() => {
       expect(onResetSpace).toHaveBeenCalledWith({
         mode: 'clean-start',

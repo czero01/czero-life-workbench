@@ -1052,13 +1052,35 @@ describe('NotificationHub Policies, Feishu Sync Reuse & HTTP API', () => {
       const cancelJson = (await cancelRes.json()) as { cancelled: boolean };
       expect(cancelJson.cancelled).toBe(true);
 
-      // 4. Enable core-subscriptions & call /api/notifications/check-countdowns endpoint
+      // 4. Enable core-subscriptions, add a countdown event & call /api/notifications/check-countdowns endpoint
       const enableSub = await fetch(`${base}/api/plugins/core-subscriptions`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: true })
       });
       expect(enableSub.status).toBe(200);
+
+      const addSubEvent = await fetch(`${base}/api/cards/upsert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          packId: 'core-subscriptions',
+          cardId: 'renewal-calendar',
+          operation: 'append',
+          payload: {
+            events: [
+              {
+                id: 'sub-test-1',
+                label: '云服务器续费',
+                targetDate: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+                cycleDays: 30,
+                severity: 'warning'
+              }
+            ]
+          }
+        })
+      });
+      expect(addSubEvent.status).toBe(200);
 
       const checkSubRes = await fetch(`${base}/api/notifications/check-countdowns`, {
         method: 'POST',

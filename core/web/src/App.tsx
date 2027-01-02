@@ -41,7 +41,6 @@ import {
 } from './components/PluginContextMenu.js';
 import { PluginWorkspaceHost } from './components/PluginWorkspaceHost.js';
 import {
-  CleanStartModal,
   NicknameEditModal,
   ProfileAppearanceModal,
   TopBar
@@ -334,7 +333,6 @@ export const App: React.FC = () => {
   }, []);
   const [nicknameModalOpen, setNicknameModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [resetModalOpen, setResetModalOpen] = useState(false);
 
   // v2 Onboarding Tour, Zero-Barrier AI Onboarding Studio, Chat Drawer, Doc Reader & Cross-Cabin handoffs
   const [tourOpen, setTourOpen] = useState(() => initialRoute.overlay === 'tour');
@@ -763,8 +761,8 @@ export const App: React.FC = () => {
         setLocalV2Revision((n) => n + 1);
         showShellToast(
           result.backupDir
-            ? `已备份至 ${result.backupDir.split('/').slice(-2).join('/')}，空间已焕新`
-            : '已备份并清空示例数据，工作台已焕新'
+            ? `已备份至 ${result.backupDir.split('/').slice(-2).join('/')}，工作台已重置为空白`
+            : '已自动备份并重置为空白工作台'
         );
         return result;
       } catch (err) {
@@ -1298,7 +1296,6 @@ export const App: React.FC = () => {
           }
           updateAvailable={Boolean(updaterInfo?.status.updateAvailable)}
           latestVersion={updaterInfo?.status.latestRelease?.version ?? null}
-          isDemoFallback={snapshot.isDemoFallback}
           liveConnected={liveConnected}
           attachedCount={attachedSnippets.length}
           packs={snapshot.packs}
@@ -1326,7 +1323,6 @@ export const App: React.FC = () => {
           onOpenPackManager={() => openPackManager()}
           onOpenEditNickname={() => setNicknameModalOpen(true)}
           onOpenProfileAppearance={() => setProfileModalOpen(true)}
-          onOpenCleanStart={() => setResetModalOpen(true)}
         />
 
         <div className="cz-desk-canvas">
@@ -1748,13 +1744,6 @@ export const App: React.FC = () => {
           colorMode={snapshot.layout.colorMode}
           onClose={() => setProfileModalOpen(false)}
           onChangeTheme={handleChangeTheme}
-        />
-
-        <CleanStartModal
-          open={resetModalOpen}
-          profile={snapshot.profile}
-          onClose={() => setResetModalOpen(false)}
-          onResetSpace={handleResetSpace}
         />
 
         {pluginContextMenu &&

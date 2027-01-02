@@ -468,7 +468,7 @@ describe('core/server LAN detection, REST API, SSE live push & mobile toggle', (
     expect(noLan.troubleshootingHints).toHaveLength(2);
   });
 
-  it('boots with PORT=0, serves demo fallback, stylesheets, static SPA, and handles toggle/layout + SSE pushes', async () => {
+  it('boots with PORT=0, serves clean blank space, stylesheets, static SPA, and handles upsert/toggle/layout + SSE pushes', async () => {
     const repoRoot = await createServerFixtureRepo();
     const spaceDir = path.join(await makeTempDir('czero-srv-space-'), 'my-space');
 
@@ -488,7 +488,7 @@ describe('core/server LAN detection, REST API, SSE live push & mobile toggle', (
     const sse = await openSseStream(`${baseUrl}/api/events`);
 
     try {
-      // 1. start() creates directory ONLY, preserving demo fallback
+      // 1. start() creates directory ONLY, serving blank space without writing disk
       expect(await fs.readdir(spaceDir)).toEqual([]);
 
       const healthRes = await fetch(`${baseUrl}/api/health`);
@@ -496,7 +496,7 @@ describe('core/server LAN detection, REST API, SSE live push & mobile toggle', (
       const health = (await healthRes.json()) as Record<string, unknown>;
       expect(health.ok).toBe(true);
       expect(health.port).toBe(port);
-      expect(health.isDemoFallback).toBe(true);
+      expect(health.isDemoFallback).toBe(false);
 
       const capability = await fetch(`${baseUrl}/api/voice`);
       expect(await capability.json()).toEqual({ native: process.platform === 'darwin' });
@@ -509,12 +509,13 @@ describe('core/server LAN detection, REST API, SSE live push & mobile toggle', (
       const arbitraryUpload = await fetch(`${baseUrl}/api/voice`, { method: 'POST', body: 'test' });
       expect(arbitraryUpload.status).toBe(403);
 
-      // 2. GET /api/workbench falls back to my-space.example
+      // 2. GET /api/workbench serves a clean blank space (never falls back to my-space.example)
       const wbRes = await fetch(`${baseUrl}/api/workbench`);
       expect(wbRes.status).toBe(200);
       const wb = (await wbRes.json()) as Record<string, unknown>;
-      expect(wb.isDemoFallback).toBe(true);
-      expect((wb.profile as { nickname: string }).nickname).toBe('示例主人');
+      expect(wb.isDemoFallback).toBe(false);
+      expect((wb.profile as { nickname: string }).nickname).toBe('我');
+      expect(await fs.readdir(spaceDir)).toEqual([]);
 
       // 3. Stylesheet endpoint (official & installed)
       const cssRes = await fetch(`${baseUrl}/api/themes/custom-mint/stylesheet`);
@@ -582,7 +583,22 @@ describe('core/server LAN detection, REST API, SSE live push & mobile toggle', (
       expect(badLayoutProfile.status).toBe(400);
       expect(await fs.readdir(spaceDir)).toEqual([]);
 
-      // 6. Valid POST /api/checklist/toggle auto-seeds from example, persists & pushes SSE
+      // 6. Valid POST /api/cards/upsert + POST /api/checklist/toggle auto-initializes blank space, persists & pushes SSE
+      const upsertRes = await fetch(`${baseUrl}/api/cards/upsert`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          packId: 'core-focus',
+          cardId: 'today-top3',
+          operation: 'append',
+          payload: {
+            groupId: 'todo',
+            items: [{ id: 'task-1', text: '测试待办项', checked: false, priority: 'high' }]
+          }
+        })
+      });
+      expect(upsertRes.status).toBe(200);
+
       const toggleRes = await fetch(`${baseUrl}/api/checklist/toggle`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -603,12 +619,15 @@ describe('core/server LAN detection, REST API, SSE live push & mobile toggle', (
         isDemoFallback: boolean;
         packs: Array<{
           manifest: { id: string };
-          cards: Array<{ id: string; data: { groups: Array<{ items: Array<{ checked: boolean }> }> } }>;
+          cards: Array<{ id: string; data: { groups: Array<{ items: Array<{ id: string; checked: boolean }> }> } }>;
         }>;
       };
       expect(wbAfterToggle.isDemoFallback).toBe(false);
       const focusPack = wbAfterToggle.packs.find((p) => p.manifest.id === 'core-focus');
-      expect(focusPack?.cards[0].data.groups[0].items[0].checked).toBe(true);
+      const toggledItem = focusPack?.cards[0].data.groups
+        .flatMap((g) => g.items)
+        .find((i) => i.id === 'task-1');
+      expect(toggledItem?.checked).toBe(true);
 
       // 7. POST /api/layout switches theme & enables pack-pet + seeds defaults
       const layoutRes = await fetch(`${baseUrl}/api/layout`, {

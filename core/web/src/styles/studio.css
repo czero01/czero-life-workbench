@@ -904,15 +904,6 @@ button svg { flex-shrink: 0; }
   .cz-recipe-hud-val { font-size:16px; }
 }
 
-/* Demo banner action row */
-.cz-demo-banner-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 /* Lightweight Beginner Quick-Start Strip */
 .cz-quickstart-strip {
   display: flex;
@@ -1152,45 +1143,6 @@ button svg { flex-shrink: 0; }
   font-size: 12px;
   line-height: 1.55;
   color: var(--cz-text-muted);
-}
-.cz-cleanstart-safety {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--cz-pack-sage, #359463) 9%, var(--cz-bg-surface-muted));
-  border: 1px solid color-mix(in srgb, var(--cz-pack-sage, #359463) 24%, var(--cz-border-subtle));
-  color: var(--cz-text-secondary);
-}
-.cz-cleanstart-safety > svg {
-  color: var(--cz-pack-sage, #359463);
-  margin-top: 2px;
-  flex-shrink: 0;
-}
-.cz-cleanstart-safety strong {
-  display: block;
-  font-size: 13px;
-  color: var(--cz-text-primary);
-  margin-bottom: 3px;
-}
-.cz-cleanstart-safety p {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-.cz-cleanstart-checks {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.cz-shell-checkbox {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--cz-text-secondary);
-  cursor: pointer;
 }
 .cz-shell-modal-actions {
   display: flex;

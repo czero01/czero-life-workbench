@@ -34,20 +34,28 @@ describe('concurrency lost-update regression checks', () => {
     const port = await server.start();
 
     try {
-      // Seed spaceDir and set focus-1 to false first
-      const seedRes = await fetch(`http://127.0.0.1:${port}/api/checklist/toggle`, {
+      // Seed real items on a fresh blank space before testing concurrent toggles
+      const itemIds = ['focus-1', 'focus-2', 'focus-3', 'light-1'];
+      const seedRes = await fetch(`http://127.0.0.1:${port}/api/cards/upsert`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           packId: 'core-focus',
           cardId: 'today-top3',
-          itemId: 'focus-1',
-          checked: false
+          operation: 'append',
+          payload: {
+            groupId: 'todo',
+            items: itemIds.map((id) => ({
+              id,
+              text: `并发测试项 ${id}`,
+              checked: false,
+              priority: 'normal'
+            }))
+          }
         })
       });
       expect(seedRes.status).toBe(200);
 
-      const itemIds = ['focus-1', 'focus-2', 'focus-3', 'light-1'];
       const responses = await Promise.all(
         itemIds.map((itemId) =>
           fetch(`http://127.0.0.1:${port}/api/checklist/toggle`, {
@@ -92,14 +100,20 @@ describe('concurrency lost-update regression checks', () => {
     await manageLayout(ctx, { enablePacks: ['core-focus'] });
 
     const itemIds = ['focus-1', 'focus-2', 'focus-3', 'light-1'];
-    for (const itemId of itemIds) {
-      await upsertCardData(ctx, {
-        packId: 'core-focus',
-        cardId: 'today-top3',
-        operation: 'toggle',
-        payload: { itemId, checked: false }
-      });
-    }
+    await upsertCardData(ctx, {
+      packId: 'core-focus',
+      cardId: 'today-top3',
+      operation: 'append',
+      payload: {
+        groupId: 'todo',
+        items: itemIds.map((id) => ({
+          id,
+          text: `MCP 并发项 ${id}`,
+          checked: false,
+          priority: 'normal'
+        }))
+      }
+    });
 
     await Promise.all(
       itemIds.map((itemId) =>

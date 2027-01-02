@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell, BookOpen, Cable, Check, ChevronDown, CircleHelp, Command, LayoutGrid, Puzzle,
-  Monitor, Moon, Palette, QrCode, Settings, ShieldCheck, Smartphone,
+  Monitor, Moon, Palette, QrCode, Settings, Smartphone,
   Sparkles, Sun, UserRoundPen, X
 } from 'lucide-react';
 import { useTheme } from '../../../theme-runtime/index.js';
@@ -15,7 +15,6 @@ import {
 } from '../../../schema/plugin.js';
 import type { Profile } from '../../../schema/profile.js';
 import type { ResolvedPack, ResolvedTheme } from '../../../schema/workbench.js';
-import type { SpaceResetOptions, SpaceResetResponse } from '../hooks/useWorkbench.js';
 import type { CabinId } from '../types/v2.js';
 import { DeskWeather } from './DeskWeather.js';
 import { useDeskWeather } from '../hooks/useDeskWeather.js';
@@ -36,7 +35,6 @@ export interface TopBarProps {
   latestVersion?: string | null;
   mobile?: boolean;
   defaultWide?: boolean;
-  isDemoFallback: boolean;
   liveConnected: boolean;
   packs?: ResolvedPack[];
   plugins?: ResolvedPlugin[];
@@ -63,7 +61,6 @@ export interface TopBarProps {
   onOpenPackManager: () => void;
   onOpenEditNickname?: () => void;
   onOpenProfileAppearance?: () => void;
-  onOpenCleanStart?: () => void;
 }
 
 const tabs = [
@@ -74,14 +71,14 @@ const tabs = [
 
 export const TopBar: React.FC<TopBarProps> = ({
   profile, workbenchVersion, workbenchVersionDetail = null, updateAvailable = false, latestVersion = null,
-  mobile = false, defaultWide, isDemoFallback, liveConnected, packs = [], plugins = [], enabledPackIds = [],
+  mobile = false, defaultWide, liveConnected, packs = [], plugins = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
   weatherTick = 0, deskPreferencesTick = 0,
   feishuSyncSummary, onOpenFeishuSync,
   unreadNotificationsCount = 0, onOpenNotifications,
   onChangeCabin, onSelectPack, onSelectPlugin, onPluginContextMenu, onOpenZeroBarrierOnboarding, onOpenFirstRunTour,
   onOpenJarvisChat, onOpenLanQr, onOpenPackManager,
-  onOpenEditNickname, onOpenProfileAppearance, onOpenCleanStart
+  onOpenEditNickname, onOpenProfileAppearance
 }) => {
   const deskWeather = useDeskWeather(activeCabin === 'desk', weatherTick);
   const [now, setNow] = useState(() => new Date());
@@ -432,20 +429,6 @@ export const TopBar: React.FC<TopBarProps> = ({
         {navigation}
       </WorkbenchSidebar>
     )}
-    {isDemoFallback && (
-      <div className="cz-demo-banner cz-demo-banner-row" role="status">
-        <span>当前正在预览内置示例空间 my-space.example</span>
-        {onOpenCleanStart && (
-          <button
-            type="button"
-            className="cz-btn cz-btn-compact is-primary"
-            onClick={onOpenCleanStart}
-          >
-            清空示例数据 · 从零开始
-          </button>
-        )}
-      </div>
-    )}
     {activeCabin==='desk' && <section className="desk-hero" aria-label="今日概览">
       <div className="hero-copy">
         <div className="hero-meta">
@@ -774,168 +757,6 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
             </div>
           </section>
         </div>
-      </div>
-    </div>
-  );
-};
-
-/* =========================================================
-   Clean-Start Confirm Modal (Safe Backup + Zero-Data Reset)
-   ========================================================= */
-export interface CleanStartModalProps {
-  open: boolean;
-  profile: Profile;
-  onClose: () => void;
-  onResetSpace: (opts?: SpaceResetOptions) => Promise<SpaceResetResponse>;
-}
-
-export const CleanStartModal: React.FC<CleanStartModalProps> = ({
-  open,
-  profile,
-  onClose,
-  onResetSpace
-}) => {
-  const [nickname, setNickname] = useState('');
-  const [clearKb, setClearKb] = useState(true);
-  const [clearChatSessions, setClearChatSessions] = useState(true);
-  const [resetting, setResetting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setNickname(profile.nickname === '阿泽' ? '' : profile.nickname);
-    setClearKb(true);
-    setClearChatSessions(true);
-    setErrorMsg(null);
-  }, [open, profile.nickname]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !resetting) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, resetting, onClose]);
-
-  if (!open) return null;
-
-  const handleConfirm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (resetting) return;
-    setResetting(true);
-    setErrorMsg(null);
-    try {
-      await onResetSpace({
-        mode: 'clean-start',
-        clearKb,
-        clearChatSessions,
-        ...(nickname.trim() ? { nickname: nickname.trim().slice(0, 40) } : {})
-      });
-      onClose();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '清空失败，请稍后重试');
-    } finally {
-      setResetting(false);
-    }
-  };
-
-  return (
-    <div
-      className="cz-backdrop is-center rail-popup"
-      role="dialog"
-      aria-modal="true"
-      aria-label="清空示例数据并从零开始"
-      onClick={() => {
-        if (!resetting) onClose();
-      }}
-    >
-      <div className="cz-modal cz-shell-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="cz-panel-header">
-          <div className="cz-cabin-header-main">
-            <div className="cz-section-mini-label">CLEAN START · 安全重置</div>
-            <h2 className="cz-cabin-title">清空示例数据 · 从零开始</h2>
-          </div>
-          <button
-            type="button"
-            className="cz-btn cz-close-btn"
-            aria-label="关闭清空示例数据窗口"
-            disabled={resetting}
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <form className="cz-panel-body cz-shell-modal-body" onSubmit={(e) => void handleConfirm(e)}>
-          <div className="cz-cleanstart-safety">
-            <ShieldCheck size={18} aria-hidden="true" />
-            <div>
-              <strong>操作前自动安全备份</strong>
-              <p>
-                将自动备份当前空间到 <code>my-space/.backups/</code>，保留已配置的密钥与数据源凭证，清空示例数据与演示文档，让你从干净的 2 个核心空白板块重新开始。
-              </p>
-            </div>
-          </div>
-
-          {errorMsg && (
-            <div className="cz-shell-notice is-error" role="alert">
-              {errorMsg}
-            </div>
-          )}
-
-          <div className="cz-shell-field">
-            <label htmlFor="cz-cleanstart-nickname">你的称呼（可选）</label>
-            <input
-              id="cz-cleanstart-nickname"
-              type="text"
-              className="cz-mold-input"
-              value={nickname}
-              maxLength={40}
-              placeholder="输入你的称呼，留空默认「朋友」"
-              onChange={(e) => setNickname(e.target.value)}
-            />
-          </div>
-
-          <div className="cz-cleanstart-checks">
-            <label className="cz-shell-checkbox">
-              <input
-                type="checkbox"
-                checked={clearKb}
-                onChange={(e) => setClearKb(e.target.checked)}
-              />
-              <span>同时清空演示知识库文档</span>
-            </label>
-            <label className="cz-shell-checkbox">
-              <input
-                type="checkbox"
-                checked={clearChatSessions}
-                onChange={(e) => setClearChatSessions(e.target.checked)}
-              />
-              <span>同时清空历史对话</span>
-            </label>
-          </div>
-
-          <div className="cz-shell-modal-actions">
-            <button
-              type="button"
-              className="cz-btn"
-              disabled={resetting}
-              onClick={onClose}
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              className="cz-btn is-primary"
-              disabled={resetting}
-            >
-              {resetting ? '正在备份并清理…' : '确认备份并从零开始'}
-            </button>
-          </div>
-        </form>
       </div>
     </div>
   );

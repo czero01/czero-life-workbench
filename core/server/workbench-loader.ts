@@ -15,7 +15,6 @@ import {
   type WorkbenchSnapshot,
   buildCrossPackSynergyHints,
   buildDefaultLayout,
-  buildDefaultMoldPayload,
   buildEmptyMoldPayload,
   buildResolvedPlugin,
   compareSemver,
@@ -40,28 +39,7 @@ export function hasInitializedSpace(spaceDir: string): boolean {
   );
 }
 
-async function copySeedTreeIfMissing(srcDir: string, destDir: string): Promise<void> {
-  await fs.mkdir(destDir, { recursive: true });
-  const entries = await fs.readdir(srcDir, { withFileTypes: true });
-
-  for (const entry of entries) {
-    if (entry.name === '.backups' || entry.name.startsWith('.tmp-')) {
-      continue;
-    }
-    const srcPath = path.join(srcDir, entry.name);
-    const destPath = path.join(destDir, entry.name);
-
-    if (entry.isDirectory()) {
-      await copySeedTreeIfMissing(srcPath, destPath);
-    } else if (entry.isFile()) {
-      if (!fsSync.existsSync(destPath)) {
-        await fs.copyFile(srcPath, destPath);
-      }
-    }
-  }
-}
-
-export async function seedSpaceFromExampleIfNeeded(
+export async function ensureBlankSpaceIfNeeded(
   repoRoot: string,
   spaceDir: string
 ): Promise<boolean> {
@@ -69,17 +47,15 @@ export async function seedSpaceFromExampleIfNeeded(
     return false;
   }
 
-  const exampleDir = path.join(repoRoot, 'my-space.example');
-  if (hasInitializedSpace(exampleDir)) {
-    await copySeedTreeIfMissing(exampleDir, spaceDir);
-    await fs.mkdir(path.join(spaceDir, 'plugins'), { recursive: true });
-    await fs.mkdir(path.join(spaceDir, 'data'), { recursive: true });
-    return true;
-  }
-
-  await ensureMinimalSpace(repoRoot, spaceDir, { seedDefaults: true });
+  await ensureMinimalSpace(repoRoot, spaceDir, {
+    seedDefaults: true,
+    seedMode: 'empty'
+  });
   return true;
 }
+
+/** @deprecated Use ensureBlankSpaceIfNeeded; always initializes a clean blank space. */
+export const seedSpaceFromExampleIfNeeded = ensureBlankSpaceIfNeeded;
 
 export async function loadWorkbenchSnapshot(
   repoRoot: string,
@@ -87,14 +63,8 @@ export async function loadWorkbenchSnapshot(
 ): Promise<WorkbenchSnapshot> {
   const warnings: string[] = [];
   const initialized = hasInitializedSpace(spaceDir);
-  const isDemoFallback = !initialized;
-
-  const exampleDir = path.join(repoRoot, 'my-space.example');
-  const effectiveSpaceDir: string | null = initialized
-    ? spaceDir
-    : hasInitializedSpace(exampleDir)
-      ? exampleDir
-      : null;
+  const isDemoFallback = false;
+  const effectiveSpaceDir: string | null = initialized ? spaceDir : null;
 
   let profile: Profile;
   if (effectiveSpaceDir) {
@@ -216,24 +186,7 @@ export async function loadWorkbenchSnapshot(
           warnings.push(`Card "${packId}/${cardDef.id}": ${error}`);
         }
       } else {
-        if (packLookup.packDir) {
-          const defaultPath = resolveSafeChild(
-            packLookup.packDir,
-            'defaults',
-            cardDef.dataFile
-          );
-          if (fsSync.existsSync(defaultPath)) {
-            try {
-              data = await readCardDataFile(defaultPath, cardDef);
-            } catch {
-              data = isEnabled ? buildDefaultMoldPayload(cardDef) : null;
-            }
-          } else {
-            data = isEnabled ? buildDefaultMoldPayload(cardDef) : null;
-          }
-        } else {
-          data = isEnabled ? buildDefaultMoldPayload(cardDef) : null;
-        }
+        data = buildEmptyMoldPayload(cardDef, packId);
       }
 
       cards.push({

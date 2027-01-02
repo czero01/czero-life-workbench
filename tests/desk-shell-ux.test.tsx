@@ -410,8 +410,8 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     expect(screen.queryByRole('dialog', { name: /深度分舱/ })).toBeNull();
   });
 
-  it('opens Nickname and Appearance modals from Profile Menu (without bio or duplicate reset/pack entries) and Clean-Start modal from Demo Banner, supporting Escape close', async () => {
-    const snap = await buildCleanStartSnapshot({ isDemoFallback: true });
+  it('opens Nickname and Appearance modals from Profile Menu (without bio, demo banner, or duplicate reset/pack entries), supporting Escape close', async () => {
+    const snap = await buildCleanStartSnapshot({ isDemoFallback: false });
     snap.profile.bio = '旧版个人简介不应在菜单中展示';
     const net = installShellMockNetwork(snap);
     restoreNet = net.restore;
@@ -419,12 +419,9 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     render(<App />);
     await screen.findByRole('heading', { name: /你好，今天想推进什么？/ });
 
-    // Demo banner includes one-click clean-start CTA
-    const demoBanner = screen.getByText(/my-space\.example/).closest('.cz-demo-banner')!;
-    const demoResetBtn = within(demoBanner as HTMLElement).getByRole('button', {
-      name: /清空示例数据 · 从零开始/
-    });
-    expect(demoResetBtn).toBeTruthy();
+    // Demo preview banner is removed completely
+    expect(screen.queryByText(/my-space\.example/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /清空示例数据/ })).toBeNull();
 
     // Open Profile Menu -> verify bio, redundant reset button, and duplicate pack list are absent
     const profileBtn = screen.getByRole('button', { name: '个人菜单' });
@@ -507,28 +504,6 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     // Escape closes Appearance modal
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: '主题外观' })).toBeNull();
-
-    // Open Clean-Start modal from Demo Banner -> submit reset
-    fireEvent.click(demoResetBtn);
-
-    const resetDialog = await screen.findByRole('dialog', { name: '清空示例数据并从零开始' });
-    expect(within(resetDialog).getByText(/my-space\/\.backups\//)).toBeTruthy();
-    fireEvent.change(within(resetDialog).getByLabelText(/你的称呼/), {
-      target: { value: '新用户' }
-    });
-    fireEvent.click(within(resetDialog).getByRole('button', { name: '确认备份并从零开始' }));
-
-    await waitFor(() => {
-      const resetCall = net.calls.find((c) => c.url === '/api/space/reset' && c.method === 'POST');
-      expect(resetCall).toBeTruthy();
-      expect(resetCall?.body).toEqual({
-        mode: 'clean-start',
-        clearKb: true,
-        clearChatSessions: true,
-        nickname: '新用户'
-      });
-    });
-    expect(screen.queryByRole('dialog', { name: '清空示例数据并从零开始' })).toBeNull();
   });
 
   it('blurs inline input on first Escape in DeepCabinDrawer and opens Jarvis chat from left DeskScene character', async () => {
@@ -567,7 +542,6 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     render(
       <TopBar
         profile={snap.profile}
-        isDemoFallback={false}
         liveConnected
         packs={snap.packs}
         enabledPackIds={snap.layout.enabledPacks}
@@ -635,7 +609,6 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     render(
       <TopBar
         profile={snap.profile}
-        isDemoFallback={false}
         liveConnected
         packs={snap.packs}
         enabledPackIds={snap.layout.enabledPacks}
@@ -699,7 +672,6 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     render(
       <TopBar
         profile={snap.profile}
-        isDemoFallback={false}
         liveConnected
         packs={snap.packs}
         enabledPackIds={snap.layout.enabledPacks}
@@ -723,7 +695,6 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
         workbenchVersion="0.1.2"
         updateAvailable={true}
         latestVersion="0.1.3"
-        isDemoFallback={false}
         liveConnected
         packs={snap.packs}
         enabledPackIds={snap.layout.enabledPacks}
