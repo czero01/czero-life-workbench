@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuItem, Submenu};
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Manager, State, Url, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -234,6 +234,31 @@ fn open_space_dir(app: AppHandle, state: State<'_, DesktopAppState>) -> Result<(
         .map_err(|e| format!("打开文件夹失败: {e}"))
 }
 
+pub(crate) fn is_allowed_external_url(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "mailto" | "tel")
+}
+
+pub(crate) fn should_intercept_navigation_externally(url: &Url) -> bool {
+    matches!(url.scheme(), "mailto" | "tel")
+}
+
+fn open_external_url_detached(app: &AppHandle, url: &Url) {
+    if !is_allowed_external_url(url) {
+        log::debug!(
+            "[czero-desktop] ignoring non-external URL scheme in new-window handler: {}",
+            url.scheme()
+        );
+        return;
+    }
+    let app_handle = app.clone();
+    let target = url.as_str().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = app_handle.opener().open_url(&target, None::<&str>) {
+            log::warn!("[czero-desktop] failed to open external URL {target}: {err}");
+        }
+    });
+}
+
 #[cfg(target_os = "macos")]
 fn install_macos_edit_menu(app: &AppHandle, is_dev: bool) -> Result<(), String> {
     let app_name = if is_dev {
@@ -320,7 +345,11 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .plugin(tauri_plugin_updater::Builder::new().build());
 
     builder
@@ -352,6 +381,39 @@ pub fn run() {
 
             #[cfg(target_os = "macos")]
             let _ = install_macos_edit_menu(&handle, is_dev);
+
+            // Build the main window programmatically (`create: false` in config) so native
+            // `on_new_window` & `on_navigation` hooks route `target="_blank"`, `window.open(...)`,
+            // Cmd/Ctrl+Click, and `mailto:`/`tel:` from both the main frame and any embedded plugin
+            // iframe (`remote-url` / `local-bundle`) to the user's default system browser/app.
+            let main_window = if let Some(existing) = handle.get_webview_window("main") {
+                existing
+            } else {
+                let main_cfg = handle
+                    .config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|w| w.label == "main")
+                    .or_else(|| handle.config().app.windows.first())
+                    .cloned()
+                    .ok_or_else(|| "缺少 main 窗口配置".to_string())?;
+                let new_window_app = handle.clone();
+                let nav_app = handle.clone();
+                WebviewWindowBuilder::from_config(&handle, &main_cfg)?
+                    .on_new_window(move |url, _features| {
+                        open_external_url_detached(&new_window_app, &url);
+                        tauri::webview::NewWindowResponse::Deny
+                    })
+                    .on_navigation(move |url| {
+                        if should_intercept_navigation_externally(url) {
+                            open_external_url_detached(&nav_app, url);
+                            return false;
+                        }
+                        true
+                    })
+                    .build()?
+            };
 
             let paths = DesktopPaths::resolve_for_flavor(is_dev)?;
             let resource_dir = handle
@@ -438,12 +500,12 @@ pub fn run() {
             });
 
             // Intercept close button -> minimize to tray by default
-            if let Some(window) = handle.get_webview_window("main") {
+            {
                 let app_close = handle.clone();
                 let paths_close = paths.clone();
                 let config_close = config.clone();
                 let sidecar_close = sidecar.clone();
-                window.on_window_event(move |event| {
+                main_window.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
                         let prevent = tray::handle_main_window_close_request(
                             &app_close,
@@ -525,4 +587,51 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allows_only_safe_external_url_schemes() {
+        for raw in [
+            "https://c-zero.site/workbench",
+            "http://127.0.0.1:8770/projects",
+            "mailto:hi@c-zero.site",
+            "tel:+8613800138000",
+        ] {
+            let url = Url::parse(raw).unwrap();
+            assert!(is_allowed_external_url(&url), "expected allowed: {raw}");
+        }
+
+        for raw in [
+            "about:blank",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<h1>hi</h1>",
+            "blob:http://127.0.0.1:4310/1234",
+            "tauri://localhost/index.html",
+        ] {
+            let url = Url::parse(raw).unwrap();
+            assert!(!is_allowed_external_url(&url), "expected blocked: {raw}");
+        }
+    }
+
+    #[test]
+    fn intercepts_only_non_document_schemes_in_on_navigation() {
+        assert!(should_intercept_navigation_externally(
+            &Url::parse("mailto:hi@c-zero.site").unwrap()
+        ));
+        assert!(should_intercept_navigation_externally(
+            &Url::parse("tel:+8613800138000").unwrap()
+        ));
+        // HTTP/HTTPS must remain allowed in on_navigation so remote-url plugin iframes keep loading.
+        assert!(!should_intercept_navigation_externally(
+            &Url::parse("https://example.com/embed").unwrap()
+        ));
+        assert!(!should_intercept_navigation_externally(
+            &Url::parse("http://127.0.0.1:8770/").unwrap()
+        ));
+    }
 }

@@ -47,7 +47,10 @@ import {
 } from './components/TopBar.js';
 import type { FeishuSyncBadgeSummary } from './components/FeishuSyncPanel.js';
 import { NotificationToastHost } from './components/NotificationToastHost.js';
-import { startClientActivityHeartbeat } from './utils/desktopBridge.js';
+import {
+  installDesktopExternalLinkInterceptor,
+  startClientActivityHeartbeat
+} from './utils/desktopBridge.js';
 import { UpdateNoticeBanner } from './components/UpdateNoticeBanner.js';
 import { ZeroBarrierOnboardingModal } from './components/ZeroBarrierOnboardingModal.js';
 import {
@@ -175,6 +178,9 @@ export const App: React.FC = () => {
   }, [v2Events.sync, toFeishuBadgeSummary]);
 
   const [updaterInfo, setUpdaterInfo] = useState<UpdaterStatusResponse | null>(null);
+  useEffect(() => {
+    return installDesktopExternalLinkInterceptor();
+  }, []);
   useEffect(() => {
     return startClientActivityHeartbeat({
       isBusy: () => ({

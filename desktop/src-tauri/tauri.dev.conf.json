@@ -6,6 +6,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "C-Zero LifeOS [DEV]",
         "width": 1340,
         "height": 860,

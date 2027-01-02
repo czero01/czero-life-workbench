@@ -31,6 +31,7 @@ import {
   type FeishuSyncStatusSnapshot
 } from '../hooks/useFeishuSyncApi.js';
 import { FeishuSetup } from './FeishuSetup.js';
+import { isTauriDesktop, openExternalUrl } from '../utils/desktopBridge.js';
 import { formatRelativeTime } from '../utils/safeHighlight.js';
 
 export interface FeishuSyncPanelProps {
@@ -256,6 +257,19 @@ export const FeishuSyncPanel: React.FC<FeishuSyncPanelProps> = ({
     // Open during the click so browsers don't block the window after the API calls.
     let popup: Window | null = null;
     try {
+      if (isTauriDesktop()) {
+        if (saveFirst) await savePreferences();
+        const started = await startFeishuOAuth();
+        const opened = await openExternalUrl(started.authorizeUrl);
+        if (opened) {
+          setFeedback({
+            kind: 'ok',
+            text: '已在系统默认浏览器中打开飞书授权页面，完成登录后工作台会自动更新连接状态。'
+          });
+          return;
+        }
+        throw new Error('未能唤起系统默认浏览器打开飞书授权页面，请重试或手动复制授权链接。');
+      }
       popup = window.open('', 'czero-feishu-oauth', 'width=560,height=720,noopener=no');
       if (saveFirst) await savePreferences();
       const started = await startFeishuOAuth();
