@@ -712,4 +712,41 @@ describe('Wave 2 Desk / Shell / Drawer / Onboarding UX', () => {
     expect(filterBtn.textContent).toContain('筛选');
     expect(filterBtn.getAttribute('title')).toContain('筛选侧栏显示的清单进度');
   });
+
+  it('displays workbench version in sidebar status and profile menu footer, linking to Settings', async () => {
+    const snap = await buildCleanStartSnapshot();
+    const onChangeCabin = vi.fn();
+
+    render(
+      <TopBar
+        profile={snap.profile}
+        workbenchVersion="0.1.2"
+        updateAvailable={true}
+        latestVersion="0.1.3"
+        isDemoFallback={false}
+        liveConnected
+        packs={snap.packs}
+        enabledPackIds={snap.layout.enabledPacks}
+        onChangeCabin={onChangeCabin}
+        onOpenLanQr={vi.fn()}
+        onOpenPackManager={vi.fn()}
+      />
+    );
+
+    // Status text stays intact alongside compact version badge in sidebar
+    expect(screen.getByText('本地在线')).toBeTruthy();
+    expect(screen.getByText('v0.1.2')).toBeTruthy();
+
+    // Profile menu shows version footer with update dot and navigates to settings on click
+    const profileBtn = screen.getByRole('button', { name: '个人菜单' });
+    fireEvent.click(profileBtn);
+    const menuSheet = profileBtn.parentElement!.querySelector('.menu-sheet') as HTMLElement;
+    expect(within(menuSheet).getByText('当前版本')).toBeTruthy();
+    const versionBtn = within(menuSheet).getByRole('button', {
+      name: /当前版本 v0\.1\.2，发现新版本 v0\.1\.3/
+    });
+    expect(versionBtn.querySelector('.menu-version-dot')).toBeTruthy();
+    fireEvent.click(versionBtn);
+    expect(onChangeCabin).toHaveBeenCalledWith('autopilot');
+  });
 });

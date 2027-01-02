@@ -30,6 +30,9 @@ import { WorkbenchSidebar } from './WorkbenchSidebar.js';
 
 export interface TopBarProps {
   profile: Profile;
+  workbenchVersion?: string;
+  updateAvailable?: boolean;
+  latestVersion?: string | null;
   mobile?: boolean;
   defaultWide?: boolean;
   isDemoFallback: boolean;
@@ -69,7 +72,8 @@ const tabs = [
 ] as const;
 
 export const TopBar: React.FC<TopBarProps> = ({
-  profile, mobile = false, defaultWide, isDemoFallback, liveConnected, packs = [], plugins = [], enabledPackIds = [],
+  profile, workbenchVersion, updateAvailable = false, latestVersion = null,
+  mobile = false, defaultWide, isDemoFallback, liveConnected, packs = [], plugins = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
   weatherTick = 0, deskPreferencesTick = 0,
   feishuSyncSummary, onOpenFeishuSync,
@@ -276,6 +280,14 @@ export const TopBar: React.FC<TopBarProps> = ({
     </nav>
   );
   const status = liveConnected ? '本地在线' : '重新连接中';
+  const normalizedVersion = workbenchVersion?.trim().replace(/^v/i, '') || '';
+  const displayVersion = normalizedVersion ? `v${normalizedVersion}` : '';
+  const normalizedLatestVersion = latestVersion?.trim().replace(/^v/i, '') || '';
+  const hasNewerVersion = Boolean(
+    updateAvailable &&
+      normalizedLatestVersion &&
+      normalizedLatestVersion !== normalizedVersion
+  );
   const phone = (
     <button type="button" className="tool-icon" aria-label="手机扫码看" title="手机扫码看"
       data-hint="手机扫码看" onClick={onOpenLanQr}>
@@ -321,11 +333,19 @@ export const TopBar: React.FC<TopBarProps> = ({
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setMenu(false);
       }}>
         <button type="button" className="profile-trigger" data-tour="profile" onClick={() => setMenu(!menu)}
-          aria-expanded={menu} aria-label="个人菜单" data-hint={profile.nickname} data-detail={status}>
+          aria-expanded={menu} aria-label="个人菜单" data-hint={profile.nickname}
+          data-detail={displayVersion ? `${status} · ${displayVersion}` : status}>
           <span className="profile-avatar">{Array.from(profile.nickname).at(-1) || 'C'}</span>
           {!mobile && <span className="rail-user">
             <strong>{profile.nickname}</strong>
-            <small data-online={liveConnected}>{status}</small>
+            <small data-online={liveConnected}>
+              <span>{status}</span>
+              {displayVersion && (
+                <span className="rail-version cz-mono-num" title={`当前版本 ${displayVersion}`}>
+                  {displayVersion}
+                </span>
+              )}
+            </small>
           </span>}
           <ChevronDown size={14} />
         </button>
@@ -352,6 +372,29 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
           <button type="button" aria-haspopup="dialog" onClick={onOpenPackManager}><Puzzle />插件管理</button>
           <button type="button" onClick={onOpenFirstRunTour}><CircleHelp />新手引导</button>
+          {displayVersion && (
+            <div className="menu-sheet-version">
+              <span>当前版本</span>
+              <button
+                type="button"
+                className={`menu-version-chip${hasNewerVersion ? ' has-update' : ''}`}
+                aria-label={
+                  hasNewerVersion
+                    ? `当前版本 ${displayVersion}，发现新版本 v${normalizedLatestVersion}，前往设置更新`
+                    : `当前版本 ${displayVersion}，前往设置检查更新`
+                }
+                title={
+                  hasNewerVersion
+                    ? `发现新版本 v${normalizedLatestVersion}，点击前往设置更新`
+                    : '前往设置查看版本与更新'
+                }
+                onClick={() => onChangeCabin?.('autopilot')}
+              >
+                <code className="cz-mono-num">{displayVersion}</code>
+                {hasNewerVersion && <span className="menu-version-dot" aria-hidden="true" />}
+              </button>
+            </div>
+          )}
         </div>}
       </div>
     </div>

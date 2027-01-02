@@ -45,6 +45,46 @@ button svg { flex-shrink: 0; }
 .menu-sheet p {font-size:13px; color:var(--cz-text-muted); line-height:1.65; margin:4px 8px 10px;}
 .menu-sheet button { padding: 9px; gap: 10px; width:100%; font-size:14px; border-radius: 9px; text-align:left; }
 .menu-sheet svg { width:17px; height:17px; }
+.menu-sheet-version {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 8px 4px 2px;
+  padding: 9px 6px 2px;
+  border-top: 1px solid var(--cz-border-subtle, #e8e8e6);
+  font-size: 12px;
+  color: var(--cz-text-muted, #767874);
+}
+.menu-sheet .menu-version-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  min-height: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--cz-text-secondary, #4b4f56);
+  background: var(--cz-bg-subtle, #f3f3f1);
+  transition: background .16s ease, color .16s ease;
+}
+.menu-sheet .menu-version-chip:hover {
+  background: var(--cz-bg-hover, #eaeae7);
+  color: var(--cz-text-primary, #151515);
+}
+.menu-sheet .menu-version-chip code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.menu-version-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--orange, #ff5c26);
+  flex: none;
+}
 
 /* The scene is part of the desk, with no enclosing card. */
 .cz-desk-canvas, .desk-hero, .cz-desk-layout > .cz-demo-banner { width:var(--page-width); margin-inline:auto; }

@@ -66,6 +66,7 @@
   .bar-tools .ask-button b { position: absolute; margin: 0; translate: 14px -14px; background: #e55516; }
   .menu-sheet { top: calc(100% + 9px); }
   .menu-sheet button { min-height: 44px; }
+  .menu-sheet .menu-version-chip { min-height: 28px; padding: 3px 10px; }
 
   /* A single moving selection sits beneath all the live tab buttons. */
   .site-tabs {
