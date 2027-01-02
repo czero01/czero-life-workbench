@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       shell_version:
-        description: 'Desktop shell SemVer (e.g. 1.0.0)'
+        description: 'Desktop shell SemVer (e.g. 0.2.0)'
         required: true
-        default: '1.0.0'
+        default: '0.2.0'
       release_notes:
         description: 'Chinese release notes shown on download page & updater'
         required: false

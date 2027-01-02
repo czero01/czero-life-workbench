@@ -1,6 +1,6 @@
 [package]
 name = "czero-desktop"
-version = "1.0.0"
+version = "0.2.0"
 description = "C-Zero LifeOS Native Desktop Client (Tauri v2 + Node 22 Sidecar)"
 authors = ["C-Zero LifeOS"]
 edition = "2021"
