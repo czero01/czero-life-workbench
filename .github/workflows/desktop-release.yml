@@ -89,7 +89,12 @@ jobs:
           INPUT_VERSION: ${{ github.event.inputs.shell_version }}
           TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
           HAS_TAURI_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE_SECRET: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD_SECRET: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY_SECRET: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID_SECRET: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD_SECRET: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID_SECRET: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           SHELL_VER="${INPUT_VERSION:-${GITHUB_REF_NAME#desktop-v}}"
           if ! [[ "$SHELL_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -97,7 +102,31 @@ jobs:
             exit 1
           fi
           echo "SHELL_VERSION=$SHELL_VER" >> "$GITHUB_ENV"
-          SHELL_VER="$SHELL_VER" node -e '
+          # Only export optional Apple signing/notarization env vars when actually configured;
+          # passing empty APPLE_CERTIFICATE="" causes Tauri bundler to invoke `security import -f pkcs12` and fail.
+          if [ -n "$APPLE_CERTIFICATE_SECRET" ]; then
+            {
+              echo "APPLE_CERTIFICATE<<__CZERO_APPLE_CERT_EOF__"
+              printf '%s\n' "$APPLE_CERTIFICATE_SECRET"
+              echo "__CZERO_APPLE_CERT_EOF__"
+            } >> "$GITHUB_ENV"
+          fi
+          if [ -n "$APPLE_CERTIFICATE_PASSWORD_SECRET" ]; then
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD_SECRET" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$APPLE_SIGNING_IDENTITY_SECRET" ]; then
+            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY_SECRET" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$APPLE_ID_SECRET" ]; then
+            echo "APPLE_ID=$APPLE_ID_SECRET" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$APPLE_PASSWORD_SECRET" ]; then
+            echo "APPLE_PASSWORD=$APPLE_PASSWORD_SECRET" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$APPLE_TEAM_ID_SECRET" ]; then
+            echo "APPLE_TEAM_ID=$APPLE_TEAM_ID_SECRET" >> "$GITHUB_ENV"
+          fi
+          SHELL_VER="$SHELL_VER" APPLE_SIGNING_IDENTITY="$APPLE_SIGNING_IDENTITY_SECRET" node -e '
             const fs = require("node:fs");
             const ver = process.env.SHELL_VER;
             const pubkey = (process.env.TAURI_UPDATER_PUBKEY || "").trim();
@@ -133,13 +162,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # Optional macOS Developer ID code signing & Apple notarization
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           projectPath: desktop
           args: --target ${{ matrix.rust_target }}
