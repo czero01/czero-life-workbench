@@ -47,6 +47,8 @@ export interface McpClientCard {
 export interface GeneratedMcpConfig {
   repoRoot: string;
   entrypoint: string;
+  nodeCommand?: string;
+  isDesktopRuntime?: boolean;
   spaceDir: string;
   buildCommand: string;
   buildNote: string;
@@ -162,18 +164,28 @@ export function buildMcpConfigs(options?: {
   client?: McpClient;
   spaceDir?: string;
   repoRoot?: string;
+  env?: NodeJS.ProcessEnv;
 }): GeneratedMcpConfig {
+  const env = options?.env ?? process.env;
   const repoRoot = options?.repoRoot
     ? path.resolve(options.repoRoot)
     : resolveRepoRoot(import.meta.url);
-  const entrypoint = path.resolve(repoRoot, ...MCP_STABLE_ENTRYPOINT_SEGMENTS);
+  const desktopNode = env.CZERO_NODE_BIN?.trim();
+  const desktopShim = env.CZERO_MCP_SHIM?.trim();
+  const isDesktopRuntime = Boolean(
+    env.CZERO_DESKTOP_SHELL === '1' || desktopNode || desktopShim
+  );
+  const nodeCommand = desktopNode ? path.resolve(desktopNode) : 'node';
+  const entrypoint = desktopShim
+    ? path.resolve(desktopShim)
+    : path.resolve(repoRoot, ...MCP_STABLE_ENTRYPOINT_SEGMENTS);
   const spaceDir = options?.spaceDir
     ? path.resolve(options.spaceDir)
     : path.resolve(repoRoot, 'my-space');
   const client = options?.client ?? 'all';
 
   const standardServerEntry = {
-    command: 'node',
+    command: nodeCommand,
     args: [entrypoint],
     env: {
       CZERO_SPACE_DIR: spaceDir
@@ -191,7 +203,7 @@ export function buildMcpConfigs(options?: {
       servers: {
         'czero-workbench': {
           type: 'local',
-          command: ['node', entrypoint],
+          command: [nodeCommand, entrypoint],
           environment: {
             CZERO_SPACE_DIR: spaceDir
           }
@@ -209,7 +221,7 @@ export function buildMcpConfigs(options?: {
   if (include('codex')) {
     const toml = [
       '[mcp_servers.czero_workbench]',
-      'command = "node"',
+      `command = ${JSON.stringify(nodeCommand)}`,
       `args = [${JSON.stringify(entrypoint)}]`,
       '',
       '[mcp_servers.czero_workbench.env]',
@@ -231,7 +243,7 @@ export function buildMcpConfigs(options?: {
   }
 
   if (include('claude')) {
-    const cliCommand = `claude mcp add --scope user czero-workbench -e CZERO_SPACE_DIR=${shellQuote(spaceDir)} -- node ${shellQuote(entrypoint)}`;
+    const cliCommand = `claude mcp add --scope user czero-workbench -e CZERO_SPACE_DIR=${shellQuote(spaceDir)} -- ${shellQuote(nodeCommand)} ${shellQuote(entrypoint)}`;
     configs.claude = {
       targetPath: '.mcp.json',
       format: 'json',
@@ -282,7 +294,7 @@ export function buildMcpConfigs(options?: {
   }
 
   if (include('opencode')) {
-    const cliCommand = `opencode mcp add --global --env CZERO_SPACE_DIR=${shellQuote(spaceDir)} czero-workbench -- node ${shellQuote(entrypoint)}`;
+    const cliCommand = `opencode mcp add --global --env CZERO_SPACE_DIR=${shellQuote(spaceDir)} czero-workbench -- ${shellQuote(nodeCommand)} ${shellQuote(entrypoint)}`;
     configs.opencode = {
       targetPath: 'opencode.json (or ~/.config/opencode/opencode.json)',
       format: 'json',
@@ -317,7 +329,7 @@ export function buildMcpConfigs(options?: {
   }
 
   if (include('antigravity')) {
-    const cliCommand = `agy mcp add -e CZERO_SPACE_DIR=${shellQuote(spaceDir)} czero-workbench -- node ${shellQuote(entrypoint)}`;
+    const cliCommand = `agy mcp add -e CZERO_SPACE_DIR=${shellQuote(spaceDir)} czero-workbench -- ${shellQuote(nodeCommand)} ${shellQuote(entrypoint)}`;
     configs.antigravity = {
       targetPath: '~/.gemini/config/mcp_config.json',
       format: 'json',
@@ -339,10 +351,13 @@ export function buildMcpConfigs(options?: {
   return {
     repoRoot,
     entrypoint,
+    nodeCommand,
+    isDesktopRuntime,
     spaceDir,
-    buildCommand: 'npm run build',
-    buildNote:
-      'Run `npm run build` first so the compiled Node ESM entrypoint exists at dist/server/core/mcp-server/index.js (no tsx runtime needed for external agents).',
+    buildCommand: isDesktopRuntime ? '' : 'npm run build',
+    buildNote: isDesktopRuntime
+      ? 'Desktop client bundles its own Node runtime and hot-update-safe mcp-entry.mjs shim; no separate Node installation or build step is required.'
+      : 'Run `npm run build` first so the compiled Node ESM entrypoint exists at dist/server/core/mcp-server/index.js (no tsx runtime needed for external agents).',
     client,
     configs,
     clients
@@ -353,6 +368,7 @@ export function getStructuredMcpConfigs(options?: {
   client?: McpClient;
   spaceDir?: string;
   repoRoot?: string;
+  env?: NodeJS.ProcessEnv;
 }): GeneratedMcpConfig {
   return buildMcpConfigs(options);
 }

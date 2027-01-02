@@ -994,6 +994,8 @@ export interface GeneratedMcpConfig {
   ok?: boolean;
   repoRoot: string;
   entrypoint: string;
+  nodeCommand?: string;
+  isDesktopRuntime?: boolean;
   spaceDir: string;
   buildCommand: string;
   buildNote: string;

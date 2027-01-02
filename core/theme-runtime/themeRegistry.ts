@@ -92,6 +92,12 @@ export function applyThemeToDocument(
     const root = doc.documentElement;
     const { controls, motion } = manifest.dimensions;
 
+    const prevMode = root.getAttribute('data-color-mode');
+    const modeChanged = Boolean(prevMode && prevMode !== resolvedMode);
+    if (modeChanged) {
+      root.setAttribute('data-theme-switching', 'true');
+    }
+
     root.setAttribute('data-theme', manifest.id);
     root.setAttribute('data-color-mode', resolvedMode);
     root.setAttribute('data-checkbox-style', controls.checkboxStyle);
@@ -102,6 +108,17 @@ export function applyThemeToDocument(
     const vars = computeThemeCssVariables(manifest, resolvedMode);
     for (const [prop, val] of Object.entries(vars)) {
       root.style.setProperty(prop, val);
+    }
+
+    if (modeChanged) {
+      // Force synchronous style flush with transitions suppressed so every surface snaps atomically (no white flash or stuck WKWebView transitions).
+      void root.offsetHeight;
+      const clearFlag = () => root.removeAttribute('data-theme-switching');
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(clearFlag));
+      } else {
+        clearFlag();
+      }
     }
 
     if (doc.head) {

@@ -12,7 +12,7 @@
  *    and writes `seed-meta.json` into `desktop/src-tauri/resources/`.
  *
  * Usage:
- *   node desktop/scripts/prepare-sidecar.mjs [--target aarch64-apple-darwin] [--node-version 22.14.0]
+ *   node desktop/scripts/prepare-sidecar.mjs [--target aarch64-apple-darwin] [--node-version 22.24.0]
  */
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -29,7 +29,8 @@ const desktopRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(desktopRoot, '..');
 const tauriDir = path.join(desktopRoot, 'src-tauri');
 
-const DEFAULT_NODE_VERSION = process.env.CZERO_EMBEDDED_NODE_VERSION || '22.14.0';
+// Node.js v22.15.0+ enables SQLITE_ENABLE_FTS5 in built-in `node:sqlite` (required by local KB).
+const DEFAULT_NODE_VERSION = process.env.CZERO_EMBEDDED_NODE_VERSION || '22.24.0';
 
 const TARGET_SPECS = {
   'aarch64-apple-darwin': {
@@ -67,6 +68,45 @@ async function fetchBuffer(url) {
   return Buffer.from(await res.arrayBuffer());
 }
 
+function verifyHostNodeBinary(binPath, expectedVersion, targetTriple) {
+  const hostTriple = (() => {
+    try {
+      return detectHostTargetTriple();
+    } catch {
+      return null;
+    }
+  })();
+  if (hostTriple !== targetTriple) {
+    return { ok: true, skipped: true };
+  }
+  try {
+    const versionOut = execFileSync(binPath, ['-v'], {
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    }).trim();
+    if (versionOut !== `v${expectedVersion}`) {
+      return {
+        ok: false,
+        reason: `version mismatch (found ${versionOut}, expected v${expectedVersion})`
+      };
+    }
+    execFileSync(
+      binPath,
+      [
+        '-e',
+        "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(':memory:'); db.exec('CREATE VIRTUAL TABLE t USING fts5(x)'); db.close();"
+      ],
+      { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    return { ok: true, skipped: false };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : String(err)
+    };
+  }
+}
+
 async function downloadAndVerifyNodeBinary(targetTriple, nodeVersion) {
   const spec = TARGET_SPECS[targetTriple];
   if (!spec) {
@@ -80,8 +120,16 @@ async function downloadAndVerifyNodeBinary(targetTriple, nodeVersion) {
   const destBin = path.join(binariesDir, `czero-node-${targetTriple}${spec.outSuffix}`);
 
   if (fsSync.existsSync(destBin) && process.env.CZERO_FORCE_REDOWNLOAD_NODE !== '1') {
-    console.log(`[prepare-sidecar] reusing cached sidecar binary: ${destBin}`);
-    return destBin;
+    const check = verifyHostNodeBinary(destBin, nodeVersion, targetTriple);
+    if (check.ok) {
+      console.log(
+        `[prepare-sidecar] reusing verified sidecar binary (v${nodeVersion}, FTS5 OK): ${destBin}`
+      );
+      return destBin;
+    }
+    console.warn(
+      `[prepare-sidecar] cached sidecar binary failed verification (${check.reason}); re-downloading v${nodeVersion}...`
+    );
   }
 
   const baseUrl = (process.env.CZERO_NODE_MIRROR_URL || 'https://nodejs.org/dist').replace(/\/+$/, '');
@@ -136,9 +184,16 @@ async function downloadAndVerifyNodeBinary(targetTriple, nodeVersion) {
     if (!spec.outSuffix) {
       await fs.chmod(destBin, 0o755);
     }
+    const postCheck = verifyHostNodeBinary(destBin, nodeVersion, targetTriple);
+    if (!postCheck.ok) {
+      await fs.rm(destBin, { force: true }).catch(() => undefined);
+      throw new Error(
+        `Downloaded Node v${nodeVersion} failed sidecar FTS5 verification: ${postCheck.reason}`
+      );
+    }
     const stat = await fs.stat(destBin);
     console.log(
-      `[prepare-sidecar] staged verified Node v${nodeVersion} (${(stat.size / (1024 * 1024)).toFixed(1)} MB) -> ${destBin}`
+      `[prepare-sidecar] staged verified Node v${nodeVersion} (${(stat.size / (1024 * 1024)).toFixed(1)} MB${postCheck.skipped ? '' : ', FTS5 OK'}) -> ${destBin}`
     );
     return destBin;
   } finally {

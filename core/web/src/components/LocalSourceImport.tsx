@@ -10,6 +10,7 @@ import {
   type DocumentFolder
 } from '../hooks/useV2Api.js';
 import type { ConnectorSummary, KbStats } from '../types/v2.js';
+import { isTauriDesktop, pickDesktopFolder } from '../utils/desktopBridge.js';
 import {
   CALENDAR_FEATURES_TEMPORARILY_DELISTED,
   TEMPORARILY_DELISTED_CALENDAR_ENTRY_IDS
@@ -409,8 +410,8 @@ export function LocalSourceImport({
     }
   };
 
-  const handleAddCustomFolder = async () => {
-    const trimmed = customFolderDraft.trim();
+  const handleAddCustomFolder = async (overridePath?: string) => {
+    const trimmed = (overridePath ?? customFolderDraft).trim();
     if (!trimmed || addingFolder || saving) return;
     setAddingFolder(true);
     setCustomFolderError('');
@@ -999,6 +1000,23 @@ export function LocalSourceImport({
                   <FolderPlus size={14} aria-hidden="true" />
                   {addingFolder ? '校验中…' : '添加文件夹'}
                 </button>
+                {isTauriDesktop() && (
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact"
+                    disabled={saving || addingFolder}
+                    onClick={async () => {
+                      const picked = await pickDesktopFolder('选择要同步的本地文件夹');
+                      if (picked) {
+                        setCustomFolderDraft(picked);
+                        await handleAddCustomFolder(picked);
+                      }
+                    }}
+                  >
+                    <FolderOpen size={14} aria-hidden="true" />
+                    选择文件夹
+                  </button>
+                )}
               </div>
               {customFolderError && (
                 <span role="alert" className="cz-local-folders-error">

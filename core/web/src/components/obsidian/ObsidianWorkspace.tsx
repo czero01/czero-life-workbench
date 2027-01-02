@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMobileLayout, useNarrowDesktop } from '../../hooks/useMobileLayout.js';
+import { isTauriDesktop, pickDesktopFolder } from '../../utils/desktopBridge.js';
 import {
   AlertTriangle,
   Bold,
@@ -1440,14 +1441,32 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
             <form className="obs-modal" onClick={(e) => e.stopPropagation()} onSubmit={handleDialogSubmit}>
               <h3>连接本地 Obsidian 仓库</h3>
               <p className="cz-muted-text">输入本机 Vault 文件夹绝对路径（支持 ~ 开头，如 ~/Documents/MyVault）</p>
-              <input
-                type="text"
-                autoFocus
-                className="cz-input"
-                placeholder="/Users/you/Documents/ObsidianVault"
-                value={dialog.value}
-                onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
-              />
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  type="text"
+                  autoFocus
+                  className="cz-input"
+                  style={{ flex: 1, minWidth: 0 }}
+                  placeholder="/Users/you/Documents/ObsidianVault"
+                  value={dialog.value}
+                  onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
+                />
+                {isTauriDesktop() && (
+                  <button
+                    type="button"
+                    className="cz-btn cz-btn-compact"
+                    onClick={async () => {
+                      const picked = await pickDesktopFolder('选择本地 Obsidian 仓库目录');
+                      if (picked) {
+                        setDialog({ kind: 'connect-vault', value: picked });
+                      }
+                    }}
+                  >
+                    <FolderOpen size={14} aria-hidden="true" />
+                    <span>选择文件夹</span>
+                  </button>
+                )}
+              </div>
               <div className="obs-modal-actions">
                 <button type="button" className="cz-btn" onClick={() => setDialog(null)}>取消</button>
                 <button type="submit" className="cz-btn is-primary">连接仓库</button>
@@ -2728,14 +2747,32 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
                 <p className="cz-muted-text">
                   输入本机绝对路径（支持 ~ 开头），接入后会自动同步至本地数据源。
                 </p>
-                <input
-                  type="text"
-                  autoFocus
-                  className="cz-input"
-                  placeholder="/Users/you/Documents/ObsidianVault"
-                  value={dialog.value}
-                  onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
-                />
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    autoFocus
+                    className="cz-input"
+                    style={{ flex: 1, minWidth: 0 }}
+                    placeholder="/Users/you/Documents/ObsidianVault"
+                    value={dialog.value}
+                    onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
+                  />
+                  {isTauriDesktop() && (
+                    <button
+                      type="button"
+                      className="cz-btn cz-btn-compact"
+                      onClick={async () => {
+                        const picked = await pickDesktopFolder('选择本地 Obsidian 仓库目录');
+                        if (picked) {
+                          setDialog({ kind: 'connect-vault', value: picked });
+                        }
+                      }}
+                    >
+                      <FolderOpen size={14} aria-hidden="true" />
+                      <span>选择文件夹</span>
+                    </button>
+                  )}
+                </div>
                 <div className="obs-modal-actions">
                   <button type="button" className="cz-btn" onClick={() => setDialog(null)}>取消</button>
                   <button type="submit" className="cz-btn is-primary">接入仓库</button>

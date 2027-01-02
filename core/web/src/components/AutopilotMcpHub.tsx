@@ -9,6 +9,7 @@ import type { HashSettingsAnchor } from '../utils/hashRoute.js';
 import { FeishuSyncPanel } from './FeishuSyncPanel.js';
 import { NotificationsSettingsPanel } from './NotificationsSettingsPanel.js';
 import type { FeishuSyncStatusSnapshot } from '../hooks/useFeishuSyncApi.js';
+import { DesktopSettingsPanel } from './DesktopSettingsPanel.js';
 import { UpdaterSettingsPanel } from './UpdaterSettingsPanel.js';
 import {
   fetchVaultLanPolicy,
@@ -696,6 +697,7 @@ export const AutopilotMcpHub: React.FC<AutopilotMcpHubProps> = ({
                 <div className="cz-muted-text">暂未加载体检结果。</div>
               )}
             </section>
+            <DesktopSettingsPanel onWorkbenchMutated={onWorkbenchMutated} />
             <UpdaterSettingsPanel
               updaterTick={updaterTick}
               onWorkbenchMutated={onWorkbenchMutated}

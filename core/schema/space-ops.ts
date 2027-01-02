@@ -921,6 +921,13 @@ export async function ensureMinimalSpace(
     await fs.mkdir(spaceDir, { recursive: true });
     await fs.mkdir(path.join(spaceDir, 'plugins'), { recursive: true });
     await fs.mkdir(path.join(spaceDir, 'data'), { recursive: true });
+    await fs.mkdir(path.join(spaceDir, 'kb', 'sources'), { recursive: true });
+    await fs.mkdir(path.join(spaceDir, 'connectors'), { recursive: true });
+    const secretsDir = path.join(spaceDir, '.secrets');
+    await fs.mkdir(secretsDir, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      await fs.chmod(secretsDir, 0o700).catch(() => undefined);
+    }
 
     const profilePath = resolveSafeChild(spaceDir, 'profile.json');
     const layoutPath = resolveSafeChild(spaceDir, 'layout.json');

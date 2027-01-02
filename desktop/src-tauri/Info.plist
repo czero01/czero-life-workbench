@@ -6,5 +6,9 @@
   <string>C-Zero LifeOS 需要访问麦克风以在本地离线执行实时中文语音对话（音频仅在本机处理，绝不上传）。</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>C-Zero LifeOS 需要本地网络权限以支持同一 Wi-Fi 下的手机浏览器扫码访问你的个人工作台。</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>C-Zero LifeOS 需要获取近似位置以自动识别所在城市并更新首页今日天气。</string>
+  <key>NSLocationUsageDescription</key>
+  <string>C-Zero LifeOS 需要获取近似位置以自动识别所在城市并更新首页今日天气。</string>
 </dict>
 </plist>

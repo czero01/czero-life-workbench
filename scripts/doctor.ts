@@ -445,6 +445,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
   const spaceDir = resolveSpaceDir(options.spaceDir, repoRoot);
   const port = options.port ?? (Number(process.env.PORT) || 4310);
   const platform = options.platform ?? process.platform;
+  const isDesktopShell = process.env.CZERO_DESKTOP_SHELL === '1';
 
   const checks: DoctorCheckItem[] = [];
 
@@ -455,7 +456,8 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     : await probeNodeSqliteFts5();
 
   if (nodeCheck.status === 'error' || !sqliteProbe.available || !sqliteProbe.fts5Supported) {
-    const isHardFail = nodeCheck.status === 'error' || !sqliteProbe.available;
+    const isHardFail =
+      nodeCheck.status === 'error' || !sqliteProbe.available || !sqliteProbe.fts5Supported;
     checks.push({
       id: 'node-sqlite',
       title: 'Node.js 版本与内置 SQLite FTS5 探针',
@@ -470,11 +472,17 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
         fts5Supported: sqliteProbe.fts5Supported,
         probeError: sqliteProbe.error ?? null
       },
-      fixCommand:
-        platform === 'darwin'
-          ? 'brew install node@22  # 或从 https://npmmirror.com/mirrors/node/ 下载 22 LTS / 24 LTS 安装包'
-          : `访问 ${NODE_DOWNLOAD_URLS.chinaMirror}（或 ${NODE_DOWNLOAD_URLS.official}）安装 Node.js 22 LTS / 24 LTS`,
-      fixHint: 'C-Zero v2.0 零依赖本地知识库需要 Node.js >= 22.5.0 内置的 node:sqlite FTS5 支持。'
+      ...(isDesktopShell
+        ? {}
+        : {
+            fixCommand:
+              platform === 'darwin'
+                ? 'brew install node@22  # 或从 https://npmmirror.com/mirrors/node/ 下载 22 LTS / 24 LTS 安装包'
+                : `访问 ${NODE_DOWNLOAD_URLS.chinaMirror}（或 ${NODE_DOWNLOAD_URLS.official}）安装 Node.js 22 LTS / 24 LTS`
+          }),
+      fixHint: isDesktopShell
+        ? '当前桌面客户端内置运行时缺少 SQLite FTS5 模块，请更新至最新桌面客户端版本。'
+        : 'C-Zero v2.0 零依赖本地知识库需要 Node.js >= 22.15.0（或 24 LTS）内置的 node:sqlite FTS5 支持。'
     });
   } else {
     checks.push({
@@ -617,8 +625,10 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
         secretsModeOctal,
         vaultModeOctal
       },
-      fixCommand: 'npx tsx scripts/setup.ts',
-      fixHint: '运行一键配置即可安全初始化空白 my-space/ 与 v2.0 目录（绝不覆盖已有数据）。'
+      ...(isDesktopShell ? {} : { fixCommand: 'npx tsx scripts/setup.ts' }),
+      fixHint: isDesktopShell
+        ? '在工作台内新增或保存任意内容后会自动补齐个人空间与 v2.0 目录。'
+        : '运行一键配置即可安全初始化空白 my-space/ 与 v2.0 目录（绝不覆盖已有数据）。'
     });
   } else if (
     secretsPermissionInsecure ||
@@ -683,8 +693,10 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
         secretsModeOctal,
         vaultModeOctal
       },
-      fixCommand: 'npx tsx scripts/setup.ts',
-      fixHint: '补齐 v2.0 知识库、连接器与密钥保险箱目录（保留原有个人数据）。'
+      ...(isDesktopShell ? {} : { fixCommand: 'npx tsx scripts/setup.ts' }),
+      fixHint: isDesktopShell
+        ? '重启桌面客户端或在数据源/密钥配置保存后会自动补齐缺失目录。'
+        : '补齐 v2.0 知识库、连接器与密钥保险箱目录（保留原有个人数据）。'
     });
   } else {
     checks.push({
@@ -705,14 +717,33 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
 
   // 4. Local Knowledge Base index inspection
   const kbInfo = await inspectKbIndex(spaceDir);
-  if (kbInfo.indexExists && kbInfo.error) {
+  if (!sqliteProbe.available || !sqliteProbe.fts5Supported) {
+    checks.push({
+      id: 'kb-index',
+      title: '本地知识库 SQLite FTS5 索引',
+      status: 'fail',
+      summary: `当前运行时缺少 SQLite FTS5 支持，无法读写知识库全文索引（${sqliteProbe.error ?? 'FTS5 unavailable'}）`,
+      details: { ...kbInfo, fts5Supported: false },
+      ...(isDesktopShell
+        ? {}
+        : {
+            fixCommand:
+              platform === 'darwin'
+                ? 'brew install node@22  # 或从 https://npmmirror.com/mirrors/node/ 下载 22 LTS / 24 LTS 安装包'
+                : `访问 ${NODE_DOWNLOAD_URLS.chinaMirror}（或 ${NODE_DOWNLOAD_URLS.official}）安装 Node.js 22 LTS / 24 LTS`
+          }),
+      fixHint: isDesktopShell
+        ? '请更新至内置 Node >= 22.15 LTS（含 FTS5）的最新桌面客户端。'
+        : '请升级至 Node.js >= 22.15 LTS / 24 LTS 后重试。'
+    });
+  } else if (kbInfo.indexExists && kbInfo.error) {
     checks.push({
       id: 'kb-index',
       title: '本地知识库 SQLite FTS5 索引',
       status: 'fail',
       summary: `kb/index.sqlite 读取异常：${kbInfo.error}`,
       details: { ...kbInfo },
-      fixCommand: 'npx tsx core/kb/reindex-cli.ts',
+      ...(isDesktopShell ? {} : { fixCommand: 'npx tsx core/kb/reindex-cli.ts' }),
       fixHint: '可从透明源文件 my-space/kb/sources/ 无损重建 SQLite 索引。'
     });
   } else if (!kbInfo.indexExists && kbInfo.sourceFileCount > 0) {
@@ -722,7 +753,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
       status: 'warn',
       summary: `检测到 ${kbInfo.sourceFileCount} 份源文档，但尚未生成 kb/index.sqlite 检索索引`,
       details: { ...kbInfo },
-      fixCommand: 'npx tsx core/kb/reindex-cli.ts',
+      ...(isDesktopShell ? {} : { fixCommand: 'npx tsx core/kb/reindex-cli.ts' }),
       fixHint: '执行一次索引重建即可立即在知识库与贾维斯对话中检索这些文档。'
     });
   } else if (!kbInfo.indexExists) {

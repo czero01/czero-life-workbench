@@ -178,7 +178,12 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
               v{status.displayVersion || status.currentVersion}
             </code>{' '}
             {status.devVersionHint ? `（${status.devVersionHint}）` : ''}·{' '}
-            {status.installMode === 'git' ? 'Git 仓库安装' : '免 Git 独立包安装'} · Node.js{' '}
+            {status.installMode === 'desktop'
+              ? `桌面客户端安装${status.shellVersion ? `（壳 v${status.shellVersion}）` : ''}`
+              : status.installMode === 'git'
+                ? 'Git 仓库安装'
+                : '免 Git 独立包安装'}{' '}
+            · Node.js{' '}
             <code className="cz-mono-num">v{status.nodeVersion}</code>
             {status.lastCheckedAt && (
               <>

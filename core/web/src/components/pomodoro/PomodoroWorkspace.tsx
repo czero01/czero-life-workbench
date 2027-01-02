@@ -23,6 +23,7 @@ import {
   sendPluginNotificationApi
 } from '../../hooks/usePluginApi.js';
 import { subscribePluginQuickAction } from '../../utils/pluginQuickAction.js';
+import { isTauriDesktop } from '../../utils/desktopBridge.js';
 import { PluginAiActionBar } from '../PluginAiActionBar.js';
 import type { PluginQuickPromptPayload } from '../PluginWorkspaceHost.js';
 import '../../styles/pomodoro.css';
@@ -383,7 +384,9 @@ export const PomodoroWorkspace: React.FC<PomodoroWorkspaceProps> = ({
           setServerScheduledAt(scheduled.schedule?.deliverAt ?? null);
           setFeedback({
             type: 'info',
-            text: `已向工作台内核预约到点通知（即使关闭浏览器标签页也会准时推送桌面/手机）。`
+            text: isTauriDesktop()
+              ? '已向工作台内核预约到点通知（即使关闭窗口到托盘也会准时推送桌面/手机）。'
+              : '已向工作台内核预约到点通知（即使关闭浏览器标签页也会准时推送桌面/手机）。'
           });
         }
       } catch {
@@ -461,7 +464,9 @@ export const PomodoroWorkspace: React.FC<PomodoroWorkspaceProps> = ({
           setServerScheduledAt(scheduled.schedule?.deliverAt ?? null);
           setFeedback({
             type: 'info',
-            text: `已向工作台内核预约到点通知（即使关闭浏览器标签页也会准时推送桌面/手机）。`
+            text: isTauriDesktop()
+              ? '已向工作台内核预约到点通知（即使关闭窗口到托盘也会准时推送桌面/手机）。'
+              : '已向工作台内核预约到点通知（即使关闭浏览器标签页也会准时推送桌面/手机）。'
           });
         }
       } catch {
@@ -740,7 +745,10 @@ export const PomodoroWorkspace: React.FC<PomodoroWorkspaceProps> = ({
             </span>
           </div>
           <p className="cz-muted-text" style={{ margin: 0, fontSize: '0.8rem', lineHeight: 1.5 }}>
-            本插件已声明 <code>notifications:send</code> 权限，开始计时自动向内核预约定时提醒，<strong>关掉浏览器标签页到点照样响</strong>。
+            本插件已声明 <code>notifications:send</code> 权限，开始计时自动向内核预约定时提醒，
+            <strong>
+              {isTauriDesktop() ? '关闭窗口到托盘到点照样响' : '关掉浏览器标签页到点照样响'}
+            </strong>。
             {serverScheduledAt && (
               <>
                 <br />

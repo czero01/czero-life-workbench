@@ -807,11 +807,26 @@
 }
 
 @container (max-width: 430px) {
+  .cz-md-quickbar-wrap {
+    gap: 6px;
+  }
+  .cz-md-quickbar-wrap > .cz-mold-quickbar {
+    gap: 5px;
+    padding: 4px 4px 4px 11px;
+  }
+  .cz-md-quickbar-wrap .cz-mold-quickinput {
+    font-size: 0.83rem;
+  }
+  .cz-md-quickbar-wrap .cz-mold-quicksubmit {
+    padding: 0 10px;
+    gap: 4px;
+    font-size: 0.8rem;
+  }
   .cz-md-edit-btn > span {
     display: none;
   }
   .cz-md-edit-btn {
-    width: 44px;
+    width: 42px;
     padding: 0;
   }
 }

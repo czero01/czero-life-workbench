@@ -618,6 +618,7 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
 }) => {
   const { resolvedColorMode } = useTheme();
   const [savingTheme, setSavingTheme] = useState(false);
+  const savingThemeRef = useRef(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -628,13 +629,13 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !savingTheme) {
+      if (e.key === 'Escape' && !savingThemeRef.current) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, savingTheme, onClose]);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -646,7 +647,8 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
   );
 
   const handleThemePick = async (patch: { activeTheme?: string; colorMode?: ColorMode }) => {
-    if (savingTheme) return;
+    if (savingThemeRef.current) return;
+    savingThemeRef.current = true;
     setSavingTheme(true);
     setNotice(null);
     try {
@@ -655,6 +657,7 @@ export const ProfileAppearanceModal: React.FC<ProfileAppearanceModalProps> = ({
     } catch (err) {
       setNotice({ kind: 'error', text: err instanceof Error ? err.message : '切换主题失败' });
     } finally {
+      savingThemeRef.current = false;
       setSavingTheme(false);
     }
   };

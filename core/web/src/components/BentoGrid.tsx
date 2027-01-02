@@ -836,8 +836,8 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                   data-card-key={key}
                   style={cardStyle}
                   tabIndex={editMode ? undefined : 0}
-                  role={editMode ? 'group' : 'button'}
-                  aria-label={editMode ? card.title : `${packTitle} - ${card.title}，点击进入深度分舱`}
+                  role={editMode ? 'group' : 'region'}
+                  aria-label={editMode ? card.title : `${packTitle} - ${card.title}`}
                   onPointerDown={(e) => handleCardPointerDown(e, key)}
                   onClickCapture={(e) => {
                     if (editMode || card.mold !== 'checklist-card' || !card.data) return;
@@ -918,7 +918,18 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                             <GripVertical size={17} />
                           </span>
                         )}
-                        <span className="bento-card-open-hint" aria-hidden="true"><ArrowUpRight size={18} /></span>
+                        <button
+                          type="button"
+                          className="bento-card-open-hint"
+                          aria-label={`${packTitle} - ${card.title}，点击进入深度分舱`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const cardEl = e.currentTarget.closest<HTMLElement>('article') ?? e.currentTarget;
+                            onSelectPack(pack.manifest.id, card.id, cardEl);
+                          }}
+                        >
+                          <ArrowUpRight size={18} aria-hidden="true" />
+                        </button>
                       </div>
                     ) : (
                       <div className="bento-card-header">
@@ -929,7 +940,18 @@ export const BentoGrid: React.FC<BentoGridProps> = ({
                             <GripVertical size={17} />
                           </span>
                         )}
-                        <span className="bento-card-open-hint" aria-hidden="true"><ArrowUpRight size={18} /></span>
+                        <button
+                          type="button"
+                          className="bento-card-open-hint"
+                          aria-label={`${packTitle} - ${card.title}，点击进入深度分舱`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const cardEl = e.currentTarget.closest<HTMLElement>('article') ?? e.currentTarget;
+                            onSelectPack(pack.manifest.id, card.id, cardEl);
+                          }}
+                        >
+                          <ArrowUpRight size={18} aria-hidden="true" />
+                        </button>
                       </div>
                     )}
                     {editMode && (

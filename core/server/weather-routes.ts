@@ -47,7 +47,10 @@ const RefreshWeatherBodySchema = z
 
 const ReverseGeocodeSchema = z.object({
   city: z.string().optional(),
-  locality: z.string().optional()
+  locality: z.string().optional(),
+  principalSubdivision: z.string().optional(),
+  latitude: z.number().optional(),
+  longitude: z.number().optional()
 });
 
 export interface CreateWeatherRouteHandlerOptions {
@@ -211,6 +214,28 @@ export function createWeatherRouteHandler(
     } catch {
       return '当前位置';
     }
+  }
+
+  async function locateApproximateCityByIp(): Promise<City> {
+    const data = await fetchUpstreamJson(
+      'https://api.bigdatacloud.net/data/reverse-geocode-client',
+      { localityLanguage: 'zh' }
+    );
+    const parsed = ReverseGeocodeSchema.parse(data);
+    const coords = weatherCoordinateSchema.parse({
+      latitude: parsed.latitude,
+      longitude: parsed.longitude
+    });
+    const name =
+      parsed.city?.trim() ||
+      parsed.locality?.trim() ||
+      parsed.principalSubdivision?.trim() ||
+      '当前位置';
+    return {
+      name,
+      latitude: roundWeatherCoordinate(coords.latitude),
+      longitude: roundWeatherCoordinate(coords.longitude)
+    };
   }
 
   async function refreshWeatherForState(
@@ -602,6 +627,26 @@ export function createWeatherRouteHandler(
         latitude: roundWeatherCoordinate(coordCheck.data.latitude),
         longitude: roundWeatherCoordinate(coordCheck.data.longitude)
       });
+      return true;
+    }
+
+    // GET /api/weather/locate -> Desktop fallback approximate city lookup via BigDataCloud
+    if (method === 'GET' && pathname === '/api/weather/locate') {
+      try {
+        const city = await locateApproximateCityByIp();
+        sendJson(res, 200, {
+          ok: true,
+          ...city,
+          source: 'ip'
+        });
+      } catch {
+        sendError(
+          res,
+          502,
+          'WEATHER_LOCATE_ERROR',
+          '暂时无法自动定位当前城市，请检查网络或手动选城市。'
+        );
+      }
       return true;
     }
 

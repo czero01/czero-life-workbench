@@ -15,6 +15,14 @@
     "dialog:default",
     "notification:default",
     "opener:default",
-    "updater:default"
+    "updater:default",
+    "allow-get-desktop-status",
+    "allow-check-shell-update",
+    "allow-install-shell-update",
+    "allow-apply-pending-kernel",
+    "allow-update-desktop-preferences",
+    "allow-pick-folder-dialog",
+    "allow-import-legacy-space",
+    "allow-open-space-dir"
   ]
 }

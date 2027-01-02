@@ -271,6 +271,21 @@ export async function ensureV2SpaceDirs(
     (await pathExists(path.join(resolvedSpaceDir, 'profile.json'))) ||
     (await pathExists(path.join(resolvedSpaceDir, 'layout.json')));
 
+  const requiredSubdirs = [
+    'plugins',
+    'data',
+    path.join('kb', 'sources'),
+    'connectors',
+    '.secrets'
+  ];
+
+  const preExistingDirs = new Set<string>();
+  for (const relDir of requiredSubdirs) {
+    if (await pathExists(path.join(resolvedSpaceDir, relDir))) {
+      preExistingDirs.add(relDir);
+    }
+  }
+
   let initializedNow = false;
   let initializedFileCount = 0;
 
@@ -300,22 +315,16 @@ export async function ensureV2SpaceDirs(
     await fs.mkdir(resolvedSpaceDir, { recursive: true });
   }
 
-  const requiredSubdirs = [
-    'plugins',
-    'data',
-    path.join('kb', 'sources'),
-    'connectors',
-    '.secrets'
-  ];
-
   const createdDirs: string[] = [];
   const existingDirs: string[] = [];
 
   for (const relDir of requiredSubdirs) {
     const absDir = path.join(resolvedSpaceDir, relDir);
-    const existed = await pathExists(absDir);
-    if (!existed) {
+    const existedBefore = preExistingDirs.has(relDir);
+    if (!(await pathExists(absDir))) {
       await fs.mkdir(absDir, { recursive: true });
+    }
+    if (!existedBefore) {
       createdDirs.push(relDir.split(path.sep).join('/'));
     } else {
       existingDirs.push(relDir.split(path.sep).join('/'));

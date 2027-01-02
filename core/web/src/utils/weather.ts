@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isTauriDesktop } from './desktopBridge.js';
 import {
   type City,
   type CitySearchResult,
@@ -218,37 +219,87 @@ export async function searchCities(
   return citySearchApiResponseSchema.parse(await response.json()).results;
 }
 
+const locateByHostResponseSchema = z.object({
+  ok: z.boolean().optional(),
+  name: z.string().trim().min(1).max(120),
+  latitude: z.number(),
+  longitude: z.number()
+});
+
+async function locateCityViaDesktopFallback(signal: AbortSignal): Promise<City> {
+  const response = await fetch('/api/weather/locate', {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    cache: 'no-store',
+    headers: { Accept: 'application/json' }
+  });
+  if (!response.ok) {
+    throw new Error(
+      await readHostApiError(
+        response,
+        '暂时无法自动定位当前城市，请检查网络或手动选城市。'
+      )
+    );
+  }
+  const parsed = locateByHostResponseSchema.parse(await response.json());
+  const coords = weatherCoordinateSchema.parse({
+    latitude: parsed.latitude,
+    longitude: parsed.longitude
+  });
+  return {
+    name: parsed.name,
+    latitude: roundWeatherCoordinate(coords.latitude),
+    longitude: roundWeatherCoordinate(coords.longitude)
+  };
+}
+
 export async function locateCity(signal: AbortSignal): Promise<City> {
+  const inDesktop = isTauriDesktop();
   if (!navigator.geolocation) {
+    if (inDesktop) {
+      return locateCityViaDesktopFallback(signal);
+    }
     throw new Error(
       isInsecureLanContext()
         ? '当前为局域网 HTTP 访问，浏览器限制直接定位；请在电脑端定位（会自动同步到此设备）或手动选城市。'
         : '此环境不支持定位，请使用 HTTPS、localhost 或手动选城市。'
     );
   }
-  const { coords } = await new Promise<GeolocationPosition>((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(
-      resolve,
-      (error) => {
-        if (error.code === 1 && isInsecureLanContext()) {
+  let coords: GeolocationCoordinates;
+  try {
+    const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(
+        resolve,
+        (error) => {
+          if (error.code === 1 && isInsecureLanContext()) {
+            reject(
+              new Error(
+                '当前为局域网 HTTP 访问，浏览器限制直接定位；请在电脑端定位（会自动同步到此设备）或手动选城市。'
+              )
+            );
+            return;
+          }
           reject(
             new Error(
-              '当前为局域网 HTTP 访问，浏览器限制直接定位；请在电脑端定位（会自动同步到此设备）或手动选城市。'
+              error.code === 1
+                ? inDesktop
+                  ? '系统定位未获授权，请在「系统设置 → 隐私与安全性 → 定位服务」允许 C-Zero LifeOS，或手动选城市。'
+                  : '定位未获授权，可在浏览器设置中允许定位，或手动选城市。'
+                : '暂时无法定位，请重试或手动选城市。'
             )
           );
-          return;
-        }
-        reject(
-          new Error(
-            error.code === 1
-              ? '定位未获授权，可在浏览器设置中允许定位，或手动选城市。'
-              : '暂时无法定位，请重试或手动选城市。'
-          )
-        );
-      },
-      { enableHighAccuracy: false, timeout: 10_000, maximumAge: 300_000 }
-    );
-  });
+        },
+        { enableHighAccuracy: false, timeout: 10_000, maximumAge: 300_000 }
+      );
+    });
+    coords = position.coords;
+  } catch (err) {
+    signal.throwIfAborted();
+    if (inDesktop) {
+      // macOS WKWebView over http://127.0.0.1 lacks a browser location prompt; fall back cleanly to approximate city lookup.
+      return locateCityViaDesktopFallback(signal);
+    }
+    throw err;
+  }
   signal.throwIfAborted();
 
   // Only resolve a live browser position. Never send saved or manually selected cities here.

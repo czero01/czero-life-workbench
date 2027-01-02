@@ -294,7 +294,8 @@ export class SqliteKbStore {
     fsSync.mkdirSync(kbDir, { recursive: true });
 
     const db = new DatabaseSync(this.dbPath, { timeout: 5000 });
-    db.exec(`
+    try {
+      db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
       PRAGMA foreign_keys = ON;
@@ -358,7 +359,15 @@ export class SqliteKbStore {
       CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_doc ON chunk_embeddings(doc_id);
     `);
 
-    this.ensureSchemaV2(db);
+      this.ensureSchemaV2(db);
+    } catch (err) {
+      try {
+        db.close();
+      } catch {
+        // ignore close failure after unsuccessful schema init
+      }
+      throw err;
+    }
     this.db = db;
     return db;
   }
@@ -447,9 +456,9 @@ export class SqliteKbStore {
       db.exec('COMMIT');
     } catch (err) {
       try {
-        if (db.isTransaction) db.exec('ROLLBACK');
+        db.exec('ROLLBACK');
       } catch {
-        // ignore rollback error
+        // ignore rollback error when no transaction is active
       }
       throw err;
     }

@@ -338,10 +338,11 @@ export const MemberAccessModal: React.FC<MemberAccessModalProps> = ({
                 />
               </label>
 
-              <label className="cz-member-field">
-                <span>6 位验证码</span>
+              <div className="cz-member-field">
+                <label htmlFor="cz-member-code-input">6 位验证码</label>
                 <div className="cz-member-code-row">
                   <input
+                    id="cz-member-code-input"
                     type="text"
                     inputMode="numeric"
                     maxLength={6}
@@ -365,7 +366,7 @@ export const MemberAccessModal: React.FC<MemberAccessModalProps> = ({
                     )}
                   </button>
                 </div>
-              </label>
+              </div>
 
               <button
                 type="submit"

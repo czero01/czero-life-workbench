@@ -647,7 +647,11 @@ export const MarkdownNoteMold: React.FC<MarkdownNoteMoldProps> = ({
                   ref={quickInputRef}
                   type="text"
                   className="cz-mold-quickinput"
-                  placeholder={isMobile ? toMobileQuickPlaceholder(profile.quickPlaceholder) : profile.quickPlaceholder}
+                  placeholder={
+                    compact || isMobile
+                      ? toMobileQuickPlaceholder(profile.quickPlaceholder)
+                      : profile.quickPlaceholder
+                  }
                   aria-label={profile.quickAriaLabel}
                   value={quickLine}
                   disabled={saving}

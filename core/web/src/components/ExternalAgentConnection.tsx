@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Check, Copy, PlugZap, X } from 'lucide-react';
 import { buildMcpInstallPrompt } from '../../../prompts/jarvis-handoff-prompt.js';
 import { copyTextToClipboard, fetchMcpConfigs } from '../hooks/useV2Api.js';
+import { isTauriDesktop } from '../utils/desktopBridge.js';
 
 type Status = 'loading' | 'copied' | 'recopied' | 'manual' | 'unavailable';
 
@@ -21,10 +22,12 @@ export function ExternalAgentConnection() {
       setInstruction('');
       try {
         // Cursor's entry is the standard mcpServers JSON, with this space's absolute paths.
-        const { clients, repoRoot } = await fetchMcpConfigs('cursor');
+        const { clients, repoRoot, isDesktopRuntime } = await fetchMcpConfigs('cursor');
         const config = clients.find(client => client.id === 'cursor')?.copyContent;
         if (!config || !repoRoot) throw new Error('Missing MCP configuration');
-        text = buildMcpInstallPrompt(config, repoRoot);
+        text = buildMcpInstallPrompt(config, repoRoot, {
+          isDesktop: Boolean(isDesktopRuntime || isTauriDesktop())
+        });
       } catch {
         if (id === attempt.current) setStatus('unavailable');
         return;

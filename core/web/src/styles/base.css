@@ -1,3 +1,9 @@
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}
+
 :root {
   --cz-bg-canvas: #f7f7f5;
   --cz-bg-surface: #ffffff;
@@ -829,6 +835,8 @@ body.cz-is-dragging-card * {
   color: var(--cz-text-muted);
   background: transparent;
   border: 1px solid transparent;
+  padding: 0;
+  cursor: pointer;
   flex-shrink: 0;
   transition: background-color var(--cz-transition), border-color var(--cz-transition), color var(--cz-transition), transform var(--cz-transition);
 }
@@ -2729,8 +2737,8 @@ body.cz-is-dragging-card * {
 /* Keyframes */
 @keyframes cz-card-enter {
   from {
-    opacity: 0;
-    transform: translateY(10px);
+    opacity: 1;
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -2739,14 +2747,14 @@ body.cz-is-dragging-card * {
 }
 
 @keyframes cz-fade-in {
-  from { opacity: 0; }
+  from { opacity: 0.92; }
   to { opacity: 1; }
 }
 
 @keyframes cz-slide-in-right {
   from {
-    opacity: 0.4;
-    transform: translateX(28px);
+    opacity: 0.92;
+    transform: translateX(18px);
   }
   to {
     opacity: 1;
@@ -2756,8 +2764,8 @@ body.cz-is-dragging-card * {
 
 @keyframes cz-modal-pop {
   from {
-    opacity: 0;
-    transform: scale(0.95) translateY(8px);
+    opacity: 1;
+    transform: scale(0.99) translateY(6px);
   }
   to {
     opacity: 1;

@@ -1241,7 +1241,7 @@ describe('C-Zero LifeOS v2.0 Frontend UI Suite', () => {
     Object.defineProperty(document, 'startViewTransition', { configurable: true, value: start });
     try {
       render(<App />);
-      const card = await screen.findByRole('button', { name: /今日主焦 - 今日三件要事/ });
+      const card = await screen.findByRole('region', { name: /今日主焦 - 今日三件要事/ });
       const shortcut = screen.getByRole('button', { name: /今日三件要事，已完成/ });
       for (const source of [card, shortcut]) {
         source.focus();

@@ -1005,7 +1005,8 @@ html:has(.cabin-overlay) { overflow: hidden; }
   }
 }
 @keyframes cabin-expand {
-  from { opacity: 0; transform: translateX(-18px) scale(.97); }
+  from { opacity: 1; transform: translateX(-10px) scale(.99); }
+  to { opacity: 1; transform: none; }
 }
 
 /* Keep the source's content crisp while its outline opens into the detail view. */

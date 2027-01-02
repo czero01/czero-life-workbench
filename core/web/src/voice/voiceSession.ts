@@ -1,5 +1,6 @@
 import { playBuffer, playSystem, renderSentence } from './playback.js';
 import { mandarinVoice, measureVoice, speechQueue, type VoiceEnergy } from './speech.js';
+import { isTauriDesktop } from '../utils/desktopBridge.js';
 
 export type VoicePhase = 'connecting' | 'listening' | 'muted' | 'thinking' | 'speaking';
 export interface VoiceView {
@@ -19,10 +20,14 @@ const missingVoice = '没有找到本地普通话语音，请在系统设置中�
 function permissionHint(error: unknown) {
   const name = error instanceof Error ? error.name : '';
   if (name === 'NotAllowedError' || name === 'SecurityError')
-    return '麦克风权限未开启。请在地址栏的网站设置和系统隐私设置里允许麦克风访问。';
+    return isTauriDesktop()
+      ? '麦克风权限未开启。请在「系统设置 → 隐私与安全性 → 麦克风」中允许 C-Zero LifeOS 访问麦克风。'
+      : '麦克风权限未开启。请在地址栏的网站设置和系统隐私设置里允许麦克风访问。';
   if (name === 'NotFoundError') return '没有找到麦克风，请连接后重试。';
   if (name === 'NotReadableError') return '麦克风暂时不可用，请检查输入设备是否被占用。';
-  return '无法启动语音，请检查麦克风和浏览器的音频设置。';
+  return isTauriDesktop()
+    ? '无法启动语音，请检查系统麦克风与音频输出设置。'
+    : '无法启动语音，请检查麦克风和浏览器的音频设置。';
 }
 
 // A single call owns its microphone, decoder, synthesis queue and pending CLI turn.

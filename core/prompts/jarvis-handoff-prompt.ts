@@ -78,12 +78,19 @@ export function buildPackCreationPrompt(draft?: string): string {
 }
 
 /** A setup request for a local agent that cannot call the workbench tools yet. */
-export function buildMcpInstallPrompt(serverConfig: string, repoRoot: string): string {
+export function buildMcpInstallPrompt(
+  serverConfig: string,
+  repoRoot: string,
+  options?: { isDesktop?: boolean }
+): string {
+  const precheckLine = options?.isDesktop
+    ? '该配置已直接指向 C-Zero 桌面客户端内置 Node 运行时与热更新稳定入口 `mcp-entry.mjs`，无需额外安装系统 Node.js 或执行编译命令。请直接按上述路径检查入口文件是否存在并写入配置。'
+    : `请先检查 Node.js（22.5 或更高版本）和入口文件。如果入口文件不存在，请在工作台目录 ${JSON.stringify(repoRoot)} 运行 npm run build:server。`;
   return [
     '请帮我在你当前使用的客户端里安装并连接 C-Zero LifeOS 的本地 MCP 服务 czero-workbench。',
     '下面是这台电脑的标准 MCP 配置。请按当前客户端的格式合并，保留其他设置。Codex 请使用 TOML 的 mcp_servers.czero_workbench。已配置且路径一致时请勿重复添加。',
     serverConfig,
-    `请先检查 Node.js（22.5 或更高版本）和入口文件。如果入口文件不存在，请在工作台目录 ${JSON.stringify(repoRoot)} 运行 npm run build:server。`,
+    precheckLine,
     '仅处理这项连接，不要读取密钥或改动工作台数据。若无法直接安装，请告诉我具体要点哪里、粘贴什么。',
     '安装后请调用 workbench_get_context({ includeCards: false })，只列出已启用的看板名称来验证连接。如果当前会话还没加载 czero-workbench，请提醒用户先在客户端的 MCP 面板刷新并启用（或重启 / 新建对话），再回来完成验证；验证成功前不要声称已连接。'
   ].join('\n\n');

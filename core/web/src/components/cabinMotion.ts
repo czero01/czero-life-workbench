@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
+import { isTauriDesktop } from '../utils/desktopBridge.js';
 
 export interface CabinOrigin {
   kind: 'rail' | 'card' | 'scene';
@@ -30,8 +31,17 @@ let cancelMotion: (() => void) | undefined;
 export function transitionCabin(origin: CabinOrigin | undefined, direction: 'open' | 'close' | 'navigate', update: () => void) {
   cancelMotion?.();
   const source = origin?.element;
-  if (!origin || !source?.isConnected || !document.startViewTransition ||
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+  const documentUnfocused =
+    typeof document !== 'undefined' &&
+    (document.hidden || (typeof document.hasFocus === 'function' && !document.hasFocus()));
+  if (
+    !origin ||
+    !source?.isConnected ||
+    !document.startViewTransition ||
+    isTauriDesktop() ||
+    documentUnfocused ||
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  ) {
     update();
     return;
   }
@@ -45,11 +55,20 @@ export function transitionCabin(origin: CabinOrigin | undefined, direction: 'ope
     source.dataset.cabinSource = origin.kind;
   }
   const transition = document.startViewTransition(() => flushSync(update));
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
   const cancel = () => {
-    transition.skipTransition();
+    try {
+      transition.skipTransition();
+    } catch {
+      // ignore if already finished
+    }
     cleanup();
   };
   const cleanup = () => {
+    if (watchdog !== undefined) {
+      clearTimeout(watchdog);
+      watchdog = undefined;
+    }
     if (cancelMotion !== cancel) return;
     delete source.dataset.cabinSource;
     delete root.dataset.cabinMotion;
@@ -58,5 +77,6 @@ export function transitionCabin(origin: CabinOrigin | undefined, direction: 'ope
     cancelMotion = undefined;
   };
   cancelMotion = cancel;
+  watchdog = setTimeout(cancel, 650);
   void transition.finished.then(cleanup, cleanup);
 }
