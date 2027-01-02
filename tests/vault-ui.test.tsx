@@ -504,7 +504,7 @@ describe('VaultCabin Plaintext Export UI', () => {
     expect(await screen.findByText('已更新备注信息')).toBeTruthy();
   });
 
-  it('expands only overflowing cards, copies the full value and clears expanded text on hide', async () => {
+  it('shows full multiline values and notes without expansion, copies them and respects global masking', async () => {
     const expiresAt = new Date(Date.now() + 600_000).toISOString();
     const longValue = ['第一行', '第二行', '第三行', '第四行', '最后一行'].join('\n');
     const longNotes = '这是一段换行的备注。'.repeat(10);
@@ -521,7 +521,7 @@ describe('VaultCabin Plaintext Export UI', () => {
         ? { ok: true, initialized: true, unlocked: true, autoLockMinutes: 10, expiresAt }
         : { ok: true, entries, total: entries.length, expiresAt }
     ));
-    // jsdom does not lay out lines. Simulate overflow in a value and a note independently.
+    // Simulate overflowing fields so a return to height-based folding fails this test.
     vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
       return this.textContent === longValue || this.textContent === longNotes ? 120 : 0;
     });
@@ -529,23 +529,20 @@ describe('VaultCabin Plaintext Export UI', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     try {
       render(<VaultCabin sessionToken="preview" onSessionTokenChange={() => {}} />);
-      const [first, second, third] = (await screen.findAllByRole('article')).map((el) => within(el));
-      const expand = first.getByRole('button', { name: '展开全文' });
-      expect(third.queryByRole('button', { name: '展开全文' })).toBeNull();
+      const [first, second] = (await screen.findAllByRole('article')).map((el) => within(el));
+      expect(first.getByText(/最后一行/).textContent).toBe(longValue);
+      expect(second.getByText(longNotes)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /展开全文|收起全文/ })).toBeNull();
       fireEvent.click(first.getByRole('button', { name: '复制内容' }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith(longValue));
-      fireEvent.click(expand);
-      expect(expand.getAttribute('aria-expanded')).toBe('true');
-      expect(second.getByRole('button', { name: '展开全文' }).getAttribute('aria-expanded')).toBe('false');
-      fireEvent.click(first.getByRole('button', { name: '收起全文' }));
-      expect(expand.getAttribute('aria-expanded')).toBe('false');
-      fireEvent.click(second.getByRole('button', { name: '展开全文' }));
       fireEvent.click(screen.getByRole('button', { name: '全部隐藏' }));
       expect(screen.queryByText(longNotes)).toBeNull();
       expect(screen.queryByText(/最后一行/)).toBeNull();
       expect(screen.queryByRole('button', { name: /全文/ })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: '全部展示' }));
-      expect(screen.getAllByRole('button', { name: '展开全文' })).toHaveLength(2);
+      expect(first.getByText(/最后一行/).textContent).toBe(longValue);
+      expect(second.getByText(longNotes)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /全文/ })).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }

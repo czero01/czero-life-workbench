@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown,
   Copy,
   Download,
   Eye,
@@ -83,68 +82,31 @@ function formatDateCompact(iso: string): string {
   return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
 }
 
-/** Only offer expansion when wrapping at the current card width actually hides text. */
-function VaultEntryText({ value, notes, category }: {
-  value: string;
-  notes?: string;
-  category: VaultCategory;
-}) {
-  const multiline = CATEGORY_META[category].multiline;
-  const valueRef = useRef<HTMLPreElement>(null);
-  const notesRef = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [truncated, setTruncated] = useState(false);
-  const contentId = React.useId();
+/** Let Grid place cards in reading order, reserving only the rows each card needs. */
+function useVaultMasonry(entries: VaultEntrySummary[]) {
+  const gridRef = useRef<HTMLElement>(null);
 
   useLayoutEffect(() => {
-    if (expanded) return;
-    const fields = [valueRef.current, notesRef.current];
-    const measure = () => setTruncated(fields.some((el) => el && el.scrollHeight > el.clientHeight + 1));
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    fields.forEach((el) => el && observer.observe(el));
-    return () => observer.disconnect();
-  }, [expanded, value, notes, category]);
+    const grid = gridRef.current;
+    if (!grid || typeof ResizeObserver === 'undefined') return;
 
-  return (
-    <div className="cz-vault-entry-text">
-      <div id={contentId} className={expanded ? 'is-expanded' : 'is-preview'}>
-        <div className="cz-vault-secret-box">
-          {category === 'password' && <span className="cz-vault-field-label">密码</span>}
-          <pre
-            ref={valueRef}
-            className={`cz-vault-secret-plain${multiline ? ' is-multiline' : ' cz-mono-num'}`}
-          >
-            {value}
-          </pre>
-        </div>
-        {notes && (
-          <div className="cz-vault-secret-box">
-            <span className="cz-vault-field-label">备注</span>
-            <div ref={notesRef} className="cz-vault-revealed-notes">{notes}</div>
-          </div>
-        )}
-      </div>
-      {(truncated || expanded) && (
-        <button
-          type="button"
-          className="cz-vault-expand"
-          aria-expanded={expanded}
-          aria-controls={contentId}
-          onClick={() => {
-            if (expanded && valueRef.current && valueRef.current.getBoundingClientRect().top < 0) {
-              valueRef.current.closest('article')?.scrollIntoView({ block: 'start', behavior: 'instant' });
-            }
-            setExpanded(!expanded);
-          }}
-        >
-          {expanded ? '收起全文' : '展开全文'}
-          <ChevronDown size={14} aria-hidden="true" />
-        </button>
-      )}
-    </div>
-  );
+    const observer = new ResizeObserver((changes) => {
+      const style = getComputedStyle(grid);
+      const row = parseFloat(style.getPropertyValue('--vault-row'));
+      const gap = parseFloat(style.columnGap);
+      if (!(row > 0) || !Number.isFinite(gap)) return;
+      for (const change of changes) {
+        const card = change.target as HTMLElement;
+        const height = change.borderBoxSize?.[0]?.blockSize ?? card.offsetHeight;
+        card.style.setProperty('--vault-span', String(Math.ceil((height + gap) / row)));
+      }
+      if (!grid.hasAttribute('data-masonry')) grid.setAttribute('data-masonry', '');
+    });
+    for (const card of grid.children) observer.observe(card, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [entries]);
+
+  return gridRef;
 }
 
 export const VaultCabin: React.FC<VaultCabinProps> = ({
@@ -789,6 +751,8 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     });
   }, [entries, categoryFilter, favoriteOnly, searchQuery]);
 
+  const gridRef = useVaultMasonry(filteredEntries);
+
   const countByCategory = useMemo(() => {
     const map = new Map<VaultCategory, number>();
     for (const entry of entries) {
@@ -1100,10 +1064,11 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
               </div>
             </section>
           ) : (
-            <section className="cz-vault-grid" aria-label="密钥列表">
+            <section ref={gridRef} className="cz-vault-grid" aria-label="密钥列表">
               {filteredEntries.map((entry) => {
                 const meta = CATEGORY_META[entry.category];
                 const Icon = meta.icon;
+                const showSecret = !allSecretsHidden && entry.secretValue !== undefined;
                 const isBusy = busyEntryId === entry.id;
                 const isConfirmingDelete = confirmDeleteId === entry.id;
 
@@ -1111,13 +1076,12 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                   <article key={entry.id} className="cz-vault-entry-card" data-category={entry.category}>
                     <div className="cz-vault-entry-head">
                       <span className="cz-vault-category-icon" aria-hidden="true">
-                        <Icon size={21} />
+                        <Icon size={20} />
                       </span>
                       <div className="cz-vault-entry-title-group">
                         <h3 className="cz-vault-entry-title">{entry.title}</h3>
                         <div className="cz-vault-entry-caption">
-                          {meta.shortLabel}
-                          <span aria-hidden="true">·</span>
+                          <span>{meta.shortLabel}</span>
                           <time dateTime={entry.updatedAt}>{formatDateCompact(entry.updatedAt)}更新</time>
                         </div>
                       </div>
@@ -1163,14 +1127,20 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
                       </div>
                     )}
 
-                    {!allSecretsHidden && entry.secretValue !== undefined ? (
-                      <VaultEntryText value={entry.secretValue} notes={entry.notes} category={entry.category} />
-                    ) : (
-                      <div className="cz-vault-secret-box">
-                        {entry.category === 'password' && <span className="cz-vault-field-label">密码</span>}
-                        <code className="cz-vault-secret-masked cz-mono-num">
-                          {entry.maskedPreview}
-                        </code>
+                    <div className="cz-vault-secret-box">
+                      {entry.category === 'password' && <span className="cz-vault-field-label">密码</span>}
+                      {showSecret ? (
+                        <pre className={`cz-vault-secret-plain${meta.multiline ? ' is-multiline' : ' cz-mono-num'}`}>
+                          {entry.secretValue}
+                        </pre>
+                      ) : (
+                        <code className="cz-vault-secret-masked cz-mono-num">{entry.maskedPreview}</code>
+                      )}
+                    </div>
+                    {showSecret && entry.notes && (
+                      <div className="cz-vault-secret-box cz-vault-notes">
+                        <span className="cz-vault-field-label">备注</span>
+                        <div className="cz-vault-revealed-notes">{entry.notes}</div>
                       </div>
                     )}
 
