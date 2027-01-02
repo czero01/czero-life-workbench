@@ -1778,4 +1778,139 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
     expect(wakeCalls).toBe(0);
     expect(screen.queryByRole('button', { name: '一键启动服务' })).not.toBeInTheDocument();
   });
+
+  it('recovers from WebKit "Load failed" on LAN proxy enable via POST /update fallback and keeps loaded iframe visible after parent refresh', async () => {
+    const origLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...origLocation,
+        hostname: '192.168.1.152',
+        origin: 'http://192.168.1.152:4310',
+        href: 'http://192.168.1.152:4310/#plugin:creator-studio'
+      }
+    });
+
+    try {
+      const methodsCalled: string[] = [];
+      let failBothNetwork = false;
+      const pluginBase = makeRemotePlugin({
+        externalUrl: 'http://127.0.0.1:8766',
+        workspaceSrc: 'http://127.0.0.1:8766',
+        effectiveWorkspace: {
+          kind: 'remote-url',
+          url: 'http://127.0.0.1:8766',
+          useProxy: false,
+          allowPopups: true,
+          allowForms: true,
+          allowDownloads: true
+        }
+      });
+
+      const updatedPlugin = makeRemotePlugin({
+        externalUrl: 'http://127.0.0.1:8766',
+        workspaceSrc: '/api/plugins/creator-studio/proxy/',
+        effectiveWorkspace: {
+          kind: 'remote-url',
+          url: 'http://127.0.0.1:8766',
+          useProxy: true,
+          allowPopups: true,
+          allowForms: true,
+          allowDownloads: true
+        }
+      });
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === 'string' ? input : input.toString();
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (url.includes('/health')) {
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                pluginId: 'creator-studio',
+                online: true,
+                kind: 'remote-url',
+                statusCode: 200,
+                latencyMs: 8,
+                checkedAt: new Date().toISOString(),
+                message: '在线'
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (url.endsWith('/api/plugins/creator-studio') && method === 'PATCH') {
+            methodsCalled.push('PATCH');
+            throw new TypeError('Load failed');
+          }
+          if (url.endsWith('/api/plugins/creator-studio/update') && method === 'POST') {
+            methodsCalled.push('POST:/update');
+            if (failBothNetwork) {
+              throw new TypeError('Load failed');
+            }
+            return new Response(
+              JSON.stringify({ ok: true, plugin: updatedPlugin, layoutSynced: true }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        })
+      );
+
+      // 1. Both PATCH and fallback POST fail -> displays clear Chinese guidance (never raw "Load failed")
+      failBothNetwork = true;
+      const failView = render(<PluginWorkspaceHost plugin={pluginBase} variant="cabin" />);
+      await waitFor(() => {
+        expect(screen.getByText('局域网访问需开启同源代理')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByRole('button', { name: '开启局域网代理并加载' }));
+      await waitFor(() => {
+        expect(screen.getByText(/无法连接到工作台服务/)).toBeInTheDocument();
+      });
+      expect(screen.queryByText('Load failed')).not.toBeInTheDocument();
+      expect(methodsCalled).toEqual(['PATCH', 'POST:/update']);
+      failView.unmount();
+
+      // 2. PATCH throws "Load failed" -> POST /update retry succeeds -> iframe loads & stays loaded after parent rerender
+      methodsCalled.length = 0;
+      failBothNetwork = false;
+      const onDataMutated = vi.fn();
+      const { rerender } = render(
+        <PluginWorkspaceHost plugin={pluginBase} variant="cabin" onDataMutated={onDataMutated} />
+      );
+      await waitFor(() => {
+        expect(screen.getByText('局域网访问需开启同源代理')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByRole('button', { name: '开启局域网代理并加载' }));
+
+      await waitFor(() => {
+        const frame = screen.getByTitle('自媒体运营台 外部工作区') as HTMLIFrameElement;
+        expect(frame.getAttribute('src')).toBe('/api/plugins/creator-studio/proxy/');
+        expect(frame.getAttribute('sandbox')).not.toContain('allow-same-origin');
+      });
+      expect(methodsCalled).toEqual(['PATCH', 'POST:/update']);
+      expect(onDataMutated).toHaveBeenCalledTimes(1);
+
+      const frameBeforeRefresh = screen.getByTitle('自媒体运营台 外部工作区') as HTMLIFrameElement;
+      fireEvent.load(frameBeforeRefresh);
+      expect(frameBeforeRefresh.className).toContain('is-loaded');
+
+      // Parent refreshes plugin snapshot with useProxy=true & workspaceSrc='/api/plugins/creator-studio/proxy/'
+      rerender(
+        <PluginWorkspaceHost plugin={updatedPlugin} variant="cabin" onDataMutated={onDataMutated} />
+      );
+      const frameAfterRefresh = screen.getByTitle('自媒体运营台 外部工作区') as HTMLIFrameElement;
+      expect(frameAfterRefresh.className).toContain('is-loaded');
+      expect(screen.queryByText(/正在加载「自媒体运营台」工作区/)).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: origLocation
+      });
+    }
+  });
 });

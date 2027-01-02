@@ -1505,4 +1505,229 @@ child.unref();
       await stopWorker();
     }
   });
+
+  it('supports POST /update LAN fallback and proxies modern Vite SPAs with HTML/CSS rewriting, scoped CORS, SSE streaming, and Range support', async () => {
+    const spaceDir = await makeTempDir('czero-spa-proxy-');
+    let lastApiUrl = '';
+    let lastApiOrigin: string | undefined;
+    let sseUpstreamClosed = false;
+
+    const spaServer = http.createServer((req, res) => {
+      const reqUrl = req.url ?? '/';
+      if (reqUrl === '/api/system') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (reqUrl === '/' || reqUrl === '/index.html') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Set-Cookie': 'upstream_secret=should_be_stripped; Path=/'
+        });
+        res.end(`<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <script type="module" crossorigin src="/assets/index.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index.css">
+  </head>
+  <body><div id="root">SPA Ready</div></body>
+</html>`);
+        return;
+      }
+      if (reqUrl === '/assets/index.css') {
+        res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+        res.end('body { background: url(/assets/bg.png); }');
+        return;
+      }
+      if (reqUrl.startsWith('/api/data')) {
+        lastApiUrl = reqUrl;
+        lastApiOrigin = req.headers.origin;
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, url: reqUrl }));
+        return;
+      }
+      if (reqUrl === '/api/events') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache'
+        });
+        res.write('event: ping\ndata: {"seq":1}\n\n');
+        const timer = setTimeout(() => {
+          if (!res.writableEnded) {
+            res.write('event: ping\ndata: {"seq":2}\n\n');
+          }
+        }, 40);
+        res.on('close', () => {
+          clearTimeout(timer);
+          sseUpstreamClosed = true;
+        });
+        return;
+      }
+      if (reqUrl === '/api/video') {
+        const chunk = Buffer.from('0123456789');
+        res.writeHead(206, {
+          'Content-Type': 'video/mp4',
+          'Accept-Ranges': 'bytes',
+          'Content-Range': 'bytes 0-9/100',
+          'Content-Length': String(chunk.length)
+        });
+        res.end(chunk);
+        return;
+      }
+      res.writeHead(404);
+      res.end('not found');
+    });
+    await new Promise<void>((resolve) => spaServer.listen(0, '127.0.0.1', () => resolve()));
+    externalServers.push(spaServer);
+    const spaPort = (spaServer.address() as AddressInfo).port;
+    const spaUrl = `http://127.0.0.1:${spaPort}`;
+
+    let simulatedRemoteIp: string | undefined = '192.168.1.125';
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: REPO_ROOT,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 25,
+      resolveRemoteAddress: () => simulatedRemoteIp
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Register remote-url SPA plugin
+    const regRes = await fetch(`${baseUrl}/api/plugins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'spa-studio',
+        name: 'SPA 工作台',
+        description: '测试 SPA 同源代理',
+        slots: {
+          nav: 'primary',
+          workspace: { kind: 'remote-url', url: spaUrl, healthUrl: '/api/system', useProxy: false }
+        }
+      })
+    });
+    expect(regRes.status).toBe(201);
+
+    // Enable proxy via POST /api/plugins/:id/update fallback from a private LAN device
+    const updateViaPost = await fetch(`${baseUrl}/api/plugins/spa-studio/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ useProxy: true })
+    });
+    expect(updateViaPost.status).toBe(200);
+    const updatedJson = (await updateViaPost.json()) as {
+      plugin: { effectiveWorkspace: { useProxy: boolean }; workspaceSrc: string };
+    };
+    expect(updatedJson.plugin.effectiveWorkspace.useProxy).toBe(true);
+    expect(updatedJson.plugin.workspaceSrc).toBe('/api/plugins/spa-studio/proxy/');
+
+    // Fetch proxied HTML from LAN (same-origin iframe load)
+    const htmlRes = await fetch(`${baseUrl}/api/plugins/spa-studio/proxy/`, {
+      headers: { 'Sec-Fetch-Site': 'same-origin' }
+    });
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get('set-cookie')).toBeNull();
+    const html = await htmlRes.text();
+    expect(html).toContain('data-czero-proxy-bootstrap="1"');
+    const tokenMatch = /\/api\/plugins\/spa-studio\/proxy\/assets\/index\.js\?_czp=([a-f0-9]+)/.exec(html);
+    expect(tokenMatch).not.toBeNull();
+    const proxyToken = tokenMatch![1];
+    expect(html).toContain(`/api/plugins/spa-studio/proxy/assets/index.css?_czp=${proxyToken}`);
+
+    // Security: cross-site request without token MUST be rejected
+    const crossSiteBlocked = await fetch(`${baseUrl}/api/plugins/spa-studio/proxy/api/data`, {
+      headers: { 'Sec-Fetch-Site': 'cross-site', Origin: 'https://evil.example' }
+    });
+    expect(crossSiteBlocked.status).toBe(403);
+
+    const preflightNoToken = await fetch(`${baseUrl}/api/plugins/spa-studio/proxy/api/data`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'null', 'Access-Control-Request-Headers': 'x-topic-token' }
+    });
+    expect(preflightNoToken.status).toBe(403);
+
+    // Scoped CORS preflight with valid token succeeds
+    const preflightOk = await fetch(
+      `${baseUrl}/api/plugins/spa-studio/proxy/api/data?_czp=${proxyToken}`,
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'null',
+          'Sec-Fetch-Site': 'cross-site',
+          'Access-Control-Request-Method': 'PATCH',
+          'Access-Control-Request-Headers': 'x-topic-token, content-type'
+        }
+      }
+    );
+    expect(preflightOk.status).toBe(204);
+    expect(preflightOk.headers.get('access-control-allow-origin')).toBe('*');
+    expect(preflightOk.headers.get('access-control-allow-headers')).toContain('x-topic-token');
+
+    // API call with opaque Origin: null & token strips _czp and normalizes Origin for upstream
+    const apiRes = await fetch(
+      `${baseUrl}/api/plugins/spa-studio/proxy/api/data?foo=bar&_czp=${proxyToken}`,
+      {
+        headers: { Origin: 'null', 'Sec-Fetch-Site': 'cross-site' }
+      }
+    );
+    expect(apiRes.status).toBe(200);
+    expect(apiRes.headers.get('access-control-allow-origin')).toBe('*');
+    const apiBody = (await apiRes.json()) as { ok: boolean; url: string };
+    expect(apiBody.ok).toBe(true);
+    expect(lastApiUrl).toBe('/api/data?foo=bar');
+    expect(lastApiOrigin).toBe(spaUrl);
+
+    // CSS url(/assets/...) rewritten with token
+    const cssRes = await fetch(
+      `${baseUrl}/api/plugins/spa-studio/proxy/assets/index.css?_czp=${proxyToken}`,
+      { headers: { Origin: 'null', 'Sec-Fetch-Site': 'cross-site' } }
+    );
+    expect(cssRes.status).toBe(200);
+    expect(cssRes.headers.get('access-control-allow-origin')).toBe('*');
+    expect(await cssRes.text()).toContain(
+      `/api/plugins/spa-studio/proxy/assets/bg.png?_czp=${proxyToken}`
+    );
+
+    // SSE stream streams chunks live and tears down upstream when client disconnects
+    const sseAbort = new AbortController();
+    const sseRes = await fetch(
+      `${baseUrl}/api/plugins/spa-studio/proxy/api/events?_czp=${proxyToken}`,
+      {
+        headers: { Origin: 'null', 'Sec-Fetch-Site': 'cross-site' },
+        signal: sseAbort.signal
+      }
+    );
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get('access-control-allow-origin')).toBe('*');
+    const reader = sseRes.body!.getReader();
+    const firstChunk = await reader.read();
+    const decoded = new TextDecoder().decode(firstChunk.value);
+    expect(decoded).toContain('"seq":1');
+    sseAbort.abort();
+    await reader.cancel().catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(sseUpstreamClosed).toBe(true);
+
+    // Range 206 video chunk preserves Content-Range, Accept-Ranges, and Content-Length
+    const rangeRes = await fetch(
+      `${baseUrl}/api/plugins/spa-studio/proxy/api/video?_czp=${proxyToken}`,
+      { headers: { Range: 'bytes=0-9' } }
+    );
+    expect(rangeRes.status).toBe(206);
+    expect(rangeRes.headers.get('content-range')).toBe('bytes 0-9/100');
+    expect(rangeRes.headers.get('content-length')).toBe('10');
+    expect(await rangeRes.text()).toBe('0123456789');
+
+    // Public internet IP is still strictly rejected on proxy
+    simulatedRemoteIp = '203.0.113.99';
+    const publicBlocked = await fetch(
+      `${baseUrl}/api/plugins/spa-studio/proxy/api/data?_czp=${proxyToken}`
+    );
+    expect(publicBlocked.status).toBe(403);
+  });
 });

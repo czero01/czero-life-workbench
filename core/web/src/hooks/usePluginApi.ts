@@ -120,8 +120,26 @@ async function parseApiError(res: Response, fallback: string): Promise<string> {
   }
 }
 
+const NETWORK_ERROR_MESSAGE =
+  '无法连接到工作台服务，请确认手机与电脑仍在同一 Wi-Fi；如刚重启桌面端，请刷新页面或重新扫码后再试。';
+
+function isTransientNetworkFetchError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === 'AbortError') return false;
+  const msg = err.message.toLowerCase();
+  return (
+    err instanceof TypeError ||
+    msg.includes('load failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('the internet connection appears to be offline')
+  );
+}
+
 export async function fetchPlugins(): Promise<PluginsListResponse> {
   const res = await fetch('/api/plugins', {
+    cache: 'no-store',
     headers: { Accept: 'application/json' }
   });
   if (!res.ok) {
@@ -135,6 +153,7 @@ export async function registerPluginApi(
 ): Promise<RegisterPluginResponse> {
   const res = await fetch('/api/plugins', {
     method: 'POST',
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(payload)
   });
@@ -148,11 +167,38 @@ export async function updatePluginApi(
   pluginId: string,
   patch: UpdatePluginRequest
 ): Promise<UpdatePluginResponse> {
-  const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(patch)
-  });
+  const encodedId = encodeURIComponent(pluginId);
+  const body = JSON.stringify(patch);
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+
+  let res: Response;
+  try {
+    res = await fetch(`/api/plugins/${encodedId}`, {
+      method: 'PATCH',
+      cache: 'no-store',
+      headers,
+      body
+    });
+  } catch (err) {
+    if (!isTransientNetworkFetchError(err)) {
+      throw err;
+    }
+    // iOS Safari / WeChat WKWebView can fail non-idempotent PATCH with "TypeError: Load failed"
+    // on a stale keep-alive socket or restrictive LAN proxy. Retry once over POST /update.
+    try {
+      res = await fetch(`/api/plugins/${encodedId}/update`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers,
+        body
+      });
+    } catch (retryErr) {
+      if (isTransientNetworkFetchError(retryErr)) {
+        throw new Error(NETWORK_ERROR_MESSAGE);
+      }
+      throw retryErr;
+    }
+  }
   if (!res.ok) {
     throw new Error(await parseApiError(res, '更新板块配置失败'));
   }
@@ -210,6 +256,7 @@ export async function checkPluginHealthApi(
   pluginId: string
 ): Promise<PluginHealthResult> {
   const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/health`, {
+    cache: 'no-store',
     headers: { Accept: 'application/json' }
   });
   if (!res.ok) {

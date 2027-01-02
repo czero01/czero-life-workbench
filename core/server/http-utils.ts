@@ -8,6 +8,7 @@ export function sendJson(res: ServerResponse, statusCode: number, data: unknown)
   const body = JSON.stringify(data);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': String(Buffer.byteLength(body, 'utf-8')),
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     Pragma: 'no-cache',
     ...(statusCode === 413 ? { Connection: 'close' } : {})

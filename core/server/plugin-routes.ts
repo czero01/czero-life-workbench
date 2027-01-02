@@ -9,7 +9,6 @@ import {
 } from '../plugins/index.js';
 import {
   type PluginAccessTier,
-  SpaceOperationError,
   isMemberPluginId,
   resolvePluginAccessTier,
   safeIdSchema
@@ -24,6 +23,10 @@ import {
   sendError,
   sendJson
 } from './http-utils.js';
+import {
+  createProxySessionToken,
+  handlePluginProxyRequest
+} from './plugin-proxy.js';
 
 export interface PluginRouteContext {
   req: IncomingMessage;
@@ -40,7 +43,10 @@ export interface PluginRouteContext {
   onPluginUpdated?: (pluginId: string, enabled: boolean) => void | Promise<void>;
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
   proxyFetch?: typeof fetch;
+  proxyToken?: string;
 }
+
+const FALLBACK_PROXY_TOKEN = createProxySessionToken();
 
 async function resolveEffectiveMemberTier(
   pluginId: string,
@@ -90,31 +96,6 @@ async function assertMemberPluginEntitledForAction(
   }
   return true;
 }
-
-const MAX_PROXY_REQ_BYTES = 10 * 1024 * 1024;
-const HOP_BY_HOP_HEADERS = new Set([
-  'connection',
-  'keep-alive',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'te',
-  'trailers',
-  'transfer-encoding',
-  'upgrade',
-  'host',
-  'content-length',
-  'x-czero-vault-session',
-  'x-czero-plugin-token'
-]);
-
-const STRIP_UPSTREAM_RESPONSE_HEADERS = new Set([
-  'connection',
-  'keep-alive',
-  'transfer-encoding',
-  'content-encoding',
-  'content-length',
-  'x-frame-options'
-]);
 
 function extractIngestToken(req: IncomingMessage): string | null {
   const explicit = req.headers['x-czero-plugin-token'];
@@ -301,57 +282,6 @@ async function streamMediaFileResponse(
   await pipeFileStreamToResponse(res, filePath);
 }
 
-async function readRawRequestBody(
-  req: IncomingMessage,
-  maxBytes: number
-): Promise<Buffer> {
-  return await new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let settled = false;
-
-    const fail = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      reject(err);
-    };
-
-    req.on('data', (chunk: Buffer) => {
-      if (settled) return;
-      total += chunk.length;
-      if (total > maxBytes) {
-        chunks.length = 0;
-        fail(
-          new SpaceOperationError(
-            'PAYLOAD_TOO_LARGE',
-            `Proxy request body exceeds ${Math.round(maxBytes / (1024 * 1024))}MB limit.`,
-            { statusCode: 413 }
-          )
-        );
-        req.resume();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (settled) return;
-      settled = true;
-      resolve(Buffer.concat(chunks));
-    });
-    req.on('error', (err) => {
-      fail(err instanceof Error ? err : new Error(String(err)));
-    });
-  });
-}
-
-function stripFrameAncestorsFromCsp(csp: string): string {
-  return csp
-    .split(';')
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0 && !/^frame-ancestors\b/i.test(part))
-    .join('; ');
-}
-
 export async function handlePluginApiRequest(
   ctx: PluginRouteContext
 ): Promise<boolean> {
@@ -438,8 +368,13 @@ export async function handlePluginApiRequest(
     return true;
   }
 
-  // PATCH /api/plugins/:id (loopback or private LAN)
-  if (method === 'PATCH' && tail === '') {
+  // PATCH /api/plugins/:id or POST /api/plugins/:id/update (loopback or private LAN)
+  // Supporting POST /update alongside PATCH provides a resilient fallback for mobile
+  // WebViews or LAN proxies where non-idempotent PATCH sockets can fail with "Load failed".
+  if (
+    (method === 'PATCH' && tail === '') ||
+    (method === 'POST' && tail === 'update')
+  ) {
     const access = assertLocalOrLanRequest(req, { resolveRemoteAddress });
     if (!access.ok) {
       sendError(res, access.status, access.code, access.message);
@@ -1064,117 +999,18 @@ export async function handlePluginApiRequest(
 
   // Opt-in reverse proxy: /api/plugins/:id/proxy/*
   if (tail === 'proxy' || tail.startsWith('proxy/')) {
-    const plugin = await pluginManager.getPlugin(pluginId);
-    if (!plugin) {
-      sendError(res, 404, 'UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`);
-      return true;
-    }
-    const ws = plugin.effectiveWorkspace;
-    if (!plugin.enabled || !ws || ws.kind !== 'remote-url' || !ws.url) {
-      sendError(
-        res,
-        400,
-        'PROXY_UNAVAILABLE',
-        `Plugin "${pluginId}" is not an enabled remote-url plugin.`
-      );
-      return true;
-    }
-    if (!ws.useProxy) {
-      sendError(
-        res,
-        403,
-        'PROXY_DISABLED',
-        `Proxy mode is disabled for plugin "${pluginId}". Enable "useProxy" in plugin settings to use proxy routing.`
-      );
-      return true;
-    }
-
-    const upstreamBase = new URL(ws.url);
-    const proxySuffix = tail === 'proxy' ? '' : tail.slice('proxy/'.length);
-    const basePath = upstreamBase.pathname.endsWith('/')
-      ? upstreamBase.pathname
-      : `${upstreamBase.pathname}/`;
-    const targetUrl = new URL(proxySuffix, `${upstreamBase.origin}${basePath}`);
-    if (targetUrl.origin !== upstreamBase.origin) {
-      sendError(
-        res,
-        403,
-        'PROXY_ORIGIN_ESCAPE',
-        'Proxy target path escaped the registered plugin origin.'
-      );
-      return true;
-    }
-    const queryStr = searchParams.toString();
-    if (queryStr) {
-      targetUrl.search = queryStr;
-    }
-
-    const forwardHeaders: Record<string, string> = {};
-    for (const [k, v] of Object.entries(req.headers)) {
-      const lower = k.toLowerCase();
-      if (HOP_BY_HOP_HEADERS.has(lower) || v === undefined) continue;
-      forwardHeaders[k] = Array.isArray(v) ? v.join(', ') : v;
-    }
-
-    const hasBody = method !== 'GET' && method !== 'HEAD';
-    const bodyBuf = hasBody
-      ? await readRawRequestBody(req, MAX_PROXY_REQ_BYTES)
-      : undefined;
-
-    const fetcher = ctx.proxyFetch ?? globalThis.fetch.bind(globalThis);
-    let upstreamRes: Response;
-    try {
-      upstreamRes = await fetcher(targetUrl.toString(), {
-        method,
-        headers: forwardHeaders,
-        ...(bodyBuf && bodyBuf.length > 0 ? { body: new Uint8Array(bodyBuf) } : {}),
-        redirect: 'manual',
-        signal: AbortSignal.timeout(15_000)
-      });
-    } catch (err) {
-      sendError(
-        res,
-        502,
-        'PROXY_UPSTREAM_ERROR',
-        `无法连接到插件外部服务（${upstreamBase.origin}）：${
-          err instanceof Error ? err.message : String(err)
-        }`
-      );
-      return true;
-    }
-
-    const resHeaders: Record<string, string> = {};
-    upstreamRes.headers.forEach((val, key) => {
-      const lower = key.toLowerCase();
-      if (STRIP_UPSTREAM_RESPONSE_HEADERS.has(lower)) return;
-      if (lower === 'content-security-policy') {
-        const cleaned = stripFrameAncestorsFromCsp(val);
-        if (cleaned) resHeaders[key] = cleaned;
-        return;
-      }
-      if (lower === 'location') {
-        try {
-          const locUrl = new URL(val, targetUrl);
-          if (locUrl.origin === upstreamBase.origin) {
-            const rel = locUrl.pathname.replace(/^\/+/, '');
-            resHeaders[key] = `/api/plugins/${encodeURIComponent(pluginId)}/proxy/${rel}${locUrl.search}`;
-            return;
-          }
-        } catch {
-          // leave untouched
-        }
-      }
-      resHeaders[key] = val;
+    return await handlePluginProxyRequest({
+      req,
+      res,
+      method,
+      pluginId,
+      tail,
+      searchParams,
+      pluginManager,
+      proxyToken: ctx.proxyToken ?? FALLBACK_PROXY_TOKEN,
+      resolveRemoteAddress,
+      proxyFetch: ctx.proxyFetch
     });
-
-    const outBuf = Buffer.from(await upstreamRes.arrayBuffer());
-    res.writeHead(upstreamRes.status, resHeaders);
-    if (method === 'HEAD') {
-      res.end();
-    } else {
-      res.end(outBuf);
-    }
-    return true;
   }
 
   return false;

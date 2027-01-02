@@ -105,6 +105,7 @@ import { handleObsidianApiRequest } from './obsidian-routes.js';
 import { handleEnergyApiRequest } from './energy-routes.js';
 import { handlePackIconRequest } from './pack-icon-routes.js';
 import { handlePluginApiRequest } from './plugin-routes.js';
+import { createProxySessionToken } from './plugin-proxy.js';
 import { resetWorkbenchSpace } from './space-reset.js';
 import { handleSyncApiRequest } from './sync-routes.js';
 import {
@@ -616,6 +617,8 @@ export function createWorkbenchServer(
     broadcastEvent,
     resolveRemoteAddress: options.resolveRemoteAddress
   });
+
+  const proxyToken = createProxySessionToken();
 
   const isEncryptedPluginEnabled = async (pluginId: string): Promise<boolean> => {
     const plugin = await pluginManager.getPlugin(pluginId).catch(() => null);
@@ -1458,7 +1461,8 @@ export function createWorkbenchServer(
           }
         },
         resolveRemoteAddress: options.resolveRemoteAddress,
-        proxyFetch: options.pluginFetch
+        proxyFetch: options.pluginFetch,
+        proxyToken
       });
       if (handledPlugin) {
         if (
@@ -1579,6 +1583,11 @@ export function createWorkbenchServer(
       );
     });
   });
+  // Keep idle HTTP/1.1 sockets open longer than mobile Safari / WeChat WKWebView's
+  // connection pool (~60s) so non-idempotent PATCH/POST requests over LAN never hit
+  // Node's 5s default keepAliveTimeout race ("TypeError: Load failed").
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
 
   const start = async (): Promise<number> => {
     await fs.mkdir(spaceDir, { recursive: true });

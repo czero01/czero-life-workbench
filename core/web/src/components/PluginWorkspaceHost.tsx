@@ -261,6 +261,20 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     return isLanLoopbackRemoteMismatch(pageHost, plugin.externalUrl, effectiveUseProxy);
   }, [plugin.effectiveWorkspace?.kind, plugin.externalUrl, effectiveUseProxy]);
 
+  const openExternalHref = useMemo(() => {
+    if (!plugin.externalUrl) return null;
+    const pageHost =
+      typeof window !== 'undefined' ? window.location?.hostname : undefined;
+    if (
+      effectiveUseProxy &&
+      resolvedWorkspaceSrc &&
+      isLanLoopbackRemoteMismatch(pageHost, plugin.externalUrl, false)
+    ) {
+      return resolvedWorkspaceSrc;
+    }
+    return plugin.externalUrl;
+  }, [plugin.externalUrl, effectiveUseProxy, resolvedWorkspaceSrc]);
+
   const canAutoStartService = Boolean(
     plugin.canAutoStartService &&
       canRestartService &&
@@ -295,13 +309,23 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   }, [plugin.id, plugin.effectiveWorkspace?.kind]);
 
   useEffect(() => {
+    setLocalProxyActive(false);
+    setProxyEnableError(null);
+  }, [plugin.id]);
+
+  useEffect(() => {
+    if (plugin.effectiveWorkspace?.useProxy && localProxyActive) {
+      setLocalProxyActive(false);
+    }
+  }, [plugin.effectiveWorkspace?.useProxy, localProxyActive]);
+
+  useEffect(() => {
     visitSeqRef.current += 1;
     autoWakeAttemptedRef.current = false;
     setHealth(null);
     setForceEmbed(false);
     setIframeLoaded(false);
     setBridgeFailed(false);
-    setLocalProxyActive(false);
     setProxyEnableError(null);
     setCopiedStartCmd(false);
     setRestarting(false);
@@ -326,7 +350,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     } else {
       void runHealthCheck();
     }
-  }, [plugin.id, plugin.workspaceSrc, hasDedicatedWorkspace, isBuiltinWorkspace, runHealthCheck]);
+  }, [plugin.id, resolvedWorkspaceSrc, hasDedicatedWorkspace, isBuiltinWorkspace, runHealthCheck]);
 
   // Automatic one-shot local service wake-up on plugin open:
   // Only triggers when the loopback remote-url service is offline AND its target TCP port
@@ -831,10 +855,10 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             </button>
           )}
 
-          {plugin.externalUrl && (
+          {openExternalHref && (
             <a
               className="cz-btn cz-btn-compact"
-              href={plugin.externalUrl}
+              href={openExternalHref}
               target="_blank"
               rel="noopener noreferrer"
             >
