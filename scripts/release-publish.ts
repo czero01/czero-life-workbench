@@ -20,6 +20,14 @@
  *        --changelog "支持收支趋势与月度预算环形图" \
  *        --api-url https://admin.c-zero.site/api/admin/workbench/plugins \
  *        --token "$WORKBENCH_RELEASE_API_TOKEN"
+ *
+ *   4. Upload a locally built desktop installer (.dmg / .exe) + optional Tauri updater to COS:
+ *      npm run release:desktop -- \
+ *        --version 1.0.0 \
+ *        --target darwin-aarch64 \
+ *        --notes "首发跨平台桌面客户端" \
+ *        --api-url https://admin.c-zero.site/api/admin/workbench/desktop-releases \
+ *        --token "$WORKBENCH_RELEASE_API_TOKEN"
  */
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
@@ -34,6 +42,12 @@ import {
   derivePublicKeyPemFromPrivateKey,
   generateReleaseSigningKeyPair
 } from '../core/updater/index.js';
+import {
+  buildDesktopUploadPayload,
+  detectHostDesktopTargetSlug,
+  discoverDesktopBundleArtifacts,
+  resolveDesktopTargetSpec
+} from './release-desktop-helper.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -576,19 +590,173 @@ async function runPublishMemberPlugin(argv: string[]): Promise<void> {
   console.log(JSON.stringify(outcome, null, 2));
 }
 
+async function runPublishDesktop(argv: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      version: { type: 'string' },
+      target: { type: 'string' },
+      installer: { type: 'string' },
+      updater: { type: 'string' },
+      sig: { type: 'string' },
+      'bundle-dir': { type: 'string' },
+      notes: { type: 'string' },
+      'notes-file': { type: 'string' },
+      'api-url': { type: 'string' },
+      token: { type: 'string' },
+      draft: { type: 'boolean', default: false },
+      'allow-prerelease': { type: 'boolean', default: false }
+    }
+  });
+
+  const tauriConfPath = path.join(repoRoot, 'desktop', 'src-tauri', 'tauri.conf.json');
+  const tauriConf = fsSync.existsSync(tauriConfPath)
+    ? (JSON.parse(await fs.readFile(tauriConfPath, 'utf-8')) as { version?: string })
+    : {};
+  const shellVersion = (values.version ?? tauriConf.version ?? '').trim();
+  if (!shellVersion) {
+    throw new Error('缺少桌面端版本号：请传入 --version <x.y.z> 或确认 desktop/src-tauri/tauri.conf.json 已配置 version。');
+  }
+
+  const targetSlug = values.target?.trim() || detectHostDesktopTargetSlug();
+  const spec = resolveDesktopTargetSpec(targetSlug);
+  if (!spec) {
+    throw new Error(
+      `不支持的桌面端目标平台「${targetSlug}」（仅支持 darwin-aarch64 / darwin-x86_64 / windows-x86_64）。`
+    );
+  }
+
+  const defaultBundleCandidates = [
+    ...(values['bundle-dir'] ? [path.resolve(values['bundle-dir'])] : []),
+    path.join(repoRoot, 'desktop', 'src-tauri', 'target', spec.rustTarget, 'release', 'bundle'),
+    path.join(repoRoot, 'desktop', 'src-tauri', 'target', 'release', 'bundle')
+  ];
+
+  let discovered = {
+    installerPath: null as string | null,
+    updaterPath: null as string | null,
+    sigPath: null as string | null,
+    scannedFiles: [] as string[]
+  };
+  for (const dir of defaultBundleCandidates) {
+    if (fsSync.existsSync(dir)) {
+      discovered = discoverDesktopBundleArtifacts(dir);
+      if (discovered.installerPath) break;
+    }
+  }
+
+  const installerPath = values.installer?.trim() || discovered.installerPath;
+  if (!installerPath) {
+    throw new Error(
+      `未在以下目录找到桌面安装包（.dmg / -setup.exe）：\n  - ${defaultBundleCandidates.join('\n  - ')}\n请先执行 "npm run desktop:prepare && npm --prefix desktop run build" 或显式传入 --installer <文件路径>。`
+    );
+  }
+
+  const updaterPath = values.updater?.trim() || discovered.updaterPath;
+  const sigPath = values.sig?.trim() || discovered.sigPath;
+  const notesMd = values['notes-file']
+    ? await fs.readFile(path.resolve(values['notes-file']), 'utf-8')
+    : values.notes ?? '';
+
+  const payload = await buildDesktopUploadPayload({
+    shellVersion,
+    targetSlug: spec.targetSlug,
+    installerPath,
+    updaterPath,
+    sigPath,
+    notesMd,
+    draft: Boolean(values.draft),
+    allowPrerelease: Boolean(values['allow-prerelease'])
+  });
+
+  const apiUrl = values['api-url']?.trim() || process.env.CZERO_DESKTOP_RELEASE_API_URL?.trim();
+  const apiToken = values.token?.trim() || process.env.WORKBENCH_RELEASE_API_TOKEN?.trim();
+
+  if (apiUrl) {
+    if (!apiToken) {
+      throw new Error('指定了 --api-url 但缺少 --token 或环境变量 WORKBENCH_RELEASE_API_TOKEN');
+    }
+
+    const form = new FormData();
+    form.set('metadata', JSON.stringify(payload.metadata));
+    form.set(
+      'installer',
+      new Blob([new Uint8Array(payload.installerBuffer)]),
+      payload.metadata.installerFileName
+    );
+    if (payload.updaterBuffer && payload.metadata.updaterFileName) {
+      form.set(
+        'updater',
+        new Blob([new Uint8Array(payload.updaterBuffer)]),
+        payload.metadata.updaterFileName
+      );
+    }
+
+    const res = await fetch(apiUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiToken}`
+      },
+      body: form
+    });
+    const bodyText = await res.text();
+    if (!res.ok) {
+      throw new Error(`上传桌面端安装包至知识库后台失败（HTTP ${res.status}）：${bodyText}`);
+    }
+
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          mode: 'published-remote',
+          shellVersion: payload.metadata.shellVersion,
+          targetSlug: payload.metadata.targetSlug,
+          installerPath: payload.installerPath,
+          installerFileName: payload.metadata.installerFileName,
+          installerSize: payload.metadata.installerSize,
+          installerSha256: payload.metadata.installerSha256,
+          updaterPath: payload.updaterPath,
+          hasSignedUpdater: payload.hasSignedUpdater,
+          remote: JSON.parse(bodyText)
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: true,
+        mode: 'inspected-local',
+        installerPath: payload.installerPath,
+        updaterPath: payload.updaterPath,
+        hasSignedUpdater: payload.hasSignedUpdater,
+        metadata: payload.metadata
+      },
+      null,
+      2
+    )
+  );
+}
+
 async function main(): Promise<void> {
   const [subcmd, ...rest] = process.argv.slice(2);
   if (subcmd === 'keygen') {
     await runKeygen(rest);
   } else if (subcmd === 'release') {
     await runPublishRelease(rest);
+  } else if (subcmd === 'desktop') {
+    await runPublishDesktop(rest);
   } else if (subcmd === 'plugin') {
     await runPublishPlugin(rest);
   } else if (subcmd === 'member-plugin') {
     await runPublishMemberPlugin(rest);
   } else {
     throw new Error(
-      '用法: tsx scripts/release-publish.ts <keygen | release | plugin | member-plugin> [options]'
+      '用法: tsx scripts/release-publish.ts <keygen | release | desktop | plugin | member-plugin> [options]'
     );
   }
 }

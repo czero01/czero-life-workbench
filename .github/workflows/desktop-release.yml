@@ -13,9 +13,13 @@ on:
       release_notes:
         description: 'Chinese release notes shown on download page & updater'
         required: false
-        default: '桌面客户端版本更新，所有个人数据（my-space）独立隔离零损保留。'
+        default: '桌面客户端版本更新，支持 macOS 与 Windows 一键安装，所有个人数据（my-space）独立隔离零损保留。'
       publish_to_admin:
         description: 'Upload signed artifacts to admin.c-zero.site & Tencent COS'
+        type: boolean
+        default: true
+      publish_github_release:
+        description: 'Publish GitHub Release publicly once all 3 platforms succeed'
         type: boolean
         default: true
 
@@ -79,22 +83,47 @@ jobs:
         run: |
           node desktop/scripts/prepare-sidecar.mjs --target ${{ matrix.rust_target }}
 
-      - name: Sync shell version and Tauri updater public key
+      - name: Sync shell version, macOS signing mode & Tauri updater config
         shell: bash
         env:
           INPUT_VERSION: ${{ github.event.inputs.shell_version }}
           TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+          HAS_TAURI_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           SHELL_VER="${INPUT_VERSION:-${GITHUB_REF_NAME#desktop-v}}"
+          if ! [[ "$SHELL_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid desktop shell SemVer: ${SHELL_VER} (expected x.y.z without -dev suffix)"
+            exit 1
+          fi
           echo "SHELL_VERSION=$SHELL_VER" >> "$GITHUB_ENV"
           node -e '
             const fs = require("node:fs");
             const ver = process.env.SHELL_VER;
-            const pubkey = process.env.TAURI_UPDATER_PUBKEY;
+            const pubkey = (process.env.TAURI_UPDATER_PUBKEY || "").trim();
+            const hasSigningKey = process.env.HAS_TAURI_SIGNING_KEY === "true";
+            const appleIdentity = (process.env.APPLE_SIGNING_IDENTITY || "").trim();
             const confPath = "desktop/src-tauri/tauri.conf.json";
             const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
             if (ver) conf.version = ver;
-            if (pubkey) conf.plugins.updater.pubkey = pubkey.trim();
+            if (pubkey) {
+              conf.plugins = conf.plugins || {};
+              conf.plugins.updater = conf.plugins.updater || {};
+              conf.plugins.updater.pubkey = pubkey;
+            }
+            conf.bundle = conf.bundle || {};
+            conf.bundle.createUpdaterArtifacts = hasSigningKey;
+            if (!hasSigningKey) {
+              console.log("::warning::TAURI_SIGNING_PRIVATE_KEY secret is not configured; building installers without Tauri updater signature artifacts.");
+            }
+            conf.bundle.macOS = conf.bundle.macOS || {};
+            if (appleIdentity) {
+              conf.bundle.macOS.signingIdentity = appleIdentity;
+              console.log("macOS code signing enabled with Developer ID identity.");
+            } else {
+              conf.bundle.macOS.signingIdentity = "-";
+              console.log("::notice::APPLE_SIGNING_IDENTITY secret not set; falling back to ad-hoc signing (\"-\") for macOS bundle.");
+            }
             fs.writeFileSync(confPath, JSON.stringify(conf, null, 2) + "\n");
           ' SHELL_VER="$SHELL_VER"
 
@@ -104,7 +133,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # macOS Developer ID code signing & Apple notarization
+          # Optional macOS Developer ID code signing & Apple notarization
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -116,20 +145,28 @@ jobs:
           args: --target ${{ matrix.rust_target }}
           tagName: desktop-v__VERSION__
           releaseName: 'C-Zero LifeOS Desktop v__VERSION__'
-          releaseBody: '自动构建并签名的 C-Zero LifeOS 桌面客户端（macOS Apple Silicon / Intel & Windows x64）。'
+          releaseBody: |
+            ${{ github.event.inputs.release_notes || 'C-Zero LifeOS 跨平台桌面客户端正式版（macOS Apple Silicon / Intel & Windows 64 位）。' }}
+
+            - 国内高速直下入口：https://c-zero.site/workbench
+            - 个人数据（my-space）独立隔离存放，升级 100% 无损保留。
           releaseDraft: true
           prerelease: false
 
-      - name: Upload signed installer & updater artifact to admin.c-zero.site / COS
-        if: ${{ (github.event_name == 'push' || inputs.publish_to_admin) && secrets.WORKBENCH_RELEASE_API_TOKEN != '' }}
+      - name: Upload installer & updater artifact to admin.c-zero.site / Tencent COS
+        if: ${{ github.event_name == 'push' || inputs.publish_to_admin }}
         shell: bash
         env:
           WORKBENCH_RELEASE_API_TOKEN: ${{ secrets.WORKBENCH_RELEASE_API_TOKEN }}
           DESKTOP_RELEASE_API_URL: ${{ vars.DESKTOP_RELEASE_API_URL || 'https://admin.c-zero.site/api/admin/workbench/desktop-releases' }}
           TARGET_SLUG: ${{ matrix.target_slug }}
           RUST_TARGET: ${{ matrix.rust_target }}
-          RELEASE_NOTES: ${{ inputs.release_notes || '桌面客户端新版本发布，支持无感热更新与后台托盘常驻。' }}
+          RELEASE_NOTES: ${{ github.event.inputs.release_notes || '桌面客户端新版本发布，支持无感热更新与后台托盘常驻。' }}
         run: |
+          if [ -z "$WORKBENCH_RELEASE_API_TOKEN" ]; then
+            echo "::error::Missing WORKBENCH_RELEASE_API_TOKEN secret! Configure it in GitHub Actions Secrets so desktop installers can be uploaded to Tencent COS (admin.c-zero.site)."
+            exit 1
+          fi
           node -e '
             const fs = require("node:fs");
             const path = require("node:path");
@@ -147,18 +184,21 @@ jobs:
             }
             const files = walk(bundleRoot);
             const installer = files.find((f) => f.endsWith(".dmg") || (f.endsWith("-setup.exe") && !f.endsWith(".sig")));
-            const updaterBundle = files.find((f) => f.endsWith(".app.tar.gz") || f.endsWith(".nsis.zip") || f.endsWith("-setup.exe"));
-            const sigFile = files.find((f) => f === updaterBundle + ".sig") || files.find((f) => f.endsWith(".sig"));
+            const updaterBundle = files.find((f) => f.endsWith(".app.tar.gz") || f.endsWith(".nsis.zip")) ||
+              (files.find((f) => f.endsWith("-setup.exe.sig")) ? installer : null);
+            const sigFile = (updaterBundle && files.find((f) => f === updaterBundle + ".sig")) ||
+              files.find((f) => f.endsWith(".sig")) || null;
 
-            if (!installer || !updaterBundle) {
-              console.error("Missing bundle files under", bundleRoot, files);
+            if (!installer) {
+              console.error("Missing installer bundle under", bundleRoot, files);
               process.exit(1);
             }
 
             (async () => {
               const installerBuf = fs.readFileSync(installer);
-              const updaterBuf = fs.readFileSync(updaterBundle);
-              const signature = sigFile ? fs.readFileSync(sigFile, "utf8").trim() : "";
+              const hasSignedUpdater = Boolean(updaterBundle && sigFile && fs.existsSync(updaterBundle) && fs.existsSync(sigFile));
+              const updaterBuf = hasSignedUpdater ? fs.readFileSync(updaterBundle) : null;
+              const signature = hasSignedUpdater ? fs.readFileSync(sigFile, "utf8").trim() : "";
 
               const metadata = {
                 shellVersion: process.env.SHELL_VERSION,
@@ -168,17 +208,23 @@ jobs:
                 installerFileName: path.basename(installer),
                 installerSize: installerBuf.length,
                 installerSha256: crypto.createHash("sha256").update(installerBuf).digest("hex"),
-                updaterFileName: path.basename(updaterBundle),
-                updaterSize: updaterBuf.length,
-                updaterSha256: crypto.createHash("sha256").update(updaterBuf).digest("hex"),
-                tauriSignature: signature,
+                ...(updaterBuf
+                  ? {
+                      updaterFileName: path.basename(updaterBundle),
+                      updaterSize: updaterBuf.length,
+                      updaterSha256: crypto.createHash("sha256").update(updaterBuf).digest("hex"),
+                      tauriSignature: signature,
+                    }
+                  : {}),
                 publishedAt: new Date().toISOString()
               };
 
               const form = new FormData();
               form.set("metadata", JSON.stringify(metadata));
               form.set("installer", new Blob([installerBuf]), metadata.installerFileName);
-              form.set("updater", new Blob([updaterBuf]), metadata.updaterFileName);
+              if (updaterBuf) {
+                form.set("updater", new Blob([updaterBuf]), metadata.updaterFileName);
+              }
 
               const res = await fetch(process.env.DESKTOP_RELEASE_API_URL, {
                 method: "POST",
@@ -189,9 +235,71 @@ jobs:
               if (!res.ok) {
                 throw new Error(`Upload failed (${res.status}): ${txt}`);
               }
-              console.log("Uploaded desktop release:", metadata.targetSlug, metadata.shellVersion, txt);
+              console.log("Uploaded desktop release to COS:", {
+                targetSlug: metadata.targetSlug,
+                shellVersion: metadata.shellVersion,
+                installerFileName: metadata.installerFileName,
+                installerSize: metadata.installerSize,
+                installerSha256: metadata.installerSha256,
+                hasUpdater: hasSignedUpdater,
+                response: txt,
+              });
             })().catch((err) => {
               console.error(err);
               process.exit(1);
+            });
+          '
+
+  finalize-release:
+    needs: [build-desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve desktop shell version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.shell_version }}
+        run: |
+          SHELL_VER="${INPUT_VERSION:-${GITHUB_REF_NAME#desktop-v}}"
+          echo "shell_version=$SHELL_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release once all 3 platforms succeed
+        if: ${{ github.event_name == 'push' || inputs.publish_github_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: desktop-v${{ steps.ver.outputs.shell_version }}
+        run: |
+          gh release edit "$TAG_NAME" --repo "${{ github.repository }}" --draft=false
+
+      - name: Verify live COS download manifest (api.c-zero.site)
+        if: ${{ github.event_name == 'push' || inputs.publish_to_admin }}
+        env:
+          EXPECTED_VERSION: ${{ steps.ver.outputs.shell_version }}
+          DESKTOP_LATEST_URL: ${{ vars.DESKTOP_LATEST_URL || 'https://api.c-zero.site/workbench/v1/desktop/latest' }}
+        run: |
+          curl -fsS --retry 3 --retry-delay 3 "$DESKTOP_LATEST_URL" | node -e '
+            let s = "";
+            process.stdin.on("data", (c) => (s += c));
+            process.stdin.on("end", () => {
+              const j = JSON.parse(s);
+              const expected = process.env.EXPECTED_VERSION;
+              const required = ["darwin-aarch64", "darwin-x86_64", "windows-x86_64"];
+              const missing = required.filter((slug) => {
+                const p = (j.platforms || []).find((x) => x.targetSlug === slug);
+                return !p || !p.available || p.shellVersion !== expected;
+              });
+              console.log("Live /workbench/v1/desktop/latest:", JSON.stringify({
+                ok: j.ok,
+                latestShellVersion: j.latestShellVersion,
+                platforms: (j.platforms || []).map((p) => ({
+                  targetSlug: p.targetSlug,
+                  available: p.available,
+                  shellVersion: p.shellVersion,
+                  fileSize: p.fileSize,
+                })),
+              }, null, 2));
+              if (!j.ok || missing.length > 0) {
+                console.error("Missing or mismatched platforms on live COS endpoint:", missing);
+                process.exit(1);
+              }
             });
           '

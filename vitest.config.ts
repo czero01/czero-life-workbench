@@ -46,6 +46,7 @@ export default defineConfig({
             'tests/updater-and-compatibility.test.ts',
             'tests/updater-mcp-resilience.test.ts',
             'tests/desktop-runtime.test.ts',
+            'tests/release-desktop-cli.test.ts',
             'tests/member-plugins-backend.test.ts',
             'tests/bookmarks-api.test.ts'
           ]
