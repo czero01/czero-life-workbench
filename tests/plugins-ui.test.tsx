@@ -1589,4 +1589,193 @@ describe('Plugin Slot UI (Dynamic Nav, Workspace Host & Registration Manager)', 
       expect(screen.getByRole('alert')).toHaveTextContent('端口 5210 被其他进程占用');
     });
   });
+
+  it('auto-wakes a loopback remote-url plugin once on open when offline and port is idle, skips when occupied, and respects member read-only mode', async () => {
+    let wakeCalls = 0;
+    let healthPortIdle = true;
+    let wakeShouldFail = false;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/plugins/local-studio/wake') && init?.method === 'POST') {
+        wakeCalls += 1;
+        if (wakeShouldFail) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: { code: 'WAKE_FAILED', message: '启动脚本执行失败' }
+            }),
+            { status: 500, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            pluginId: 'local-studio',
+            action: 'started',
+            woken: true,
+            portIdle: false,
+            port: 5210,
+            checkedAt: new Date().toISOString(),
+            durationMs: 320,
+            message: '已自动唤起「本地内容台」本地服务（端口 5210）',
+            health: {
+              ok: true,
+              pluginId: 'local-studio',
+              online: true,
+              kind: 'remote-url',
+              targetUrl: 'http://127.0.0.1:5210/api/system',
+              statusCode: 200,
+              portIdle: false,
+              port: 5210,
+              latencyMs: 12,
+              checkedAt: new Date().toISOString(),
+              message: '外部服务在线（HTTP 200，12ms）'
+            }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            pluginId: 'local-studio',
+            online: false,
+            kind: 'remote-url',
+            targetUrl: 'http://127.0.0.1:5210/api/system',
+            portIdle: healthPortIdle,
+            port: 5210,
+            latencyMs: 4,
+            checkedAt: new Date().toISOString(),
+            message: '外部服务离线或不可达'
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const autoWakePlugin = makeRemotePlugin({
+      id: 'local-studio',
+      source: 'registered',
+      canRestartService: true,
+      canAutoStartService: true,
+      workspaceSrc: 'http://127.0.0.1:5210',
+      externalUrl: 'http://127.0.0.1:5210',
+      manifest: {
+        ...makeRemotePlugin().manifest,
+        id: 'local-studio',
+        name: '本地内容台'
+      },
+      effectiveWorkspace: {
+        kind: 'remote-url',
+        url: 'http://127.0.0.1:5210',
+        healthUrl: '/api/system',
+        useProxy: false,
+        restartScript: 'restart.mjs',
+        autoStart: true,
+        defaultPort: 5210,
+        allowPopups: true,
+        allowForms: true,
+        allowDownloads: true
+      }
+    });
+
+    // 1. Offline + portIdle=true -> automatically calls /wake once and mounts iframe
+    const { unmount } = render(
+      <PluginWorkspaceHost
+        plugin={autoWakePlugin}
+        variant="cabin"
+        toolsPopoverId="plugin-tools-auto-wake"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTitle('本地内容台 外部工作区')).toHaveAttribute(
+        'src',
+        'http://127.0.0.1:5210'
+      );
+    });
+    expect(wakeCalls).toBe(1);
+    expect(
+      screen.getByText('已自动唤起「本地内容台」本地服务（端口 5210）')
+    ).toBeInTheDocument();
+    unmount();
+
+    // 2. Offline + portIdle=false (occupied) -> skips /wake and shows clear port-occupied guidance
+    wakeCalls = 0;
+    healthPortIdle = false;
+    const occupiedView = render(
+      <PluginWorkspaceHost plugin={autoWakePlugin} variant="cabin" />
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/检测到端口 5210 当前已被占用，已跳过自动唤起/)).toBeInTheDocument();
+    });
+    expect(wakeCalls).toBe(0);
+    occupiedView.unmount();
+
+    // 3. Offline + portIdle=true + wake fails -> attempts ONLY ONCE and falls back to offline card
+    wakeCalls = 0;
+    healthPortIdle = true;
+    wakeShouldFail = true;
+    const failView = render(
+      <PluginWorkspaceHost plugin={autoWakePlugin} variant="cabin" />
+    );
+    await waitFor(() => {
+      const alerts = screen.getAllByRole('alert');
+      expect(alerts.some((el) => el.textContent?.includes('启动脚本执行失败'))).toBe(true);
+    });
+    expect(wakeCalls).toBe(1);
+    expect(screen.getByRole('button', { name: '一键启动服务' })).toBeInTheDocument();
+    failView.unmount();
+
+    // 4. Member remote-url plugin in read-only (unauthenticated) state must NOT auto-wake
+    wakeCalls = 0;
+    wakeShouldFail = false;
+    const memberRemotePlugin = makeRemotePlugin({
+      id: 'member-local-studio',
+      source: 'installed',
+      category: 'member',
+      canRestartService: true,
+      canAutoStartService: true,
+      workspaceSrc: 'http://127.0.0.1:5210',
+      externalUrl: 'http://127.0.0.1:5210',
+      manifest: {
+        ...makeRemotePlugin().manifest,
+        id: 'member-local-studio',
+        name: '会员工作台',
+        category: 'member',
+        accessTier: 'trial_or_paid'
+      },
+      effectiveWorkspace: {
+        kind: 'remote-url',
+        url: 'http://127.0.0.1:5210',
+        healthUrl: '/api/system',
+        useProxy: false,
+        restartScript: 'scripts/restart.mjs',
+        autoStart: true,
+        allowPopups: true,
+        allowForms: true,
+        allowDownloads: true
+      }
+    });
+    render(
+      <PluginWorkspaceHost
+        plugin={memberRemotePlugin}
+        variant="cabin"
+        memberStatus={{ authenticated: false, user: null }}
+        memberAccessTier="trial_or_paid"
+      />
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/当前为只读查看模式/)).toBeInTheDocument();
+    });
+    expect(wakeCalls).toBe(0);
+    expect(screen.queryByRole('button', { name: '一键启动服务' })).not.toBeInTheDocument();
+  });
 });

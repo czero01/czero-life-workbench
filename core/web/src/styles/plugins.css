@@ -377,6 +377,11 @@
   color: #c56715;
 }
 
+.cz-plugin-offline-icon.is-waking {
+  background: color-mix(in srgb, var(--cz-plugin-accent, var(--cz-accent-primary, #4f46e5)) 12%, transparent);
+  color: var(--cz-plugin-accent, var(--cz-accent-primary, #4f46e5));
+}
+
 .cz-plugin-offline-card h3 {
   margin: 0;
   font-size: 17px;

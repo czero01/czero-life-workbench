@@ -446,6 +446,7 @@ export function registerWorkbenchTools(
                   url: z.string().optional(),
                   healthUrl: z.string().optional(),
                   useProxy: z.boolean().optional(),
+                  autoStart: z.boolean().optional(),
                   offlineHint: z.string().optional()
                 })
                 .passthrough()

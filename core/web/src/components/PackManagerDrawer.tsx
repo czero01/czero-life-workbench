@@ -21,7 +21,8 @@ import {
   ShieldOff,
   Sparkles,
   Trash2,
-  X
+  X,
+  Zap
 } from 'lucide-react';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -605,6 +606,29 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
       await onRefreshWorkbench?.();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '更新代理配置失败', plugin, '更新代理配置');
+    } finally {
+      setBusyPluginId(null);
+    }
+  };
+
+  const handleToggleAutoStart = async (plugin: ResolvedPlugin) => {
+    setBusyPluginId(plugin.id);
+    setErrorMsg(null);
+    const nextAutoStart = plugin.effectiveWorkspace?.autoStart === false;
+    try {
+      await updatePluginApi(plugin.id, { autoStart: nextAutoStart });
+      setNoticeMsg(
+        nextAutoStart
+          ? `已为「${plugin.manifest.name}」开启进入时自动唤起（端口空闲时自动启动）`
+          : `已为「${plugin.manifest.name}」关闭进入时自动唤起`
+      );
+      await onRefreshWorkbench?.();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : '更新自动唤起配置失败',
+        plugin,
+        '更新自动唤起配置'
+      );
     } finally {
       setBusyPluginId(null);
     }
@@ -1222,6 +1246,26 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                                 <Activity size={13} />
                               )}
                               <span>探测连接</span>
+                            </button>
+                          )}
+
+                          {plugin.canRestartService && (
+                            <button
+                              type="button"
+                              className={`cz-btn cz-btn-compact${
+                                plugin.effectiveWorkspace?.autoStart !== false ? ' is-active' : ''
+                              }`}
+                              aria-pressed={plugin.effectiveWorkspace?.autoStart !== false}
+                              disabled={isBusy}
+                              title="进入该板块时，若本地服务未启动且端口空闲，自动唤起一次"
+                              onClick={() => void handleToggleAutoStart(plugin)}
+                            >
+                              <Zap size={13} aria-hidden="true" />
+                              <span>
+                                {plugin.effectiveWorkspace?.autoStart !== false
+                                  ? '自动唤起：开'
+                                  : '自动唤起：关'}
+                              </span>
                             </button>
                           )}
 

@@ -441,6 +441,7 @@ export const PluginWorkspaceConfigSchema = z
     offlineHint: z.string().trim().max(300).optional(),
     startCommandHint: z.string().trim().max(240).optional(),
     restartScript: z.string().trim().max(240).optional(),
+    autoStart: z.boolean().optional(),
     defaultPort: z.number().int().min(1).max(65535).optional(),
     openExternalLabel: z.string().trim().max(60).optional(),
     allowPopups: z.boolean().default(true),
@@ -702,6 +703,7 @@ export const PluginStateOverrideSchema = z
       .refine((v) => isSafeHealthUrl(v), 'healthUrlOverride must be http(s) URL or /path')
       .optional(),
     useProxyOverride: z.boolean().optional(),
+    autoStartOverride: z.boolean().optional(),
     settings: z.record(z.string(), PluginSettingValueSchema).optional(),
     lastIngestAt: z.string().optional(),
     lastIngestStats: PluginIngestStatsSchema.optional(),
@@ -755,6 +757,10 @@ export interface PluginHealthResult {
   kind: PluginWorkspaceKind;
   targetUrl?: string;
   statusCode?: number;
+  /** For loopback remote-url plugins: true when TCP probe confirms nobody is listening on the target port */
+  portIdle?: boolean;
+  /** Target TCP port parsed from the loopback remote-url workspace */
+  port?: number;
   latencyMs: number;
   checkedAt: string;
   message: string;
@@ -764,6 +770,21 @@ export interface PluginRestartResult {
   ok: boolean;
   pluginId: string;
   restartedAt: string;
+  durationMs: number;
+  message: string;
+  health: PluginHealthResult;
+}
+
+export type PluginWakeAction = 'already-online' | 'started' | 'skipped-port-occupied';
+
+export interface PluginWakeResult {
+  ok: boolean;
+  pluginId: string;
+  action: PluginWakeAction;
+  woken: boolean;
+  portIdle: boolean;
+  port?: number;
+  checkedAt: string;
   durationMs: number;
   message: string;
   health: PluginHealthResult;
@@ -789,8 +810,10 @@ export interface ResolvedPlugin {
   workspaceSrc: string | null;
   /** Direct external URL for "open in new tab" when kind === 'remote-url' */
   externalUrl: string | null;
-  /** True when a disk-installed loopback remote-url plugin declares a safe local restartScript */
+  /** True when a loopback remote-url plugin has an existing safe local restartScript inside its directory */
   canRestartService?: boolean;
+  /** True when opening this plugin may automatically launch its local service once if offline and port is idle */
+  canAutoStartService?: boolean;
   /** Relative ingest API path */
   ingestEndpoint: string;
   /** Relative health check API path */

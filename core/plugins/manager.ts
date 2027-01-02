@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
@@ -42,6 +43,7 @@ import {
   PluginPermissionSchema,
   PluginQuickPromptSchema,
   type PluginRestartResult,
+  type PluginWakeResult,
   PluginSettingFieldSchema,
   PluginSettingValueSchema,
   type PluginStateOverride,
@@ -233,6 +235,7 @@ export const UpdatePluginInputSchema = z.object({
     .nullable()
     .optional(),
   useProxy: z.boolean().optional(),
+  autoStart: z.boolean().optional(),
   offlineHint: z.string().trim().max(300).nullable().optional(),
   bentoCards: z.array(PluginCardInputSchema).max(12).optional(),
   cards: z.array(PluginCardInputSchema).max(12).optional(),
@@ -330,6 +333,7 @@ export interface PluginRestartExecutionContext {
   targetUrl: string;
   port: string;
   spaceDir: string;
+  launchMode: 'restart' | 'auto-wake';
   env: NodeJS.ProcessEnv;
 }
 
@@ -337,10 +341,82 @@ export type PluginRestartExecutor = (
   ctx: PluginRestartExecutionContext
 ) => Promise<{ stdout?: string; stderr?: string } | void>;
 
+export type LoopbackPortIdleChecker = (
+  hostname: string,
+  port: number
+) => Promise<boolean>;
+
 const execFileAsync = promisify(execFile);
 const DEFAULT_RESTART_SCRIPT_TIMEOUT_MS = 30_000;
 const DEFAULT_RESTART_HEALTH_TIMEOUT_MS = 20_000;
 const DEFAULT_RESTART_HEALTH_POLL_INTERVAL_MS = 350;
+const DEFAULT_PORT_PROBE_TIMEOUT_MS = 450;
+
+function parseUrlPortNumber(parsed: URL): number {
+  if (parsed.port) {
+    const num = Number(parsed.port);
+    if (Number.isInteger(num) && num >= 1 && num <= 65535) {
+      return num;
+    }
+  }
+  return parsed.protocol === 'https:' ? 443 : 80;
+}
+
+async function probeSingleTcpLoopbackHost(
+  host: string,
+  port: number,
+  timeoutMs = DEFAULT_PORT_PROBE_TIMEOUT_MS
+): Promise<'occupied' | 'refused' | 'unavailable' | 'timeout'> {
+  return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: 'occupied' | 'refused' | 'unavailable' | 'timeout') => {
+      if (settled) return;
+      settled = true;
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(result);
+    };
+
+    const socket = net.createConnection({ host, port });
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish('occupied'));
+    socket.once('timeout', () => finish('timeout'));
+    socket.once('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'ECONNREFUSED') {
+        finish('refused');
+      } else if (
+        err.code === 'EADDRNOTAVAIL' ||
+        err.code === 'ENETUNREACH' ||
+        err.code === 'EAFNOSUPPORT'
+      ) {
+        finish('unavailable');
+      } else {
+        finish('timeout');
+      }
+    });
+  });
+}
+
+async function defaultCheckLoopbackPortIdle(
+  hostname: string,
+  port: number
+): Promise<boolean> {
+  const lower = hostname.toLowerCase();
+  const hosts =
+    lower === 'localhost'
+      ? ['127.0.0.1', '::1']
+      : lower === '::1' || lower === '[::1]'
+        ? ['::1']
+        : [hostname];
+
+  const results = await Promise.all(
+    hosts.map((host) => probeSingleTcpLoopbackHost(host, port))
+  );
+  if (results.some((r) => r === 'occupied' || r === 'timeout')) {
+    return false;
+  }
+  return results.some((r) => r === 'refused');
+}
 
 export interface PluginManagerOptions {
   repoRoot: string;
@@ -349,6 +425,7 @@ export interface PluginManagerOptions {
   kb?: KnowledgeBase;
   notificationHub?: NotificationHub;
   fetchFn?: typeof fetch;
+  portIdleChecker?: LoopbackPortIdleChecker;
   restartServiceExecutor?: PluginRestartExecutor;
   restartHealthTimeoutMs?: number;
   restartHealthPollIntervalMs?: number;
@@ -476,10 +553,12 @@ export class PluginManager {
   private readonly kb?: KnowledgeBase;
   private readonly notificationHub?: NotificationHub;
   private readonly fetchFn: typeof fetch;
+  private readonly portIdleChecker?: LoopbackPortIdleChecker;
   private readonly restartServiceExecutor?: PluginRestartExecutor;
   private readonly restartHealthTimeoutMs: number;
   private readonly restartHealthPollIntervalMs: number;
   private readonly activeRestarts = new Map<string, Promise<PluginRestartResult>>();
+  private readonly activeWakes = new Map<string, Promise<PluginWakeResult>>();
   readonly mediaStore: PluginMediaStore;
   readonly eventBus: PluginEventBus;
 
@@ -490,6 +569,7 @@ export class PluginManager {
     this.kb = options.kb;
     this.notificationHub = options.notificationHub;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+    this.portIdleChecker = options.portIdleChecker;
     this.restartServiceExecutor = options.restartServiceExecutor;
     this.restartHealthTimeoutMs =
       options.restartHealthTimeoutMs ?? DEFAULT_RESTART_HEALTH_TIMEOUT_MS;
@@ -707,7 +787,7 @@ export class PluginManager {
     if (input.slots.workspace?.restartScript) {
       throw new SpaceOperationError(
         'VALIDATION_ERROR',
-        'Workspace "restartScript" is only allowed for disk-installed plugins under plugins/installed/<id>/.',
+        'Workspace "restartScript" cannot be injected via HTTP registration; place the script and manifest directly in the local plugin directory.',
         { statusCode: 400 }
       );
     }
@@ -916,6 +996,7 @@ export class PluginManager {
             nextWorkspace.healthUrl = patch.healthUrl;
           }
           if (patch.useProxy !== undefined) nextWorkspace.useProxy = patch.useProxy;
+          if (patch.autoStart !== undefined) nextWorkspace.autoStart = patch.autoStart;
           if (patch.offlineHint === null || patch.offlineHint === '') {
             delete nextWorkspace.offlineHint;
           } else if (patch.offlineHint !== undefined) {
@@ -927,6 +1008,7 @@ export class PluginManager {
             url: patch.url,
             ...(patch.healthUrl ? { healthUrl: patch.healthUrl } : {}),
             useProxy: patch.useProxy ?? false,
+            ...(patch.autoStart !== undefined ? { autoStart: patch.autoStart } : {}),
             ...(patch.offlineHint ? { offlineHint: patch.offlineHint } : {}),
             allowPopups: true,
             allowForms: true,
@@ -971,6 +1053,7 @@ export class PluginManager {
         delete nextState.urlOverride;
         delete nextState.healthUrlOverride;
         delete nextState.useProxyOverride;
+        delete nextState.autoStartOverride;
 
         // Upgrade any legacy custom-pack or legacy registry entry transparently to `my-space/plugins/<id>/plugin.json`
         await writeUserPluginManifest(this.spaceDir, updatedManifest);
@@ -996,6 +1079,7 @@ export class PluginManager {
           nextState.healthUrlOverride = patch.healthUrl;
         }
         if (patch.useProxy !== undefined) nextState.useProxyOverride = patch.useProxy;
+        if (patch.autoStart !== undefined) nextState.autoStartOverride = patch.autoStart;
       }
 
       // Commit the matching state only after the layout update succeeds.
@@ -1218,6 +1302,27 @@ export class PluginManager {
       };
     }
 
+    const loopbackInfo =
+      ws.url && isLoopbackWorkspaceUrl(ws.url)
+        ? (() => {
+            try {
+              const parsed = new URL(ws.url);
+              return { hostname: parsed.hostname, port: parseUrlPortNumber(parsed) };
+            } catch {
+              return null;
+            }
+          })()
+        : null;
+
+    const probePortIdleIfLoopback = async (): Promise<{
+      portIdle?: boolean;
+      port?: number;
+    }> => {
+      if (!loopbackInfo) return {};
+      const idle = await this.checkLoopbackPortIdle(loopbackInfo.hostname, loopbackInfo.port);
+      return { portIdle: idle, port: loopbackInfo.port };
+    };
+
     try {
       const response = await this.fetchFn(targetUrl, {
         method: 'GET',
@@ -1237,6 +1342,7 @@ export class PluginManager {
           kind: 'remote-url',
           targetUrl,
           statusCode: status,
+          ...(loopbackInfo ? { portIdle: false, port: loopbackInfo.port } : {}),
           latencyMs,
           checkedAt,
           message: `外部服务在线（HTTP ${status}，${latencyMs}ms）`
@@ -1251,12 +1357,14 @@ export class PluginManager {
           kind: 'remote-url',
           targetUrl,
           statusCode: status,
+          ...(loopbackInfo ? { portIdle: false, port: loopbackInfo.port } : {}),
           latencyMs,
           checkedAt,
           message: `外部服务在线（需认证，HTTP ${status}）`
         };
       }
 
+      const portMeta = await probePortIdleIfLoopback();
       return {
         ok: true,
         pluginId,
@@ -1264,6 +1372,7 @@ export class PluginManager {
         kind: 'remote-url',
         targetUrl,
         statusCode: status,
+        ...portMeta,
         latencyMs,
         checkedAt,
         message: `外部服务返回异常状态（HTTP ${status}）`
@@ -1276,17 +1385,26 @@ export class PluginManager {
           : err instanceof Error
             ? err.message
             : '无法连接到外部服务';
+      const portMeta = await probePortIdleIfLoopback();
       return {
         ok: true,
         pluginId,
         online: false,
         kind: 'remote-url',
         targetUrl,
+        ...portMeta,
         latencyMs,
         checkedAt,
         message: `外部服务离线或不可达：${reason}`
       };
     }
+  }
+
+  private async checkLoopbackPortIdle(hostname: string, port: number): Promise<boolean> {
+    if (this.portIdleChecker) {
+      return this.portIdleChecker(hostname, port);
+    }
+    return defaultCheckLoopbackPortIdle(hostname, port);
   }
 
   async resolveLocalBundleAsset(
@@ -1458,6 +1576,252 @@ export class PluginManager {
     return lastHealth;
   }
 
+  private async resolveLocalServiceLaunchTarget(
+    pluginId: string,
+    mode: 'restart' | 'auto-wake'
+  ): Promise<{
+    lookup: PluginLookupResult;
+    targetUrl: string;
+    hostname: string;
+    port: number;
+    realPluginDir: string;
+    realScriptPath: string;
+    autoStartDisabled: boolean;
+  }> {
+    const lookup = await this.getPluginLookup(pluginId);
+    if (!lookup) {
+      throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
+        statusCode: 404
+      });
+    }
+    if (!lookup.enabled) {
+      throw new SpaceOperationError(
+        'PLUGIN_DISABLED',
+        `插件「${lookup.manifest.name}」当前未启用，无法${mode === 'auto-wake' ? '唤起' : '重启'}其本地服务。`,
+        { statusCode: 400 }
+      );
+    }
+
+    const tokenMeta = await getPluginTokenMeta(this.spaceDir, pluginId);
+    const resolved = buildResolvedPlugin(lookup, tokenMeta);
+    const ws = resolved.effectiveWorkspace;
+
+    if (
+      !lookup.pluginDir ||
+      (lookup.source !== 'installed' &&
+        lookup.source !== 'official' &&
+        lookup.source !== 'registered') ||
+      !ws ||
+      ws.kind !== 'remote-url' ||
+      !ws.url ||
+      !ws.restartScript
+    ) {
+      throw new SpaceOperationError(
+        'RESTART_NOT_SUPPORTED',
+        `插件「${lookup.manifest.name}」未配置本机启动/重启脚本。`,
+        { statusCode: 400 }
+      );
+    }
+
+    if (!isLoopbackWorkspaceUrl(ws.url)) {
+      throw new SecurityError(
+        `Only loopback remote-url plugins may execute a local restartScript (plugin "${pluginId}").`
+      );
+    }
+
+    if (mode === 'auto-wake' && ws.autoStart === false) {
+      throw new SpaceOperationError(
+        'AUTO_START_DISABLED',
+        `插件「${lookup.manifest.name}」已关闭进入时自动唤起，请手动点击「一键启动服务」。`,
+        { statusCode: 409 }
+      );
+    }
+
+    const { realPluginDir, realScriptPath } = await this.resolveRestartScriptPath(
+      pluginId,
+      lookup.pluginDir,
+      ws.restartScript
+    );
+
+    const parsedUrl = new URL(ws.url);
+    const port = parseUrlPortNumber(parsedUrl);
+    return {
+      lookup,
+      targetUrl: ws.url,
+      hostname: parsedUrl.hostname,
+      port,
+      realPluginDir,
+      realScriptPath,
+      autoStartDisabled: ws.autoStart === false
+    };
+  }
+
+  private async runLocalServiceScript(
+    target: {
+      lookup: PluginLookupResult;
+      targetUrl: string;
+      port: number;
+      realPluginDir: string;
+      realScriptPath: string;
+    },
+    launchMode: 'restart' | 'auto-wake'
+  ): Promise<void> {
+    const pluginId = target.lookup.manifest.id;
+    const portStr = String(target.port);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CZERO_PLUGIN_ID: pluginId,
+      CZERO_PLUGIN_DIR: target.realPluginDir,
+      CZERO_PLUGIN_URL: target.targetUrl,
+      CZERO_PLUGIN_PORT: portStr,
+      CZERO_PLUGIN_LAUNCH_MODE: launchMode,
+      CZERO_WORKBENCH_SPACE_DIR: this.spaceDir
+    };
+
+    try {
+      await this.executeRestartScript({
+        pluginId,
+        pluginDir: target.realPluginDir,
+        scriptPath: target.realScriptPath,
+        targetUrl: target.targetUrl,
+        port: portStr,
+        spaceDir: this.spaceDir,
+        launchMode,
+        env
+      });
+    } catch (err) {
+      if (err instanceof SpaceOperationError || err instanceof SecurityError) {
+        throw err;
+      }
+      const execErr = err as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
+      const rawDetail =
+        (typeof execErr.stderr === 'string'
+          ? execErr.stderr
+          : Buffer.isBuffer(execErr.stderr)
+            ? execErr.stderr.toString('utf-8')
+            : '') ||
+        (typeof execErr.stdout === 'string'
+          ? execErr.stdout
+          : Buffer.isBuffer(execErr.stdout)
+            ? execErr.stdout.toString('utf-8')
+            : '') ||
+        execErr.message ||
+        String(err);
+      const detail = rawDetail.trim().slice(-300);
+      const verb = launchMode === 'auto-wake' ? '自动唤起' : '重启';
+      throw new SpaceOperationError(
+        launchMode === 'auto-wake' ? 'WAKE_FAILED' : 'RESTART_FAILED',
+        `${verb}「${target.lookup.manifest.name}」本地服务失败${detail ? `：${detail}` : ''}`,
+        { statusCode: 500 }
+      );
+    }
+  }
+
+  async wakeService(pluginId: string): Promise<PluginWakeResult> {
+    const idCheck = safeIdSchema.safeParse(pluginId);
+    if (!idCheck.success) {
+      throw new SpaceOperationError('VALIDATION_ERROR', `Invalid plugin ID "${pluginId}".`, {
+        statusCode: 400
+      });
+    }
+
+    const inFlightWake = this.activeWakes.get(pluginId);
+    if (inFlightWake) {
+      return inFlightWake;
+    }
+
+    const inFlightRestart = this.activeRestarts.get(pluginId);
+    if (inFlightRestart) {
+      const startedAt = Date.now();
+      const restartOutcome = await inFlightRestart;
+      return {
+        ok: true,
+        pluginId,
+        action: 'started',
+        woken: true,
+        portIdle: false,
+        port: restartOutcome.health.port,
+        checkedAt: restartOutcome.restartedAt,
+        durationMs: Date.now() - startedAt,
+        message: restartOutcome.message,
+        health: restartOutcome.health
+      };
+    }
+
+    const task = (async (): Promise<PluginWakeResult> => {
+      const startedAt = Date.now();
+      const target = await this.resolveLocalServiceLaunchTarget(pluginId, 'auto-wake');
+
+      const initialHealth = await this.checkHealth(pluginId);
+      if (initialHealth.online) {
+        return {
+          ok: true,
+          pluginId,
+          action: 'already-online',
+          woken: false,
+          portIdle: false,
+          port: target.port,
+          checkedAt: new Date().toISOString(),
+          durationMs: Date.now() - startedAt,
+          message: `「${target.lookup.manifest.name}」服务已在线（端口 ${target.port}）`,
+          health: initialHealth
+        };
+      }
+
+      const portIdle = await this.checkLoopbackPortIdle(target.hostname, target.port);
+      if (!portIdle) {
+        return {
+          ok: true,
+          pluginId,
+          action: 'skipped-port-occupied',
+          woken: false,
+          portIdle: false,
+          port: target.port,
+          checkedAt: new Date().toISOString(),
+          durationMs: Date.now() - startedAt,
+          message: `端口 ${target.port} 当前已被其他进程或异常服务占用，已跳过自动唤起以免影响现有进程；如确认需要重启，请手动点击「重新启动」。`,
+          health: {
+            ...initialHealth,
+            portIdle: false,
+            port: target.port
+          }
+        };
+      }
+
+      await this.runLocalServiceScript(target, 'auto-wake');
+
+      const health = await this.waitForPluginOnline(pluginId);
+      const durationMs = Date.now() - startedAt;
+      if (!health.online) {
+        throw new SpaceOperationError(
+          'WAKE_HEALTH_TIMEOUT',
+          `自动唤起脚本已执行，但「${target.lookup.manifest.name}」（端口 ${target.port}）仍未就绪：${health.message}`,
+          { statusCode: 503 }
+        );
+      }
+
+      return {
+        ok: true,
+        pluginId,
+        action: 'started',
+        woken: true,
+        portIdle: false,
+        port: target.port,
+        checkedAt: new Date().toISOString(),
+        durationMs,
+        message: `已自动唤起「${target.lookup.manifest.name}」本地服务（端口 ${target.port}）`,
+        health
+      };
+    })();
+
+    this.activeWakes.set(pluginId, task);
+    try {
+      return await task;
+    } finally {
+      this.activeWakes.delete(pluginId);
+    }
+  }
+
   async restartService(pluginId: string): Promise<PluginRestartResult> {
     const idCheck = safeIdSchema.safeParse(pluginId);
     if (!idCheck.success) {
@@ -1473,104 +1837,22 @@ export class PluginManager {
 
     const task = (async (): Promise<PluginRestartResult> => {
       const startedAt = Date.now();
-      const lookup = await this.getPluginLookup(pluginId);
-      if (!lookup) {
-        throw new SpaceOperationError('UNKNOWN_PLUGIN', `Plugin "${pluginId}" was not found.`, {
-          statusCode: 404
-        });
-      }
-      if (!lookup.enabled) {
-        throw new SpaceOperationError(
-          'PLUGIN_DISABLED',
-          `插件「${lookup.manifest.name}」当前未启用，无法重启其本地服务。`,
-          { statusCode: 400 }
-        );
+      const target = await this.resolveLocalServiceLaunchTarget(pluginId, 'restart');
+
+      // Wait briefly for any concurrent auto-wake to settle before forcing a manual restart
+      const activeWake = this.activeWakes.get(pluginId);
+      if (activeWake) {
+        await activeWake.catch(() => undefined);
       }
 
-      const tokenMeta = await getPluginTokenMeta(this.spaceDir, pluginId);
-      const resolved = buildResolvedPlugin(lookup, tokenMeta);
-      const ws = resolved.effectiveWorkspace;
-
-      if (
-        !lookup.pluginDir ||
-        (lookup.source !== 'installed' && lookup.source !== 'official') ||
-        !ws ||
-        ws.kind !== 'remote-url' ||
-        !ws.url ||
-        !ws.restartScript
-      ) {
-        throw new SpaceOperationError(
-          'RESTART_NOT_SUPPORTED',
-          `插件「${lookup.manifest.name}」未配置本机重启脚本。`,
-          { statusCode: 400 }
-        );
-      }
-
-      if (!isLoopbackWorkspaceUrl(ws.url)) {
-        throw new SecurityError(
-          `Only loopback remote-url plugins may execute a local restartScript (plugin "${pluginId}").`
-        );
-      }
-
-      const { realPluginDir, realScriptPath } = await this.resolveRestartScriptPath(
-        pluginId,
-        lookup.pluginDir,
-        ws.restartScript
-      );
-
-      const parsedUrl = new URL(ws.url);
-      const port = parsedUrl.port || (parsedUrl.protocol === 'https:' ? '443' : '80');
-      const env: NodeJS.ProcessEnv = {
-        ...process.env,
-        CZERO_PLUGIN_ID: pluginId,
-        CZERO_PLUGIN_DIR: realPluginDir,
-        CZERO_PLUGIN_URL: ws.url,
-        CZERO_PLUGIN_PORT: port,
-        CZERO_WORKBENCH_SPACE_DIR: this.spaceDir
-      };
-
-      try {
-        await this.executeRestartScript({
-          pluginId,
-          pluginDir: realPluginDir,
-          scriptPath: realScriptPath,
-          targetUrl: ws.url,
-          port,
-          spaceDir: this.spaceDir,
-          env
-        });
-      } catch (err) {
-        if (err instanceof SpaceOperationError || err instanceof SecurityError) {
-          throw err;
-        }
-        const execErr = err as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
-        const rawDetail =
-          (typeof execErr.stderr === 'string'
-            ? execErr.stderr
-            : Buffer.isBuffer(execErr.stderr)
-              ? execErr.stderr.toString('utf-8')
-              : '') ||
-          (typeof execErr.stdout === 'string'
-            ? execErr.stdout
-            : Buffer.isBuffer(execErr.stdout)
-              ? execErr.stdout.toString('utf-8')
-              : '') ||
-          execErr.message ||
-          String(err);
-        const detail = rawDetail.trim().slice(-300);
-        throw new SpaceOperationError(
-          'RESTART_FAILED',
-          `重启「${lookup.manifest.name}」本地服务失败${detail ? `：${detail}` : ''}`,
-          { statusCode: 500 }
-        );
-      }
+      await this.runLocalServiceScript(target, 'restart');
 
       const health = await this.waitForPluginOnline(pluginId);
       const durationMs = Date.now() - startedAt;
       if (!health.online) {
         throw new SpaceOperationError(
           'RESTART_HEALTH_TIMEOUT',
-          `重启脚本已执行，但「${lookup.manifest.name}」（端口 ${port}）仍未就绪：${health.message}`,
+          `重启脚本已执行，但「${target.lookup.manifest.name}」（端口 ${target.port}）仍未就绪：${health.message}`,
           { statusCode: 503 }
         );
       }
@@ -1580,7 +1862,7 @@ export class PluginManager {
         pluginId,
         restartedAt: new Date().toISOString(),
         durationMs,
-        message: `「${lookup.manifest.name}」服务已重启并在线（端口 ${port}）`,
+        message: `「${target.lookup.manifest.name}」服务已重启并在线（端口 ${target.port}）`,
         health
       };
     })();

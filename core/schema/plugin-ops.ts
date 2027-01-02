@@ -1,3 +1,4 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -807,6 +808,27 @@ export async function resolvePluginLookup(
   return plugins.find((p) => p.manifest.id === pluginId) ?? null;
 }
 
+function hasLocalRestartScriptFile(pluginDir: string, restartScript: string): boolean {
+  const cleaned = restartScript.trim();
+  if (!isSafeRestartScriptRelativePath(cleaned)) {
+    return false;
+  }
+  try {
+    const candidate = resolveSafeChild(pluginDir, ...cleaned.split('/'));
+    const realPluginDir = fsSync.realpathSync(pluginDir);
+    const realScriptPath = fsSync.realpathSync(candidate);
+    const basePrefix = realPluginDir.endsWith(path.sep)
+      ? realPluginDir
+      : realPluginDir + path.sep;
+    if (!realScriptPath.startsWith(basePrefix)) {
+      return false;
+    }
+    return fsSync.statSync(realScriptPath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function buildResolvedPlugin(
   lookup: PluginLookupResult,
   tokenMeta?: { hasToken: boolean; preview?: string }
@@ -837,6 +859,9 @@ export function buildResolvedPlugin(
     if (state.useProxyOverride !== undefined) {
       effectiveWorkspace.useProxy = state.useProxyOverride;
     }
+    if (state.autoStartOverride !== undefined) {
+      effectiveWorkspace.autoStart = state.autoStartOverride;
+    }
   }
 
   const workspaceSrc = resolvePluginWorkspaceSrc(manifest.id, effectiveWorkspace);
@@ -846,11 +871,15 @@ export function buildResolvedPlugin(
       : null;
   const canRestartService = Boolean(
     lookup.pluginDir &&
-      (source === 'installed' || source === 'official') &&
+      (source === 'installed' || source === 'official' || source === 'registered') &&
       effectiveWorkspace?.kind === 'remote-url' &&
       effectiveWorkspace.restartScript &&
       isSafeRestartScriptRelativePath(effectiveWorkspace.restartScript) &&
-      isLoopbackWorkspaceUrl(effectiveWorkspace.url)
+      isLoopbackWorkspaceUrl(effectiveWorkspace.url) &&
+      hasLocalRestartScriptFile(lookup.pluginDir, effectiveWorkspace.restartScript)
+  );
+  const canAutoStartService = Boolean(
+    canRestartService && effectiveWorkspace?.autoStart !== false
   );
 
   return {
@@ -865,6 +894,7 @@ export function buildResolvedPlugin(
     workspaceSrc,
     externalUrl,
     ...(canRestartService ? { canRestartService: true } : {}),
+    ...(canAutoStartService ? { canAutoStartService: true } : {}),
     ingestEndpoint: `/api/plugins/${encodeURIComponent(manifest.id)}/ingest`,
     healthEndpoint: `/api/plugins/${encodeURIComponent(manifest.id)}/health`,
     hasIngestToken: Boolean(tokenMeta?.hasToken),

@@ -68,7 +68,8 @@ export const PLUGIN_HTTP_CAPABILITY_FLAGS = {
   notificationsSend: true,
   persistentNotifications: true,
   sharedChartSdk: true,
-  jarvisTriggerBridge: true
+  jarvisTriggerBridge: true,
+  autoWakeLocalService: true
 } as const;
 
 export type PluginHttpCapabilityFlags = typeof PLUGIN_HTTP_CAPABILITY_FLAGS;

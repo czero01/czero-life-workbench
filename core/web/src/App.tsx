@@ -1672,6 +1672,14 @@ export const App: React.FC = () => {
           onTriggerWeeklyReview={handleTriggerWeeklyReview}
           onSaveConstraints={handleSaveConstraints}
           onTriggerQuickPrompt={handleTriggerQuickPrompt}
+          memberStatus={memberInfo?.status ?? null}
+          memberAccessTier={
+            selectedPackPlugin
+              ? updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === selectedPackPlugin.id)
+                  ?.accessTier
+              : undefined
+          }
+          onOpenMemberAccess={openMemberAccessModal}
         />
 
         <LanQrModal

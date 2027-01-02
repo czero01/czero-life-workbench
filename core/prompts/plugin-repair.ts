@@ -17,7 +17,7 @@ export const ISSUE_LABELS: Record<PluginLoadIssue['code'], string> = {
   BUS_CURSOR_UNREADABLE: '无法读取插件事件进度'
 };
 
-export const REPAIR_ACTIONS = ['切换插件状态', '更新导航位置', '更新代理配置', '生成 Token', '关闭 Token', '删除插件', '保存首页布局'] as const;
+export const REPAIR_ACTIONS = ['切换插件状态', '更新导航位置', '更新代理配置', '更新自动唤起配置', '生成 Token', '关闭 Token', '删除插件', '保存首页布局'] as const;
 export type RepairAction = typeof REPAIR_ACTIONS[number];
 
 export interface PluginRepairContext {

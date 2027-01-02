@@ -1,5 +1,7 @@
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -586,6 +588,308 @@ describe('Member plugins: obfuscated packaging, auth login, 3-day trial, cloud p
       });
       expect(writeBlocked.status).toBe(403);
     } finally {
+      await server.close();
+    }
+  });
+
+  it('packs, obfuscates, gates by membership entitlement, and auto-wakes a remote-url member plugin local service', async () => {
+    const repoRoot = await makeTempDir('czero-member-wake-repo-');
+    const spaceDir = path.join(repoRoot, 'my-space');
+    await copyMinimalWorkbenchRepo(repoRoot);
+
+    const probeSrv = http.createServer();
+    await new Promise<void>((resolve) => probeSrv.listen(0, '127.0.0.1', () => resolve()));
+    const targetPort = (probeSrv.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => probeSrv.close(() => resolve()));
+
+    // Author a member remote-url plugin with bundled server + restart script
+    const srcDir = await makeTempDir('czero-member-local-src-');
+    await fs.mkdir(path.join(srcDir, 'server'), { recursive: true });
+    await fs.mkdir(path.join(srcDir, 'scripts'), { recursive: true });
+    await fs.writeFile(
+      path.join(srcDir, 'plugin.json'),
+      JSON.stringify(
+        {
+          schemaVersion: '2.0.0',
+          id: 'member-local-desk',
+          name: '会员专属本地工作台',
+          version: '1.0.0',
+          minWorkbenchVersion: '0.1.0',
+          category: 'member',
+          accessTier: 'trial_or_paid',
+          icon: 'sparkles',
+          accentToken: 'indigo',
+          description: '会员本地独立工作台插件，支持端口空闲时自动唤起',
+          author: 'C-Zero Member',
+          slots: {
+            nav: 'primary',
+            navOrder: 30,
+            workspace: {
+              kind: 'remote-url',
+              url: `http://127.0.0.1:${targetPort}`,
+              healthUrl: '/health',
+              useProxy: false,
+              restartScript: 'scripts/restart.mjs',
+              autoStart: true,
+              defaultPort: targetPort
+            },
+            bentoCards: [],
+            kb: { enabled: false },
+            settingsSchema: []
+          },
+          permissions: []
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    await fs.writeFile(
+      path.join(srcDir, 'server', 'index.mjs'),
+      `#!/usr/bin/env node
+import http from 'node:http';
+import fs from 'node:fs';
+const banner = '会员本地引擎启动成功';
+const port = Number(process.argv[2]);
+const pidFile = process.argv[3];
+fs.writeFileSync(pidFile, String(process.pid), 'utf-8');
+const srv = http.createServer((_req, res) => {
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify({ ok: true, banner, pid: process.pid }));
+});
+srv.listen(port, '127.0.0.1');
+process.on('SIGTERM', () => srv.close(() => process.exit(0)));
+`,
+      'utf-8'
+    );
+
+    await fs.writeFile(
+      path.join(srcDir, 'scripts', 'restart.mjs'),
+      `#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const pluginRoot = path.resolve(scriptDir, '..');
+const port = Number(process.env.CZERO_PLUGIN_PORT);
+const pidFile = path.join(pluginRoot, '.service.pid');
+const marker = '会员工作台自动唤起脚本';
+if (fs.existsSync(pidFile)) {
+  const oldPid = Number(fs.readFileSync(pidFile, 'utf-8').trim());
+  if (Number.isInteger(oldPid) && oldPid > 0) {
+    try { process.kill(oldPid, 'SIGTERM'); } catch {}
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+const child = spawn(process.execPath, [path.join(pluginRoot, 'server', 'index.mjs'), String(port), pidFile], {
+  cwd: pluginRoot,
+  env: { ...process.env, MEMBER_MARKER: marker },
+  detached: true,
+  stdio: 'ignore'
+});
+child.unref();
+`,
+      'utf-8'
+    );
+
+    const { privateKeyPem } = generateReleaseSigningKeyPair();
+    const bundle = await buildSignedMemberPluginBundle({
+      pluginDir: srcDir,
+      privateKeyPem
+    });
+
+    expect(bundle.isObfuscated).toBe(true);
+    expect(bundle.obfuscatedFiles).toContain('scripts/restart.mjs');
+    expect(bundle.obfuscatedFiles).toContain('server/index.mjs');
+
+    // Extract into plugins/installed/member-local-desk using standard bundle path allowlist
+    const installedDir = path.join(repoRoot, 'plugins', 'installed', 'member-local-desk');
+    await extractTarGzSafe(bundle.archiveBuffer, installedDir, {
+      allowPath: isAllowedPluginBundlePath
+    });
+
+    const obfRestart = await fs.readFile(path.join(installedDir, 'scripts', 'restart.mjs'), 'utf-8');
+    const obfServer = await fs.readFile(path.join(installedDir, 'server', 'index.mjs'), 'utf-8');
+    expect(obfRestart.startsWith('#!/usr/bin/env node\n')).toBe(true);
+    expect(obfRestart).not.toContain('会员工作台自动唤起脚本');
+    expect(obfServer).not.toContain('会员本地引擎启动成功');
+
+    // Stateful mock auth: start unauthenticated, then activate trial VIP
+    const validToken = 'wb_session_token_member_wake_test_1234567890';
+    let vipActive = false;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/auth/verify')) {
+        vipActive = true;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            sessionToken: validToken,
+            sessionExpiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(),
+            user: {
+              id: 'u_wake_1',
+              phone: null,
+              email: 'vip@example.com',
+              nickname: '会员用户',
+              maskedContact: 'vi***@example.com',
+              role: 'USER',
+              isVip: true,
+              isAnnualVip: true,
+              isTrialVip: false,
+              isAdmin: false,
+              membership: {
+                plan: 'ANNUAL_VIP',
+                status: 'ACTIVE',
+                startsAt: new Date(Date.now() - 3600_000).toISOString(),
+                expiresAt: new Date(Date.now() + 86400_000).toISOString(),
+                source: 'ORDER'
+              },
+              expiresAt: new Date(Date.now() + 86400_000).toISOString()
+            }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/auth/me')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            authenticated: true,
+            user: {
+              id: 'u_wake_1',
+              phone: null,
+              email: 'vip@example.com',
+              nickname: '会员用户',
+              maskedContact: 'vi***@example.com',
+              role: 'USER',
+              isVip: vipActive,
+              isAnnualVip: vipActive,
+              isTrialVip: false,
+              isAdmin: false,
+              membership: {
+                plan: 'ANNUAL_VIP',
+                status: vipActive ? 'ACTIVE' : 'EXPIRED',
+                startsAt: new Date(Date.now() - 7200_000).toISOString(),
+                expiresAt: new Date(
+                  vipActive ? Date.now() + 86400_000 : Date.now() - 3600_000
+                ).toISOString(),
+                source: 'ORDER'
+              },
+              expiresAt: new Date(
+                vipActive ? Date.now() + 86400_000 : Date.now() - 3600_000
+              ).toISOString()
+            }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return globalThis.fetch(input, init);
+    };
+
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot,
+      spaceDir,
+      disableScheduler: true,
+      disableFeishuSyncBackground: true,
+      disableUpdaterBackground: true,
+      disableWeatherBackground: true,
+      updaterApiBaseUrl: 'https://api.c-zero.site/workbench/v1',
+      updaterFetch: mockFetch,
+      memberFetch: mockFetch
+    });
+
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const pidFile = path.join(installedDir, '.service.pid');
+
+    try {
+      // 1. Installed obfuscated member plugin reports canRestartService & canAutoStartService
+      const listJson = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
+        plugins: Array<{
+          id: string;
+          canRestartService?: boolean;
+          canAutoStartService?: boolean;
+        }>;
+      };
+      const memberPlugin = listJson.plugins.find((p) => p.id === 'member-local-desk');
+      expect(memberPlugin?.canRestartService).toBe(true);
+      expect(memberPlugin?.canAutoStartService).toBe(true);
+
+      // 2. Unauthenticated user is strictly blocked from auto-waking or restarting the member plugin
+      const unauthWake = await fetch(`${baseUrl}/api/plugins/member-local-desk/wake`, {
+        method: 'POST'
+      });
+      expect(unauthWake.status).toBe(401);
+      const unauthRestart = await fetch(`${baseUrl}/api/plugins/member-local-desk/restart`, {
+        method: 'POST'
+      });
+      expect(unauthRestart.status).toBe(401);
+      expect(fsSync.existsSync(pidFile)).toBe(false);
+
+      // 3. Log in as active VIP -> /wake runs obfuscated scripts/restart.mjs -> launches obfuscated server/index.mjs!
+      const loginRes = await fetch(`${baseUrl}/api/member/auth/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: 'vip@example.com', code: '123456' })
+      });
+      expect(loginRes.status).toBe(200);
+
+      const wakeRes = await fetch(`${baseUrl}/api/plugins/member-local-desk/wake`, {
+        method: 'POST'
+      });
+      expect(wakeRes.status).toBe(200);
+      const wakeJson = (await wakeRes.json()) as {
+        ok: boolean;
+        action: string;
+        woken: boolean;
+        health: { online: boolean };
+      };
+      expect(wakeJson.ok).toBe(true);
+      expect(wakeJson.action).toBe('started');
+      expect(wakeJson.woken).toBe(true);
+      expect(wakeJson.health.online).toBe(true);
+
+      // Verify the obfuscated server actually decoded and returned the Chinese banner
+      const liveHealthRes = await fetch(`http://127.0.0.1:${targetPort}/health`);
+      expect(liveHealthRes.status).toBe(200);
+      expect(await liveHealthRes.json()).toMatchObject({
+        ok: true,
+        banner: '会员本地引擎启动成功'
+      });
+
+      // 4. Toggling autoStart via PATCH stores autoStartOverride in my-space/plugins/state.json
+      const patchRes = await fetch(`${baseUrl}/api/plugins/member-local-desk`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoStart: false })
+      });
+      expect(patchRes.status).toBe(200);
+      const patchJson = (await patchRes.json()) as {
+        plugin: { canRestartService?: boolean; canAutoStartService?: boolean };
+      };
+      expect(patchJson.plugin.canRestartService).toBe(true);
+      expect(patchJson.plugin.canAutoStartService).toBeFalsy();
+
+      // 5. Membership expires -> wake & restart blocked again (403 MEMBERSHIP_READ_ONLY)
+      vipActive = false;
+      await fetch(`${baseUrl}/api/member/status?refresh=1`);
+      const expiredRestart = await fetch(`${baseUrl}/api/plugins/member-local-desk/restart`, {
+        method: 'POST'
+      });
+      expect(expiredRestart.status).toBe(403);
+    } finally {
+      try {
+        const pid = Number((await fs.readFile(pidFile, 'utf-8')).trim());
+        if (Number.isInteger(pid) && pid > 0) {
+          process.kill(pid, 'SIGTERM');
+        }
+      } catch {
+        // already stopped
+      }
       await server.close();
     }
   });

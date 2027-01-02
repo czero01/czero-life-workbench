@@ -35,7 +35,8 @@ import type { ResolvedPack } from '../../../schema/workbench.js';
 import {
   checkPluginHealthApi,
   restartPluginServiceApi,
-  updatePluginApi
+  updatePluginApi,
+  wakePluginServiceApi
 } from '../hooks/usePluginApi.js';
 import { copyTextToClipboard } from '../hooks/useV2Api.js';
 import type { AttachedKbSnippet } from '../types/v2.js';
@@ -189,12 +190,15 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   const [localProxyActive, setLocalProxyActive] = useState(false);
   const [copiedStartCmd, setCopiedStartCmd] = useState(false);
   const [restarting, setRestarting] = useState(false);
+  const [waking, setWaking] = useState(false);
   const [restartFeedback, setRestartFeedback] = useState<{
     kind: 'success' | 'error';
     text: string;
   } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const restartTimerRef = useRef<number | null>(null);
+  const autoWakeAttemptedRef = useRef(false);
+  const visitSeqRef = useRef(0);
 
   const isBuiltinWorkspace = Boolean(
     plugin.effectiveWorkspace?.kind === 'builtin' &&
@@ -217,7 +221,11 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   const isMemberReadOnly = Boolean(memberEntitlement?.readOnly);
   const isLocalBundleWorkspace = plugin.effectiveWorkspace?.kind === 'local-bundle';
   const isRemoteUrlWorkspace = plugin.effectiveWorkspace?.kind === 'remote-url';
-  const canRestartService = Boolean(plugin.canRestartService && isRemoteUrlWorkspace);
+  const canRestartService = Boolean(
+    plugin.canRestartService &&
+      isRemoteUrlWorkspace &&
+      (!isMemberPlugin || !isMemberReadOnly)
+  );
   const effectiveUseProxy = Boolean(plugin.effectiveWorkspace?.useProxy || localProxyActive);
   const resolvedWorkspaceSrc =
     localProxyActive && plugin.effectiveWorkspace?.kind === 'remote-url'
@@ -248,12 +256,23 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     return isLanLoopbackRemoteMismatch(pageHost, plugin.externalUrl, effectiveUseProxy);
   }, [plugin.effectiveWorkspace?.kind, plugin.externalUrl, effectiveUseProxy]);
 
+  const canAutoStartService = Boolean(
+    plugin.canAutoStartService &&
+      canRestartService &&
+      plugin.effectiveWorkspace?.autoStart !== false &&
+      !lanLoopbackMismatch &&
+      (!isMemberPlugin || Boolean(memberEntitlement?.allowed && !memberEntitlement.readOnly))
+  );
+
   const runHealthCheck = useCallback(async () => {
+    const seq = visitSeqRef.current;
     setChecking(true);
     try {
       const res = await checkPluginHealthApi(plugin.id);
+      if (visitSeqRef.current !== seq) return;
       setHealth(res);
     } catch (err) {
+      if (visitSeqRef.current !== seq) return;
       setHealth({
         ok: false,
         pluginId: plugin.id,
@@ -264,11 +283,16 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         message: err instanceof Error ? err.message : '健康检查失败'
       });
     } finally {
-      setChecking(false);
+      if (visitSeqRef.current === seq) {
+        setChecking(false);
+      }
     }
   }, [plugin.id, plugin.effectiveWorkspace?.kind]);
 
   useEffect(() => {
+    visitSeqRef.current += 1;
+    autoWakeAttemptedRef.current = false;
+    setHealth(null);
     setForceEmbed(false);
     setIframeLoaded(false);
     setBridgeFailed(false);
@@ -276,6 +300,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     setProxyEnableError(null);
     setCopiedStartCmd(false);
     setRestarting(false);
+    setWaking(false);
     setRestartFeedback(null);
     if (restartTimerRef.current !== null && typeof window !== 'undefined') {
       window.clearTimeout(restartTimerRef.current);
@@ -297,6 +322,82 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
       void runHealthCheck();
     }
   }, [plugin.id, plugin.workspaceSrc, hasDedicatedWorkspace, isBuiltinWorkspace, runHealthCheck]);
+
+  // Automatic one-shot local service wake-up on plugin open:
+  // Only triggers when the loopback remote-url service is offline AND its target TCP port
+  // is confirmed idle (so we never kill an unrelated process or loop-restart a broken server).
+  useEffect(() => {
+    if (
+      !canAutoStartService ||
+      checking ||
+      waking ||
+      restarting ||
+      forceEmbed ||
+      autoWakeAttemptedRef.current ||
+      !health ||
+      health.online ||
+      health.portIdle !== true
+    ) {
+      return;
+    }
+
+    autoWakeAttemptedRef.current = true;
+    const seq = visitSeqRef.current;
+    setWaking(true);
+    setRestartFeedback(null);
+
+    void wakePluginServiceApi(plugin.id)
+      .then((res) => {
+        if (visitSeqRef.current !== seq) return;
+        setHealth(res.health);
+        if (res.health.online) {
+          setForceEmbed(false);
+          setBridgeFailed(false);
+          setIframeLoaded(false);
+          setIframeKey((k) => k + 1);
+          if (res.woken && res.message) {
+            setRestartFeedback({
+              kind: 'success',
+              text: res.message
+            });
+            if (typeof window !== 'undefined') {
+              if (restartTimerRef.current !== null) {
+                window.clearTimeout(restartTimerRef.current);
+              }
+              restartTimerRef.current = window.setTimeout(() => {
+                setRestartFeedback((prev) => (prev?.kind === 'success' ? null : prev));
+                restartTimerRef.current = null;
+              }, 4500);
+            }
+          }
+        } else if (res.action === 'skipped-port-occupied') {
+          setRestartFeedback({
+            kind: 'error',
+            text: res.message
+          });
+        }
+      })
+      .catch((err) => {
+        if (visitSeqRef.current !== seq) return;
+        setRestartFeedback({
+          kind: 'error',
+          text: err instanceof Error ? err.message : '自动唤起插件本地服务失败'
+        });
+      })
+      .finally(() => {
+        if (visitSeqRef.current === seq) {
+          setWaking(false);
+        }
+      });
+  }, [
+    canAutoStartService,
+    checking,
+    waking,
+    restarting,
+    forceEmbed,
+    health,
+    plugin.id
+  ]);
 
   // Sandboxed `postMessage` Host Bridge:
   // - `local-bundle`: full scoped bridge (`theme.get`, `self.cards.*`, `kb.*`, `bus.*`, `jarvis.trigger`)
@@ -462,7 +563,8 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   }, []);
 
   const handleRestartService = useCallback(async () => {
-    if (restarting || !canRestartService) return;
+    if (restarting || waking || !canRestartService) return;
+    autoWakeAttemptedRef.current = true;
     setRestarting(true);
     setRestartFeedback(null);
     try {
@@ -494,7 +596,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     } finally {
       setRestarting(false);
     }
-  }, [restarting, canRestartService, plugin.id, plugin.manifest.name, runHealthCheck]);
+  }, [restarting, waking, canRestartService, plugin.id, plugin.manifest.name, runHealthCheck]);
 
   useEffect(() => {
     if (variant !== 'cabin') return;
@@ -524,18 +626,32 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     handleRestartService
   ]);
 
+  const isPendingAutoWake = Boolean(
+    hasExternalWorkspace &&
+      canAutoStartService &&
+      !forceEmbed &&
+      (waking ||
+        (checking && health === null) ||
+        (health !== null &&
+          !health.online &&
+          health.portIdle === true &&
+          !autoWakeAttemptedRef.current))
+  );
+
   const isOffline =
     hasExternalWorkspace &&
+    !isPendingAutoWake &&
     health !== null &&
     !health.online &&
     !forceEmbed;
 
   const hasWorkspaceError = Boolean(
-    bridgeFailed ||
-      health?.online === false ||
-      health?.ok === false ||
-      pack?.cards.some((card) => Boolean(card.error)) ||
-      plugin.busDiagnostics?.webhookFailed
+    !isPendingAutoWake &&
+      (bridgeFailed ||
+        health?.online === false ||
+        health?.ok === false ||
+        pack?.cards.some((card) => Boolean(card.error)) ||
+        plugin.busDiagnostics?.webhookFailed)
   );
 
   const accentStyle = {
@@ -582,7 +698,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
               <span className="cz-plugin-mode-badge">{modeBadgeLabel(plugin)}</span>
               <span
                 className={`cz-plugin-status-pill${
-                  checking
+                  waking || checking
                     ? ' is-checking'
                     : health?.online
                       ? ' is-online'
@@ -592,7 +708,12 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
                 }`}
                 role="status"
               >
-                {checking ? (
+                {waking ? (
+                  <>
+                    <Loader2 size={12} className="cz-spin" aria-hidden="true" />
+                    <span>唤起中</span>
+                  </>
+                ) : checking ? (
                   <>
                     <Loader2 size={12} className="cz-spin" aria-hidden="true" />
                     <span>探测中</span>
@@ -672,7 +793,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
               className="cz-btn cz-btn-compact"
               onClick={handleReloadFrame}
               {...closeTools}
-              disabled={checking || restarting}
+              disabled={checking || restarting || waking}
               title="重新探测外部服务并刷新页面"
             >
               <RefreshCw size={13} className={checking ? 'cz-spin' : undefined} aria-hidden="true" />
@@ -686,16 +807,22 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
               className="cz-btn cz-btn-compact"
               onClick={() => void handleRestartService()}
               {...closeTools}
-              disabled={restarting}
+              disabled={restarting || waking}
               title={`重新启动「${plugin.manifest.name}」本地服务并刷新页面`}
             >
-              {restarting ? (
+              {restarting || waking ? (
                 <Loader2 size={13} className="cz-spin" aria-hidden="true" />
               ) : (
                 <RotateCw size={13} aria-hidden="true" />
               )}
               <span>
-                {restarting ? '正在重启…' : health?.online === false ? '启动服务' : '重新启动'}
+                {waking
+                  ? '自动唤起中…'
+                  : restarting
+                    ? '正在重启…'
+                    : health?.online === false
+                      ? '启动服务'
+                      : '重新启动'}
               </span>
             </button>
           )}
@@ -965,6 +1092,25 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
                 )}
               </div>
             </div>
+          ) : isPendingAutoWake ? (
+            <div className="cz-plugin-offline-card cz-plugin-waking-card" role="status" aria-live="polite">
+              <div className="cz-plugin-offline-icon is-waking" aria-hidden="true">
+                <Loader2 size={26} className="cz-spin" />
+              </div>
+              <h3>
+                {waking
+                  ? `正在自动唤起「${plugin.manifest.name}」…`
+                  : `正在探测「${plugin.manifest.name}」连接状态…`}
+              </h3>
+              <p className="cz-plugin-offline-msg">
+                {waking
+                  ? `检测到本地端口${health?.port ? ` ${health.port} ` : ' '}空闲，正在自动启动外部工作台并在就绪后自动加载。`
+                  : '正在确认本地服务状态，如未启动且端口空闲将自动唤起。'}
+              </p>
+              {plugin.externalUrl && (
+                <code className="cz-plugin-offline-url">{plugin.externalUrl}</code>
+              )}
+            </div>
           ) : isOffline ? (
             <div className="cz-plugin-offline-card" role="status">
               <div className="cz-plugin-offline-icon" aria-hidden="true">
@@ -974,6 +1120,14 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
               <p className="cz-plugin-offline-msg">
                 {health?.message || '无法连接到外部服务'}
               </p>
+              {!restartFeedback &&
+                canAutoStartService &&
+                health?.portIdle === false &&
+                health?.port && (
+                  <p className="cz-plugin-offline-hint">
+                    检测到端口 {health.port} 当前已被占用，已跳过自动唤起以免影响现有进程；如确认需要重启，请手动点击「重新启动」。
+                  </p>
+                )}
               {plugin.effectiveWorkspace?.offlineHint && (
                 <p className="cz-plugin-offline-hint">
                   提示：{plugin.effectiveWorkspace.offlineHint}

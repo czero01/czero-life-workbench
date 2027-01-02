@@ -260,18 +260,34 @@ export function obfuscateStringLiteralsInJs(
 
 export async function obfuscateJsSource(
   source: string,
-  options?: { isModule?: boolean; seed?: string }
+  options?: { isModule?: boolean; preserveFormat?: boolean; seed?: string }
 ): Promise<string> {
   const esbuild = await loadEsbuild();
   const isModule = options?.isModule === true;
+  const preserveFormat = options?.preserveFormat === true;
+
+  let shebang = '';
+  let body = source;
+  if (body.startsWith('#!')) {
+    const nl = body.indexOf('\n');
+    if (nl !== -1) {
+      shebang = body.slice(0, nl + 1);
+      body = body.slice(nl + 1);
+    } else {
+      shebang = `${body}\n`;
+      body = '';
+    }
+  }
+
+  const formatOpt = preserveFormat ? {} : { format: isModule ? 'esm' : 'iife' };
 
   // Step 1: Compile & minify TS/JS first so identifiers are mangled and comments removed
-  const firstPass = await esbuild.transform(source, {
+  const firstPass = await esbuild.transform(body, {
     loader: 'ts',
-    target: 'es2020',
+    target: preserveFormat ? 'es2022' : 'es2020',
     minify: true,
     legalComments: 'none',
-    format: isModule ? 'esm' : 'iife'
+    ...formatOpt
   });
 
   // Step 2: Encode string literals into XOR+Base64 lookup table
@@ -282,13 +298,13 @@ export async function obfuscateJsSource(
   // Step 3: Final minify + syntax verification pass via esbuild
   const finalPass = await esbuild.transform(encodedCode, {
     loader: 'js',
-    target: 'es2020',
+    target: preserveFormat ? 'es2022' : 'es2020',
     minify: true,
     legalComments: 'none',
-    format: isModule ? 'esm' : 'iife'
+    ...formatOpt
   });
 
-  return finalPass.code;
+  return `${shebang}${finalPass.code}`;
 }
 
 async function copyDirFiltered(srcDir: string, destDir: string): Promise<void> {
@@ -434,6 +450,50 @@ export async function prepareObfuscatedMemberPluginStage(options: {
       }
       rebuilt += withoutComments.slice(lastIndex);
       await fs.writeFile(filePath, rebuilt, 'utf-8');
+    }
+  }
+
+  // Obfuscate Node.js local service & launcher scripts under `scripts/`, `server/`, or root `restart.{mjs,js}`
+  // while preserving ESM/CJS semantics, `node:*` imports, `import.meta.url`, and optional shebangs.
+  const nodeCandidateFiles: string[] = [
+    ...(await walkFilesRecursive(path.join(stagingDir, 'scripts'))),
+    ...(await walkFilesRecursive(path.join(stagingDir, 'server')))
+  ];
+  for (const rootScriptName of ['restart.mjs', 'restart.js']) {
+    const abs = path.join(stagingDir, rootScriptName);
+    try {
+      const stat = await fs.stat(abs);
+      if (stat.isFile()) nodeCandidateFiles.push(abs);
+    } catch {
+      // ignore missing optional root launcher
+    }
+  }
+
+  for (const filePath of nodeCandidateFiles) {
+    const rel = path.relative(stagingDir, filePath).replace(/\\/g, '/');
+    const lower = filePath.toLowerCase();
+
+    if (lower.endsWith('.map')) {
+      await fs.rm(filePath, { force: true });
+      strippedFiles.push(rel);
+      continue;
+    }
+
+    if (lower.endsWith('.mjs') || lower.endsWith('.js') || lower.endsWith('.ts')) {
+      const rawSource = await fs.readFile(filePath, 'utf-8');
+      const obfuscated = await obfuscateJsSource(rawSource, {
+        isModule: lower.endsWith('.mjs'),
+        preserveFormat: true,
+        seed: `${pluginId}@${version}:${rel}`
+      });
+      const targetPath = lower.endsWith('.ts')
+        ? `${filePath.slice(0, -3)}.js`
+        : filePath;
+      await fs.writeFile(targetPath, obfuscated, 'utf-8');
+      if (targetPath !== filePath) {
+        await fs.rm(filePath, { force: true });
+      }
+      obfuscatedJsFiles.push(path.relative(stagingDir, targetPath).replace(/\\/g, '/'));
     }
   }
 

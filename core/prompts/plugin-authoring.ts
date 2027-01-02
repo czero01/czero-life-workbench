@@ -2,7 +2,7 @@
 export const PLUGIN_AUTHORING_GUIDE = [
   '先按 slots.workspace.kind 选一种工作区，说明选择理由。共 4 种，前 3 种可自建。',
   '- molds 适合记录、清单、仪表盘和到期提醒。无需前端代码，使用 1–12 张卡。8 种模具为 checklist-card 清单、heatmap-streak 打卡、progress-ring 进度、recipe-steps 步骤、metric-trend 趋势、gallery-shelf 图库、countdown-alert 到期、markdown-note 笔记。需要自动到期提醒时配置倒计时事件并核对通知中心的扫描和渠道设置。',
-  '- remote-url 适合已有网页、独立后端、持续采集或后台处理。配置 url、healthUrl，按需启用 useProxy，可加 startCommandHint 和 0–12 张摘要卡。服务由用户独立启动。后台从 my-space/.runtime/server.json 读取 baseUrl，持本插件 X-CZero-Plugin-Token 调 GET /api/plugins/:id/capabilities 核实 HTTP v1、features 和 permissions，按可用能力降级。',
+  '- remote-url 适合已有网页、独立后端、持续采集或后台处理。配置 url、healthUrl，按需启用 useProxy，可加 startCommandHint 和 0–12 张摘要卡。若为本机回环服务（127.0.0.1 / localhost）且希望点击进入时在端口空闲时自动唤起，可在插件目录（my-space/plugins/<id>/ 或 plugins/installed/<id>/，会员插件可打进 scripts/、server/ 或根目录 restart.mjs）提供安全的本地启动脚本（.mjs/.js/.sh/.command），并在 plugin.json 的 slots.workspace 中声明 restartScript 与可选 autoStart（默认 true；仅在服务未启动且目标端口空闲时自动唤起一次，端口被占用时不误杀）。后台从 my-space/.runtime/server.json 读取 baseUrl，持本插件 X-CZero-Plugin-Token 调 GET /api/plugins/:id/capabilities 核实 HTTP v1、features 和 permissions，按可用能力降级。',
   '- local-bundle 适合自定义交互、离线可用的静态前端。在 plugins/installed/<id>/ 放 plugin.json 和 web/index.html（可指定 bundleEntry），不要用 MCP 创建接口注册静态包。沙箱 iframe 使用 postMessage 协议 czero-plugin-bridge-v1，先 bridge:ready，再以 bridge:request + requestId 调 theme.get、self.cards.list、self.card.mutate、kb.query、kb.getDoc、bus.pull、bus.ack、jarvis.trigger。桥接不提供通知发送、文件上传或任意网络代理，不把 Token 放进页面。',
   '- AI 快速写入提示词与统一贾维斯触发底层（写入类插件强烈建议配置）：',
   '  - 在 plugin.json 的 slots 中配置 1 条通用全兼容的 slots.aiWritePrompts（单条速记、多条批量导入与修改整理共用同一条提示词，写明 packId、cardId、operation 或写入接口与字段规范，不含密钥）与 1 条大白话 slots.quickPrompts（给工作台内置贾维斯的直达提示词，不含工具名或工程术语）。工作台会统一在板块右上角渲染「复制提示词」与「贾维斯」两个按钮，无需页面内再铺大条幅。',

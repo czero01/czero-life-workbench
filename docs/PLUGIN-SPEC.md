@@ -152,7 +152,7 @@ my-space/
 |---|---|---|
 | **`molds`（默认）** | 日常管理、清单、跟踪和到期提醒 | 无需编写任何前端代码，由工作台原生渲染 8 种高审美模具卡片（`checklist-card`、`heatmap-streak`、`progress-ring`、`recipe-steps`、`metric-trend`、`gallery-shelf`、`countdown-alert`、`markdown-note`）。 |
 | **`local-bundle`** | 需要自定义交互界面的独立小工具 / 可视化插件 | 放置在 `plugins/<id>/web/` 或 `plugins/installed/<id>/web/`，声明 `"bundleEntry": "web/index.html"`，由工作台以严格 CSP + 沙箱 `iframe` 静态托管。 |
-| **`remote-url`** | 对接已有的本地端口服务（如自媒体后台、n8n 面板）或远程 Web 系统 | 声明 `"url": "http://127.0.0.1:5200"`、可选 `"healthUrl": "/health"`、`"useProxy": true/false` 与 `"offlineHint"`；离线时自动优雅降级为状态提示与摘要卡片视图。 |
+| **`remote-url`** | 对接已有的本地端口服务（如自媒体后台、n8n 面板）或远程 Web 系统 | 声明 `"url": "http://127.0.0.1:5200"`、可选 `"healthUrl": "/health"`、`"useProxy": true/false`、`"offlineHint"`、`"restartScript": "restart.mjs"` 与 `"autoStart": true/false`；配置了本机回环 `url` 与同目录安全 `restartScript` 时（同时支持 `my-space/plugins/<id>/` 自建插件、`plugins/installed/<id>/` 本地扩展与 `member-*` 会员插件），点击进入工作区若服务未启动且目标 TCP 端口确认空闲，将通过 `POST /api/plugins/:id/wake` 自动唤起一次并在就绪后加载页面；若端口已被其他进程占用则跳过自动唤起以避免误杀；离线时优雅降级为状态提示与摘要卡片视图。 |
 | **`builtin`** | 依赖内核实现的专用工具，如番茄钟 | 仅供随内核发布的官方插件使用，需有宿主支持的 `builtinKey`。 |
 
 用户可自建前三种。工作区决定如何显示和运行，来源决定在哪里安装、谁负责维护，导航只决定入口。需要持续处理事件或定时采集时，应准备独立服务或脚本。卡片和静态页面本身没有常驻后台。

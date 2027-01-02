@@ -9,6 +9,7 @@ import {
   SpaceOperationError,
   compareSemver,
   isReservedOfficialPluginPrefix,
+  isSafeRestartScriptRelativePath,
   listAvailablePluginsWithWarnings,
   resolveSafeChild
 } from '../schema/index.js';
@@ -81,6 +82,15 @@ export async function assertBundleReady(dir: string, manifest: PluginManifest, v
   if (ws?.kind === 'local-bundle') {
     const entry = resolveSafeChild(dir, ...(ws.bundleEntry ?? 'web/index.html').split('/'));
     if (!(await fs.stat(entry).catch(() => null))?.isFile()) reject(manifest.id, '缺少静态工作区入口');
+  }
+  if (ws?.kind === 'remote-url' && ws.restartScript) {
+    if (!isSafeRestartScriptRelativePath(ws.restartScript)) {
+      reject(manifest.id, '声明了不安全的本地启动脚本路径');
+    }
+    const scriptFile = resolveSafeChild(dir, ...ws.restartScript.trim().split('/'));
+    if (!(await fs.stat(scriptFile).catch(() => null))?.isFile()) {
+      reject(manifest.id, '缺少声明的本地启动脚本');
+    }
   }
 }
 

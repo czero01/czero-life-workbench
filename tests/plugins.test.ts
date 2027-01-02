@@ -1199,4 +1199,310 @@ child.unref();
       }
     }
   });
+
+  it('auto-wakes self-built my-space remote-url plugins only when offline and port is idle, and skips when port is occupied', async () => {
+    const fakeRepo = await makeTempDir('czero-wake-repo-');
+    const spaceDir = await makeTempDir('czero-wake-space-');
+
+    await fs.mkdir(path.join(fakeRepo, 'plugins'), { recursive: true });
+    await fs.mkdir(path.join(fakeRepo, 'themes'), { recursive: true });
+    await fs.cp(
+      path.join(REPO_ROOT, 'plugins', 'core-focus'),
+      path.join(fakeRepo, 'plugins', 'core-focus'),
+      { recursive: true }
+    );
+    await fs.cp(
+      path.join(REPO_ROOT, 'themes', 'czero-editorial'),
+      path.join(fakeRepo, 'themes', 'czero-editorial'),
+      { recursive: true }
+    );
+
+    // Reserve a free loopback port, then close so it starts idle
+    const probeSrv = http.createServer();
+    await new Promise<void>((resolve) => probeSrv.listen(0, '127.0.0.1', () => resolve()));
+    const targetPort = (probeSrv.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => probeSrv.close(() => resolve()));
+
+    // Self-built plugin inside `my-space/plugins/<id>/` (source === 'registered')
+    const selfPluginDir = path.join(spaceDir, 'plugins', 'my-local-desk');
+    const pidFile = path.join(selfPluginDir, 'service.pid');
+    const modeLogFile = path.join(selfPluginDir, 'launch-modes.log');
+    await fs.mkdir(selfPluginDir, { recursive: true });
+
+    await fs.writeFile(
+      path.join(selfPluginDir, 'worker.mjs'),
+      `import http from 'node:http';
+import fs from 'node:fs';
+const port = Number(process.argv[2]);
+const pidFile = process.argv[3];
+fs.writeFileSync(pidFile, String(process.pid), 'utf-8');
+const srv = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ ok: true, pid: process.pid }));
+});
+srv.listen(port, '127.0.0.1');
+process.on('SIGTERM', () => srv.close(() => process.exit(0)));
+`,
+      'utf-8'
+    );
+
+    await fs.writeFile(
+      path.join(selfPluginDir, 'restart.mjs'),
+      `import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env.CZERO_PLUGIN_PORT);
+const pidFile = path.join(dir, 'service.pid');
+fs.appendFileSync(path.join(dir, 'launch-modes.log'), (process.env.CZERO_PLUGIN_LAUNCH_MODE || 'unknown') + '\\n', 'utf-8');
+if (fs.existsSync(pidFile)) {
+  const oldPid = Number(fs.readFileSync(pidFile, 'utf-8').trim());
+  if (Number.isInteger(oldPid) && oldPid > 0) {
+    try { process.kill(oldPid, 'SIGTERM'); } catch {}
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+const child = spawn(process.execPath, [path.join(dir, 'worker.mjs'), String(port), pidFile], {
+  cwd: dir,
+  detached: true,
+  stdio: 'ignore'
+});
+child.unref();
+`,
+      'utf-8'
+    );
+
+    await fs.writeFile(
+      path.join(selfPluginDir, 'plugin.json'),
+      JSON.stringify(
+        {
+          schemaVersion: '2.0.0',
+          id: 'my-local-desk',
+          name: '自建本地工作台',
+          version: '1.0.0',
+          category: 'plugin',
+          icon: 'coding',
+          accentToken: 'indigo',
+          description: '放在 my-space/plugins 的自建外部网页插件',
+          slots: {
+            nav: 'primary',
+            workspace: {
+              kind: 'remote-url',
+              url: `http://127.0.0.1:${targetPort}`,
+              healthUrl: '/health',
+              useProxy: false,
+              restartScript: 'restart.mjs'
+            },
+            bentoCards: []
+          }
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    // Second self-built plugin whose plugin.json mentions restartScript (e.g. synced from another computer)
+    // but the script file does NOT exist locally -> canRestartService & canAutoStartService must stay falsy
+    const syncedOnlyDir = path.join(spaceDir, 'plugins', 'synced-no-script');
+    await fs.mkdir(syncedOnlyDir, { recursive: true });
+    await fs.writeFile(
+      path.join(syncedOnlyDir, 'plugin.json'),
+      JSON.stringify(
+        {
+          schemaVersion: '2.0.0',
+          id: 'synced-no-script',
+          name: '同步但无本地脚本',
+          version: '1.0.0',
+          category: 'plugin',
+          icon: 'coding',
+          accentToken: 'slate',
+          description: '另一台电脑同步过来但本机缺少启动脚本',
+          slots: {
+            nav: 'pack',
+            workspace: {
+              kind: 'remote-url',
+              url: `http://127.0.0.1:${targetPort}`,
+              restartScript: 'restart.mjs'
+            },
+            bentoCards: []
+          }
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    let simulatedRemoteAddr: string | undefined = '127.0.0.1';
+    const server = createWorkbenchServer({
+      port: 0,
+      host: '127.0.0.1',
+      repoRoot: fakeRepo,
+      spaceDir,
+      disableScheduler: true,
+      debounceMs: 25,
+      resolveRemoteAddress: () => simulatedRemoteAddr
+    });
+    activeServers.push(server);
+    const port = await server.start();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    let squatterServer: http.Server | null = null;
+    const stopWorker = async () => {
+      try {
+        const rawPid = (await fs.readFile(pidFile, 'utf-8')).trim();
+        const pid = Number(rawPid);
+        if (Number.isInteger(pid) && pid > 0) {
+          process.kill(pid, 'SIGTERM');
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      } catch {
+        // already stopped
+      }
+      await fs.rm(pidFile, { force: true }).catch(() => undefined);
+    };
+
+    try {
+      // 1. Self-built plugin with on-disk script reports canRestartService + canAutoStartService;
+      //    synced plugin missing local script reports neither.
+      const listJson = (await (await fetch(`${baseUrl}/api/plugins`)).json()) as {
+        plugins: Array<{
+          id: string;
+          source: string;
+          canRestartService?: boolean;
+          canAutoStartService?: boolean;
+        }>;
+      };
+      const myDesk = listJson.plugins.find((p) => p.id === 'my-local-desk');
+      expect(myDesk?.source).toBe('registered');
+      expect(myDesk?.canRestartService).toBe(true);
+      expect(myDesk?.canAutoStartService).toBe(true);
+
+      const syncedMissing = listJson.plugins.find((p) => p.id === 'synced-no-script');
+      expect(syncedMissing?.canRestartService).toBeFalsy();
+      expect(syncedMissing?.canAutoStartService).toBeFalsy();
+
+      // 2. Health probe reports offline + portIdle: true when port is free
+      const healthIdle = (await (
+        await fetch(`${baseUrl}/api/plugins/my-local-desk/health`)
+      ).json()) as { online: boolean; portIdle?: boolean; port?: number };
+      expect(healthIdle.online).toBe(false);
+      expect(healthIdle.portIdle).toBe(true);
+      expect(healthIdle.port).toBe(targetPort);
+
+      // 3. LAN client is blocked from calling /wake
+      simulatedRemoteAddr = '192.168.1.99';
+      const lanWake = await fetch(`${baseUrl}/api/plugins/my-local-desk/wake`, {
+        method: 'POST'
+      });
+      expect(lanWake.status).toBe(403);
+      simulatedRemoteAddr = '127.0.0.1';
+
+      // 4. Loopback /wake automatically starts the service when port is idle
+      const wakeRes = await fetch(`${baseUrl}/api/plugins/my-local-desk/wake`, {
+        method: 'POST'
+      });
+      expect(wakeRes.status).toBe(200);
+      const wakeJson = (await wakeRes.json()) as {
+        ok: boolean;
+        action: string;
+        woken: boolean;
+        health: { online: boolean };
+      };
+      expect(wakeJson.ok).toBe(true);
+      expect(wakeJson.action).toBe('started');
+      expect(wakeJson.woken).toBe(true);
+      expect(wakeJson.health.online).toBe(true);
+      const firstPid = Number((await fs.readFile(pidFile, 'utf-8')).trim());
+      expect(firstPid).toBeGreaterThan(0);
+
+      // 5. Calling /wake again while online returns already-online WITHOUT restarting
+      const wakeAgainRes = await fetch(`${baseUrl}/api/plugins/my-local-desk/wake`, {
+        method: 'POST'
+      });
+      expect(wakeAgainRes.status).toBe(200);
+      const wakeAgainJson = (await wakeAgainRes.json()) as {
+        action: string;
+        woken: boolean;
+      };
+      expect(wakeAgainJson.action).toBe('already-online');
+      expect(wakeAgainJson.woken).toBe(false);
+      expect(Number((await fs.readFile(pidFile, 'utf-8')).trim())).toBe(firstPid);
+
+      const modesBeforeSquat = (await fs.readFile(modeLogFile, 'utf-8')).trim().split('\n');
+      expect(modesBeforeSquat).toEqual(['auto-wake']);
+
+      // 6. Stop worker and occupy the port with an unhealthy/unrelated process (HTTP 500)
+      await stopWorker();
+      squatterServer = http.createServer((_req, res) => {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('unrelated broken service');
+      });
+      await new Promise<void>((resolve) =>
+        squatterServer!.listen(targetPort, '127.0.0.1', () => resolve())
+      );
+
+      // Health sees offline + portIdle: false
+      const healthOccupied = (await (
+        await fetch(`${baseUrl}/api/plugins/my-local-desk/health`)
+      ).json()) as { online: boolean; portIdle?: boolean; port?: number };
+      expect(healthOccupied.online).toBe(false);
+      expect(healthOccupied.portIdle).toBe(false);
+      expect(healthOccupied.port).toBe(targetPort);
+
+      // /wake skips launching so the unrelated process is NOT killed
+      const wakeOccupiedRes = await fetch(`${baseUrl}/api/plugins/my-local-desk/wake`, {
+        method: 'POST'
+      });
+      expect(wakeOccupiedRes.status).toBe(200);
+      const wakeOccupiedJson = (await wakeOccupiedRes.json()) as {
+        ok: boolean;
+        action: string;
+        woken: boolean;
+        portIdle: boolean;
+      };
+      expect(wakeOccupiedJson.ok).toBe(true);
+      expect(wakeOccupiedJson.action).toBe('skipped-port-occupied');
+      expect(wakeOccupiedJson.woken).toBe(false);
+      expect(wakeOccupiedJson.portIdle).toBe(false);
+      // Script was NOT executed again
+      const modesAfterSquat = (await fs.readFile(modeLogFile, 'utf-8')).trim().split('\n');
+      expect(modesAfterSquat).toEqual(['auto-wake']);
+
+      await new Promise<void>((resolve) => squatterServer!.close(() => resolve()));
+      squatterServer = null;
+
+      // 7. Disabling autoStart via PATCH prevents /wake (409) while manual /restart still works
+      const disableAutoRes = await fetch(`${baseUrl}/api/plugins/my-local-desk`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoStart: false })
+      });
+      expect(disableAutoRes.status).toBe(200);
+      const disableAutoJson = (await disableAutoRes.json()) as {
+        plugin: { canRestartService?: boolean; canAutoStartService?: boolean };
+      };
+      expect(disableAutoJson.plugin.canRestartService).toBe(true);
+      expect(disableAutoJson.plugin.canAutoStartService).toBeFalsy();
+
+      const blockedWake = await fetch(`${baseUrl}/api/plugins/my-local-desk/wake`, {
+        method: 'POST'
+      });
+      expect(blockedWake.status).toBe(409);
+
+      const manualRestart = await fetch(`${baseUrl}/api/plugins/my-local-desk/restart`, {
+        method: 'POST'
+      });
+      expect(manualRestart.status).toBe(200);
+      const modesFinal = (await fs.readFile(modeLogFile, 'utf-8')).trim().split('\n');
+      expect(modesFinal).toEqual(['auto-wake', 'restart']);
+    } finally {
+      if (squatterServer?.listening) {
+        await new Promise<void>((resolve) => squatterServer!.close(() => resolve()));
+      }
+      await stopWorker();
+    }
+  });
 });

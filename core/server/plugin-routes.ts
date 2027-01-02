@@ -62,6 +62,35 @@ async function resolveEffectiveMemberTier(
   return manifestTier === 'trial_or_paid' ? 'trial_or_paid' : 'paid_only';
 }
 
+async function assertMemberPluginEntitledForAction(
+  ctx: PluginRouteContext,
+  pluginId: string
+): Promise<boolean> {
+  if (!isMemberPluginId(pluginId) || !ctx.memberAccountManager) {
+    return true;
+  }
+  const targetPlugin = await ctx.pluginManager.getPlugin(pluginId);
+  if (!targetPlugin) {
+    return true;
+  }
+  const tier = await resolveEffectiveMemberTier(
+    pluginId,
+    resolvePluginAccessTier(targetPlugin.manifest),
+    ctx.updaterManager
+  );
+  const ent = await ctx.memberAccountManager.evaluatePluginEntitlement(pluginId, tier);
+  if (!ent.allowed) {
+    sendError(
+      ctx.res,
+      ent.reasonCode === 'LOGIN_REQUIRED' ? 401 : 403,
+      'MEMBERSHIP_READ_ONLY',
+      ent.message
+    );
+    return false;
+  }
+  return true;
+}
+
 const MAX_PROXY_REQ_BYTES = 10 * 1024 * 1024;
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
@@ -504,11 +533,36 @@ export async function handlePluginApiRequest(
     return true;
   }
 
-  // POST /api/plugins/:id/restart (strictly loopback-only + anti-CSRF; disk-installed plugins only)
+  // POST /api/plugins/:id/wake (strictly loopback-only + anti-CSRF; wakes local service only when offline & port idle)
+  if (method === 'POST' && tail === 'wake') {
+    const access = assertLoopbackRequest(req, { resolveRemoteAddress });
+    if (!access.ok) {
+      sendError(res, access.status, access.code, access.message);
+      return true;
+    }
+    if (!(await assertMemberPluginEntitledForAction(ctx, pluginId))) {
+      return true;
+    }
+    const outcome = await pluginManager.wakeService(pluginId);
+    if (outcome.woken) {
+      broadcastEvent('plugin-updated', {
+        reason: 'woken',
+        pluginId,
+        timestamp: outcome.checkedAt
+      });
+    }
+    sendJson(res, 200, outcome);
+    return true;
+  }
+
+  // POST /api/plugins/:id/restart (strictly loopback-only + anti-CSRF; local-script loopback plugins only)
   if (method === 'POST' && tail === 'restart') {
     const access = assertLoopbackRequest(req, { resolveRemoteAddress });
     if (!access.ok) {
       sendError(res, access.status, access.code, access.message);
+      return true;
+    }
+    if (!(await assertMemberPluginEntitledForAction(ctx, pluginId))) {
       return true;
     }
     const outcome = await pluginManager.restartService(pluginId);
@@ -585,25 +639,8 @@ export async function handlePluginApiRequest(
       return true;
     }
     if (method === 'POST') {
-      if (isMemberPluginId(pluginId) && ctx.memberAccountManager) {
-        const targetPlugin = await pluginManager.getPlugin(pluginId);
-        if (targetPlugin) {
-          const tier = await resolveEffectiveMemberTier(
-            pluginId,
-            resolvePluginAccessTier(targetPlugin.manifest),
-            ctx.updaterManager
-          );
-          const ent = await ctx.memberAccountManager.evaluatePluginEntitlement(pluginId, tier);
-          if (!ent.allowed) {
-            sendError(
-              res,
-              ent.reasonCode === 'LOGIN_REQUIRED' ? 401 : 403,
-              'MEMBERSHIP_READ_ONLY',
-              ent.message
-            );
-            return true;
-          }
-        }
+      if (!(await assertMemberPluginEntitledForAction(ctx, pluginId))) {
+        return true;
       }
       const token = extractIngestToken(req);
       const body = await readJsonBody(req, MAX_IMPORT_BODY_BYTES);

@@ -133,7 +133,19 @@ export function isAllowedPluginBundlePath(relPath: string): boolean {
   if (norm === 'plugin.json' || norm === 'README.md') {
     return true;
   }
-  return segments[0] === 'defaults' || segments[0] === 'web' || segments[0] === 'assets';
+  if (
+    segments.length === 1 &&
+    /^restart\.(mjs|js|sh|command)$/i.test(segments[0]!)
+  ) {
+    return true;
+  }
+  return (
+    segments[0] === 'defaults' ||
+    segments[0] === 'web' ||
+    segments[0] === 'assets' ||
+    segments[0] === 'scripts' ||
+    segments[0] === 'server'
+  );
 }
 
 async function collectDirectoryFiles(

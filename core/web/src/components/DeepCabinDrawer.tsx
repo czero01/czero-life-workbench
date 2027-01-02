@@ -26,8 +26,10 @@ import {
 } from '../../../schema/pack.js';
 import {
   hasDedicatedPluginWorkspace,
+  type PluginAccessTier,
   type ResolvedPlugin
 } from '../../../schema/plugin.js';
+import type { MemberAccountStatusSnapshot } from '../../../member/types.js';
 import type { ResolvedCard, ResolvedPack } from '../../../schema/workbench.js';
 import { PluginAiActionBar } from './PluginAiActionBar.js';
 import { PluginWorkspaceHost } from './PluginWorkspaceHost.js';
@@ -67,6 +69,12 @@ export interface DeepCabinDrawerProps {
   }) => Promise<string | void>;
   onSaveConstraints?: (patch: Partial<ProfileConstraintsValue>) => Promise<void>;
   onTriggerQuickPrompt?: (payload: QuickPromptTriggerPayload) => void;
+  memberStatus?: MemberAccountStatusSnapshot | null;
+  memberAccessTier?: PluginAccessTier;
+  onOpenMemberAccess?: (opts: {
+    mode: 'login' | 'upgrade' | 'account';
+    targetPlugin?: { id: string; name: string; accessTier: PluginAccessTier };
+  }) => void;
 }
 
 const cardIcons = {
@@ -133,7 +141,10 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
   actionContext,
   onTriggerWeeklyReview,
   onSaveConstraints,
-  onTriggerQuickPrompt
+  onTriggerQuickPrompt,
+  memberStatus = null,
+  memberAccessTier,
+  onOpenMemberAccess
 }) => {
   const [keyword, setKeyword] = useState('');
   const [choosing, setChoosing] = useState(false);
@@ -516,6 +527,9 @@ export const DeepCabinDrawer: React.FC<DeepCabinDrawerProps> = ({
                 onMutateCard={onMutateCard}
                 onTriggerQuickPrompt={onTriggerQuickPrompt}
                 actionContext={drawerActionContext}
+                memberStatus={memberStatus}
+                memberAccessTier={memberAccessTier}
+                onOpenMemberAccess={onOpenMemberAccess}
               />
             </div>
           )}

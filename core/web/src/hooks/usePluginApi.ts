@@ -5,6 +5,7 @@ import type {
   PluginHealthResult,
   PluginNavSlot,
   PluginRestartResult,
+  PluginWakeResult,
   PluginWorkspaceKind,
   ResolvedPlugin
 } from '../../../schema/plugin.js';
@@ -35,6 +36,7 @@ export interface RegisterPluginRequest {
       url?: string;
       healthUrl?: string;
       useProxy?: boolean;
+      autoStart?: boolean;
       offlineHint?: string;
       openExternalLabel?: string;
     };
@@ -60,6 +62,7 @@ export interface UpdatePluginRequest {
   url?: string;
   healthUrl?: string | null;
   useProxy?: boolean;
+  autoStart?: boolean;
   offlineHint?: string | null;
   bentoCards?: PluginCardRegistrationInput[];
 }
@@ -226,6 +229,19 @@ export async function restartPluginServiceApi(
     throw new Error(await parseApiError(res, '重启插件本地服务失败'));
   }
   return (await res.json()) as PluginRestartResult;
+}
+
+export async function wakePluginServiceApi(
+  pluginId: string
+): Promise<PluginWakeResult> {
+  const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/wake`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' }
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, '自动唤起插件本地服务失败'));
+  }
+  return (await res.json()) as PluginWakeResult;
 }
 
 export function buildPluginIngestCurlExample(
