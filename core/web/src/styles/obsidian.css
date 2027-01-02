@@ -3138,7 +3138,8 @@ details.obs-callout > summary.obs-callout-head {
     padding: 0;
   }
 
-  .cz-desk-layout[data-cabin="plugin:core-obsidian"] .cz-plugin-host.is-embedded + .studio-footer {
+  .cz-desk-layout[data-cabin="plugin:core-obsidian"] .cz-plugin-host.is-embedded + .studio-footer,
+  .cz-desk-layout[data-cabin="plugin:core-obsidian"] .cz-plugin-tools-footer {
     display: none;
   }
 

@@ -113,6 +113,7 @@ import '../../styles/obsidian.css';
 export interface ObsidianWorkspaceProps {
   plugin: ResolvedPlugin;
   variant?: 'cabin' | 'drawer';
+  isActive?: boolean;
   sseTick?: number;
   onAskInChat?: (snippet: AttachedKbSnippet) => void;
   onTriggerQuickPrompt?: (payload: PluginQuickPromptPayload) => void;
@@ -390,6 +391,7 @@ function renderObsidianFileIcon(
 export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   plugin,
   variant = 'cabin',
+  isActive = true,
   sseTick = 0,
   onAskInChat,
   onTriggerQuickPrompt,
@@ -554,7 +556,15 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
   }, [mobile, activeTabId]);
 
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!isActive) {
+      setMoreOpen(false);
+      setVaultMenuOpen(false);
+      setFormatOpen(false);
+    }
+  }, [isActive]);
+
+  useEffect(() => {
+    if (!isActive || !moreOpen) return;
     const dismiss = (event: Event) => {
       if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
     };
@@ -564,11 +574,11 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
       document.removeEventListener('pointerdown', dismiss);
       document.removeEventListener('focusin', dismiss);
     };
-  }, [moreOpen]);
+  }, [isActive, moreOpen]);
 
   // Close vault popover on outside click
   useEffect(() => {
-    if (!vaultMenuOpen) return;
+    if (!isActive || !vaultMenuOpen) return;
     const onDown = (e: PointerEvent) => {
       if (!vaultMenuRef.current?.contains(e.target as Node)) {
         setVaultMenuOpen(false);
@@ -576,7 +586,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
-  }, [vaultMenuOpen]);
+  }, [isActive, vaultMenuOpen]);
 
   // Load vaults list
   const loadVaults = useCallback(async () => {
@@ -1164,6 +1174,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
 
   // Global Obsidian keyboard shortcuts inside workspace: Cmd+O Quick Switcher, Cmd+Shift+F Search, Cmd+E Mode
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 'o') {
@@ -1190,7 +1201,7 @@ export const ObsidianWorkspace: React.FC<ObsidianWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightbox, switcherOpen, dialog, moreOpen, setLeftOpen]);
+  }, [isActive, lightbox, switcherOpen, dialog, moreOpen, setLeftOpen]);
 
   // Quick Switcher filtered candidates (Markdown notes + other vault files)
   const switcherMatches = useMemo(() => {

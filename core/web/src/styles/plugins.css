@@ -134,6 +134,36 @@
   box-shadow: var(--cz-shadow-card, 0 8px 26px -14px rgba(24, 30, 40, 0.16));
 }
 
+.cz-plugin-workspace-layer.is-active {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.cz-plugin-workspace-layer.is-inactive,
+.cz-cabin-keepalive.is-inactive {
+  position: fixed;
+  top: 0;
+  left: calc(var(--rail-edge, 0px) + var(--rail-size, 0px) + var(--rail-gap, 0px));
+  right: var(--rail-edge, 0px);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
+  contain: layout style paint;
+}
+
+.cz-cabin-keepalive.is-active {
+  width: 100%;
+  min-width: 0;
+}
+
 .cz-plugin-host.is-drawer { height: 100%; }
 .cz-plugin-host.is-drawer .cz-plugin-stage {
   min-height: 0;
@@ -167,14 +197,25 @@
 }
 
 @media (width > 720px) {
-  .cz-desk-layout:has(.cz-plugin-host.is-embedded.is-full-height) .cz-desk-canvas {
+  .cz-desk-layout:has(.cz-cabin-keepalive.is-active .cz-plugin-host.is-embedded.is-full-height) .cz-desk-canvas,
+  .cz-desk-layout:has(> .cz-desk-canvas > .cz-plugin-host.is-embedded.is-full-height) .cz-desk-canvas {
     display: flex;
     flex-direction: column;
     height: 100dvh;
     min-height: 100dvh;
   }
 
-  .cz-desk-layout:has(.cz-plugin-host.is-embedded.is-full-height)
+  .cz-desk-layout:has(.cz-cabin-keepalive.is-active .cz-plugin-host.is-embedded.is-full-height)
+    .cz-cabin-keepalive.is-active {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .cz-desk-layout:has(.cz-cabin-keepalive.is-active .cz-plugin-host.is-embedded.is-full-height)
+    .cz-cabin-keepalive.is-active .cz-plugin-host.is-embedded.is-full-height,
+  .cz-desk-layout:has(> .cz-desk-canvas > .cz-plugin-host.is-embedded.is-full-height)
     .cz-plugin-host.is-embedded.is-full-height {
     flex: 1;
     height: auto;
@@ -185,6 +226,11 @@
 @media (width > 720px) and (max-width: 1099px) {
   .cz-plugin-host.is-embedded {
     padding: 14px 0;
+  }
+
+  .cz-plugin-workspace-layer.is-inactive,
+  .cz-cabin-keepalive.is-inactive {
+    left: calc(var(--rail-edge, 14px) + 72px + var(--rail-gap, 20px));
   }
 }
 
@@ -200,7 +246,8 @@
   min-height: 0;
 }
 
-.cz-plugin-host.is-embedded + .studio-footer {
+.cz-plugin-host.is-embedded + .studio-footer,
+.cz-plugin-tools-footer {
   padding: 6px 4px 10px;
   min-height: 56px;
 }
@@ -311,6 +358,11 @@
 }
 
 @media (max-width: 720px) {
+  .cz-plugin-workspace-layer.is-inactive,
+  .cz-cabin-keepalive.is-inactive {
+    left: 0;
+    right: 0;
+  }
   .is-drawer .cz-plugin-tools {
     position-area: none;
     inset: 0;

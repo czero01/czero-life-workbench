@@ -157,9 +157,21 @@ html:has(.cabin-overlay) { overflow: hidden; }
 :is(.cabin-fullscreen, .cabin-close):active { transform: scale(.92); }
 .cabin-search button { position: absolute; right: 3px; width: 30px; height: 30px; }
 
-.cz-cabin-drawer .cz-panel-body.cabin-content {
+.cabin-panes-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cz-cabin-drawer .cabin-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
   gap: 16px;
   padding: 0 var(--inset) 32px;
   overscroll-behavior: contain;
@@ -167,7 +179,38 @@ html:has(.cabin-overlay) { overflow: hidden; }
   scrollbar-color: color-mix(in srgb, var(--cz-text-muted) 25%, transparent) transparent;
   overflow-wrap: anywhere;
 }
+.cz-cabin-drawer .cabin-content.is-inactive {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+  contain: layout style paint;
+}
 .cabin-content > * { flex: none; }
+
+/* Parked keep-alive drawer keeps mounted workspaces/iframes alive with exact box dimensions
+   while staying completely invisible, unfocusable, and out of document/backdrop flow. */
+.cz-cabin-drawer-parked {
+  position: fixed;
+  top: 0;
+  left: calc(var(--rail-edge, 0px) + var(--rail-size, 0px) + var(--rail-gap, 0px));
+  right: var(--rail-edge, 0px);
+  height: 100dvh;
+  padding: 20px 0;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
+  contain: layout style paint;
+}
+.cz-cabin-drawer-parked > .cz-drawer.cz-cabin-drawer {
+  width: 100%;
+  height: 100%;
+  animation: none !important;
+}
 
 /* External apps share the drawer toolbar. Leave a short jump to the cards below. */
 .cz-backdrop.cabin-overlay > .cz-drawer.cz-cabin-drawer[data-workspace] {
@@ -206,6 +249,19 @@ html:has(.cabin-overlay) { overflow: hidden; }
   scrollbar-gutter: auto;
 }
 .cabin-workspace-frame { height: 100%; min-height: 300px; }
+.cabin-workspace-frame.is-search-hidden {
+  position: fixed;
+  top: 0;
+  left: calc(var(--rail-edge, 0px) + var(--rail-size, 0px) + var(--rail-gap, 0px));
+  right: var(--rail-edge, 0px);
+  height: 100dvh;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
+  contain: layout style paint;
+}
 .cabin-workspace-frame:has(+ .cabin-summary-link) { height: calc(100% - 32px); }
 .cabin-workspace-frame[data-workspace-flow="scroll"],
 .cabin-workspace-frame[data-workspace-flow="scroll"]:has(+ .cabin-summary-link) {
@@ -842,6 +898,12 @@ html:has(.cabin-overlay) { overflow: hidden; }
 .cabin-empty button { color: var(--cz-text-secondary); font-size: 14px; text-decoration: underline; text-underline-offset: 4px; }
 
 @media (max-width: 720px) {
+  .cz-cabin-drawer-parked,
+  .cabin-workspace-frame.is-search-hidden {
+    left: 0;
+    right: 0;
+    padding: 0;
+  }
   .cz-backdrop.cabin-overlay { align-items: flex-end; padding: 0; }
   .cz-backdrop.cabin-overlay > .cz-drawer.cz-cabin-drawer {
     --inset: clamp(14px, 4vw, 22px);
@@ -1003,6 +1065,10 @@ html:has(.cabin-overlay) { overflow: hidden; }
     --frame: 14px;
     left: calc(var(--rail-edge) + 72px);
   }
+  .cz-cabin-drawer-parked,
+  .cabin-workspace-frame.is-search-hidden {
+    left: calc(var(--rail-edge, 14px) + 72px + var(--rail-gap, 20px));
+  }
 }
 @keyframes cabin-expand {
   from { opacity: 1; transform: translateX(-10px) scale(.99); }
@@ -1011,18 +1077,18 @@ html:has(.cabin-overlay) { overflow: hidden; }
 
 /* Keep the source's content crisp while its outline opens into the detail view. */
 :root[data-cabin-motion]:not(:has(.cabin-overlay)) [data-cabin-source],
-:root[data-cabin-motion] .cz-cabin-drawer { view-transition-name: cabin-surface; }
+:root[data-cabin-motion] .cabin-overlay .cz-cabin-drawer { view-transition-name: cabin-surface; }
 .bento-card-title > span, .cabin-subject { display: inline-block; }
 :root[data-cabin-motion]:not(:has(.cabin-overlay)) [data-cabin-source] :is(
   .bento-card-title > span, .cz-explore-link-title, .rail-copy strong, .rail-pack > span),
-:root[data-cabin-motion] .cabin-subject { view-transition-name: cabin-label; }
+:root[data-cabin-motion] .cabin-overlay .cabin-subject { view-transition-name: cabin-label; }
 :root[data-cabin-motion]:not(:has(.cabin-overlay)) [data-cabin-source] :is(.bento-card-header, .cz-explore-link-icon) > :is(.buddy, .pack-icon),
-:root[data-cabin-motion] .cabin-heading h3 > :is(.buddy, .pack-icon),
+:root[data-cabin-motion] .cabin-overlay .cabin-content.is-active .cabin-heading h3 > :is(.buddy, .pack-icon),
 :root[data-cabin-motion]:not(:has(.cabin-overlay)) [data-cabin-source] .rail-ring,
-:root[data-cabin-motion] [data-origin=rail] .cz-cabin-card:has(.cabin-subject) .cz-checklist-dial { view-transition-name: cabin-mark; }
+:root[data-cabin-motion] .cabin-overlay[data-origin=rail] .cabin-content.is-active .cz-cabin-card:has(.cabin-subject) .cz-checklist-dial { view-transition-name: cabin-mark; }
 :root[data-cabin-motion]:not(:has(.cabin-overlay)) [data-cabin-source] .bento-card-body,
-:root[data-cabin-motion] [data-origin=card] .cz-cabin-card:has(.cabin-subject) > :not(.cabin-heading, .cz-checklist-mold),
-:root[data-cabin-motion] [data-origin=card] .cz-cabin-card:has(.cabin-subject) .cz-checklist-groups { view-transition-name: cabin-body; }
+:root[data-cabin-motion] .cabin-overlay[data-origin=card] .cabin-content.is-active .cz-cabin-card:has(.cabin-subject) > :not(.cabin-heading, .cz-checklist-mold),
+:root[data-cabin-motion] .cabin-overlay[data-origin=card] .cabin-content.is-active .cz-cabin-card:has(.cabin-subject) .cz-checklist-groups { view-transition-name: cabin-body; }
 
 /* Suppress the fallback for the lifetime of the dialog, including after cleanup. */
 @supports (view-transition-name: cabin-surface) {

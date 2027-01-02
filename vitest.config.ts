@@ -77,6 +77,7 @@ export default defineConfig({
             'tests/vault-bills-ui.test.tsx',
             'tests/ledger-card-ui.test.tsx',
             'tests/plugins-ui.test.tsx',
+            'tests/plugin-keepalive-ui.test.tsx',
             'tests/plugin-ai-prompts-ui.test.tsx',
             'tests/plugin-context-menu-ui.test.tsx',
             'tests/memo-plugin.test.tsx',

@@ -1,7 +1,8 @@
 /* =========================================================
    Local-Only Encrypted Vault Cabin (AI-Isolated Security UI)
    ========================================================= */
-.cz-plugin-host.is-embedded > .cz-vault-cabin {
+.cz-plugin-host.is-embedded > .cz-vault-cabin,
+.cz-plugin-host.is-embedded .cz-plugin-workspace-layer > .cz-vault-cabin {
   padding-top: 20px;
 }
 
@@ -10,7 +11,8 @@
 }
 
 @media (max-width: 720px) {
-  .cz-plugin-host.is-embedded > .cz-vault-cabin {
+  .cz-plugin-host.is-embedded > .cz-vault-cabin,
+  .cz-plugin-host.is-embedded .cz-plugin-workspace-layer > .cz-vault-cabin {
     padding-top: 8px;
   }
 }

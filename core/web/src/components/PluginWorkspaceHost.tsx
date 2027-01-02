@@ -77,6 +77,7 @@ export interface PluginWorkspaceHostProps {
   plugin: ResolvedPlugin;
   pack?: ResolvedPack | null;
   variant?: 'cabin' | 'drawer';
+  isActive?: boolean;
   toolsPopoverId?: string;
   obsidianTick?: number;
   energyTick?: number;
@@ -158,6 +159,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   plugin,
   pack,
   variant = 'cabin',
+  isActive = true,
   toolsPopoverId,
   obsidianTick = 0,
   energyTick = 0,
@@ -199,6 +201,9 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
   const restartTimerRef = useRef<number | null>(null);
   const autoWakeAttemptedRef = useRef(false);
   const visitSeqRef = useRef(0);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const wasActiveRef = useRef(isActive);
 
   const isBuiltinWorkspace = Boolean(
     plugin.effectiveWorkspace?.kind === 'builtin' &&
@@ -352,6 +357,36 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     }
   }, [plugin.id, resolvedWorkspaceSrc, hasDedicatedWorkspace, isBuiltinWorkspace, runHealthCheck]);
 
+  // If an external service was offline when the user switched away, gently re-probe
+  // upon returning. When already online/loaded, leave the live iframe completely untouched.
+  useEffect(() => {
+    const prevActive = wasActiveRef.current;
+    wasActiveRef.current = isActive;
+    if (
+      !prevActive &&
+      isActive &&
+      hasExternalWorkspace &&
+      health !== null &&
+      !health.online &&
+      !forceEmbed &&
+      !checking &&
+      !restarting &&
+      !waking
+    ) {
+      autoWakeAttemptedRef.current = false;
+      void runHealthCheck();
+    }
+  }, [
+    isActive,
+    hasExternalWorkspace,
+    health,
+    forceEmbed,
+    checking,
+    restarting,
+    waking,
+    runHealthCheck
+  ]);
+
   // Automatic one-shot local service wake-up on plugin open:
   // Only triggers when the loopback remote-url service is offline AND its target TCP port
   // is confirmed idle (so we never kill an unrelated process or loop-restart a broken server).
@@ -443,6 +478,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
     ]);
 
     const handleBridgeJarvisTrigger = (payload: NormalizedJarvisTriggerPayload) => {
+      if (!isActiveRef.current) return;
       if (onTriggerQuickPrompt) {
         onTriggerQuickPrompt({
           packId: payload.packId ?? plugin.id,
@@ -952,7 +988,7 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
         </div>
       )}
 
-      {activeTab === 'cards' && pack && !hideSummaryCardsView ? (
+      {activeTab === 'cards' && pack && !hideSummaryCardsView && (
         <div className="cz-plugin-cards-view">
           {pack.cards.map((card) => (
             <section key={card.id} className="cz-plugin-summary-card">
@@ -971,304 +1007,322 @@ const WorkspaceContent: React.FC<PluginWorkspaceHostProps> = ({
             </section>
           ))}
         </div>
-      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'obsidian-notes' ? (
-        <Suspense
-          fallback={
-            <div className="cz-plugin-stage">
-              <div className="cz-plugin-frame-loading" aria-live="polite">
-                <Loader2 size={18} className="cz-spin" aria-hidden="true" />
-                <span>正在唤醒 Obsidian 笔记工作区…</span>
-              </div>
-            </div>
-          }
+      )}
+
+      {hasDedicatedWorkspace ? (
+        <div
+          className={`cz-plugin-workspace-layer${
+            activeTab === 'workspace' ? ' is-active' : ' is-inactive'
+          }`}
+          aria-hidden={activeTab !== 'workspace' || undefined}
+          inert={activeTab !== 'workspace' || undefined}
+          style={activeTab === 'workspace' ? undefined : { visibility: 'hidden' }}
         >
-          <LazyObsidianWorkspace
-            plugin={plugin}
-            variant={variant}
-            sseTick={obsidianTick}
-            onAskInChat={onAskInChat}
-            onTriggerQuickPrompt={onTriggerQuickPrompt}
-            onOpenConnectors={onOpenConnectors}
-            onOpenPluginManager={onOpenPluginManager}
-            onDataMutated={onDataMutated}
-          />
-        </Suspense>
-      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'pomodoro-timer' ? (
-        <Suspense
-          fallback={
-            <div className="cz-plugin-stage">
-              <div className="cz-plugin-frame-loading" aria-live="polite">
-                <Loader2 size={18} className="cz-spin" aria-hidden="true" />
-                <span>正在加载番茄专注工作区…</span>
-              </div>
-            </div>
-          }
-        >
-          <LazyPomodoroWorkspace
-            plugin={plugin}
-            pack={pack}
-            variant={variant}
-            onMutateCard={onMutateCard}
-            onOpenNotifications={onOpenNotifications}
-            onTriggerQuickPrompt={onTriggerQuickPrompt}
-          />
-        </Suspense>
-      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'energy-lab' ? (
-        <Suspense
-          fallback={
-            <div className="cz-plugin-stage">
-              <div className="cz-plugin-frame-loading" aria-live="polite">
-                <Loader2 size={18} className="cz-spin" aria-hidden="true" />
-                <span>正在加载健康与精力运动打卡工作区…</span>
-              </div>
-            </div>
-          }
-        >
-          <LazyEnergyLabWorkspace
-            plugin={plugin}
-            pack={pack}
-            variant={variant}
-            energyTick={energyTick}
-            onDataMutated={onDataMutated}
-            onTriggerQuickPrompt={onTriggerQuickPrompt}
-          />
-        </Suspense>
-      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'memo-board' ? (
-        <Suspense
-          fallback={
-            <div className="cz-plugin-stage">
-              <div className="cz-plugin-frame-loading" aria-live="polite">
-                <Loader2 size={18} className="cz-spin" aria-hidden="true" />
-                <span>正在加载备忘录工作区…</span>
-              </div>
-            </div>
-          }
-        >
-          <LazyMemoWorkspace
-            plugin={plugin}
-            pack={pack}
-            variant={variant}
-            onMutateCard={onMutateCard}
-            onOpenNotifications={onOpenNotifications}
-            onTriggerQuickPrompt={onTriggerQuickPrompt}
-            actionContext={actionContext}
-          />
-        </Suspense>
-      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'local-vault' ? (
-        <VaultCabin
-          sessionToken={vaultSessionToken}
-          vaultTick={vaultTick}
-          variant={variant}
-          onSessionTokenChange={onVaultSessionTokenChange ?? (() => undefined)}
-        />
-      ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'local-ledger' ? (
-        <Suspense
-          fallback={
-            <div className="cz-plugin-stage">
-              <div className="cz-plugin-frame-loading" aria-live="polite">
-                <Loader2 size={18} className="cz-spin" aria-hidden="true" />
-                <span>正在加载加密记账本工作区…</span>
-              </div>
-            </div>
-          }
-        >
-          <LazyLedgerCabin
-            sessionToken={vaultSessionToken}
-            vaultTick={vaultTick}
-            variant={variant}
-            onSessionTokenChange={onVaultSessionTokenChange ?? (() => undefined)}
-            onBillsPolicySync={onBillsPolicySync}
-          />
-        </Suspense>
-      ) : hasExternalWorkspace && resolvedWorkspaceSrc ? (
-        <div className="cz-plugin-stage">
-          {lanLoopbackMismatch && !forceEmbed ? (
-            <div className="cz-plugin-offline-card" role="status">
-              <div className="cz-plugin-offline-icon" aria-hidden="true">
-                <Plug size={26} />
-              </div>
-              <h3>局域网访问需开启同源代理</h3>
-              <p className="cz-plugin-offline-msg">
-                当前正通过局域网打开工作台，该插件地址指向电脑本机（<code>{plugin.externalUrl}</code>），手机或其他设备直接访问会被拦截。开启工作台同源代理即可在当前设备正常加载。
-              </p>
-              {proxyEnableError && (
-                <p className="cz-plugin-offline-hint">{proxyEnableError}</p>
-              )}
-              <div className="cz-plugin-offline-actions">
-                <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health} failure="LAN_PROXY" />
-                <button
-                  type="button"
-                  className="cz-btn is-primary"
-                  onClick={() => void handleEnableLanProxy()}
-                  disabled={enablingProxy}
-                >
-                  {enablingProxy ? (
-                    <Loader2 size={14} className="cz-spin" aria-hidden="true" />
-                  ) : (
-                    <Plug size={14} aria-hidden="true" />
-                  )}
-                  <span>{enablingProxy ? '正在开启代理…' : '开启局域网代理并加载'}</span>
-                </button>
-                {hasCards && variant === 'cabin' && (
-                  <button
-                    type="button"
-                    className="cz-btn"
-                    onClick={() => setActiveTab('cards')}
-                  >
-                    查看已同步的摘要卡片
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : isPendingAutoWake ? (
-            <div className="cz-plugin-offline-card cz-plugin-waking-card" role="status" aria-live="polite">
-              <div className="cz-plugin-offline-icon is-waking" aria-hidden="true">
-                <Loader2 size={26} className="cz-spin" />
-              </div>
-              <h3>
-                {waking
-                  ? `正在自动唤起「${plugin.manifest.name}」…`
-                  : `正在探测「${plugin.manifest.name}」连接状态…`}
-              </h3>
-              <p className="cz-plugin-offline-msg">
-                {waking
-                  ? `检测到本地端口${health?.port ? ` ${health.port} ` : ' '}空闲，正在自动启动外部工作台并在就绪后自动加载。`
-                  : '正在确认本地服务状态，如未启动且端口空闲将自动唤起。'}
-              </p>
-              {plugin.externalUrl && (
-                <code className="cz-plugin-offline-url">{plugin.externalUrl}</code>
-              )}
-            </div>
-          ) : isOffline ? (
-            <div className="cz-plugin-offline-card" role="status">
-              <div className="cz-plugin-offline-icon" aria-hidden="true">
-                <AlertTriangle size={26} />
-              </div>
-              <h3>{isLocalBundleWorkspace ? '本地插件入口不可用' : '外部服务当前未启动或不可达'}</h3>
-              <p className="cz-plugin-offline-msg">
-                {health?.message || '无法连接到外部服务'}
-              </p>
-              {!restartFeedback &&
-                canAutoStartService &&
-                health?.portIdle === false &&
-                health?.port && (
-                  <p className="cz-plugin-offline-hint">
-                    检测到端口 {health.port} 当前已被占用，已跳过自动唤起以免影响现有进程；如确认需要重启，请手动点击「重新启动」。
-                  </p>
-                )}
-              {plugin.effectiveWorkspace?.offlineHint && (
-                <p className="cz-plugin-offline-hint">
-                  提示：{plugin.effectiveWorkspace.offlineHint}
-                </p>
-              )}
-              {plugin.effectiveWorkspace?.startCommandHint && (
-                <div className="cz-plugin-offline-start-cmd">
-                  <code className="cz-plugin-offline-url">
-                    {plugin.effectiveWorkspace.startCommandHint}
-                  </code>
-                  <button
-                    type="button"
-                    className="cz-btn cz-btn-compact"
-                    onClick={() => void handleCopyStartCommand()}
-                  >
-                    {copiedStartCmd ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                    <span>{copiedStartCmd ? '已复制启动命令' : '复制启动命令'}</span>
-                  </button>
+          {isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'obsidian-notes' ? (
+            <Suspense
+              fallback={
+                <div className="cz-plugin-stage">
+                  <div className="cz-plugin-frame-loading" aria-live="polite">
+                    <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                    <span>正在唤醒 Obsidian 笔记工作区…</span>
+                  </div>
                 </div>
-              )}
-              {plugin.externalUrl && !plugin.effectiveWorkspace?.startCommandHint && (
-                <code className="cz-plugin-offline-url">{plugin.externalUrl}</code>
-              )}
-              {restartFeedback?.kind === 'error' && (
-                <p className="cz-plugin-offline-hint is-error" role="alert">
-                  {restartFeedback.text}
-                </p>
-              )}
-              <div className="cz-plugin-offline-actions">
-                {canRestartService && (
-                  <button
-                    type="button"
-                    className="cz-btn is-primary"
-                    onClick={() => void handleRestartService()}
-                    disabled={restarting}
-                  >
-                    {restarting ? (
-                      <Loader2 size={14} className="cz-spin" aria-hidden="true" />
-                    ) : (
-                      <RotateCw size={14} aria-hidden="true" />
-                    )}
-                    <span>{restarting ? '正在启动服务…' : '一键启动服务'}</span>
-                  </button>
-                )}
-                <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health} />
-                <button
-                  type="button"
-                  className={canRestartService ? 'cz-btn' : 'cz-btn is-primary'}
-                  onClick={() => void runHealthCheck()}
-                  disabled={checking || restarting}
-                >
-                  {checking ? (
-                    <Loader2 size={14} className="cz-spin" aria-hidden="true" />
-                  ) : (
-                    <RefreshCw size={14} aria-hidden="true" />
-                  )}
-                  <span>重新探测连接</span>
-                </button>
-                <button
-                  type="button"
-                  className="cz-btn"
-                  onClick={() => setForceEmbed(true)}
-                >
-                  仍然尝试加载页面
-                </button>
-                {hasCards && variant === 'cabin' && (
-                  <button
-                    type="button"
-                    className="cz-btn"
-                    onClick={() => setActiveTab('cards')}
-                  >
-                    查看已同步的摘要卡片
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <>
-              {!iframeLoaded && (
-                <div className="cz-plugin-frame-loading" aria-live="polite">
-                  <Loader2 size={18} className="cz-spin" aria-hidden="true" />
-                  <span>正在加载「{plugin.manifest.name}」工作区…</span>
-                </div>
-              )}
-              <iframe
-                ref={iframeRef}
-                key={`${plugin.id}:${resolvedWorkspaceSrc}:${iframeKey}`}
-                className={`cz-plugin-iframe${iframeLoaded ? ' is-loaded' : ''}`}
-                src={resolvedWorkspaceSrc}
-                title={`${plugin.manifest.name} 外部工作区`}
-                sandbox={sandboxAttr}
-                referrerPolicy="no-referrer"
-                onLoad={() => {
-                  setIframeLoaded(true);
-                  if (isLocalBundleWorkspace) {
-                    try {
-                      iframeRef.current?.contentWindow?.postMessage(
-                        buildPluginBridgeInitPayload(plugin, pack),
-                        '*'
-                      );
-                    } catch {
-                      // ignore
-                    }
-                  }
-                }}
+              }
+            >
+              <LazyObsidianWorkspace
+                plugin={plugin}
+                variant={variant}
+                isActive={isActive && activeTab === 'workspace'}
+                sseTick={obsidianTick}
+                onAskInChat={onAskInChat}
+                onTriggerQuickPrompt={onTriggerQuickPrompt}
+                onOpenConnectors={onOpenConnectors}
+                onOpenPluginManager={onOpenPluginManager}
+                onDataMutated={onDataMutated}
               />
-            </>
-          )}
+            </Suspense>
+          ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'pomodoro-timer' ? (
+            <Suspense
+              fallback={
+                <div className="cz-plugin-stage">
+                  <div className="cz-plugin-frame-loading" aria-live="polite">
+                    <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                    <span>正在加载番茄专注工作区…</span>
+                  </div>
+                </div>
+              }
+            >
+              <LazyPomodoroWorkspace
+                plugin={plugin}
+                pack={pack}
+                variant={variant}
+                onMutateCard={onMutateCard}
+                onOpenNotifications={onOpenNotifications}
+                onTriggerQuickPrompt={onTriggerQuickPrompt}
+              />
+            </Suspense>
+          ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'energy-lab' ? (
+            <Suspense
+              fallback={
+                <div className="cz-plugin-stage">
+                  <div className="cz-plugin-frame-loading" aria-live="polite">
+                    <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                    <span>正在加载健康与精力运动打卡工作区…</span>
+                  </div>
+                </div>
+              }
+            >
+              <LazyEnergyLabWorkspace
+                plugin={plugin}
+                pack={pack}
+                variant={variant}
+                energyTick={energyTick}
+                onDataMutated={onDataMutated}
+                onTriggerQuickPrompt={onTriggerQuickPrompt}
+              />
+            </Suspense>
+          ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'memo-board' ? (
+            <Suspense
+              fallback={
+                <div className="cz-plugin-stage">
+                  <div className="cz-plugin-frame-loading" aria-live="polite">
+                    <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                    <span>正在加载备忘录工作区…</span>
+                  </div>
+                </div>
+              }
+            >
+              <LazyMemoWorkspace
+                plugin={plugin}
+                pack={pack}
+                variant={variant}
+                isActive={isActive && activeTab === 'workspace'}
+                onMutateCard={onMutateCard}
+                onOpenNotifications={onOpenNotifications}
+                onTriggerQuickPrompt={onTriggerQuickPrompt}
+                actionContext={actionContext}
+              />
+            </Suspense>
+          ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'local-vault' ? (
+            <VaultCabin
+              sessionToken={vaultSessionToken}
+              vaultTick={vaultTick}
+              variant={variant}
+              isActive={isActive && activeTab === 'workspace'}
+              onSessionTokenChange={onVaultSessionTokenChange ?? (() => undefined)}
+            />
+          ) : isBuiltinWorkspace && plugin.effectiveWorkspace?.builtinKey === 'local-ledger' ? (
+            <Suspense
+              fallback={
+                <div className="cz-plugin-stage">
+                  <div className="cz-plugin-frame-loading" aria-live="polite">
+                    <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                    <span>正在加载加密记账本工作区…</span>
+                  </div>
+                </div>
+              }
+            >
+              <LazyLedgerCabin
+                sessionToken={vaultSessionToken}
+                vaultTick={vaultTick}
+                variant={variant}
+                onSessionTokenChange={onVaultSessionTokenChange ?? (() => undefined)}
+                onBillsPolicySync={onBillsPolicySync}
+              />
+            </Suspense>
+          ) : hasExternalWorkspace && resolvedWorkspaceSrc ? (
+            <div className="cz-plugin-stage">
+              {lanLoopbackMismatch && !forceEmbed ? (
+                <div className="cz-plugin-offline-card" role="status">
+                  <div className="cz-plugin-offline-icon" aria-hidden="true">
+                    <Plug size={26} />
+                  </div>
+                  <h3>局域网访问需开启同源代理</h3>
+                  <p className="cz-plugin-offline-msg">
+                    当前正通过局域网打开工作台，该插件地址指向电脑本机（<code>{plugin.externalUrl}</code>），手机或其他设备直接访问会被拦截。开启工作台同源代理即可在当前设备正常加载。
+                  </p>
+                  {proxyEnableError && (
+                    <p className="cz-plugin-offline-hint">{proxyEnableError}</p>
+                  )}
+                  <div className="cz-plugin-offline-actions">
+                    <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health} failure="LAN_PROXY" />
+                    <button
+                      type="button"
+                      className="cz-btn is-primary"
+                      onClick={() => void handleEnableLanProxy()}
+                      disabled={enablingProxy}
+                    >
+                      {enablingProxy ? (
+                        <Loader2 size={14} className="cz-spin" aria-hidden="true" />
+                      ) : (
+                        <Plug size={14} aria-hidden="true" />
+                      )}
+                      <span>{enablingProxy ? '正在开启代理…' : '开启局域网代理并加载'}</span>
+                    </button>
+                    {hasCards && variant === 'cabin' && (
+                      <button
+                        type="button"
+                        className="cz-btn"
+                        onClick={() => setActiveTab('cards')}
+                      >
+                        查看已同步的摘要卡片
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : isPendingAutoWake ? (
+                <div className="cz-plugin-offline-card cz-plugin-waking-card" role="status" aria-live="polite">
+                  <div className="cz-plugin-offline-icon is-waking" aria-hidden="true">
+                    <Loader2 size={26} className="cz-spin" />
+                  </div>
+                  <h3>
+                    {waking
+                      ? `正在自动唤起「${plugin.manifest.name}」…`
+                      : `正在探测「${plugin.manifest.name}」连接状态…`}
+                  </h3>
+                  <p className="cz-plugin-offline-msg">
+                    {waking
+                      ? `检测到本地端口${health?.port ? ` ${health.port} ` : ' '}空闲，正在自动启动外部工作台并在就绪后自动加载。`
+                      : '正在确认本地服务状态，如未启动且端口空闲将自动唤起。'}
+                  </p>
+                  {plugin.externalUrl && (
+                    <code className="cz-plugin-offline-url">{plugin.externalUrl}</code>
+                  )}
+                </div>
+              ) : isOffline ? (
+                <div className="cz-plugin-offline-card" role="status">
+                  <div className="cz-plugin-offline-icon" aria-hidden="true">
+                    <AlertTriangle size={26} />
+                  </div>
+                  <h3>{isLocalBundleWorkspace ? '本地插件入口不可用' : '外部服务当前未启动或不可达'}</h3>
+                  <p className="cz-plugin-offline-msg">
+                    {health?.message || '无法连接到外部服务'}
+                  </p>
+                  {!restartFeedback &&
+                    canAutoStartService &&
+                    health?.portIdle === false &&
+                    health?.port && (
+                      <p className="cz-plugin-offline-hint">
+                        检测到端口 {health.port} 当前已被占用，已跳过自动唤起以免影响现有进程；如确认需要重启，请手动点击「重新启动」。
+                      </p>
+                    )}
+                  {plugin.effectiveWorkspace?.offlineHint && (
+                    <p className="cz-plugin-offline-hint">
+                      提示：{plugin.effectiveWorkspace.offlineHint}
+                    </p>
+                  )}
+                  {plugin.effectiveWorkspace?.startCommandHint && (
+                    <div className="cz-plugin-offline-start-cmd">
+                      <code className="cz-plugin-offline-url">
+                        {plugin.effectiveWorkspace.startCommandHint}
+                      </code>
+                      <button
+                        type="button"
+                        className="cz-btn cz-btn-compact"
+                        onClick={() => void handleCopyStartCommand()}
+                      >
+                        {copiedStartCmd ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                        <span>{copiedStartCmd ? '已复制启动命令' : '复制启动命令'}</span>
+                      </button>
+                    </div>
+                  )}
+                  {plugin.externalUrl && !plugin.effectiveWorkspace?.startCommandHint && (
+                    <code className="cz-plugin-offline-url">{plugin.externalUrl}</code>
+                  )}
+                  {restartFeedback?.kind === 'error' && (
+                    <p className="cz-plugin-offline-hint is-error" role="alert">
+                      {restartFeedback.text}
+                    </p>
+                  )}
+                  <div className="cz-plugin-offline-actions">
+                    {canRestartService && (
+                      <button
+                        type="button"
+                        className="cz-btn is-primary"
+                        onClick={() => void handleRestartService()}
+                        disabled={restarting}
+                      >
+                        {restarting ? (
+                          <Loader2 size={14} className="cz-spin" aria-hidden="true" />
+                        ) : (
+                          <RotateCw size={14} aria-hidden="true" />
+                        )}
+                        <span>{restarting ? '正在启动服务…' : '一键启动服务'}</span>
+                      </button>
+                    )}
+                    <PluginRepairButton plugin={plugin} cards={pack?.cards} health={health} />
+                    <button
+                      type="button"
+                      className={canRestartService ? 'cz-btn' : 'cz-btn is-primary'}
+                      onClick={() => void runHealthCheck()}
+                      disabled={checking || restarting}
+                    >
+                      {checking ? (
+                        <Loader2 size={14} className="cz-spin" aria-hidden="true" />
+                      ) : (
+                        <RefreshCw size={14} aria-hidden="true" />
+                      )}
+                      <span>重新探测连接</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="cz-btn"
+                      onClick={() => setForceEmbed(true)}
+                    >
+                      仍然尝试加载页面
+                    </button>
+                    {hasCards && variant === 'cabin' && (
+                      <button
+                        type="button"
+                        className="cz-btn"
+                        onClick={() => setActiveTab('cards')}
+                      >
+                        查看已同步的摘要卡片
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {!iframeLoaded && (
+                    <div className="cz-plugin-frame-loading" aria-live="polite">
+                      <Loader2 size={18} className="cz-spin" aria-hidden="true" />
+                      <span>正在加载「{plugin.manifest.name}」工作区…</span>
+                    </div>
+                  )}
+                  <iframe
+                    ref={iframeRef}
+                    key={`${plugin.id}:${resolvedWorkspaceSrc}:${iframeKey}`}
+                    className={`cz-plugin-iframe${iframeLoaded ? ' is-loaded' : ''}`}
+                    src={resolvedWorkspaceSrc}
+                    title={`${plugin.manifest.name} 外部工作区`}
+                    sandbox={sandboxAttr}
+                    referrerPolicy="no-referrer"
+                    onLoad={() => {
+                      setIframeLoaded(true);
+                      if (isLocalBundleWorkspace) {
+                        try {
+                          iframeRef.current?.contentWindow?.postMessage(
+                            buildPluginBridgeInitPayload(plugin, pack),
+                            '*'
+                          );
+                        } catch {
+                          // ignore
+                        }
+                      }
+                    }}
+                  />
+                </>
+              )}
+            </div>
+          ) : null}
         </div>
       ) : (
-        <div className="cz-plugin-offline-card">
-          <p>该板块当前未配置独立外部工作区页面，请在「摘要卡片」或工作台首页查看同步数据。</p>
-        </div>
+        !(activeTab === 'cards' && pack && !hideSummaryCardsView) && (
+          <div className="cz-plugin-offline-card">
+            <p>该板块当前未配置独立外部工作区页面，请在「摘要卡片」或工作台首页查看同步数据。</p>
+          </div>
+        )
       )}
     </section>
   );

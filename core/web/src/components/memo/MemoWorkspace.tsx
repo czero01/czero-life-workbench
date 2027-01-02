@@ -57,6 +57,7 @@ export interface MemoWorkspaceProps {
   plugin: ResolvedPlugin;
   pack?: ResolvedPack | null;
   variant?: 'cabin' | 'drawer';
+  isActive?: boolean;
   onMutateCard?: MoldMutationHandler;
   onOpenNotifications?: () => void;
   onTriggerQuickPrompt?: (payload: PluginQuickPromptPayload) => void;
@@ -271,6 +272,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   plugin,
   pack,
   variant = 'cabin',
+  isActive = true,
   onMutateCard,
   onOpenNotifications,
   onTriggerQuickPrompt,
@@ -554,7 +556,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
 
   // Capture-phase Escape handler so closing the create modal never dismisses DeepCabinDrawer underneath
   useEffect(() => {
-    if (!createModalOpen) return;
+    if (!isActive || !createModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if (e.key === 'Escape') {
@@ -565,7 +567,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [closeCreateModal, createModalOpen]);
+  }, [isActive, closeCreateModal, createModalOpen]);
 
   const resolveCategoryValue = useCallback(
     (status: string, customCategory: string): string => {
@@ -773,6 +775,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
   }, [allItems, draft]);
 
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         !createModalOpen &&
@@ -787,7 +790,7 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [createModalOpen, dirty, draft, handleSaveDraft]);
+  }, [isActive, createModalOpen, dirty, draft, handleSaveDraft]);
 
   const handleTogglePinSelected = async () => {
     if (!draft) return;
@@ -2319,7 +2322,8 @@ export const MemoWorkspace: React.FC<MemoWorkspaceProps> = ({
         </div>
       )}
 
-      {createModalNode &&
+      {isActive &&
+        createModalNode &&
         (typeof document !== 'undefined'
           ? createPortal(createModalNode, document.body)
           : createModalNode)}

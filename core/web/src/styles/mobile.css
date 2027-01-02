@@ -404,8 +404,11 @@
   }
   .sheet-handle + .cz-panel-header .cz-close-btn::after { rotate: -45deg; }
   .cz-cabin-title { font-size: 22px; line-height: 1.35; text-wrap: pretty; }
-  .cz-cabin-drawer .cz-panel-body {
+  .cz-cabin-drawer .cz-panel-body.is-active {
     animation: mobile-pack-in 340ms cubic-bezier(.18,.82,.23,1);
+  }
+  .cz-cabin-drawer .cz-panel-body.is-inactive {
+    animation: none;
   }
   .cz-kb-reader-drawer .cz-panel-header { flex-direction: column; gap: 12px; }
   .cz-kb-hit-card.is-minimal { flex-direction: column; gap: 10px; }

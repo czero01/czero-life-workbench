@@ -126,6 +126,13 @@ export const App: React.FC = () => {
 
   // Cabin Navigation (including decoupled local-only Vault & Ledger plugins and dynamic plugin cabins)
   const [activeCabin, setActiveCabin] = useState<CabinId>(() => initialRoute.cabin);
+  // Append-only keep-alive cache of visited top-level cabins (never reordered so iframes never reload).
+  const [visitedCabins, setVisitedCabins] = useState<CabinId[]>(() => [initialRoute.cabin]);
+  const [cacheEpoch, setCacheEpoch] = useState(0);
+  const cabinScrollYRef = useRef<Map<CabinId, number>>(new Map());
+  const activeCabinRef = useRef<CabinId>(activeCabin);
+  activeCabinRef.current = activeCabin;
+  const hasRestoredInitialScrollRef = useRef(false);
   const [settingsAnchor, setSettingsAnchor] = useState<HashSettingsAnchor | null>(
     () => initialRoute.settingsAnchor ?? null
   );
@@ -256,6 +263,9 @@ export const App: React.FC = () => {
       const cabin: CabinId = isSettings ? 'autopilot' : target;
       const nextAnchor = isSettings ? target : null;
       const origin = !mobile && source && cabin !== activeCabin ? cabinOrigin(source) : undefined;
+      if (cabin !== activeCabin) {
+        cabinScrollYRef.current.set(activeCabin, window.scrollY);
+      }
       transitionCabin(origin, 'navigate', () => {
         hashSyncModeRef.current = 'push';
         setSettingsAnchor(nextAnchor);
@@ -265,9 +275,6 @@ export const App: React.FC = () => {
         setPackManager(null);
         setSelectedCabin(null);
         setActiveCabin(cabin);
-        if (window.scrollY) {
-          window.scrollTo({ top: 0, behavior: 'instant' });
-        }
       });
     },
     [activeCabin, mobile]
@@ -287,18 +294,48 @@ export const App: React.FC = () => {
       : null
   );
 
+  const selectedCabinOpenRef = useRef(Boolean(selectedCabin));
+  selectedCabinOpenRef.current = Boolean(selectedCabin);
+
+  // Continuously track window.scrollY for the active cabin (so Back/Forward also restores exact position).
+  useEffect(() => {
+    const onScroll = () => {
+      if (selectedCabinOpenRef.current) return;
+      cabinScrollYRef.current.set(activeCabinRef.current, window.scrollY);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // Restore saved window.scrollY whenever switching between kept-alive cabins.
+  useLayoutEffect(() => {
+    if (!hasRestoredInitialScrollRef.current) {
+      hasRestoredInitialScrollRef.current = true;
+      return;
+    }
+    const savedY = cabinScrollYRef.current.get(activeCabin) ?? 0;
+    if (window.scrollY !== savedY && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: savedY, behavior: 'instant' });
+    }
+  }, [activeCabin]);
+
   function openCabin(packId: string, cardId?: string, source?: HTMLElement) {
-    // If clicking a primary-nav external plugin from Bento, jump straight to its full workspace cabin
+    // If clicking a primary-nav plugin (or a plugin already alive in full-screen cabin)
+    // from Bento or sidebar, jump straight to its live full-screen workspace cabin.
     const matchedPlugin = snapshot?.plugins?.find(
       (p) => p.id === packId && p.enabled
     );
+    const pluginCabinKey: CabinId = `plugin:${packId}`;
+    const alreadyLiveFullScreen =
+      Boolean(matchedPlugin && hasDedicatedPluginWorkspace(matchedPlugin)) &&
+      visitedCabins.includes(pluginCabinKey);
     if (
       !selectedCabin &&
       matchedPlugin &&
-      matchedPlugin.effectiveNav === 'primary' &&
-      hasDedicatedPluginWorkspace(matchedPlugin)
+      hasDedicatedPluginWorkspace(matchedPlugin) &&
+      (matchedPlugin.effectiveNav === 'primary' || alreadyLiveFullScreen)
     ) {
-      navigate(`plugin:${matchedPlugin.id}`, source);
+      navigate(pluginCabinKey, source);
       return;
     }
 
@@ -759,6 +796,9 @@ export const App: React.FC = () => {
       try {
         const result = await resetSpace(opts);
         hashSyncModeRef.current = 'replace';
+        cabinScrollYRef.current.clear();
+        setVisitedCabins([activeCabinRef.current]);
+        setCacheEpoch((n) => n + 1);
         setSelectedCabin(null);
         setPackManager(null);
         setAttachedSnippets([]);
@@ -1079,20 +1119,70 @@ export const App: React.FC = () => {
     if (!activePluginId) return null;
     return plugins.find((p) => p.id === activePluginId) ?? null;
   }, [plugins, activePluginId]);
-  const activePluginPack = useMemo(() => {
-    if (!activePluginId || !snapshot) return null;
-    return snapshot.packs.find((p) => p.manifest.id === activePluginId) ?? null;
-  }, [snapshot, activePluginId]);
+
+  const pluginById = useMemo(
+    () => new Map(plugins.map((p) => [p.id, p])),
+    [plugins]
+  );
+  const packById = useMemo(
+    () => new Map((snapshot?.packs ?? []).map((p) => [p.manifest.id, p])),
+    [snapshot?.packs]
+  );
+
+  const isCabinMountable = useCallback(
+    (cabin: CabinId): boolean => {
+      const pid = extractPluginIdFromCabin(cabin);
+      if (!pid) return true;
+      const matched = pluginById.get(pid);
+      if (!matched || !matched.enabled) return false;
+      // Avoid dual-mounting the exact same plugin simultaneously in cabin & drawer.
+      if (selectedCabin?.packId === pid && activeCabin !== cabin) return false;
+      return true;
+    },
+    [pluginById, selectedCabin?.packId, activeCabin]
+  );
+
+  // Sync append-only keep-alive cabin list: append newly visited mountable cabins at the end,
+  // and cleanly evict disabled/removed plugin cabins (never reorder existing items).
+  useEffect(() => {
+    if (!snapshot) return;
+    setVisitedCabins((prev) => {
+      const next = prev.filter((cabin) => isCabinMountable(cabin));
+      if (isCabinMountable(activeCabin) && !next.includes(activeCabin)) {
+        next.push(activeCabin);
+      }
+      if (next.length === prev.length && next.every((c, idx) => c === prev[idx])) {
+        return prev;
+      }
+      return next;
+    });
+  }, [snapshot, activeCabin, isCabinMountable]);
+
+  const mountedCabins = useMemo<CabinId[]>(() => {
+    if (!snapshot) return [];
+    const list = visitedCabins.filter((cabin) => isCabinMountable(cabin));
+    if (isCabinMountable(activeCabin) && !list.includes(activeCabin)) {
+      list.push(activeCabin);
+    }
+    return list;
+  }, [snapshot, visitedCabins, activeCabin, isCabinMountable]);
+
+  const resolvePluginToolsId = useCallback(
+    (targetPlugin: ResolvedPlugin | null | undefined): string | undefined => {
+      if (!targetPlugin?.enabled) return undefined;
+      const hasEmbeddedChrome =
+        (targetPlugin.workspaceSrc &&
+          (targetPlugin.effectiveWorkspace?.kind === 'remote-url' ||
+            targetPlugin.effectiveWorkspace?.kind === 'local-bundle')) ||
+        (targetPlugin.effectiveWorkspace?.kind === 'builtin' &&
+          Boolean(targetPlugin.effectiveWorkspace.builtinKey));
+      return hasEmbeddedChrome ? `plugin-tools-${targetPlugin.id}` : undefined;
+    },
+    []
+  );
+
   // Full-page remote, local-bundle, and builtin workspaces use the same edge-to-edge layout regardless of nav slot.
-  const pluginToolsId = activePlugin?.enabled && (
-    (activePlugin.workspaceSrc && (
-      activePlugin.effectiveWorkspace?.kind === 'remote-url' ||
-      activePlugin.effectiveWorkspace?.kind === 'local-bundle'
-    )) ||
-    (activePlugin.effectiveWorkspace?.kind === 'builtin' && Boolean(activePlugin.effectiveWorkspace.builtinKey))
-  )
-    ? `plugin-tools-${activePlugin.id}`
-    : undefined;
+  const pluginToolsId = resolvePluginToolsId(activePlugin);
 
   const [pluginContextMenu, setPluginContextMenu] = useState<PluginContextMenuTarget | null>(null);
   const [restartingPluginId, setRestartingPluginId] = useState<string | null>(null);
@@ -1349,224 +1439,250 @@ export const App: React.FC = () => {
             onOpenPluginManager={() => openPackManager()}
           />
 
-          {/* Cabin 1: Bento Desk */}
-          {activeCabin === 'desk' && (
-            <BentoGrid
-              onAskJarvis={mobile ? () => setChatOpen(true) : undefined}
-              attachedCount={attachedSnippets.length}
-              layout={snapshot.layout}
-              packs={snapshot.packs}
-              synergyHints={snapshot.crossPackSynergyHints}
-              onSelectPack={openCabin}
-              onToggleItem={(packId, cardId, itemId, nextChecked) => {
-                if (isMemberPluginId(packId)) {
-                  const target = plugins.find((p) => p.id === packId);
-                  const tier =
-                    updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === packId)?.accessTier ??
-                    (target ? resolvePluginAccessTier(target.manifest) : 'paid_only');
-                  const ent = evaluateMemberEntitlementFromStatus(
-                    packId,
-                    tier,
-                    memberInfo?.status ?? { authenticated: false, user: null }
-                  );
-                  if (!ent.allowed) {
-                    openMemberAccessModal({
-                      mode: ent.reasonCode === 'LOGIN_REQUIRED' ? 'login' : 'upgrade',
-                      targetPlugin: {
-                        id: packId,
-                        name: target?.manifest.name ?? packId,
-                        accessTier: tier
+          {/* Kept-alive Cabins (lazy-mounted on first visit, preserved across switches with zero reload) */}
+          {mountedCabins.map((cabinKey) => {
+            const isCabinActive = cabinKey === activeCabin;
+            const isInteractive = isCabinActive && !selectedCabin;
+            const cabinPluginId = extractPluginIdFromCabin(cabinKey);
+            let cabinContent: React.ReactNode = null;
+
+            if (cabinKey === 'desk') {
+              cabinContent = (
+                <BentoGrid
+                  onAskJarvis={mobile ? () => setChatOpen(true) : undefined}
+                  attachedCount={attachedSnippets.length}
+                  layout={snapshot.layout}
+                  packs={snapshot.packs}
+                  synergyHints={snapshot.crossPackSynergyHints}
+                  onSelectPack={openCabin}
+                  onToggleItem={(packId, cardId, itemId, nextChecked) => {
+                    if (isMemberPluginId(packId)) {
+                      const target = plugins.find((p) => p.id === packId);
+                      const tier =
+                        updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === packId)?.accessTier ??
+                        (target ? resolvePluginAccessTier(target.manifest) : 'paid_only');
+                      const ent = evaluateMemberEntitlementFromStatus(
+                        packId,
+                        tier,
+                        memberInfo?.status ?? { authenticated: false, user: null }
+                      );
+                      if (!ent.allowed) {
+                        openMemberAccessModal({
+                          mode: ent.reasonCode === 'LOGIN_REQUIRED' ? 'login' : 'upgrade',
+                          targetPlugin: {
+                            id: packId,
+                            name: target?.manifest.name ?? packId,
+                            accessTier: tier
+                          }
+                        });
+                        return;
                       }
-                    });
-                    return;
-                  }
-                }
-                return toggleChecklistItem(packId, cardId, itemId, nextChecked);
-              }}
-              onMutateCard={async (packId, cardId, operation, payload) => {
-                if (isMemberPluginId(packId)) {
-                  const target = plugins.find((p) => p.id === packId);
-                  const tier =
-                    updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === packId)?.accessTier ??
-                    (target ? resolvePluginAccessTier(target.manifest) : 'paid_only');
-                  const ent = evaluateMemberEntitlementFromStatus(
-                    packId,
-                    tier,
-                    memberInfo?.status ?? { authenticated: false, user: null }
-                  );
-                  if (!ent.allowed) {
-                    openMemberAccessModal({
-                      mode: ent.reasonCode === 'LOGIN_REQUIRED' ? 'login' : 'upgrade',
-                      targetPlugin: {
-                        id: packId,
-                        name: target?.manifest.name ?? packId,
-                        accessTier: tier
+                    }
+                    return toggleChecklistItem(packId, cardId, itemId, nextChecked);
+                  }}
+                  onMutateCard={async (packId, cardId, operation, payload) => {
+                    if (isMemberPluginId(packId)) {
+                      const target = plugins.find((p) => p.id === packId);
+                      const tier =
+                        updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === packId)?.accessTier ??
+                        (target ? resolvePluginAccessTier(target.manifest) : 'paid_only');
+                      const ent = evaluateMemberEntitlementFromStatus(
+                        packId,
+                        tier,
+                        memberInfo?.status ?? { authenticated: false, user: null }
+                      );
+                      if (!ent.allowed) {
+                        openMemberAccessModal({
+                          mode: ent.reasonCode === 'LOGIN_REQUIRED' ? 'login' : 'upgrade',
+                          targetPlugin: {
+                            id: packId,
+                            name: target?.manifest.name ?? packId,
+                            accessTier: tier
+                          }
+                        });
+                        return;
                       }
-                    });
-                    return;
+                    }
+                    return upsertCardData(packId, cardId, operation, payload);
+                  }}
+                  actionContext={moldActionContext}
+                  onUpdateLayout={updateLayout}
+                  onOpenPackManager={() => openPackManager()}
+                />
+              );
+            } else if (cabinKey === 'connectors') {
+              cabinContent = (
+                <ConnectorsHub
+                  sseTick={effectiveConnectorTick}
+                  isActive={isInteractive}
+                  initialWizardConnectorId={initialWizardConnectorId}
+                  onClearInitialWizard={() => {
+                    setInitialWizardConnectorId(null);
+                    setPendingConnectorId(null);
+                  }}
+                  initialConnectorId={pendingConnectorId}
+                  onClearInitialConnector={() => setPendingConnectorId(null)}
+                  onDataMutated={handleV2DataMutated}
+                  onGoToKnowledge={(q) => {
+                    if (q) setExternalKbQuery(q);
+                    navigate('knowledge');
+                  }}
+                  onOpenKnowledge={handleOpenKnowledgeWithConnector}
+                  vaultSessionToken={vaultSessionToken}
+                  onVaultSessionTokenChange={setVaultSessionToken}
+                  onBillsPolicySync={setBillsAiSummary}
+                  onOpenVaultBills={() => {
+                    navigate(LEDGER_PLUGIN_CABIN_ID);
+                  }}
+                />
+              );
+            } else if (cabinKey === 'knowledge') {
+              cabinContent = (
+                <KnowledgeExplorer
+                  sseTick={effectiveKbTick}
+                  isActive={isInteractive}
+                  externalQuery={externalKbQuery}
+                  onConsumeExternalQuery={() => setExternalKbQuery(null)}
+                  externalConnectorId={knowledgeConnectorFilter}
+                  onClearExternalConnector={() => setKnowledgeConnectorFilter(null)}
+                  onOpenDoc={(docId) => setActiveKbDocId(docId)}
+                  onAskInChat={handleAttachSnippetAndOpenChat}
+                  onGoToConnectors={() => handleOpenConnectors()}
+                  onOpenConnectors={handleOpenConnectors}
+                  onDataMutated={handleV2DataMutated}
+                />
+              );
+            } else if (cabinKey === 'autopilot') {
+              cabinContent = (
+                <AutopilotMcpHub
+                  sseTick={effectiveSchedulerTick}
+                  settingsAnchor={settingsAnchor}
+                  onSelectSection={(anchor) => navigate(anchor ?? 'autopilot')}
+                  liveConnected={liveConnected}
+                  syncTick={v2Events.sync ?? 0}
+                  vaultTick={v2Events.vault ?? 0}
+                  agentTick={v2Events.agents ?? 0}
+                  updaterTick={v2Events.updater ?? 0}
+                  notificationTick={v2Events.notifications ?? 0}
+                  vaultUnlocked={Boolean(vaultSessionToken)}
+                  vaultPluginEnabled={hasAnyEncryptedPluginEnabled}
+                  onFeishuSyncStatusChange={handleFeishuSyncSnapshot}
+                  onOpenChatWithAdapter={(adapterId) => {
+                    setPreferredChatAdapter(adapterId);
+                    setChatOpen(true);
+                  }}
+                  onWorkbenchMutated={handleV2DataMutated}
+                  themes={snapshot.themes.map((t) => ({
+                    id: t.manifest.id,
+                    name: t.manifest.name,
+                    description: t.manifest.description,
+                    supportsDark:
+                      t.manifest.dimensions.palette.light.bgCanvas !==
+                      t.manifest.dimensions.palette.dark.bgCanvas
+                  }))}
+                  activeTheme={snapshot.layout.activeTheme}
+                  colorMode={snapshot.layout.colorMode}
+                  onChangeTheme={handleChangeTheme}
+                  onResetSpace={handleResetSpace}
+                  onOpenConnectors={handleOpenConnectors}
+                  onOpenZeroBarrierOnboarding={openZeroBarrierOnboarding}
+                />
+              );
+            } else if (cabinPluginId) {
+              const cabinPlugin = pluginById.get(cabinPluginId) ?? null;
+              if (!cabinPlugin || !cabinPlugin.enabled) return null;
+              const cabinPack = packById.get(cabinPluginId) ?? null;
+              cabinContent = (
+                <PluginWorkspaceHost
+                  plugin={cabinPlugin}
+                  pack={cabinPack}
+                  variant="cabin"
+                  isActive={isInteractive}
+                  toolsPopoverId={resolvePluginToolsId(cabinPlugin)}
+                  obsidianTick={v2Events.obsidian ?? 0}
+                  energyTick={v2Events.energy ?? 0}
+                  vaultSessionToken={vaultSessionToken}
+                  vaultTick={v2Events.vault ?? 0}
+                  onVaultSessionTokenChange={setVaultSessionToken}
+                  onBillsPolicySync={setBillsAiSummary}
+                  onOpenPluginManager={() => openPackManager(cabinPlugin.id)}
+                  onOpenNotifications={() => navigate('notifications')}
+                  onAskInChat={handleAttachSnippetAndOpenChat}
+                  onOpenConnectors={handleOpenConnectors}
+                  onDataMutated={handleV2DataMutated}
+                  onToggleItem={(packId, cardId, itemId, nextChecked) =>
+                    toggleChecklistItem(packId, cardId, itemId, nextChecked)
                   }
-                }
-                return upsertCardData(packId, cardId, operation, payload);
-              }}
-              actionContext={moldActionContext}
-              onUpdateLayout={updateLayout}
-              onOpenPackManager={() => openPackManager()}
-            />
-          )}
+                  onMutateCard={upsertCardData}
+                  onTriggerQuickPrompt={handleTriggerQuickPrompt}
+                  actionContext={moldActionContext}
+                  memberStatus={memberInfo?.status ?? null}
+                  memberAccessTier={
+                    updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === cabinPlugin.id)
+                      ?.accessTier
+                  }
+                  onOpenMemberAccess={openMemberAccessModal}
+                />
+              );
+            }
 
-          {/* Cabin 2: Connectors Hub */}
-          {activeCabin === 'connectors' && (
-            <ConnectorsHub
-              sseTick={effectiveConnectorTick}
-              initialWizardConnectorId={initialWizardConnectorId}
-              onClearInitialWizard={() => {
-                setInitialWizardConnectorId(null);
-                setPendingConnectorId(null);
-              }}
-              initialConnectorId={pendingConnectorId}
-              onClearInitialConnector={() => setPendingConnectorId(null)}
-              onDataMutated={handleV2DataMutated}
-              onGoToKnowledge={(q) => {
-                if (q) setExternalKbQuery(q);
-                navigate('knowledge');
-              }}
-              onOpenKnowledge={handleOpenKnowledgeWithConnector}
-              vaultSessionToken={vaultSessionToken}
-              onVaultSessionTokenChange={setVaultSessionToken}
-              onBillsPolicySync={setBillsAiSummary}
-              onOpenVaultBills={() => {
-                navigate(LEDGER_PLUGIN_CABIN_ID);
-              }}
-            />
-          )}
-
-          {/* Cabin 3: Knowledge Explorer */}
-          {activeCabin === 'knowledge' && (
-            <KnowledgeExplorer
-              sseTick={effectiveKbTick}
-              externalQuery={externalKbQuery}
-              onConsumeExternalQuery={() => setExternalKbQuery(null)}
-              externalConnectorId={knowledgeConnectorFilter}
-              onClearExternalConnector={() => setKnowledgeConnectorFilter(null)}
-              onOpenDoc={(docId) => setActiveKbDocId(docId)}
-              onAskInChat={handleAttachSnippetAndOpenChat}
-              onGoToConnectors={() => handleOpenConnectors()}
-              onOpenConnectors={handleOpenConnectors}
-              onDataMutated={handleV2DataMutated}
-            />
-          )}
-
-          {/* Cabin 4: Autopilot & MCP Hub */}
-          {activeCabin === 'autopilot' && (
-            <AutopilotMcpHub
-              sseTick={effectiveSchedulerTick}
-              settingsAnchor={settingsAnchor}
-              onSelectSection={(anchor) => navigate(anchor ?? 'autopilot')}
-              liveConnected={liveConnected}
-              syncTick={v2Events.sync ?? 0}
-              vaultTick={v2Events.vault ?? 0}
-              agentTick={v2Events.agents ?? 0}
-              updaterTick={v2Events.updater ?? 0}
-              notificationTick={v2Events.notifications ?? 0}
-              vaultUnlocked={Boolean(vaultSessionToken)}
-              vaultPluginEnabled={hasAnyEncryptedPluginEnabled}
-              onFeishuSyncStatusChange={handleFeishuSyncSnapshot}
-              onOpenChatWithAdapter={(adapterId) => {
-                setPreferredChatAdapter(adapterId);
-                setChatOpen(true);
-              }}
-              onWorkbenchMutated={handleV2DataMutated}
-              themes={snapshot.themes.map((t) => ({
-                id: t.manifest.id,
-                name: t.manifest.name,
-                description: t.manifest.description,
-                supportsDark:
-                  t.manifest.dimensions.palette.light.bgCanvas !==
-                  t.manifest.dimensions.palette.dark.bgCanvas
-              }))}
-              activeTheme={snapshot.layout.activeTheme}
-              colorMode={snapshot.layout.colorMode}
-              onChangeTheme={handleChangeTheme}
-              onResetSpace={handleResetSpace}
-              onOpenConnectors={handleOpenConnectors}
-              onOpenZeroBarrierOnboarding={openZeroBarrierOnboarding}
-            />
-          )}
-
-          {/* Dynamic Plugin Workspace Cabin (including core-vault, core-ledger, core-obsidian, etc.) */}
-          {activePluginId && (
-            activePlugin && activePlugin.enabled ? (
-              <PluginWorkspaceHost
-                plugin={activePlugin}
-                pack={activePluginPack}
-                variant="cabin"
-                toolsPopoverId={pluginToolsId}
-                obsidianTick={v2Events.obsidian ?? 0}
-                energyTick={v2Events.energy ?? 0}
-                vaultSessionToken={vaultSessionToken}
-                vaultTick={v2Events.vault ?? 0}
-                onVaultSessionTokenChange={setVaultSessionToken}
-                onBillsPolicySync={setBillsAiSummary}
-                onOpenPluginManager={() => openPackManager(activePlugin.id)}
-                onOpenNotifications={() => navigate('notifications')}
-                onAskInChat={handleAttachSnippetAndOpenChat}
-                onOpenConnectors={handleOpenConnectors}
-                onDataMutated={handleV2DataMutated}
-                onToggleItem={(packId, cardId, itemId, nextChecked) =>
-                  toggleChecklistItem(packId, cardId, itemId, nextChecked)
-                }
-                onMutateCard={upsertCardData}
-                onTriggerQuickPrompt={handleTriggerQuickPrompt}
-                actionContext={moldActionContext}
-                memberStatus={memberInfo?.status ?? null}
-                memberAccessTier={
-                  updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === activePlugin.id)
-                    ?.accessTier
-                }
-                onOpenMemberAccess={openMemberAccessModal}
-              />
-            ) : (
-              <div className="cz-plugin-offline-card" role="status">
-                <h3>板块「{activePlugin?.manifest.name ?? activePluginId}」未开启或不存在</h3>
-                <p className="cz-plugin-offline-msg">
-                  {activePlugin
-                    ? '该插件当前已关闭，本地数据均已保留。可立即重新开启或在「插件管理」中调整。'
-                    : '可在「插件管理」中重新开启或接入该板块。'}
-                </p>
-                <div className="cz-plugin-offline-actions">
-                  {activePlugin && !activePlugin.enabled && (
-                    <button
-                      type="button"
-                      className="cz-btn is-primary"
-                      disabled={enablingPluginId === activePlugin.id}
-                      onClick={() => void handleQuickEnablePlugin(activePlugin.id)}
-                    >
-                      {enablingPluginId === activePlugin.id
-                        ? '开启中…'
-                        : `立即开启「${activePlugin.manifest.name}」`}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={activePlugin && !activePlugin.enabled ? 'cz-btn' : 'cz-btn is-primary'}
-                    onClick={() => navigate('desk')}
-                  >
-                    返回工作台
-                  </button>
-                  <button
-                    type="button"
-                    className="cz-btn"
-                    onClick={() => openPackManager(activePluginId)}
-                  >
-                    插件管理
-                  </button>
-                </div>
+            if (!cabinContent) return null;
+            return (
+              <div
+                key={cabinKey}
+                className={`cz-cabin-keepalive${isCabinActive ? ' is-active' : ' is-inactive'}`}
+                data-keepalive-cabin={cabinKey}
+                aria-hidden={!isCabinActive || undefined}
+                inert={!isCabinActive || undefined}
+                style={isCabinActive ? undefined : { visibility: 'hidden' }}
+              >
+                {cabinContent}
               </div>
-            )
+            );
+          })}
+
+          {/* Disabled / Missing Plugin Cabin Recovery View */}
+          {activePluginId && (!activePlugin || !activePlugin.enabled) && (
+            <div className="cz-plugin-offline-card" role="status">
+              <h3>板块「{activePlugin?.manifest.name ?? activePluginId}」未开启或不存在</h3>
+              <p className="cz-plugin-offline-msg">
+                {activePlugin
+                  ? '该插件当前已关闭，本地数据均已保留。可立即重新开启或在「插件管理」中调整。'
+                  : '可在「插件管理」中重新开启或接入该板块。'}
+              </p>
+              <div className="cz-plugin-offline-actions">
+                {activePlugin && !activePlugin.enabled && (
+                  <button
+                    type="button"
+                    className="cz-btn is-primary"
+                    disabled={enablingPluginId === activePlugin.id}
+                    onClick={() => void handleQuickEnablePlugin(activePlugin.id)}
+                  >
+                    {enablingPluginId === activePlugin.id
+                      ? '开启中…'
+                      : `立即开启「${activePlugin.manifest.name}」`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={activePlugin && !activePlugin.enabled ? 'cz-btn' : 'cz-btn is-primary'}
+                  onClick={() => navigate('desk')}
+                >
+                  返回工作台
+                </button>
+                <button
+                  type="button"
+                  className="cz-btn"
+                  onClick={() => openPackManager(activePluginId)}
+                >
+                  插件管理
+                </button>
+              </div>
+            </div>
           )}
 
           {mobile && pluginToolsId && (
-            <footer className="studio-footer">
+            <footer className="studio-footer cz-plugin-tools-footer">
               <button type="button" popoverTarget={pluginToolsId} className="cz-plugin-tools-trigger">
                 插件操作
               </button>
@@ -1645,6 +1761,9 @@ export const App: React.FC = () => {
           pack={selectedPack}
           plugin={selectedPackPlugin}
           allPacks={enabledPacks}
+          allPlugins={plugins}
+          activeFullScreenPluginId={activePluginId && activePlugin?.enabled ? activePluginId : null}
+          cacheEpoch={cacheEpoch}
           initialCardId={selectedCabin?.cardId}
           origin={selectedCabin?.origin}
           energyTick={v2Events.energy ?? 0}
@@ -1678,6 +1797,9 @@ export const App: React.FC = () => {
               ? updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === selectedPackPlugin.id)
                   ?.accessTier
               : undefined
+          }
+          resolveMemberAccessTier={(pluginId) =>
+            updaterInfo?.status.memberCatalogPlugins?.find((p) => p.id === pluginId)?.accessTier
           }
           onOpenMemberAccess={openMemberAccessModal}
         />
@@ -1769,7 +1891,16 @@ export const App: React.FC = () => {
               restartingPluginId={restartingPluginId}
               onClose={() => setPluginContextMenu(null)}
               onOpenPluginFullScreen={(pluginId) => navigate(`plugin:${pluginId}`)}
-              onOpenPackDrawer={(packId) => openCabin(packId)}
+              onOpenPackDrawer={(packId) => {
+                const pluginCabinKey: CabinId = `plugin:${packId}`;
+                if (activeCabin === pluginCabinKey) {
+                  setActiveCabin('desk');
+                }
+                setVisitedCabins((prev) => prev.filter((c) => c !== pluginCabinKey));
+                hashSyncModeRef.current = 'push';
+                setPackManager(null);
+                setSelectedCabin({ packId });
+              }}
               onDispatchQuickAction={handleDispatchPluginQuickAction}
               onRestartService={(plugin) => void handleContextRestartService(plugin)}
               onLockEncryptedSession={() => void handleContextLockEncryptedSession()}

@@ -48,6 +48,7 @@ export interface VaultCabinProps {
   sessionToken: string | null;
   vaultTick?: number;
   variant?: 'cabin' | 'drawer';
+  isActive?: boolean;
   onSessionTokenChange: (token: string | null) => void;
 }
 
@@ -113,6 +114,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   sessionToken,
   vaultTick = 0,
   variant = 'cabin',
+  isActive = true,
   onSessionTokenChange
 }) => {
   // Unlocked entries & filters
@@ -196,12 +198,16 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     };
   }, []);
 
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+
   const sessionRefExpiresUpdate = useCallback(async (_status: unknown, activeToken: string | null) => {
-    if (!activeToken) return;
+    if (!activeToken || !isActiveRef.current) return;
     hydrateSeqRef.current += 1;
     hydrateInFlightIdsRef.current.clear();
     hydrateAttemptedIdsRef.current.clear();
     const list = await listVaultEntries(activeToken, { includeSecrets: true });
+    if (!isActiveRef.current) return;
     setEntries(list.entries);
   }, []);
 
@@ -213,6 +219,29 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     onStatusLoaded: sessionRefExpiresUpdate,
     onLockedCleanup: clearEphemeralSecrets
   });
+
+  // Preserve security invariant when kept-alive VaultCabin becomes inactive:
+  // wipe loaded plaintext secrets from DOM/memory while retaining non-sensitive filter state,
+  // and transparently re-hydrate on return if the session is still unlocked.
+  const wasActiveRef = useRef(isActive);
+  useEffect(() => {
+    const prevActive = wasActiveRef.current;
+    wasActiveRef.current = isActive;
+    if (prevActive && !isActive) {
+      hydrateSeqRef.current += 1;
+      hydrateInFlightIdsRef.current.clear();
+      hydrateAttemptedIdsRef.current.clear();
+      setEntries([]);
+      setFormSecret('');
+      setFormNotes('');
+      setRestorePassword('');
+      setPlaintextPassword('');
+    } else if (!prevActive && isActive && sessionToken) {
+      void sessionRefExpiresUpdate(null, sessionToken).catch((err) => {
+        session.handleApiError(err);
+      });
+    }
+  }, [isActive, sessionToken, sessionRefExpiresUpdate, session.handleApiError]);
 
   // Fallback hydration: if the running backend hasn't restarted to support `?includeSecrets=true`
   // or Vite HMR kept stale entries without inline secrets, transparently hydrate via `/reveal`.
@@ -299,7 +328,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
   );
 
   useEffect(() => {
-    if (!session.isUnlocked || !sessionToken || allSecretsHidden) return;
+    if (!isActive || !session.isUnlocked || !sessionToken || allSecretsHidden) return;
     const hasMissing = entries.some(
       (item) =>
         item.secretValue === undefined &&
@@ -308,7 +337,7 @@ export const VaultCabin: React.FC<VaultCabinProps> = ({
     );
     if (!hasMissing) return;
     void hydrateMissingSecrets(sessionToken, entries);
-  }, [session.isUnlocked, sessionToken, allSecretsHidden, entries, hydrateMissingSecrets]);
+  }, [isActive, session.isUnlocked, sessionToken, allSecretsHidden, entries, hydrateMissingSecrets]);
 
   const handleToggleAllSecretsHidden = useCallback(() => {
     const nextHidden = !allSecretsHidden;

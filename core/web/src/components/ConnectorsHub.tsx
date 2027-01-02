@@ -51,6 +51,7 @@ export interface ConnectorsHubProps {
   onVaultSessionTokenChange?: (token: string | null) => void;
   onBillsPolicySync?: (summary: { billsCount: number; allowAiRead: boolean }) => void;
   onOpenVaultBills?: () => void;
+  isActive?: boolean;
 }
 
 const SOURCE_COPY: Record<string, [string, string]> = {
@@ -111,7 +112,8 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
   vaultSessionToken,
   onVaultSessionTokenChange,
   onBillsPolicySync,
-  onOpenVaultBills
+  onOpenVaultBills,
+  isActive = true
 }) => {
   const [connectors, setConnectors] = useState<ConnectorSummary[]>([]);
   const [health, setHealth] = useState<ConnectorHealthSummary | null>(null);
@@ -198,7 +200,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
 
   // Close Upload File modal cleanly on Escape
   useEffect(() => {
-    if (!importTarget) return;
+    if (!isActive || !importTarget) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.key === 'Escape' || e.key === 'Esc') && !e.isComposing) {
         if (importTarget && !importBusy && !billVaultSubmitting) {
@@ -210,7 +212,7 @@ export const ConnectorsHub: React.FC<ConnectorsHubProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [importTarget, importBusy, billVaultSubmitting]);
+  }, [isActive, importTarget, importBusy, billVaultSubmitting]);
 
   const activeWizardConnector = useMemo(
     () => (wizardState ? visibleConnectors.find((c) => c.id === wizardState.connectorId) ?? null : null),

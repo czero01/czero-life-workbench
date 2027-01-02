@@ -56,6 +56,7 @@ export interface KnowledgeExplorerProps {
   onGoToConnectors?: () => void;
   onOpenConnectors?: (connectorId?: string) => void;
   onDataMutated?: () => void;
+  isActive?: boolean;
 }
 
 type DatePreset = 'all' | '7d' | '30d' | '90d';
@@ -98,7 +99,8 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
   onAskInChat,
   onGoToConnectors,
   onOpenConnectors,
-  onDataMutated
+  onDataMutated,
+  isActive = true
 }) => {
   const mobile = useMobileLayout();
   const [stats, setStats] = useState<KbStats | null>(null);
@@ -134,7 +136,13 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
   const toolsWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!toolsOpen) return;
+    if (!isActive) {
+      setToolsOpen(false);
+    }
+  }, [isActive]);
+
+  useEffect(() => {
+    if (!isActive || !toolsOpen) return;
     const handlePointerDown = (e: PointerEvent) => {
       if (!toolsWrapRef.current?.contains(e.target as Node)) {
         setToolsOpen(false);
@@ -149,7 +157,7 @@ export const KnowledgeExplorer: React.FC<KnowledgeExplorerProps> = ({
       document.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [toolsOpen]);
+  }, [isActive, toolsOpen]);
 
   useEffect(() => {
     if (externalConnectorId === prevExternalConnectorRef.current) return;
