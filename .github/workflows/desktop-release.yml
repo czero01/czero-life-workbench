@@ -193,6 +193,7 @@ jobs:
             const fs = require("node:fs");
             const path = require("node:path");
             const crypto = require("node:crypto");
+            const { execFileSync } = require("node:child_process");
 
             const bundleRoot = path.join("desktop/src-tauri/target", process.env.RUST_TARGET, "release/bundle");
             function walk(dir, out = []) {
@@ -216,59 +217,59 @@ jobs:
               process.exit(1);
             }
 
-            (async () => {
-              const installerBuf = fs.readFileSync(installer);
-              const hasSignedUpdater = Boolean(updaterBundle && sigFile && fs.existsSync(updaterBundle) && fs.existsSync(sigFile));
-              const updaterBuf = hasSignedUpdater ? fs.readFileSync(updaterBundle) : null;
-              const signature = hasSignedUpdater ? fs.readFileSync(sigFile, "utf8").trim() : "";
+            const installerBuf = fs.readFileSync(installer);
+            const hasSignedUpdater = Boolean(updaterBundle && sigFile && fs.existsSync(updaterBundle) && fs.existsSync(sigFile));
+            const updaterBuf = hasSignedUpdater ? fs.readFileSync(updaterBundle) : null;
+            const signature = hasSignedUpdater ? fs.readFileSync(sigFile, "utf8").trim() : "";
 
-              const metadata = {
-                shellVersion: process.env.SHELL_VERSION,
-                targetSlug: process.env.TARGET_SLUG,
-                rustTarget: process.env.RUST_TARGET,
-                notesMd: process.env.RELEASE_NOTES,
-                installerFileName: path.basename(installer),
-                installerSize: installerBuf.length,
-                installerSha256: crypto.createHash("sha256").update(installerBuf).digest("hex"),
-                ...(updaterBuf
-                  ? {
-                      updaterFileName: path.basename(updaterBundle),
-                      updaterSize: updaterBuf.length,
-                      updaterSha256: crypto.createHash("sha256").update(updaterBuf).digest("hex"),
-                      tauriSignature: signature,
-                    }
-                  : {}),
-                publishedAt: new Date().toISOString()
-              };
+            const metadata = {
+              shellVersion: process.env.SHELL_VERSION,
+              targetSlug: process.env.TARGET_SLUG,
+              rustTarget: process.env.RUST_TARGET,
+              notesMd: process.env.RELEASE_NOTES,
+              installerFileName: path.basename(installer),
+              installerSize: installerBuf.length,
+              installerSha256: crypto.createHash("sha256").update(installerBuf).digest("hex"),
+              ...(updaterBuf
+                ? {
+                    updaterFileName: path.basename(updaterBundle),
+                    updaterSize: updaterBuf.length,
+                    updaterSha256: crypto.createHash("sha256").update(updaterBuf).digest("hex"),
+                    tauriSignature: signature,
+                  }
+                : {}),
+              publishedAt: new Date().toISOString()
+            };
 
-              const form = new FormData();
-              form.set("metadata", JSON.stringify(metadata));
-              form.set("installer", new Blob([installerBuf]), metadata.installerFileName);
-              if (updaterBuf) {
-                form.set("updater", new Blob([updaterBuf]), metadata.updaterFileName);
-              }
+            // Use curl with 30-minute timeout instead of Node undici fetch (which enforces a 300s headersTimeout
+            // that can expire on cross-border uploads of 60-100 MB bundles to domestic COS).
+            const metaPath = path.join(bundleRoot, "upload-metadata.json");
+            fs.writeFileSync(metaPath, JSON.stringify(metadata), "utf8");
+            const curlArgs = [
+              "-fsS",
+              "--max-time", "1800",
+              "--connect-timeout", "30",
+              "--retry", "2",
+              "--retry-delay", "5",
+              "-X", "POST",
+              "-H", `Authorization: Bearer ${process.env.WORKBENCH_RELEASE_API_TOKEN}`,
+              "-F", `metadata=<${metaPath}`,
+              "-F", `installer=@${installer};filename=${metadata.installerFileName}`
+            ];
+            if (updaterBuf && updaterBundle) {
+              curlArgs.push("-F", `updater=@${updaterBundle};filename=${metadata.updaterFileName}`);
+            }
+            curlArgs.push(process.env.DESKTOP_RELEASE_API_URL);
 
-              const res = await fetch(process.env.DESKTOP_RELEASE_API_URL, {
-                method: "POST",
-                headers: { Authorization: `Bearer ${process.env.WORKBENCH_RELEASE_API_TOKEN}` },
-                body: form
-              });
-              const txt = await res.text();
-              if (!res.ok) {
-                throw new Error(`Upload failed (${res.status}): ${txt}`);
-              }
-              console.log("Uploaded desktop release to COS:", {
-                targetSlug: metadata.targetSlug,
-                shellVersion: metadata.shellVersion,
-                installerFileName: metadata.installerFileName,
-                installerSize: metadata.installerSize,
-                installerSha256: metadata.installerSha256,
-                hasUpdater: hasSignedUpdater,
-                response: txt,
-              });
-            })().catch((err) => {
-              console.error(err);
-              process.exit(1);
+            const txt = execFileSync("curl", curlArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+            console.log("Uploaded desktop release to COS:", {
+              targetSlug: metadata.targetSlug,
+              shellVersion: metadata.shellVersion,
+              installerFileName: metadata.installerFileName,
+              installerSize: metadata.installerSize,
+              installerSha256: metadata.installerSha256,
+              hasUpdater: hasSignedUpdater,
+              response: txt,
             });
           '
 
