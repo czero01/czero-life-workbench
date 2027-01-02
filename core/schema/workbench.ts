@@ -61,6 +61,8 @@ export interface WorkbenchSnapshot {
   plugins?: ResolvedPlugin[];
   pluginIssues?: PluginLoadIssue[];
   workbenchVersion?: string;
+  workbenchDisplayVersion?: string;
+  workbenchVersionDetail?: string;
   crossPackSynergyHints: CrossPackSynergyHint[];
   warnings: string[];
   timestamp: string;

@@ -5,3 +5,4 @@ export * from './packager.js';
 export * from './state.js';
 export * from './tar.js';
 export * from './types.js';
+export * from './version-state.js';

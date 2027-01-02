@@ -239,6 +239,10 @@ export interface GitWorktreeProtectionStatus {
 
 export interface UpdaterStatusSnapshot {
   currentVersion: string;
+  /** Human-visible version (automatically appends `-dev` on next patch when local Git is ahead of the release tag) */
+  displayVersion?: string;
+  isLocalDevBuild?: boolean;
+  devVersionHint?: string | null;
   schemaVersion: string;
   nodeVersion: string;
   osPlatform: string;

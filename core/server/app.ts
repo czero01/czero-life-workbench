@@ -90,7 +90,8 @@ import {
 import {
   type GitWorktreeProtectionStatus,
   type UpdaterManager,
-  createUpdaterManager
+  createUpdaterManager,
+  resolveWorkbenchVersionDisplay
 } from '../updater/index.js';
 import {
   type BookmarkDnsLookupFn,
@@ -622,9 +623,16 @@ export function createWorkbenchServer(
       const access = assertLocalOrLanRequest(req, {
         resolveRemoteAddress: options.resolveRemoteAddress
       });
+      const currentVersion = updaterManager.getCurrentVersion();
+      const versionDisplay = await resolveWorkbenchVersionDisplay(repoRoot, {
+        pkgVersion: currentVersion,
+        spaceDir
+      });
       sendJson(res, 200, {
         ok: true,
-        version: updaterManager.getCurrentVersion(),
+        version: currentVersion,
+        displayVersion: versionDisplay.displayVersion,
+        isLocalDevBuild: versionDisplay.isLocalDevBuild,
         port: boundPort,
         spaceDir,
         isDemoFallback: !hasInitializedSpace(spaceDir),

@@ -31,6 +31,7 @@ import {
 import { readDiskKernelVersion } from '../mcp-server/contract.js';
 import { createPluginEventBus } from '../plugins/event-bus.js';
 import { getPluginTokenMeta } from '../plugins/tokens.js';
+import { resolveWorkbenchVersionDisplay } from '../updater/version-state.js';
 
 export function hasInitializedSpace(spaceDir: string): boolean {
   return (
@@ -266,6 +267,10 @@ export async function loadWorkbenchSnapshot(
   );
   const resolvedPlugins: ResolvedPlugin[] = [];
   const workbenchVersion = readDiskKernelVersion(repoRoot);
+  const versionDisplay = await resolveWorkbenchVersionDisplay(repoRoot, {
+    pkgVersion: workbenchVersion,
+    spaceDir: effectiveSpaceDir ?? spaceDir
+  });
   const pluginIssues = pluginScan.issues;
   const bus = effectiveSpaceDir ? createPluginEventBus({ spaceDir: effectiveSpaceDir }) : null;
   const diagnostics = await bus?.diagnostics().catch(() => {
@@ -356,6 +361,10 @@ export async function loadWorkbenchSnapshot(
     packs: resolvedPacks,
     plugins: resolvedPlugins,
     workbenchVersion,
+    workbenchDisplayVersion: versionDisplay.displayVersion,
+    ...(versionDisplay.devVersionHint
+      ? { workbenchVersionDetail: versionDisplay.devVersionHint }
+      : {}),
     pluginIssues,
     crossPackSynergyHints,
     warnings,

@@ -31,6 +31,7 @@ import { WorkbenchSidebar } from './WorkbenchSidebar.js';
 export interface TopBarProps {
   profile: Profile;
   workbenchVersion?: string;
+  workbenchVersionDetail?: string | null;
   updateAvailable?: boolean;
   latestVersion?: string | null;
   mobile?: boolean;
@@ -72,7 +73,7 @@ const tabs = [
 ] as const;
 
 export const TopBar: React.FC<TopBarProps> = ({
-  profile, workbenchVersion, updateAvailable = false, latestVersion = null,
+  profile, workbenchVersion, workbenchVersionDetail = null, updateAvailable = false, latestVersion = null,
   mobile = false, defaultWide, isDemoFallback, liveConnected, packs = [], plugins = [], enabledPackIds = [],
   activeCabin = 'desk', kbDocCount, connectorsConfiguredCount, vaultUnlocked, attachedCount,
   weatherTick = 0, deskPreferencesTick = 0,
@@ -341,7 +342,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             <small data-online={liveConnected}>
               <span>{status}</span>
               {displayVersion && (
-                <span className="rail-version cz-mono-num" title={`当前版本 ${displayVersion}`}>
+                <span
+                  className="rail-version cz-mono-num"
+                  title={workbenchVersionDetail || `当前版本 ${displayVersion}`}
+                >
                   {displayVersion}
                 </span>
               )}
@@ -386,7 +390,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 title={
                   hasNewerVersion
                     ? `发现新版本 v${normalizedLatestVersion}，点击前往设置更新`
-                    : '前往设置查看版本与更新'
+                    : workbenchVersionDetail || '前往设置查看版本与更新'
                 }
                 onClick={() => onChangeCabin?.('autopilot')}
               >

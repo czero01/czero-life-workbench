@@ -55,9 +55,9 @@ description: 发布 C-Zero LifeOS 工作台新版本或上架/更新官方插件
    - `npm run build` 后必须产出 `dist/server/core/mcp-server/index.js`（由打包器强制校验），且 11 个标准 MCP 工具名称、4 个原生 Prompt 名称与已有参数保持向后兼容，避免用户外部挂载的 Antigravity / Claude Code / Codex / Cursor MCP 失效。
 7. **老用户桌面零打扰与旧版永久可用**
    - 新增非核心官方板块对老用户默认不自动开启（通过更新横幅「一键开启」或「插件管理」按需启用）；非底层刚需不抬高 `minNodeVersion`（默认 `22.5.0`）；独立云端插件若未依赖新内核 API，其 `minWorkbenchVersion` 应保持 `"0.1.0"`，让未更新主程序的老用户也能直接安装使用。
-8. **仅发布正式版本号（严禁将 `-dev` 开发版推向线上）**
-   - 日常在本地开发尚未发布的改动时，允许将 `package.json` 标记为 `x.y.z-dev`（如 `0.1.3-dev`）以便本机界面清晰区分未同步版本；
-   - **正式发版前必须剥离 `-dev` 后缀**（如 `0.1.3-dev` → `0.1.3`），严禁向 GitHub / Gitee 推送 `-dev` Tag 或向知识库后台上传 `-dev` 更新包（`scripts/release-publish.ts` 已内置硬拦截）。
+8. **仅发布正式版本号（本地自动 `-dev` 与线上正式版严格分离）**
+   - 本地开发仓库只要存在领先于已发布 Tag（如 `v0.1.2`）的未发布提交或源码改动，界面会自动动态展示 **`v<下一版本>-dev`**（如 `v0.1.3-dev`），提醒本机内容尚未同步线上；而终端用户下载包或停留在正式版 Tag 上时永远只看到干净的正式号（无 `-dev`）。
+   - **正式发版前**必须把 `package.json` 设为无 `-dev` 的正式版本号（如 `0.1.3`），完成构建、提交并打上 `v0.1.3` Tag；打完 Tag 且工作区干净后，本地界面会**自动去掉 `-dev` 显示为 `v0.1.3`**。严禁向 GitHub / Gitee 推送 `-dev` Tag 或向知识库后台上传 `-dev` 更新包（`scripts/release-publish.ts` 已内置硬拦截）。
 
 ---
 

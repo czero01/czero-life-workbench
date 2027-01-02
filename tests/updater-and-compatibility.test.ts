@@ -19,6 +19,8 @@ import { createWorkbenchServer } from '../core/server/app.js';
 import {
   buildSignedOfficialPluginBundle,
   buildSignedWorkbenchReleaseBundle,
+  clearWorkbenchVersionDisplayCache,
+  computeWorkbenchVersionDisplay,
   createUpdaterManager,
   extractTarGzSafe,
   generateReleaseSigningKeyPair,
@@ -28,6 +30,7 @@ import {
   resetUninitializedUpdaterStateCacheForTests,
   resolveStagedReleasesRootDir,
   resolveUpdaterStateFilePath,
+  resolveWorkbenchVersionDisplay,
   verifyReleaseArtifactSignature
 } from '../core/updater/index.js';
 
@@ -1625,5 +1628,83 @@ describe('UpdaterManager end-to-end check, privacy isolation, hot update, auto-r
     const skippedAfterRollback = await updaterC.syncAndApplyUpdateOnStartup();
     expect(skippedAfterRollback.applied).toBe(false);
     expect(skippedAfterRollback.reason).toBe('previously-rolled-back');
+  });
+
+  it('dynamically displays -dev only for local Git repos ahead of a release tag, and drops -dev when matching the published tag or in end-user installs', async () => {
+    clearWorkbenchVersionDisplayCache();
+
+    // Pure cases: ZIP install and managedGitOverlay end-user installs NEVER display -dev
+    expect(
+      computeWorkbenchVersionDisplay({
+        pkgVersion: '0.1.3',
+        isGitRepo: false,
+        hasMatchingReleaseTag: false,
+        headMatchesReleaseTag: false,
+        aheadOfReleaseTag: 0,
+        aheadOfUpstream: 0,
+        dirtyTrackedCount: 0,
+        hasManagedGitOverlayForVersion: false
+      })
+    ).toMatchObject({ displayVersion: '0.1.3', isLocalDevBuild: false, devVersionHint: null });
+
+    expect(
+      computeWorkbenchVersionDisplay({
+        pkgVersion: '0.1.3',
+        isGitRepo: true,
+        hasMatchingReleaseTag: false,
+        headMatchesReleaseTag: false,
+        aheadOfReleaseTag: 0,
+        aheadOfUpstream: 2,
+        dirtyTrackedCount: 0,
+        hasManagedGitOverlayForVersion: true
+      })
+    ).toMatchObject({ displayVersion: '0.1.3', isLocalDevBuild: false, devVersionHint: null });
+
+    // Real Git repo lifecycle: tag v0.1.2 -> local commit -> 0.1.3-dev -> tag v0.1.3 -> clean 0.1.3 -> edit -> 0.1.4-dev
+    const repo = await seedMockRepoRoot('0.1.2');
+    await execFileAsync('git', ['init'], { cwd: repo });
+    await execFileAsync('git', ['config', 'user.email', 'dev@czero.local'], { cwd: repo });
+    await execFileAsync('git', ['config', 'user.name', 'CZero Dev'], { cwd: repo });
+    await execFileAsync('git', ['add', '.'], { cwd: repo });
+    await execFileAsync('git', ['commit', '-m', 'release v0.1.2'], { cwd: repo });
+    await execFileAsync('git', ['tag', '-a', 'v0.1.2', '-m', 'v0.1.2'], { cwd: repo });
+
+    // 1. Exactly on tag v0.1.2 with clean tree -> NO -dev
+    const atRelease012 = await resolveWorkbenchVersionDisplay(repo, { bypassCache: true });
+    expect(atRelease012.displayVersion).toBe('0.1.2');
+    expect(atRelease012.isLocalDevBuild).toBe(false);
+
+    // 2. Add an unpublished local commit (package.json still 0.1.2) -> automatically 0.1.3-dev
+    await fs.writeFile(path.join(repo, 'README.md'), '# local dev change\n', 'utf-8');
+    await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+    await execFileAsync('git', ['commit', '-m', 'local wip'], { cwd: repo });
+
+    const aheadOf012 = await resolveWorkbenchVersionDisplay(repo, { bypassCache: true });
+    expect(aheadOf012.displayVersion).toBe('0.1.3-dev');
+    expect(aheadOf012.isLocalDevBuild).toBe(true);
+    expect(aheadOf012.aheadCommits).toBe(1);
+    expect(aheadOf012.devVersionHint).toContain('v0.1.2');
+
+    // 3. Publish official v0.1.3 (bump package.json to 0.1.3, commit, tag v0.1.3) -> automatically drops -dev!
+    await fs.writeFile(
+      path.join(repo, 'package.json'),
+      JSON.stringify({ name: 'czero-life-workbench', version: '0.1.3' }, null, 2),
+      'utf-8'
+    );
+    await execFileAsync('git', ['add', 'package.json'], { cwd: repo });
+    await execFileAsync('git', ['commit', '-m', 'release v0.1.3'], { cwd: repo });
+    await execFileAsync('git', ['tag', '-a', 'v0.1.3', '-m', 'v0.1.3'], { cwd: repo });
+
+    const atRelease013 = await resolveWorkbenchVersionDisplay(repo, { bypassCache: true });
+    expect(atRelease013.displayVersion).toBe('0.1.3');
+    expect(atRelease013.isLocalDevBuild).toBe(false);
+    expect(atRelease013.devVersionHint).toBeNull();
+
+    // 4. Make a local tracked edit after tag v0.1.3 -> automatically shows 0.1.4-dev!
+    await fs.writeFile(path.join(repo, 'README.md'), '# next wip\n', 'utf-8');
+    const dirtyAfter013 = await resolveWorkbenchVersionDisplay(repo, { bypassCache: true });
+    expect(dirtyAfter013.displayVersion).toBe('0.1.4-dev');
+    expect(dirtyAfter013.isLocalDevBuild).toBe(true);
+    expect(dirtyAfter013.dirtyTrackedCount).toBe(1);
   });
 });

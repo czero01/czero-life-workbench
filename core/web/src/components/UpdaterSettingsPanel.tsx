@@ -170,7 +170,14 @@ export const UpdaterSettingsPanel: React.FC<UpdaterSettingsPanelProps> = ({
             <span>版本更新与匿名统计</span>
           </h3>
           <p className="cz-muted-text">
-            当前版本 <code className="cz-mono-num">v{status.currentVersion}</code> ·{' '}
+            当前版本{' '}
+            <code
+              className="cz-mono-num"
+              title={status.devVersionHint ?? undefined}
+            >
+              v{status.displayVersion || status.currentVersion}
+            </code>{' '}
+            {status.devVersionHint ? `（${status.devVersionHint}）` : ''}·{' '}
             {status.installMode === 'git' ? 'Git 仓库安装' : '免 Git 独立包安装'} · Node.js{' '}
             <code className="cz-mono-num">v{status.nodeVersion}</code>
             {status.lastCheckedAt && (

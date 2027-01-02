@@ -50,6 +50,7 @@ import {
   writeUpdaterRuntimeState
 } from './state.js';
 import { extractTarGzSafe } from './tar.js';
+import { resolveWorkbenchVersionDisplay } from './version-state.js';
 import {
   type CatalogMemberPluginStatus,
   type CatalogOfficialPlugin,
@@ -740,6 +741,12 @@ export class UpdaterManager {
       listAvailablePluginsWithWarnings(this.repoRoot, this.spaceDir)
     ]);
     const gitProtection = await this.inspectGitWorktreeWithOverlay(state, currentVersion);
+    const versionDisplay = await resolveWorkbenchVersionDisplay(this.repoRoot, {
+      pkgVersion: currentVersion,
+      spaceDir: this.spaceDir,
+      dirtyTrackedCount: gitProtection.dirtyFiles.length,
+      managedGitOverlay: state.managedGitOverlay
+    });
 
     const installMode = this.getInstallMode();
     const telemetryPayloadPreview = this.buildCheckPayload(state, officialPlugins);
@@ -905,6 +912,9 @@ export class UpdaterManager {
 
     return {
       currentVersion,
+      displayVersion: versionDisplay.displayVersion,
+      isLocalDevBuild: versionDisplay.isLocalDevBuild,
+      devVersionHint: versionDisplay.devVersionHint,
       schemaVersion: CURRENT_SCHEMA_VERSION,
       nodeVersion: this.nodeVersion,
       osPlatform: process.platform,

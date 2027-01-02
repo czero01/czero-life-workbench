@@ -1277,7 +1277,15 @@ export const App: React.FC = () => {
         <TopBar
           defaultWide={Boolean(pluginToolsId || hasDedicatedPluginWorkspace(selectedPackPlugin))}
           profile={snapshot.profile}
-          workbenchVersion={updaterInfo?.status.currentVersion || snapshot.workbenchVersion}
+          workbenchVersion={
+            updaterInfo?.status.displayVersion ||
+            snapshot.workbenchDisplayVersion ||
+            updaterInfo?.status.currentVersion ||
+            snapshot.workbenchVersion
+          }
+          workbenchVersionDetail={
+            updaterInfo?.status.devVersionHint ?? snapshot.workbenchVersionDetail ?? null
+          }
           updateAvailable={Boolean(updaterInfo?.status.updateAvailable)}
           latestVersion={updaterInfo?.status.latestRelease?.version ?? null}
           isDemoFallback={snapshot.isDemoFallback}
