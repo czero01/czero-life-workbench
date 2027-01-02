@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 320 200" fill="none">
+  <defs>
+    <linearGradient id="ivory" x1=".25" y1="0" x2=".75" y2="1">
+      <stop stop-color="white"/><stop offset="1" stop-color="#FFE3BC"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#FFF0CE"/><stop offset=".6" stop-color="#FFBF70"/><stop offset="1" stop-color="#DF6B27"/>
+    </linearGradient>
+    <linearGradient id="apricot" x1=".15" y1="0" x2=".75" y2="1">
+      <stop stop-color="#FFD078"/><stop offset=".42" stop-color="#FFA43E"/><stop offset="1" stop-color="#FF6829"/>
+    </linearGradient>
+    <linearGradient id="lip" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#FFEEAF"/><stop offset=".36" stop-color="#FFBB58"/><stop offset="1" stop-color="#EC571B"/>
+    </linearGradient>
+    <radialGradient id="bead" cx=".3" cy=".23" r=".8">
+      <stop stop-color="#FFF4CE"/><stop offset=".48" stop-color="#FFC05B"/><stop offset="1" stop-color="#F77425"/>
+    </radialGradient>
+    <filter id="blur" x="-50%" y="-100%" width="200%" height="300%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <filter id="lift" x="-50%" y="-50%" width="200%" height="220%">
+      <feDropShadow dx="2" dy="8" stdDeviation="7" flood-color="#BE4911" flood-opacity=".26"/>
+    </filter>
+    <filter id="raised" x="-50%" y="-50%" width="200%" height="220%">
+      <feDropShadow dx="1" dy="4" stdDeviation="3" flood-color="#A03200" flood-opacity=".32"/>
+    </filter>
+    <path id="star" d="M0-12C1-4 3-1 10 0 3 1 1 4 0 12-1 4-3 1-10 0-3-1-1-4 0-12Z"/>
+    <g id="tile">
+      <rect x="-56" y="-50" width="112" height="112" rx="29" fill="url(#edge)"/>
+      <rect x="-56" y="-56" width="112" height="112" rx="29" fill="url(#ivory)" stroke="white" stroke-width="1.6"/>
+    </g>
+    <path id="crown" d="M-29-14Q-31-22-24-18L-14-11Q-11-9-9-13L-4-23Q0-30 4-23L10-13Q12-9 15-11L25-18Q32-22 30-14L24 10Q23 14 18 14H-17Q-22 14-23 10Z M-18 19H19A3 3 0 0 1 19 25H-18A3 3 0 0 1-18 19Z"/>
+  </defs>
+  <g transform="rotate(-22 160 100)" stroke="white">
+    <ellipse cx="160" cy="100" rx="165" ry="58" opacity=".7"/>
+    <ellipse cx="160" cy="100" rx="148" ry="48" stroke-dasharray="2 5" opacity=".85"/>
+  </g>
+  <ellipse cx="171" cy="176" rx="76" ry="6" fill="#C26219" opacity=".2" filter="url(#blur)"/>
+  <g filter="url(#lift)">
+    <use xlink:href="#tile" transform="translate(133 103) rotate(-18) scale(.91)"/>
+    <use xlink:href="#tile" transform="translate(152 98) rotate(-5) scale(.95)"/>
+  </g>
+  <g transform="translate(177 89) rotate(13) skewX(-3)" filter="url(#lift)">
+    <rect x="-57" y="-51" width="116" height="117" rx="30" fill="url(#lip)"/>
+    <rect x="-57" y="-57" width="116" height="116" rx="30" fill="url(#apricot)" stroke="url(#lip)" stroke-width="2"/>
+    <path d="M-54-23Q-54-54-24-54H23" stroke="#FFF7CF" stroke-width="2" stroke-linecap="round" opacity=".58"/>
+    <g filter="url(#raised)">
+      <use xlink:href="#crown" y="3" fill="url(#edge)"/>
+      <use xlink:href="#crown" fill="url(#ivory)" stroke="#FFFEF5" stroke-width="1.5"/>
+    </g>
+  </g>
+  <circle cx="62" cy="81" r="7" fill="url(#bead)"/>
+  <circle cx="243" cy="155" r="5" fill="url(#bead)"/>
+  <use xlink:href="#star" transform="translate(94 32) rotate(-12) scale(.86)" fill="#FFA43D"/>
+  <use xlink:href="#star" transform="translate(264 78) rotate(10) scale(1.2)" fill="white"/>
+  <use xlink:href="#star" transform="translate(275 63) scale(.54)" fill="#FF9935"/>
+  <use xlink:href="#star" transform="translate(50 149) scale(.66)" fill="white"/>
+</svg>

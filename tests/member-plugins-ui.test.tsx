@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MemberAccountStatusSnapshot } from '../core/member/types.js';
@@ -329,6 +329,48 @@ describe('Member Plugin Manager UI, Login/Trial QR Modal & Expired Read-Only Wor
         accessTier: 'trial_or_paid'
       }
     });
+  });
+
+  it('shows account actions and one refresh control in an empty member directory without global filters', () => {
+    const onOpenMemberAccess = vi.fn();
+    const plugins = Array.from({ length: 5 }, (_, i) => ({ ...corePlugin, id: `core-test-${i}` }));
+    render(<PackManagerDrawer open layout={baseLayout} packs={[]} plugins={plugins}
+      onClose={vi.fn()} onUpdateLayout={vi.fn()} canMutateUpdater
+      updaterStatus={{ ...makeUpdaterStatus(), memberCatalogPlugins: [] }}
+      onOpenMemberAccess={onOpenMemberAccess} memberStatus={guestMemberStatus} />);
+
+    expect(screen.getByRole('searchbox')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '会员插件 0' }));
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.getByText('暂无会员插件')).toBeVisible();
+    expect(screen.getByRole('button', { name: '刷新会员目录' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '登录会员账号' }));
+    expect(onOpenMemberAccess).toHaveBeenCalledWith({ mode: 'login' });
+    fireEvent.click(screen.getByRole('button', { name: '领 3 天体验' }));
+    expect(onOpenMemberAccess).toHaveBeenCalledWith({ mode: 'upgrade' });
+  });
+
+  it('counts uninstalled plugins once and distinguishes empty search results from an empty directory', () => {
+    const plugins = [corePlugin, customPlugin, installedMemberPlugin, { ...corePlugin, id: 'core-second' }];
+    render(<PackManagerDrawer open layout={baseLayout} packs={[]} plugins={plugins}
+      onClose={vi.fn()} onUpdateLayout={vi.fn()} updaterStatus={makeUpdaterStatus()}
+      onOpenMemberAccess={vi.fn()} memberStatus={trialMemberStatus} />);
+
+    const categories = within(screen.getByRole('group', { name: '按插件类别筛选' }));
+    expect(categories.getByRole('button', { name: '全部 5' })).toBeVisible();
+    fireEvent.click(categories.getByRole('button', { name: '会员插件 2' }));
+    expect(screen.getByRole('button', { name: '账号管理' })).toBeVisible();
+    const filters = within(screen.getByRole('group', { name: '按开启状态筛选' }));
+    expect(filters.getByRole('button', { name: '未开启 1' })).toBeVisible();
+    fireEvent.click(filters.getByRole('button', { name: '已开启 1' }));
+    expect(screen.queryByText('正式会员高阶台')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '咖啡' } });
+    expect(screen.getByText('没有找到匹配的插件')).toBeVisible();
+    expect(screen.queryByText('暂无会员插件')).not.toBeInTheDocument();
+    fireEvent.click(categories.getByRole('button', { name: '自建插件 1' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    expect(filters.getByRole('button', { name: '全部 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('手冲咖啡日记')).toBeVisible();
   });
 
   it('shows 3-day trial group QR + code redemption in MemberAccessModal for trial_or_paid, and formal upgrade for paid_only', async () => {

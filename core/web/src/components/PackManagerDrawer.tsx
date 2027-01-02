@@ -1,18 +1,22 @@
 import {
   Activity,
   ArrowLeft,
+  ArrowRight,
   Check,
   ChevronDown,
   Copy,
   Crown,
   Download,
   ExternalLink,
+  Gift,
   KeyRound,
   Loader2,
   Lock,
   PanelLeft,
+  Puzzle,
   RefreshCw,
   Search,
+  SearchX,
   ShieldCheck,
   ShieldOff,
   Sparkles,
@@ -377,10 +381,13 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     [memberCatalog]
   );
 
-  const remoteOnlyMemberPlugins = useMemo(() => {
+  const availableMemberPlugins = useMemo(() => {
     const installedIds = new Set(unifiedEntries.map((e) => e.id));
-    return memberCatalog.filter((item) => {
-      if (installedIds.has(item.id)) return false;
+    return memberCatalog.filter((item) => !installedIds.has(item.id));
+  }, [memberCatalog, unifiedEntries]);
+
+  const remoteOnlyMemberPlugins = useMemo(() => {
+    return availableMemberPlugins.filter((item) => {
       if (statusFilter === 'enabled') return false;
       if (!normalizedQuery) return true;
       return (
@@ -390,7 +397,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
         '会员插件'.includes(normalizedQuery)
       );
     });
-  }, [memberCatalog, unifiedEntries, statusFilter, normalizedQuery]);
+  }, [availableMemberPlugins, statusFilter, normalizedQuery]);
 
   const groupedVisibleEntries = useMemo(() => {
     const core: UnifiedBoardEntry[] = [];
@@ -405,22 +412,21 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
     return { core, member, custom };
   }, [visibleEntries]);
 
-  const totalCoreCount = useMemo(
-    () => unifiedEntries.filter((e) => classifyPluginGroup(e.plugin) === 'core').length,
-    [unifiedEntries]
-  );
-  const totalMemberCount = useMemo(() => {
-    const ids = new Set<string>();
-    for (const e of unifiedEntries) {
-      if (classifyPluginGroup(e.plugin) === 'member') ids.add(e.id);
+  // Category totals stay stable while the user types or changes the status filter.
+  const counts = useMemo(() => {
+    const remoteCount = availableMemberPlugins.length;
+    const totals = { all: unifiedEntries.length + remoteCount, core: 0, member: remoteCount, custom: 0 };
+    const enabled = { all: 0, core: 0, member: 0, custom: 0 };
+    for (const entry of unifiedEntries) {
+      const group = classifyPluginGroup(entry.plugin);
+      totals[group]++;
+      if (entry.isEnabled) {
+        enabled[group]++;
+        enabled.all++;
+      }
     }
-    for (const m of memberCatalog) ids.add(m.id);
-    return ids.size;
-  }, [unifiedEntries, memberCatalog]);
-  const totalCustomCount = useMemo(
-    () => unifiedEntries.filter((e) => classifyPluginGroup(e.plugin) === 'custom').length,
-    [unifiedEntries]
-  );
+    return { totals, enabled };
+  }, [unifiedEntries, availableMemberPlugins]);
 
   const executeMemberPluginInstall = async (
     item: Pick<CatalogMemberPluginStatus, 'id' | 'name' | 'accessTier'>
@@ -502,13 +508,27 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
 
   if (!open) return null;
 
+  const { totals, enabled } = counts;
+  const compactList = totals.all > 4;
   const currentId = expandedId === undefined
-    ? targetId ?? unifiedEntries.find(entry => entry.isEnabled)?.id ?? unifiedEntries[0]?.id
+    ? targetId ?? (compactList ? undefined : unifiedEntries.find(entry => entry.isEnabled)?.id ?? unifiedEntries[0]?.id)
     : expandedId;
-  const enabledCount = unifiedEntries.filter((entry) => entry.isEnabled).length;
-  const disabledCount = unifiedEntries.length - enabledCount;
-  const showSearchToolbar = !formOpen && unifiedEntries.length + remoteOnlyMemberPlugins.length > 4;
-  const showCategoryTabs = !formOpen && (totalMemberCount > 0 || updaterStatus !== null || totalCustomCount > 0);
+  const categoryCount = totals[categoryTab];
+  const categoryEnabled = enabled[categoryTab];
+  const showSearchToolbar = !formOpen && categoryCount > 0 &&
+    (compactList || searchQuery !== '' || statusFilter !== 'all');
+  const showCategoryTabs = !formOpen && (totals.member > 0 || updaterStatus !== null || totals.custom > 0);
+  const visibleCount = (categoryTab === 'all' ? visibleEntries : groupedVisibleEntries[categoryTab]).length
+    + (categoryTab === 'member' || categoryTab === 'all' ? remoteOnlyMemberPlugins.length : 0);
+  const noMatches = categoryCount > 0 && visibleCount === 0;
+  const memberUser = memberStatus?.authenticated ? memberStatus.user : null;
+
+  const selectCategory = (category: typeof categoryTab) => {
+    setCategoryTab(category);
+    setSearchQuery('');
+    setStatusFilter('all');
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  };
 
   const copyText = async (key: string, text: string) => {
     if (await copyTextToClipboard(text)) {
@@ -782,7 +802,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
           <div className="pm-title">
             <h2 ref={titleRef} tabIndex={-1}>{formOpen ? 'AI创造插件' : '插件管理'}</h2>
             {!formOpen && (
-              <span className="cz-section-mini-label">已开启 {enabledCount} / {unifiedEntries.length} 个插件</span>
+              <span className="cz-section-mini-label">已开启 {enabled.all} / {unifiedEntries.length} 个插件</span>
             )}
           </div>
           {!formOpen && (
@@ -805,19 +825,19 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
         {showCategoryTabs && (
           <div className="pm-category-tabs" role="group" aria-label="按插件类别筛选">
             {([
-              { id: 'all' as const, label: '全部', count: unifiedEntries.length + remoteOnlyMemberPlugins.length },
-              { id: 'core' as const, label: '核心插件', count: totalCoreCount },
-              { id: 'member' as const, label: '会员插件', count: totalMemberCount },
-              { id: 'custom' as const, label: '自建插件', count: totalCustomCount }
+              { id: 'all' as const, label: '全部', count: totals.all },
+              { id: 'core' as const, label: '核心插件', count: totals.core },
+              { id: 'member' as const, label: '会员插件', count: totals.member },
+              { id: 'custom' as const, label: '自建插件', count: totals.custom }
             ]).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 aria-pressed={categoryTab === tab.id}
                 className={`pm-category-tab${categoryTab === tab.id ? ' is-active' : ''}`}
-                onClick={() => setCategoryTab(tab.id)}
+                onClick={() => { if (tab.id !== categoryTab) selectCategory(tab.id); }}
               >
-                {tab.id === 'member' && <Crown size={13} aria-hidden="true" />}
+                {tab.id === 'member' && <Crown size={15} aria-hidden="true" />}
                 <span>{tab.label}</span>
                 <small>{tab.count}</small>
               </button>
@@ -832,7 +852,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索插件名称、用途或卡片…"
+                placeholder="搜索插件、用途或卡片"
                 aria-label="搜索插件"
               />
               {searchQuery && (
@@ -848,9 +868,9 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
             </label>
             <div className="pm-filter-pills" role="group" aria-label="按开启状态筛选">
               {([
-                { id: 'all' as const, label: '全部', count: unifiedEntries.length },
-                { id: 'enabled' as const, label: '已开启', count: enabledCount },
-                { id: 'disabled' as const, label: '未开启', count: disabledCount }
+                { id: 'all' as const, label: '全部', count: categoryCount },
+                { id: 'enabled' as const, label: '已开启', count: categoryEnabled },
+                { id: 'disabled' as const, label: '未开启', count: categoryCount - categoryEnabled }
               ]).map((item) => (
                 <button
                   key={item.id}
@@ -887,24 +907,14 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                 </section>
               );
             })}
-            {!formOpen && !unifiedEntries.length && !remoteOnlyMemberPlugins.length && !pluginIssues.length && (
+            {!formOpen && categoryTab === 'all' && totals.all === 0 && !pluginIssues.length && (
               <p className="cz-empty-state">还没有插件。点击「AI创造插件」添加第一个板块。</p>
             )}
-            {!formOpen &&
-              unifiedEntries.length > 0 &&
-              visibleEntries.length === 0 &&
-              remoteOnlyMemberPlugins.length === 0 && (
+            {!formOpen && noMatches && (
               <div className="pm-empty-filter" role="status">
-                <span>没有找到匹配的插件</span>
-                <button
-                  type="button"
-                  className="cz-btn cz-btn-compact"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setStatusFilter('all');
-                    setCategoryTab('all');
-                  }}
-                >
+                <SearchX size={30} strokeWidth={1.5} aria-hidden />
+                <strong>没有找到匹配的插件</strong>
+                <button type="button" className="cz-btn cz-btn-compact" onClick={() => selectCategory('all')}>
                   显示全部插件
                 </button>
               </div>
@@ -916,6 +926,8 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
               const expanded = currentId === plugin.id;
               const accentToken = pack?.accentOverride ?? plugin.manifest.accentToken;
               const boardTitle = pack?.customTitle || plugin.manifest.name;
+              const badge = resolvePluginBadgeLabel(plugin);
+              const showBadge = !compactList || expanded || !['核心插件', '会员插件', '自建插件'].includes(badge);
               const canUploadIcon = plugin.editable;
               const canDelete = plugin.source === 'registered' || plugin.source === 'installed';
               const uploaded = uploadedAssets[plugin.id];
@@ -1031,7 +1043,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                       }}>
                       <span className="pm-name">
                         <strong>{boardTitle}</strong>
-                        <span className="pm-type">{resolvePluginBadgeLabel(plugin)}</span>
+                        {showBadge && <span className="pm-type">{badge}</span>}
                         {isMemberEntry && (
                           <span
                             className={`pm-tier-pill ${
@@ -1413,13 +1425,33 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
               const hasAnyMemberVisible =
                 groupedVisibleEntries.member.length > 0 || remoteOnlyMemberPlugins.length > 0;
               const renderMemberSection =
-                showMember && (categoryTab === 'member' || hasAnyMemberVisible);
+                showMember && (hasAnyMemberVisible || (categoryTab === 'member' && totals.member === 0));
+              const refreshCatalog = canMutateUpdater && (
+                <button type="button" className="cz-btn cz-btn-compact pm-refresh"
+                  disabled={syncingCatalog} onClick={() => void handleRefreshMemberCatalog()}>
+                  <RefreshCw size={14} className={syncingCatalog ? 'cz-spin' : undefined} aria-hidden />
+                  {syncingCatalog ? '同步中…' : '刷新会员目录'}
+                </button>
+              );
+
+              const memberHeading = hasAnyMemberVisible && (
+                <div className="pm-group-header">
+                  <h3 className="pm-group-title">
+                    <Crown size={15} aria-hidden />
+                    <span>{categoryTab === 'member' ? '插件目录' : '会员插件'}</span>
+                    <span className="pm-group-count">
+                      {groupedVisibleEntries.member.length + remoteOnlyMemberPlugins.length}
+                    </span>
+                  </h3>
+                  {refreshCatalog}
+                </div>
+              );
 
               return (
                 <>
                   {showCore && groupedVisibleEntries.core.length > 0 && (
                     <section className="pm-group-section" aria-label="核心插件">
-                      {showCategoryTabs && (
+                      {showCategoryTabs && categoryTab === 'all' && (
                         <div className="pm-group-header">
                           <h3 className="pm-group-title">
                             <span>核心插件</span>
@@ -1434,82 +1466,44 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                   )}
 
                   {renderMemberSection && (
-                    <section className="pm-group-section" aria-label="会员插件">
-                      <div className="pm-group-header">
-                        <h3 className="pm-group-title">
-                          <Crown size={14} aria-hidden="true" />
-                          <span>会员插件</span>
-                          <span className="pm-group-count">
-                            {groupedVisibleEntries.member.length + remoteOnlyMemberPlugins.length}
-                          </span>
-                        </h3>
-                        {canMutateUpdater && (
-                          <button
-                            type="button"
-                            className="cz-btn cz-btn-compact"
-                            disabled={syncingCatalog}
-                            onClick={() => void handleRefreshMemberCatalog()}
-                          >
-                            <RefreshCw
-                              size={12}
-                              className={syncingCatalog ? 'cz-spin' : undefined}
-                              aria-hidden="true"
-                            />
-                            <span>{syncingCatalog ? '同步中…' : '刷新会员目录'}</span>
-                          </button>
-                        )}
-                      </div>
-
+                    <section className="pm-group-section pm-member-section" aria-label="会员插件">
+                      {categoryTab === 'all' && memberHeading}
                       {onOpenMemberAccess && (
-                        <div className="pm-member-account-strip">
+                        <div className={categoryTab === 'member' ? 'pm-member-hero' : 'pm-member-account-strip'}>
                           <div className="pm-member-account-info">
-                            {memberStatus?.authenticated && memberStatus.user ? (
+                            {memberUser ? (
                               <>
-                                <ShieldCheck size={14} aria-hidden="true" />
-                                <strong>{memberStatus.user.maskedContact}</strong>
-                                <span
-                                  className={`pm-tier-pill ${
-                                    memberStatus.user.isAnnualVip
-                                      ? 'is-vip-ok'
-                                      : memberStatus.user.isTrialVip
-                                        ? 'is-trial'
-                                        : 'is-readonly'
-                                  }`}
-                                >
-                                  {formatRemainingMembershipLabel(memberStatus.user)}
+                                <ShieldCheck size={18} aria-hidden />
+                                <strong>{memberUser.maskedContact}</strong>
+                                <span className={`pm-tier-pill ${
+                                  memberUser.isAnnualVip ? 'is-vip-ok' : memberUser.isTrialVip ? 'is-trial' : 'is-readonly'
+                                }`}>
+                                  {formatRemainingMembershipLabel(memberUser)}
                                 </span>
                               </>
                             ) : (
-                              <span>
-                                会员插件按需登录知识库会员账号后下载安装，不影响开源功能免费使用
-                              </span>
+                              <>
+                                {categoryTab === 'member' && <h3>探索会员插件</h3>}
+                                <p>会员插件需登录知识库账号。<span>开源插件免费使用。</span></p>
+                              </>
                             )}
                           </div>
                           {canMutateMember && (
                             <div className="pm-member-account-actions">
-                              {memberStatus?.authenticated && memberStatus.user ? (
-                                <button
-                                  type="button"
-                                  className="cz-btn cz-btn-compact"
-                                  onClick={() => onOpenMemberAccess({ mode: 'account' })}
-                                >
+                              {memberUser ? (
+                                <button type="button" className="cz-btn cz-btn-compact"
+                                  onClick={() => onOpenMemberAccess({ mode: 'account' })}>
                                   账号管理
                                 </button>
                               ) : (
                                 <>
-                                  <button
-                                    type="button"
-                                    className="cz-btn cz-btn-compact"
-                                    onClick={() => onOpenMemberAccess({ mode: 'upgrade' })}
-                                  >
-                                    领 3 天体验
+                                  <button type="button" className="cz-btn cz-btn-compact is-primary"
+                                    onClick={() => onOpenMemberAccess({ mode: 'login' })}>
+                                    登录会员账号 <ArrowRight size={15} aria-hidden />
                                   </button>
-                                  <button
-                                    type="button"
-                                    className="cz-btn cz-btn-compact is-primary"
-                                    onClick={() => onOpenMemberAccess({ mode: 'login' })}
-                                  >
-                                    登录会员账号
+                                  <button type="button" className="cz-btn cz-btn-compact"
+                                    onClick={() => onOpenMemberAccess({ mode: 'upgrade' })}>
+                                    <Gift size={15} aria-hidden />领 3 天体验
                                   </button>
                                 </>
                               )}
@@ -1518,6 +1512,7 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                         </div>
                       )}
 
+                      {categoryTab === 'member' && memberHeading}
                       {groupedVisibleEntries.member.map(renderInstalledEntry)}
 
                       {remoteOnlyMemberPlugins.map((item) => {
@@ -1579,16 +1574,19 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                       })}
 
                       {!hasAnyMemberVisible && (
-                        <p className="pm-hint" role="status">
-                          当前暂无可拉取的会员插件，点击上方「刷新会员目录」实时同步知识库后台最新上架列表。
-                        </p>
+                        <div className="pm-empty-filter pm-member-empty" role="status">
+                          <div className="pm-empty-mark" aria-hidden><Puzzle size={25} strokeWidth={1.6} /></div>
+                          <strong>暂无会员插件</strong>
+                          <p>新插件上架后，会在这里显示。</p>
+                          {refreshCatalog}
+                        </div>
                       )}
                     </section>
                   )}
 
                   {showCustom && groupedVisibleEntries.custom.length > 0 && (
                     <section className="pm-group-section" aria-label="自建插件">
-                      {showCategoryTabs && (
+                      {showCategoryTabs && categoryTab === 'all' && (
                         <div className="pm-group-header">
                           <h3 className="pm-group-title">
                             <span>自建插件</span>
@@ -1602,15 +1600,17 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
                     </section>
                   )}
 
-                  {categoryTab === 'custom' && groupedVisibleEntries.custom.length === 0 && (
-                    <p className="pm-hint" role="status">
-                      还没有自建插件。点击右上角「AI创造插件」，把你的想法直接变成专属板块。
-                    </p>
+                  {categoryTab === 'custom' && totals.custom === 0 && (
+                    <div className="pm-empty-filter" role="status">
+                      <div className="pm-empty-mark" aria-hidden><Sparkles size={24} strokeWidth={1.6} /></div>
+                      <strong>还没有自建插件</strong>
+                      <p>点击「AI创造插件」，用自己的想法定制工作台。</p>
+                    </div>
                   )}
                 </>
               );
             })()}
-            {!formOpen && updaterStatus && (categoryTab === 'all' || categoryTab === 'core') && (
+            {!formOpen && !normalizedQuery && statusFilter === 'all' && updaterStatus && (categoryTab === 'all' || categoryTab === 'core') && (
               <OfficialPluginCatalogSection
                 status={updaterStatus}
                 canMutate={canMutateUpdater}
@@ -1622,7 +1622,10 @@ export const PackManagerDrawer: React.FC<PackManagerDrawerProps> = ({
           </PluginManagerPanel>
         </div>
         {!formOpen && <footer className="pm-footer">
-          <span>关闭插件会保留数据。{isCleanStart && '新开启的板块默认空白起步。'}</span>
+          <div className="pm-retention">
+            <ShieldCheck size={14} aria-hidden />
+            <div>关闭插件会保留数据。{isCleanStart && <span>新开启的板块默认空白起步。</span>}</div>
+          </div>
           <span aria-live="polite">
             {busyPluginId ? <><Loader2 size={14} className="cz-spin" />保存中</> :
               !errorMsg && <><Check size={15} />自动保存</>}
