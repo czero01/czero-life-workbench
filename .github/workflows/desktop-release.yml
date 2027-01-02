@@ -22,12 +22,21 @@ on:
         description: 'Publish GitHub Release publicly once all 3 platforms succeed'
         type: boolean
         default: true
+      sync_from_github_release:
+        description: 'Skip rebuild and sync already-built signed assets from GitHub Release to COS'
+        type: boolean
+        default: false
+      sync_targets:
+        description: 'Comma-separated targets for sync_from_github_release (all, darwin-aarch64, darwin-x86_64, windows-x86_64)'
+        required: false
+        default: 'all'
 
 permissions:
   contents: write
 
 jobs:
   build-desktop:
+    if: ${{ github.event_name == 'push' || !inputs.sync_from_github_release }}
     strategy:
       fail-fast: false
       matrix:
@@ -273,8 +282,117 @@ jobs:
             });
           '
 
+  sync-release-to-cos:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_from_github_release }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync signed GitHub Release assets to admin.c-zero.site / Tencent COS
+        if: ${{ inputs.publish_to_admin }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKBENCH_RELEASE_API_TOKEN: ${{ secrets.WORKBENCH_RELEASE_API_TOKEN }}
+          DESKTOP_RELEASE_API_URL: ${{ vars.DESKTOP_RELEASE_API_URL || 'https://admin.c-zero.site/api/admin/workbench/desktop-releases' }}
+          SHELL_VERSION: ${{ inputs.shell_version }}
+          SYNC_TARGETS: ${{ inputs.sync_targets }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          if [ -z "$WORKBENCH_RELEASE_API_TOKEN" ]; then
+            echo "::error::Missing WORKBENCH_RELEASE_API_TOKEN secret!"
+            exit 1
+          fi
+          mkdir -p /tmp/release-sync
+          gh release download "desktop-v${SHELL_VERSION}" --repo "${{ github.repository }}" --dir /tmp/release-sync --clobber
+          ls -lh /tmp/release-sync
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const crypto = require("node:crypto");
+            const { execFileSync } = require("node:child_process");
+
+            const dir = "/tmp/release-sync";
+            const files = fs.readdirSync(dir).map((f) => path.join(dir, f));
+            const rawTargets = (process.env.SYNC_TARGETS || "all").trim();
+            const wanted = rawTargets === "all"
+              ? ["darwin-aarch64", "darwin-x86_64", "windows-x86_64"]
+              : rawTargets.split(",").map((s) => s.trim()).filter(Boolean);
+
+            const specs = {
+              "darwin-aarch64": {
+                rustTarget: "aarch64-apple-darwin",
+                findInstaller: () => files.find((f) => /aarch64\.dmg$/i.test(f)),
+                findUpdater: () => files.find((f) => /aarch64\.app\.tar\.gz$/i.test(f)),
+              },
+              "darwin-x86_64": {
+                rustTarget: "x86_64-apple-darwin",
+                findInstaller: () => files.find((f) => /x64\.dmg$/i.test(f)),
+                findUpdater: () => files.find((f) => /x64\.app\.tar\.gz$/i.test(f)),
+              },
+              "windows-x86_64": {
+                rustTarget: "x86_64-pc-windows-msvc",
+                findInstaller: () => files.find((f) => /-setup\.exe$/i.test(f)),
+                findUpdater: () => files.find((f) => /-setup\.exe$/i.test(f)),
+              },
+            };
+
+            for (const slug of wanted) {
+              const spec = specs[slug];
+              if (!spec) throw new Error(`Unknown target slug: ${slug}`);
+              const installer = spec.findInstaller();
+              if (!installer) throw new Error(`Missing installer asset for ${slug} in release desktop-v${process.env.SHELL_VERSION}`);
+              const updater = spec.findUpdater() || null;
+              const sigFile = updater && fs.existsSync(`${updater}.sig`) ? `${updater}.sig` : null;
+
+              const installerBuf = fs.readFileSync(installer);
+              const hasSignedUpdater = Boolean(updater && sigFile);
+              const updaterBuf = hasSignedUpdater ? fs.readFileSync(updater) : null;
+              const signature = hasSignedUpdater ? fs.readFileSync(sigFile, "utf8").trim() : "";
+
+              const metadata = {
+                shellVersion: process.env.SHELL_VERSION,
+                targetSlug: slug,
+                rustTarget: spec.rustTarget,
+                notesMd: process.env.RELEASE_NOTES,
+                installerFileName: path.basename(installer),
+                installerSize: installerBuf.length,
+                installerSha256: crypto.createHash("sha256").update(installerBuf).digest("hex"),
+                ...(updaterBuf
+                  ? {
+                      updaterFileName: path.basename(updater),
+                      updaterSize: updaterBuf.length,
+                      updaterSha256: crypto.createHash("sha256").update(updaterBuf).digest("hex"),
+                      tauriSignature: signature,
+                    }
+                  : {}),
+                publishedAt: new Date().toISOString()
+              };
+
+              const metaPath = path.join(dir, `meta-${slug}.json`);
+              fs.writeFileSync(metaPath, JSON.stringify(metadata), "utf8");
+              const curlArgs = [
+                "-fsS",
+                "--max-time", "1800",
+                "--connect-timeout", "30",
+                "--retry", "2",
+                "--retry-delay", "5",
+                "-X", "POST",
+                "-H", `Authorization: Bearer ${process.env.WORKBENCH_RELEASE_API_TOKEN}`,
+                "-F", `metadata=<${metaPath}`,
+                "-F", `installer=@${installer};filename=${metadata.installerFileName}`
+              ];
+              if (updaterBuf && updater) {
+                curlArgs.push("-F", `updater=@${updater};filename=${metadata.updaterFileName}`);
+              }
+              curlArgs.push(process.env.DESKTOP_RELEASE_API_URL);
+
+              console.log(`Uploading ${slug} (${(installerBuf.length / 1048576).toFixed(1)} MB${updaterBuf ? ` + updater ${(updaterBuf.length / 1048576).toFixed(1)} MB` : ""}) to COS...`);
+              const txt = execFileSync("curl", curlArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+              console.log("Synced to COS:", slug, txt);
+            }
+          '
+
   finalize-release:
-    needs: [build-desktop]
+    needs: [build-desktop, sync-release-to-cos]
+    if: ${{ always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     steps:
       - name: Resolve desktop shell version
@@ -290,8 +408,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: desktop-v${{ steps.ver.outputs.shell_version }}
+          RELEASE_NOTES: ${{ github.event.inputs.release_notes }}
         run: |
-          gh release edit "$TAG_NAME" --repo "${{ github.repository }}" --draft=false
+          if [ -n "$RELEASE_NOTES" ]; then
+            gh release edit "$TAG_NAME" --repo "${{ github.repository }}" --draft=false --notes "$RELEASE_NOTES"
+          else
+            gh release edit "$TAG_NAME" --repo "${{ github.repository }}" --draft=false
+          fi
 
       - name: Verify live COS download manifest (api.c-zero.site)
         if: ${{ github.event_name == 'push' || inputs.publish_to_admin }}
